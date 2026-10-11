@@ -638,6 +638,130 @@ async function ingestTrading(sb: any, countryId: string, from: string, maxPages:
   return { ok: true, done, nextCursor: done ? null : cursor, scanned, newRows: (inserted || []).length, skipped, resolved: needResolve.length };
 }
 
+// ─── COUNTRY (snapshot harian country_stats: avgDev, pop, pact, kas...) ───
+async function ingestCountry(sb: any, countryId: string) {
+  const nowIso = new Date().toISOString();
+  const day = nowIso.slice(0, 10);
+  const cj = await community('country.getCountryById', { countryId }, 8000);
+  await sleep(350);
+  const c = cj?.result?.data;
+  if (!c) return { ok: false, error: 'country tidak ditemukan' };
+  let allianceAvgDev = 0;
+  if (c.allianceId) {
+    const aj = await community('alliance.getById', { allianceId: c.allianceId }, 6000);
+    await sleep(350);
+    allianceAvgDev = Number(aj?.result?.data?.averageDevelopment) || 0;
+  }
+  let partyEthics: any = null;
+  if (c.rulingParty) {
+    try {
+      const pj = await community('party.getById', { partyId: c.rulingParty }, 6000);
+      await sleep(350);
+      partyEthics = pj?.result?.data?.ethics || null;
+    } catch { /* abaikan */ }
+  }
+  await sb.from('country_stats').upsert(
+    {
+      country_id: countryId,
+      day,
+      name: String(c.name || ''),
+      average_development: Number(c.averageDevelopment) || 0,
+      core_development: Number(c.coreDevelopment) || 0,
+      current_development: Number(c.currentDevelopment) || 0,
+      active_population: Number(c.rankings?.countryActivePopulation?.value) || Number(c.currentPopulation) || 0,
+      current_population: Number(c.currentPopulation) || 0,
+      tax_income: Number(c.taxes?.income) || 0,
+      tax_market: Number(c.taxes?.market) || 0,
+      treasury_money: Number(c.money) || 0,
+      enemy_id: String(c.enemy || ''),
+      alliance_id: String(c.allianceId || ''),
+      alliance_avg_dev: allianceAvgDev,
+      pact_count: Array.isArray(c.defensivePacts) ? c.defensivePacts.length : 0,
+      ruling_party_id: String(c.rulingParty || ''),
+      party_ethics: partyEthics,
+      fetched_at: nowIso,
+    },
+    { onConflict: 'country_id,day' },
+  );
+  return { ok: true, day };
+}
+
+// ─── BATTLES (snapshot country orders aktif -> battle_orders) ───
+async function ingestBattles(sb: any) {
+  const nowIso = new Date().toISOString();
+  const res = await fetch('https://warera.realmarijn.nl/api/gevechten/battles', {
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok) return { ok: false, error: `gevechten ${res.status}` };
+  const gj: any = await res.json();
+  const battles: any[] = Array.isArray(gj?.battles) ? gj.battles : [];
+  const baseFromPriority = (p: string): number => {
+    const v = parseFloat(String(p || ''));
+    if (v >= 15) return 20;
+    if (v >= 10) return 10;
+    return 5;
+  };
+  // Info per negara peng-order (populasi utk factor + enemy utk diskon).
+  const countryInfo = new Map<string, { factor: number; enemy: string }>();
+  const sightings: any[] = [];
+  const touchedCountries = new Set<string>();
+  for (const b of battles) {
+    const battleId = String(b?.id || '');
+    if (!battleId) continue;
+    for (const side of ['attacker', 'defender'] as const) {
+      const s = b?.[side] || {};
+      const details = Array.isArray(s.order_details) ? s.order_details : [];
+      for (const od of details) {
+        const oc = String(od?.country_id || '');
+        if (oc) touchedCountries.add(oc);
+      }
+    }
+  }
+  for (const oc of touchedCountries) {
+    try {
+      const cj = await community('country.getCountryById', { countryId: oc }, 6000);
+      await sleep(350);
+      const c = cj?.result?.data;
+      if (!c) continue;
+      const pop = Number(c.currentPopulation) || 0;
+      countryInfo.set(oc, {
+        factor: Math.max(1, Math.floor(pop / 5)),
+        enemy: String(c.enemy || ''),
+      });
+    } catch { /* lewati */ }
+  }
+  for (const b of battles) {
+    const battleId = String(b?.id || '');
+    if (!battleId) continue;
+    for (const side of ['attacker', 'defender'] as const) {
+      const s = b?.[side] || {};
+      const vsCountryId = String((side === 'attacker' ? b?.defender : b?.attacker)?.country_id || '');
+      const details = Array.isArray(s.order_details) ? s.order_details : [];
+      for (const od of details) {
+        const oc = String(od?.country_id || '');
+        const info = countryInfo.get(oc);
+        if (!oc || !info) continue;
+        const base = baseFromPriority(String(od?.priority || ''));
+        const vsEnemy = !!info.enemy && vsCountryId === info.enemy;
+        sightings.push({
+          battle_id: battleId,
+          country_id: oc,
+          side,
+          priority: String(od?.priority || ''),
+          paper: base * info.factor * (vsEnemy ? 0.5 : 1),
+          vs_country_id: vsCountryId,
+          region_name: String(b?.region_name || ''),
+          first_seen_at: nowIso,
+        });
+      }
+    }
+  }
+  if (sightings.length > 0) {
+    await sb.from('battle_orders').upsert(sightings, { onConflict: 'battle_id,country_id', ignoreDuplicates: true });
+  }
+  return { ok: true, battles: battles.length, sightings: sightings.length };
+}
+
 function getServiceClient() {
   const url = Deno.env.get('SUPABASE_URL')!;
   // Runtime baru: sb_secret_* (SUPABASE_SECRET_KEY); lama: service_role.
@@ -697,7 +821,15 @@ export default {
       const r = await ingestTrading(sb, countryId, String(body.from || '2026-10-01'), Number(body.pages) || 25, body.cursor || null);
       return Response.json({ entity, ...r, ms: Date.now() - started });
     }
-    return Response.json({ error: 'entity harus: bursa | tax | trading' }, { status: 400 });
+    if (entity === 'country') {
+      const r = await ingestCountry(sb, countryId);
+      return Response.json({ entity, ...r, ms: Date.now() - started });
+    }
+    if (entity === 'battles') {
+      const r = await ingestBattles(sb);
+      return Response.json({ entity, ...r, ms: Date.now() - started });
+    }
+    return Response.json({ error: 'entity harus: bursa | tax | trading | country | battles' }, { status: 400 });
   } catch (e: any) {
     console.error('[ingest]', e?.message || e);
     return Response.json({ entity, ok: false, error: String(e?.message || e) }, { status: 500 });

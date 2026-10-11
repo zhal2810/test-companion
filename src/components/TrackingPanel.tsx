@@ -151,6 +151,86 @@ interface TaxData {
 
 const MAX_POLLS = 80;
 
+interface BattleOrder {
+  battleId: string;
+  side: string;
+  priority: string;
+  paper: number;
+  region: string;
+  vsCountryId: string;
+  vsCountryName: string;
+  at: string;
+}
+
+interface StateCosts {
+  inputs: {
+    averageDevelopment: number;
+    activePopulation: number;
+    citizenFactor: number;
+    pactCount: number;
+    enemyId: string;
+    allianceId: string;
+    allianceName: string;
+    allianceAvgDev: number;
+    allianceMembers: number;
+    oilPrice: number;
+  };
+  oil: {
+    perHour: number;
+    perDay: number;
+    goldPerDay: number;
+    regions: {
+      regionId: string;
+      name: string;
+      development: number;
+      upgrades: Record<string, { level: number; status: string; oilPerHour: number }>;
+      oilPerHour: number;
+    }[];
+  };
+  upkeep: {
+    alliance: number;
+    enemy: number;
+    fidelity: number;
+    fidelityLive: boolean;
+    pacts: number;
+    pactUnit: number;
+    total: number;
+  };
+  calculator: {
+    orders: { low: number; medium: number; high: number; vsEnemyFactor: number };
+    laws: { key: string; label: string; base: number | null; cost: number | null; estimatedBase?: boolean; unknownBase?: boolean; unit?: string; note?: string }[];
+  };
+  spend: {
+    paper: number;
+    coins: number;
+    byKind: Record<string, { count: number; paper: number; coins: number }>;
+    ordersPaper: number;
+    ordersCount: number;
+    events: { kind: string; paper: number | null; coins: number | null; at: string; detail: any }[];
+  };
+  ingest: { done: boolean; nextCursor: string | null };
+  fetchedAt: string;
+}
+
+interface PnlItem {
+  itemCode: string;
+  buy: number;
+  sell: number;
+  net: number;
+  tx: number;
+}
+interface PnlData {
+  from: string;
+  fetchedAt: string;
+  totalBuy: number;
+  buyCount: number;
+  totalSell: number;
+  sellCount: number;
+  net: number;
+  txCount: number;
+  items: PnlItem[];
+}
+
 // Avatar bulat + fallback inisial bila tidak ada/gagal load.
 function Avatar({ url, name }: { url?: string; name: string }) {
   const [err, setErr] = useState(false);
@@ -191,6 +271,35 @@ export default function TrackingPanel() {
   const [ingesting, setIngesting] = useState(false);
   const [pollCount, setPollCount] = useState(0);
   const pollRef = useRef(0);
+
+  // P&L trading (kumulatif sejak 1 Okt, dari trading_tx)
+  const [pnl, setPnl] = useState<PnlData | null>(null);
+  const [pnlLoading, setPnlLoading] = useState(true);
+  const [pnlError, setPnlError] = useState<string | null>(null);
+
+  const loadPnl = useCallback(
+    async (force = false) => {
+      setPnlLoading(true);
+      setPnlError(null);
+      try {
+        const params = new URLSearchParams({ countryId, from: '2026-10-01' });
+        if (force) params.set('_', String(Date.now()));
+        const res = await fetch(`/api/tracker/trading-pnl?${params.toString()}`);
+        const json = await res.json();
+        if (!json.success || !json.data) throw new Error(json.error || 'Gagal memuat P&L');
+        setPnl(json.data);
+      } catch (err: any) {
+        setPnlError(err.message || 'Terjadi kesalahan');
+      } finally {
+        setPnlLoading(false);
+      }
+    },
+    [countryId],
+  );
+
+  useEffect(() => {
+    loadPnl();
+  }, [loadPnl]);
 
   // ─── Load donasi ───
   const loadDonations = useCallback(
@@ -332,8 +441,167 @@ export default function TrackingPanel() {
     return list.filter((d) => donorName(d.userId, d.username).toLowerCase().includes(q));
   }, [donation, donorSearch, donorName]);
 
+  // Biaya negara (oil + paper upkeep + kalkulator + paper keluar)
+  const [costs, setCosts] = useState<StateCosts | null>(null);
+  const [costsLoading, setCostsLoading] = useState(true);
+  const [costsError, setCostsError] = useState<string | null>(null);
+  const [costsIngesting, setCostsIngesting] = useState(false);
+  const costsPollRef = useRef(0);
+  const [battleOrders, setBattleOrders] = useState<BattleOrder[]>([]);
+  const [openDay, setOpenDay] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`/api/tracker/battle-orders?countryId=${countryId}`);
+        const json = await res.json();
+        if (!cancelled && json.success && Array.isArray(json.data?.orders)) {
+          setBattleOrders(json.data.orders);
+        }
+      } catch {
+        // abaikan — section order kosong
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [countryId]);
+
+  // Gabung law events + battle orders per tanggal (terbaru dulu).
+  const spendDays = useMemo(() => {
+    const avgDev = costs?.inputs?.averageDevelopment || 0;
+    const factor = Math.max(1, Math.floor((costs?.inputs?.activePopulation || 0) / 5));
+    const enemyId = costs?.inputs?.enemyId || '';
+    type Row =
+      | { at: string; kind: 'law'; title: string; sub: string; paper: number | null; coins: number | null }
+      | { at: string; kind: 'order'; side: string; vs: string; region: string; priority: string; paper: number; calc: string };
+    const rows: Row[] = [];
+    for (const e of costs?.spend?.events || []) {
+      const d = e.detail || {};
+      if (e.kind === 'defensivePactFormed') {
+        rows.push({ at: e.at, kind: 'law', title: 'Pact formed', sub: `10 × ${formatFullMoney(avgDev / 10)}`, paper: e.paper, coins: null });
+      } else if (e.kind === 'warDeclared') {
+        rows.push({ at: e.at, kind: 'law', title: `War declared (${d.side || '?'})`, sub: 'base TBD', paper: null, coins: null });
+      } else if (e.kind === 'countryMoneyTransfer') {
+        rows.push({ at: e.at, kind: 'law', title: `Transfer ${formatFullMoney(Number(d.money) || 0)}`, sub: 'arah fee TBD', paper: null, coins: null });
+      } else if (e.kind === 'newPresident') {
+        rows.push({ at: e.at, kind: 'law', title: 'Presiden baru', sub: '', paper: null, coins: e.coins });
+      }
+    }
+    const baseOf = (p: string): number => {
+      const v = parseFloat(String(p || ''));
+      if (v >= 15) return 20;
+      if (v >= 10) return 10;
+      return 5;
+    };
+    for (const o of battleOrders) {
+      const base = baseOf(o.priority);
+      const vsE = !!enemyId && o.vsCountryId === enemyId;
+      rows.push({
+        at: o.at, kind: 'order',
+        side: String(o.side || '').toUpperCase() === 'ATTACKER' ? 'ATK' : 'DEF',
+        vs: o.vsCountryName || o.vsCountryId.slice(0, 6),
+        region: o.region || '',
+        priority: o.priority || '',
+        paper: Number(o.paper) || 0,
+        calc: `${base} × ${factor}${vsE ? ' × ½' : ''}`,
+      });
+    }
+    const groups = new Map<string, { rows: Row[]; paper: number; coins: number }>();
+    for (const r of rows) {
+      const key = String(r.at).slice(0, 10);
+      let g = groups.get(key);
+      if (!g) {
+        g = { rows: [], paper: 0, coins: 0 };
+        groups.set(key, g);
+      }
+      g.rows.push(r);
+      if (r.kind === 'law') {
+        if (typeof r.paper === 'number') g.paper += r.paper;
+        if (typeof r.coins === 'number') g.coins += r.coins;
+      } else {
+        g.paper += r.paper;
+      }
+    }
+    return [...groups.entries()]
+      .sort((a, b) => (a[0] < b[0] ? 1 : -1))
+      .map(([day, g]) => ({
+        day,
+        label: (() => {
+          const d = new Date(`${day}T00:00:00.000Z`);
+          return `${DAY_ID[d.getUTCDay()]}, ${d.getUTCDate()} ${MONTH_ID[d.getUTCMonth()]}`;
+        })(),
+        ...g,
+        rows: g.rows.sort((a, b) => (a.at < b.at ? 1 : -1)),
+      }));
+  }, [costs, battleOrders]);
+
+  useEffect(() => {
+    if (openDay === null && spendDays.length > 0) setOpenDay(spendDays[0].day);
+  }, [spendDays, openDay]);
+
+  const fetchCostsPage = useCallback(
+    async (cursor: string | null, cid: string) => {
+      const params = new URLSearchParams({ countryId: cid, from: '2026-10-01', pages: '15' });
+      if (cursor) params.set('cursor', cursor);
+      const res = await fetch(`/api/tracker/state-costs?${params.toString()}`);
+      const json = await res.json();
+      if (!json.success || !json.data) throw new Error(json.error || 'Gagal memuat biaya negara');
+      return json.data as StateCosts;
+    },
+    [],
+  );
+
+  const startCostsPoll = useCallback(
+    (force = false) => {
+      costsPollRef.current += 1;
+      const runId = costsPollRef.current;
+      setCostsLoading(true);
+      setCostsError(null);
+      void force;
+      (async () => {
+        try {
+          let cursor: string | null = null;
+          let rounds = 0;
+          // eslint-disable-next-line no-constant-condition
+          while (true) {
+            if (costsPollRef.current !== runId) return;
+            const data = await fetchCostsPage(cursor, countryId);
+            if (costsPollRef.current !== runId) return;
+            setCosts(data);
+            setCostsLoading(false);
+            rounds++;
+            if (data.ingest.done || !data.ingest.nextCursor || rounds >= MAX_POLLS) {
+              setCostsIngesting(false);
+              return;
+            }
+            setCostsIngesting(true);
+            cursor = data.ingest.nextCursor;
+          }
+        } catch (err: any) {
+          if (costsPollRef.current === runId) {
+            setCostsError(err.message || 'Terjadi kesalahan');
+            setCostsLoading(false);
+            setCostsIngesting(false);
+          }
+        }
+      })();
+    },
+    [countryId, fetchCostsPage],
+  );
+
+  useEffect(() => {
+    startCostsPoll();
+    return () => {
+      costsPollRef.current += 1;
+    };
+  }, [startCostsPoll]);
+
   const refreshAll = () => {
     loadDonations(true);
+    loadPnl(true);
+    startCostsPoll(true);
     pollRef.current += 1; // hentikan poll lama
     setTax(null);
     setTaxLoading(true);
@@ -720,6 +988,379 @@ export default function TrackingPanel() {
                       {w.weekStart.slice(8, 10)}/{(Number(w.weekStart.slice(5, 7)))} · {formatMoney(w.totalTax)}
                     </button>
                   ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* ══════════ SECTION: P&L TRADING (sejak 1 Okt) ══════════ */}
+      <div className="bg-[#0C0D13] border border-slate-800 rounded-2xl overflow-hidden">
+        <div className="px-3 py-2.5 border-b border-slate-800 flex items-center justify-between">
+          <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+            <TrendingUp className="w-3.5 h-3.5 text-sky-400" /> P&amp;L Trading INDONESIA
+          </h3>
+          <span className="text-[10px] text-slate-500">
+            {pnl ? `sejak 1 Okt · ${pnl.txCount.toLocaleString('id-ID')} transaksi` : '…'}
+          </span>
+        </div>
+
+        {pnlLoading && (
+          <div className="p-8 flex flex-col items-center justify-center gap-2">
+            <RefreshCw className="w-5 h-5 animate-spin text-sky-500" />
+            <span className="text-xs text-slate-400">Memuat P&amp;L…</span>
+          </div>
+        )}
+        {pnlError && (
+          <div className="m-3 bg-rose-950/20 border border-rose-500/30 rounded-xl p-4 flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+            <div>
+              <h4 className="text-sm font-bold text-rose-400">Gagal memuat P&amp;L</h4>
+              <p className="text-xs text-rose-300/70 mt-1">{pnlError}</p>
+            </div>
+          </div>
+        )}
+
+        {!pnlLoading && !pnlError && pnl && (
+          <div className="p-3 space-y-3">
+            <div className="grid grid-cols-3 gap-2.5">
+              <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+                <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
+                  <Wallet className="w-3 h-3" /> Belanja
+                </div>
+                <div className="text-lg font-black font-mono text-rose-400 flex items-center gap-1 mt-1">
+                  {formatMoney(pnl.totalBuy)} <CurrencyIcon className="w-3.5 h-3.5" />
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">{pnl.buyCount.toLocaleString('id-ID')}× beli</div>
+              </div>
+              <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+                <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
+                  <TrendingUp className="w-3 h-3" /> Pendapatan
+                </div>
+                <div className="text-lg font-black font-mono text-emerald-400 flex items-center gap-1 mt-1">
+                  {formatMoney(pnl.totalSell)} <CurrencyIcon className="w-3.5 h-3.5" />
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">{pnl.sellCount.toLocaleString('id-ID')}× jual</div>
+              </div>
+              <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+                <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
+                  <Package className="w-3 h-3" /> Net
+                </div>
+                <div className={`text-lg font-black font-mono mt-1 flex items-center gap-1 ${pnl.net >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {pnl.net >= 0 ? '+' : ''}{formatMoney(pnl.net)} <CurrencyIcon className="w-3.5 h-3.5" />
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">{pnl.net >= 0 ? 'surplus' : 'defisit'}</div>
+              </div>
+            </div>
+
+            {pnl.items.length > 0 && (
+              <div className="overflow-x-auto max-h-80 overflow-y-auto rounded-xl border border-slate-800/60">
+                <table className="w-full text-left text-xs min-w-[520px]">
+                  <thead className="sticky top-0 bg-[#12141C]">
+                    <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
+                      <th className="px-3 py-2 font-bold">Item</th>
+                      <th className="px-3 py-2 font-bold text-right">Beli</th>
+                      <th className="px-3 py-2 font-bold text-right">Jual</th>
+                      <th className="px-3 py-2 font-bold text-right">Net</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pnl.items.map((it) => (
+                      <tr key={it.itemCode} className="border-b border-slate-800/40 hover:bg-slate-800/20">
+                        <td className="px-3 py-2">
+                          <div className="flex items-center gap-2">
+                            <div className="w-5 h-5 shrink-0 flex items-center justify-center">
+                              <ItemIcon itemCode={it.itemCode} size="sm" className="w-full h-full object-contain" />
+                            </div>
+                            <span className="font-semibold text-slate-200">{getItemName(it.itemCode)}</span>
+                            <span className="text-[10px] text-slate-500 font-mono">{it.tx}×</span>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono text-rose-300">{formatFullMoney(it.buy)}</td>
+                        <td className="px-3 py-2 text-right font-mono text-emerald-300">{formatFullMoney(it.sell)}</td>
+                        <td className={`px-3 py-2 text-right font-mono font-bold ${it.net >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {it.net >= 0 ? '+' : ''}{formatFullMoney(it.net)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* ══════════ SECTION: BIAYA NEGARA (oil + paper) ══════════ */}
+      <div className="bg-[#0C0D13] border border-slate-800 rounded-2xl overflow-hidden">
+        <div className="px-3 py-2.5 border-b border-slate-800 flex items-center justify-between">
+          <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+            <Coins className="w-3.5 h-3.5 text-orange-400" /> Biaya Negara
+          </h3>
+          <span className="text-[10px] text-slate-500">
+            {costs ? `upkeep ${formatMoney(costs.upkeep.total)}/hari` : '…'}
+          </span>
+        </div>
+
+        {costsLoading && (
+          <div className="p-8 flex flex-col items-center justify-center gap-2">
+            <RefreshCw className="w-5 h-5 animate-spin text-sky-500" />
+            <span className="text-xs text-slate-400">Memuat biaya negara…</span>
+          </div>
+        )}
+        {costsError && (
+          <div className="m-3 bg-rose-950/20 border border-rose-500/30 rounded-xl p-4 flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+            <div>
+              <h4 className="text-sm font-bold text-rose-400">Gagal memuat biaya negara</h4>
+              <p className="text-xs text-rose-300/70 mt-1">{costsError}</p>
+            </div>
+          </div>
+        )}
+
+        {!costsLoading && !costsError && costs && (
+          <div className="p-3 space-y-3">
+            {/* TOTAL PAPER HARI INI + kumulatif sejak 1 Okt */}
+            {(() => {
+              const todayKey = new Date().toISOString().slice(0, 10);
+              const tg = spendDays.find((g) => g.day === todayKey);
+              let todayLaw = 0;
+              let todayOrder = 0;
+              for (const r of tg?.rows || []) {
+                if (r.kind === 'law') {
+                  if (typeof r.paper === 'number') todayLaw += r.paper;
+                } else {
+                  todayOrder += r.paper;
+                }
+              }
+              const todaySpend = todayLaw + todayOrder;
+              const todayTotal = costs.upkeep.total + todaySpend;
+              const cumLaw = costs.spend.paper;
+              const cumOrder = costs.spend.ordersPaper || 0;
+              return (
+                <div className="bg-[#12141C] border border-amber-500/25 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Total paper hari ini</div>
+                    <div className="text-xl font-black font-mono text-amber-300 mt-0.5">
+                      {formatMoney(todayTotal)}
+                    </div>
+                    <div className="text-[10px] text-slate-500 mt-0.5">
+                      sejak 1 Okt: {formatMoney(cumLaw + cumOrder)} (law {formatMoney(cumLaw)} + order {formatMoney(cumOrder)})
+                    </div>
+                  </div>
+                  <div className="text-right text-[11px] font-mono space-y-0.5">
+                    <div className="text-slate-400">upkeep <span className="text-slate-200 font-bold">{formatMoney(costs.upkeep.total)}/hari</span></div>
+                    <div className="text-slate-400">order hari ini <span className="text-slate-200 font-bold">{formatMoney(todaySpend)}</span></div>
+                    <div className="text-slate-600 text-[10px]">law {formatMoney(todayLaw)} + order {formatMoney(todayOrder)}</div>
+                  </div>
+                </div>
+              );
+            })()}
+            {costsIngesting && (
+              <div className="bg-[#12141C] border border-sky-500/20 rounded-xl p-3">
+                <div className="flex items-center gap-1.5 text-[11px] text-sky-300 font-semibold">
+                  <RefreshCw className="w-3 h-3 animate-spin" /> Mengumpulkan event law…
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+                <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Upkeep treaty</div>
+                <div className="text-lg font-black font-mono text-amber-300 flex items-center gap-1 mt-1">
+                  {formatMoney(costs.upkeep.total)} <DonationIcon className="w-3.5 h-3.5" />
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">per hari</div>
+              </div>
+              <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+                <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Oil maintenance</div>
+                <div className="text-lg font-black font-mono text-slate-100 mt-1">
+                  {formatMoney(costs.oil.perHour)}/jam
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">{formatMoney(costs.oil.perDay)}/hari</div>
+              </div>
+              <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+                <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Paper law (1 Okt)</div>
+                <div className="text-lg font-black font-mono text-slate-100 flex items-center gap-1 mt-1">
+                  {formatMoney(costs.spend.paper)} <DonationIcon className="w-3.5 h-3.5" />
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">+ {formatMoney(costs.spend.coins)} coins</div>
+              </div>
+              <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+                <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Dev / Pop</div>
+                <div className="text-lg font-black font-mono text-slate-100 mt-1">
+                  {formatMoney(costs.inputs.averageDevelopment)}
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">{costs.inputs.activePopulation} aktif</div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5 text-center">
+              <div className="bg-[#12141C] border border-slate-800 rounded-xl p-2">
+                <div className="text-[9px] text-slate-500 uppercase font-bold">Aliansi</div>
+                <div className="text-sm font-black font-mono text-slate-200">{formatMoney(costs.upkeep.alliance)}</div>
+              </div>
+              <div className="bg-[#12141C] border border-slate-800 rounded-xl p-2">
+                <div className="text-[9px] text-slate-500 uppercase font-bold">Enemy</div>
+                <div className="text-sm font-black font-mono text-slate-200">{formatMoney(costs.upkeep.enemy)}</div>
+              </div>
+              <div className="bg-[#12141C] border border-slate-800 rounded-xl p-2">
+                <div className="text-[9px] text-slate-500 uppercase font-bold">Pact ({costs.inputs.pactCount})</div>
+                <div className="text-sm font-black font-mono text-slate-200">{formatMoney(costs.upkeep.pacts)}</div>
+              </div>
+            </div>
+
+            {costs.oil.regions.length > 0 && (
+              <div className="overflow-x-auto max-h-72 overflow-y-auto rounded-xl border border-slate-800/60">
+                <table className="w-full text-left text-xs min-w-[520px]">
+                  <thead className="sticky top-0 bg-[#12141C]">
+                    <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
+                      <th className="px-3 py-2 font-bold">Region</th>
+                      <th className="px-3 py-2 font-bold text-right">Dev</th>
+                      <th className="px-3 py-2 font-bold text-right">Bunker</th>
+                      <th className="px-3 py-2 font-bold text-right">Base</th>
+                      <th className="px-3 py-2 font-bold text-right">PC</th>
+                      <th className="px-3 py-2 font-bold text-right">Oil/jam</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {costs.oil.regions.map((r) => {
+                      const cell = (u: { level: number; runLevel: number; status: string; running: boolean; oilPerHour: number } | null | undefined) => {
+                        if (!u || (!u.level && !u.runLevel)) return <span className="text-slate-600">—</span>;
+                        const on = !!u.running;
+                        const lv = on ? u.runLevel : u.level;
+                        return (
+                          <span className="inline-flex items-center gap-1" title={on ? 'Upkeep jalan' : `Terbangun Lv${u.level}, upkeep mati (${u.status})`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${on ? 'bg-emerald-400' : 'bg-slate-600'}`} />
+                            Lv{lv} · {formatFullMoney(u.oilPerHour)}
+                          </span>
+                        );
+                      };
+                      return (
+                      <tr key={r.regionId} className="border-b border-slate-800/40 hover:bg-slate-800/20">
+                        <td className="px-3 py-2 font-semibold text-slate-200">{r.name}</td>
+                        <td className="px-3 py-2 text-right font-mono text-slate-400">{formatFullMoney(r.development)}</td>
+                        <td className="px-3 py-2 text-right font-mono text-slate-300">{cell(r.upgrades.bunker)}</td>
+                        <td className="px-3 py-2 text-right font-mono text-slate-300">{cell(r.upgrades.base)}</td>
+                        <td className="px-3 py-2 text-right font-mono text-slate-300">{cell(r.upgrades.pacificationCenter)}</td>
+                        <td className="px-3 py-2 text-right font-mono font-bold text-orange-300">{formatFullMoney(r.oilPerHour)}</td>
+                      </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="grid sm:grid-cols-2 gap-2.5">
+              <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+                <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-2">Harga order (paper)</div>
+                <div className="grid grid-cols-[1fr_auto_auto] gap-x-3 gap-y-1 items-center text-[11px]">
+                  <span />
+                  <span className="text-[9px] text-slate-500 uppercase font-bold text-right">Normal</span>
+                  <span className="text-[9px] text-slate-500 uppercase font-bold text-right">Vs enemy</span>
+                  {[
+                    { label: 'Low', value: costs.calculator.orders.low },
+                    { label: 'Medium', value: costs.calculator.orders.medium },
+                    { label: 'High', value: costs.calculator.orders.high },
+                  ].map((o) => (
+                    <React.Fragment key={o.label}>
+                      <span className="text-slate-400">{o.label}</span>
+                      <span className="font-mono text-amber-300 text-right">{formatFullMoney(o.value)}</span>
+                      <span className="font-mono text-emerald-300 text-right">{formatFullMoney(o.value * costs.calculator.orders.vsEnemyFactor)}</span>
+                    </React.Fragment>
+                  ))}
+                </div>
+              </div>
+              <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+                <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-2">Harga law (paper)</div>
+                <div className="space-y-1">
+                  {costs.calculator.laws.map((l) => (
+                    <div key={l.key} className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-400 truncate">{l.label}</span>
+                      <span className="font-mono text-amber-300 shrink-0 ml-2">
+                        {l.note ? <span className="text-sky-300 text-[10px]">{l.note}</span>
+                          : l.unit === 'coins' ? `${l.cost} coins`
+                          : l.cost === null || l.cost === undefined ? '?' : formatFullMoney(l.cost)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {spendDays.length > 0 && (
+              <div>
+                <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                  Paper keluar sejak 1 Okt (hanya yang ber-paper)
+                </div>
+                <div className="space-y-1.5">
+                  {spendDays.map((g) => {
+                    const open = openDay === g.day;
+                    return (
+                      <div key={g.day} className="rounded-xl border border-slate-800/60 overflow-hidden">
+                        <button
+                          onClick={() => setOpenDay(open ? null : g.day)}
+                          className="w-full flex items-center justify-between gap-2 px-3 py-2 bg-[#12141C] hover:bg-slate-800/30 transition cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <ChevronRight className={`w-3.5 h-3.5 text-slate-500 transition-transform ${open ? 'rotate-90' : ''}`} />
+                            <span className="text-xs font-bold text-slate-200 truncate">{g.label}</span>
+                            <span className="text-[10px] text-slate-500">{g.rows.length} kejadian</span>
+                          </span>
+                          <span className="text-xs font-black font-mono text-amber-300 shrink-0">
+                            {formatMoney(g.paper)}
+                            {g.coins ? <span className="text-slate-500 font-normal"> +{g.coins}c</span> : null}
+                          </span>
+                        </button>
+                        {open && (
+                          <div className="divide-y divide-slate-800/40">
+                            {g.rows.map((r, i) => (
+                              <div key={i} className="flex items-center justify-between gap-2 px-3 py-2 hover:bg-slate-800/20">
+                                {r.kind === 'law' ? (
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <DonationIcon className="w-4 h-4 text-amber-400 shrink-0" />
+                                    <div className="min-w-0">
+                                      <div className="text-xs font-semibold text-slate-200 truncate">{r.title}</div>
+                                      <div className="text-[10px] text-slate-500 font-mono">
+                                        {formatDate(r.at)}{r.sub ? ` · ${r.sub}` : ''}
+                                      </div>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span className={`text-[9px] font-black px-1.5 py-0.5 rounded ${r.side === 'ATK' ? 'bg-rose-500/15 text-rose-400' : 'bg-emerald-500/15 text-emerald-400'}`}>
+                                      {r.side}
+                                    </span>
+                                    <div className="min-w-0">
+                                      <div className="text-xs font-semibold text-slate-200 truncate">{r.vs}</div>
+                                      <div className="text-[10px] text-slate-500 font-mono truncate">
+                                        {r.region ? `${r.region} · ` : ''}{formatDate(r.at)}
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
+                                <div className="text-right shrink-0">
+                                  <div className="text-xs font-black font-mono text-amber-300">
+                                    {r.kind === 'law'
+                                      ? r.paper === null || r.paper === undefined
+                                        ? '?'
+                                        : `+${formatFullMoney(r.paper)}`
+                                      : `+${formatFullMoney(r.paper)}`}
+                                    {r.kind === 'law' && r.coins ? <span className="text-slate-500 font-normal"> (+{r.coins}c)</span> : null}
+                                  </div>
+                                  {r.kind === 'order' && (
+                                    <div className="text-[10px] text-slate-600 font-mono">{r.calc}</div>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
