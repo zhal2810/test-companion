@@ -82,16 +82,18 @@ npm start
 
 - Client HTTP client: [src/api/apiClient.ts](src/api/apiClient.ts)
 - Proxy / handler eksternal: [src/utils/proxyHandler.ts](src/utils/proxyHandler.ts)
-- Endpoint functions: `functions/api/` (lihat subfolder seperti `market`, `pulse`, `warera`)
+- Endpoint functions: `functions/api/` (lihat subfolder seperti `market`, `tracker`, `warera`)
 
 ## Daftar Endpoint (ringkasan)
 
 - `GET /api/market/items`
 - `GET /api/market/stats`
-- `GET /api/market/pulse-snapshot`
+- `GET /api/tracker/prices`
+- `GET /api/tracker/candles?itemCode=&tf=`
+- `GET /api/tracker/bursa-ingest?itemCode=`
+- `GET /api/tracker/donations?countryId=&weekStart=`
+- `GET /api/tracker/market-tax?countryId=&weekStart=`
 - `GET /api/market/offers/[itemCode]`
-- `GET /api/pulse/history/[item]`
-- `GET /api/pulse/history/transactions`
 - `GET /api/stats/item/[item]`
 - `GET /api/warera/...` (lihat `functions/warera`)
 - `GET /api/health`

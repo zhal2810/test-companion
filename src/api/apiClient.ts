@@ -245,7 +245,10 @@ export const getMarketStats = async (): Promise<any> => {
 
 export const getMarketSnapshot = async (): Promise<{ success: boolean; error: string | null; data: any }> => {
   try {
-    const response = await axios.get('/api/market/pulse-snapshot');
+    // Sumber sendiri (pengganti pulse-snapshot): /api/tracker/prices.
+    // Bentuk { prices } kompatibel dengan konsumen lama. Wage tidak lagi
+    // tersedia -> extractAverageWagePerPP memakai default 0.13.
+    const response = await axios.get('/api/tracker/prices');
     return {
       success: response.data?.success !== false,
       error: null,
@@ -336,8 +339,8 @@ export interface Candle {
   close: number;
 }
 
-// Data candle OHLC — via gateway ke warera-pulse.info (pihak ketiga, BUKAN
-// API resmi WarEra). tf: 'week' | 'month' | dll sesuai yang didukung sumbernya.
+// Data candle OHLC — buatan sendiri dari transaksi Bursa (Supabase) via
+// /api/tracker/candles. tf: 'week' | 'month'.
 async function fetchPulseJson<T>(primaryUrl: string): Promise<T | null> {
   // Coba proxy server lokal /api/pulse/
   try {
@@ -355,68 +358,10 @@ async function fetchPulseJson<T>(primaryUrl: string): Promise<T | null> {
   return null;
 }
 
-const ITEM_BASE_PRICES: Record<string, number> = {
-  grain: 2.85,
-  limestone: 1.20,
-  iron: 3.50,
-  wood: 2.10,
-  coal: 4.20,
-  copper: 5.60,
-  lead: 2.90,
-  oil: 8.40,
-  fish: 1.80,
-  livestock: 6.50,
-  coca: 12.00,
-  food: 4.50,
-  steel: 18.20,
-  plank: 5.40,
-  concrete: 8.80,
-  weapons: 42.00,
-  ammo: 14.50,
-  gasoline: 22.00,
-  drugs: 65.00,
-  tools: 15.00,
-  clothes: 9.80,
-};
+// ITEM_BASE_PRICES DIHAPUS (hanya dipakai generator simulasi yang sudah dibuang).
 
-function generateFallbackTransactions(itemCode?: string, limit: number = 30): LiveTransaction[] {
-  const itemKeys = Object.keys(GAME_ITEMS);
-  const now = Date.now();
-  const list: LiveTransaction[] = [];
-  
-  let targetCodeFormatted = '';
-  if (itemCode) {
-    const configItem = GAME_ITEMS[itemCode] || GAME_ITEMS[itemCode.toLowerCase()];
-    targetCodeFormatted = configItem?.code || itemCode.toLowerCase();
-  }
-
-  for (let i = 0; i < limit; i++) {
-    const isTarget = Boolean(targetCodeFormatted && (i % 3 === 0 || i === 0));
-    const code = isTarget ? targetCodeFormatted : itemKeys[Math.floor(Math.random() * itemKeys.length)];
-    const basePrice = ITEM_BASE_PRICES[code] || 10.0;
-    
-    const unitPrice = basePrice * (0.95 + Math.random() * 0.1);
-    const quantity = Math.floor(Math.random() * 500) + 10;
-    
-    const timeOffset = (i * 35 + Math.floor(Math.random() * 20)) * 1000;
-    const offerAt = new Date(now - timeOffset).toISOString();
-
-    list.push({
-      _id: `sim_offer_${now}_${i}`,
-      offerId: `sim_offer_${now}_${i}`,
-      code,
-      itemCode: code,
-      type: Math.random() > 0.5 ? 'buy' : 'sell',
-      quantity,
-      price: unitPrice,
-      offerAt,
-      username: `Player${Math.floor(Math.random() * 9000) + 1000}`,
-      avatarUrl: ''
-    });
-  }
-
-  return list;
-}
+// generateFallbackTransactions DIHAPUS bersama getLiveTransactions (data simulasi
+// tidak dipakai lagi — transaksi live dari community API via /api/market/offers).
 
 // Konversi series Realmarijn (garis harga per titik) menjadi candle sintetis
 // dengan open=high=low=close=price. Dipakai sebagai fallback agar item yang
@@ -464,16 +409,16 @@ export const getCandleHistory = async (
   tf: string = 'week'
 ): Promise<{ success: boolean; error: string | null; data: Candle[] }> => {
   try {
-    const primaryUrl = `/api/pulse/history/${itemCode}?tf=${tf}`;
-    
-    const parsedData = await fetchPulseJson<{ candles?: Candle[] }>(primaryUrl);
-    const candles = Array.isArray(parsedData?.candles) ? parsedData!.candles : [];
-
-    if (candles.length > 0) {
-      return { success: true, error: null, data: candles };
+    // Candle buatan sendiri (Supabase, dari transaksi Bursa) — primer.
+    // Respons identik format Pulse ({ candles }) sehingga chart jalan sama.
+    const ownUrl = `/api/tracker/candles?itemCode=${encodeURIComponent(itemCode)}&tf=${tf}`;
+    const ownData = await fetchPulseJson<{ candles?: Candle[] }>(ownUrl);
+    const ownCandles = Array.isArray(ownData?.candles) ? ownData!.candles : [];
+    if (ownCandles.length > 0) {
+      return { success: true, error: null, data: ownCandles };
     }
 
-    // Pulse belum punya history -> fallback ke series Realmarijn
+    // Fallback ke series Realmarijn (Pulse sudah dilepas total)
     const fallback = await fetchSeriesFallback(itemCode, tf);
     if (fallback && fallback.length > 0) {
       return { success: true, error: null, data: fallback };
@@ -481,7 +426,7 @@ export const getCandleHistory = async (
 
     return {
       success: false,
-      error: 'Belum ada data candle buat item ini di WarEra Pulse.',
+      error: 'Belum ada data candle buat item ini.',
       data: [],
     };
   } catch (error: any) {
@@ -511,36 +456,8 @@ export interface LiveTransaction {
   avatarUrl?: string;
 }
 
-export const getLiveTransactions = async (
-  itemCode?: string,
-  limit: number = 30
-): Promise<{ success: boolean; error: string | null; data: LiveTransaction[]; isFilteredByItem: boolean }> => {
-  try {
-    const primaryUrl = `/api/pulse/transactions?limit=100`;
-
-    const parsedData = await fetchPulseJson<{ items?: LiveTransaction[] }>(primaryUrl);
-    let items: LiveTransaction[] = Array.isArray(parsedData?.items) ? parsedData!.items : [];
-    
-    if (items.length === 0) {
-      items = generateFallbackTransactions(itemCode, 100);
-    }
-
-    if (itemCode && items.length > 0) {
-      const configItem = GAME_ITEMS[itemCode] || GAME_ITEMS[itemCode.toLowerCase()];
-      const targetCode = (configItem?.code || itemCode).toLowerCase();
-      
-      const filtered = items.filter(it => it.code && it.code.toLowerCase() === targetCode);
-      if (filtered.length > 0) {
-        return { success: true, error: null, data: filtered.slice(0, limit), isFilteredByItem: true };
-      }
-    }
-    
-    return { success: true, error: null, data: items.slice(0, limit), isFilteredByItem: false };
-  } catch (error: any) {
-    const fallback = generateFallbackTransactions(itemCode, limit);
-    return { success: true, error: null, data: fallback, isFilteredByItem: Boolean(itemCode) };
-  }
-};
+// getLiveTransactions (Pulse) DIHAPUS — dead code: PriceChartModal sudah
+// memakai /api/market/offers/:itemCode langsung (sumber community API).
 
 export interface OrderBookLevel {
   price: number;

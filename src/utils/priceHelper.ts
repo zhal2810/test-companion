@@ -116,9 +116,9 @@ export async function getConsistentPrice(
     }
   } catch {}
 
-  // 2. Coba snapshot pulse (real-time avg) - /api/market/pulse-snapshot
+  // 2. Coba snapshot harga milik sendiri (real-time avg) - /api/tracker/prices
   try {
-    const snapRes = await fetch('/api/market/pulse-snapshot');
+    const snapRes = await fetch('/api/tracker/prices');
     if (snapRes.ok) {
       const json: any = await snapRes.json();
       const snapData = json?.data ?? json;

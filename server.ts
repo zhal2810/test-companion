@@ -6,6 +6,7 @@ import fs from 'fs/promises';
 import dotenv from 'dotenv';
 dotenv.config(); // SUPABASE_URL / SUPABASE_SERVICE_KEY lokal via .env (gitignored)
 import { handleWareraProxy, handleLiveMarketStats, callCommunity } from './src/utils/proxyHandler';
+import { BURSA_ITEMS_FALLBACK, bucketStartMs, isValidItemCode, mergeTxIntoRow, tfSpec, type CandleRow, type CandleTF, type CandleTx } from './functions/api/_shared/candles';
 
 // ─── Simple File Cache ─────────────────────────────────────────────
 const CACHE_DIR = path.join(process.cwd(), 'cache');
@@ -600,6 +601,121 @@ async function startServer() {
     }
   });
 
+  // 2.4.4 Bursa Ingest + Candles (dev mirror of tracker/bursa-ingest.ts & candles.ts)
+  app.get('/api/tracker/bursa-ingest', async (req, res) => {
+    const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+    const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
+    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    const itemCode = String(req.query.itemCode || '').trim();
+    const pages = Math.max(1, Math.min(30, Number(req.query.pages) || 10));
+    try {
+      if (!itemCode) {
+        let items = BURSA_ITEMS_FALLBACK;
+        try {
+          const pj = await callCommunity('itemTrading.getPrices', {}, 6000);
+          const keys = Object.keys(pj?.result?.data ?? {}).filter(isValidItemCode);
+          if (keys.length > 0) items = keys.sort();
+        } catch { /* fallback */ }
+        return res.json({ success: true, data: { items } });
+      }
+      if (!isValidItemCode(itemCode)) return res.status(400).json({ success: false, error: 'itemCode tidak valid' });
+      const nowIso = new Date().toISOString();
+      let frontier: any = null;
+      try {
+        const rows: any[] = await sbDev(sbUrl, sbKey, `bursa_frontier?item_code=eq.${itemCode}&select=newest_seen_at,updated_at`);
+        frontier = rows[0] || null;
+      } catch { frontier = null; }
+      const stopAt = frontier?.newest_seen_at ? new Date(frontier.newest_seen_at).getTime() : 0;
+      // Cursor eksplisit = lanjutan backfill mundur: abaikan frontier.
+      // Tanpa cursor = mode delta: berhenti saat menyentuh zona tersimpan.
+      const txs: CandleTx[] = [];
+      const resumeCursor: string | null = (req.query.cursor as string) || null;
+      let cursor: string | null = resumeCursor;
+      let done = false, scanned = 0;
+      let oldestSeen: string | null = null;
+      for (let page = 0; page < pages; page++) {
+        const input: Record<string, any> = { itemCode, transactionType: 'trading', limit: 100 };
+        if (cursor) input.cursor = cursor;
+        let json: any = null;
+        try { json = await callCommunity('transaction.getPaginatedTransactions', input, 8000); } catch { json = null; }
+        if (!json) break;
+        const items = Array.isArray(json?.result?.data?.items) ? json.result.data.items : [];
+        if (items.length === 0) {
+          if (!json?.result?.data?.nextCursor) done = true;
+          else cursor = json.result.data.nextCursor;
+          if (done) break;
+          continue;
+        }
+        let stopChunk = false;
+        for (const tx of items) {
+          const t = new Date(tx?.createdAt || 0).getTime();
+          if (!Number.isFinite(t)) continue;
+          oldestSeen = oldestSeen && new Date(oldestSeen).getTime() < t ? oldestSeen : new Date(t).toISOString();
+          if (!resumeCursor && stopAt && t <= stopAt) { stopChunk = true; break; }
+          scanned++;
+          const money = Number(tx?.money) || 0;
+          const qty = Number(tx?.quantity) || 0;
+          if (!(money > 0) || !(qty > 0)) continue;
+          txs.push({ t, price: money / qty, money });
+        }
+        if (stopChunk) break;
+        cursor = json?.result?.data?.nextCursor || null;
+        if (!cursor) { done = true; break; }
+      }
+      const tfs: CandleTF[] = ['1h', '12h'];
+      let bucketsTouched = 0;
+      if (txs.length > 0) {
+        const minT = Math.min(...txs.map((x) => x.t));
+        const rangeStart = new Date(Math.min(minT, Date.now() - 32 * 86400000)).toISOString();
+        const byKey = new Map<string, CandleRow>();
+        for (const tf of tfs) {
+          const rows: any[] = await sbDev(sbUrl, sbKey, `bursa_candles?item_code=eq.${itemCode}&tf=eq.${tf}&bucket_start=gte.${encodeURIComponent(rangeStart)}&select=item_code,tf,bucket_start,open,high,low,close,volume,tx_count,open_time,close_time&order=bucket_start.asc&limit=2000`).catch(() => []);
+          for (const r of rows) byKey.set(`${r.tf}|${r.bucket_start}`, r as CandleRow);
+        }
+        for (const tx of txs) {
+          for (const tf of tfs) {
+            const bStart = new Date(bucketStartMs(tx.t, tf)).toISOString();
+            const key = `${tf}|${bStart}`;
+            byKey.set(key, mergeTxIntoRow(itemCode, tf, bStart, byKey.get(key) || null, tx, nowIso));
+          }
+        }
+        const touched = [...byKey.values()].filter((r) => new Date(r.bucket_start).getTime() >= bucketStartMs(minT, r.tf as CandleTF));
+        if (touched.length > 0) {
+          await sbDevUpsert(sbUrl, sbKey, 'bursa_candles', touched, 'item_code,tf,bucket_start', true).catch(() => null);
+          bucketsTouched = touched.length;
+        }
+        const newest = Math.max(...txs.map((x) => x.t));
+        await sbDevUpsert(sbUrl, sbKey, 'bursa_frontier', [{ item_code: itemCode, newest_seen_at: new Date(newest).toISOString(), updated_at: nowIso }], 'item_code', true).catch(() => null);
+      } else if (done) {
+        await sbDevUpsert(sbUrl, sbKey, 'bursa_frontier', [{ item_code: itemCode, newest_seen_at: nowIso, updated_at: nowIso }], 'item_code', true).catch(() => null);
+      }
+      res.json({ success: true, data: { itemCode, done, nextCursor: done ? null : cursor, scanned, newTx: txs.length, bucketsTouched, oldestSeen, fetchedAt: nowIso } });
+    } catch (err: any) {
+      console.error('[Bursa Ingest] Error:', err);
+      res.status(502).json({ success: false, error: 'Gagal ingest bursa' });
+    }
+  });
+
+  app.get('/api/tracker/candles', async (req, res) => {
+    const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+    const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
+    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    const itemCode = String(req.query.itemCode || '').trim();
+    const { tf, days } = tfSpec(String(req.query.tf || 'week'));
+    if (!isValidItemCode(itemCode)) return res.status(400).json({ success: false, error: 'itemCode tidak valid' });
+    try {
+      const since = new Date(Date.now() - days * 86400000).toISOString();
+      const rows: any[] = await sbDev(sbUrl, sbKey, `bursa_candles?item_code=eq.${itemCode}&tf=eq.${tf}&bucket_start=gte.${encodeURIComponent(since)}&select=bucket_start,open,high,low,close,volume,tx_count&order=bucket_start.asc&limit=500`).catch(() => []);
+      const candles = rows
+        .map((r: any) => ({ time: Math.floor(new Date(r.bucket_start).getTime() / 1000), open: Number(r.open) || 0, high: Number(r.high) || 0, low: Number(r.low) || 0, close: Number(r.close) || 0, volume: Number(r.volume) || 0 }))
+        .filter((c) => c.time > 0 && c.close > 0);
+      res.json({ success: candles.length > 0, data: { itemCode, tf: tf === '1h' ? 'week' : 'month', count: candles.length, candles } });
+    } catch (err: any) {
+      console.error('[Tracker Candles] Error:', err);
+      res.status(502).json({ success: false, error: 'Gagal mengambil candle' });
+    }
+  });
+
   // 2.5 Gevechten — agregasi bonus/order dari komunitas warera.realmarijn.nl
   app.get('/api/gevechten/battles', async (_req, res) => {
     try {
@@ -837,52 +953,23 @@ async function startServer() {
     }
   });
 
-  // 6. Pulse Market Snapshot
-  app.get('/api/market/pulse-snapshot', async (req, res) => {
+  // 6. Tracker Prices (dev mirror of tracker/prices.ts — pengganti pulse-snapshot)
+  app.get('/api/tracker/prices', async (req, res) => {
     try {
-      const response = await fetch('https://www.warera-pulse.info/api/snapshot', {
-        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; EraPlanner/1.0)' },
-      });
-      if (!response.ok) {
-        return res.status(response.status).json({
-          success: false,
-          error: 'Failed to fetch snapshot',
-        });
+      const json = await callCommunity('itemTrading.getPrices', {}, 6000);
+      const data = json?.result?.data;
+      if (!data || typeof data !== 'object') {
+        return res.status(502).json({ success: false, error: 'Community API unavailable' });
       }
-      const data = await response.json();
       res.set('Cache-Control', 'public, max-age=60');
-      res.json({ success: true, data });
+      res.json({ success: true, data: { prices: data, fetchedAt: new Date().toISOString() } });
     } catch (err: any) {
-      console.error('[Pulse Snapshot Error]', err);
-      res.status(502).json({ success: false, error: 'WarEra Pulse unavailable' });
+      console.error('[Tracker Prices Error]', err);
+      res.status(502).json({ success: false, error: 'Gagal mengambil harga pasar' });
     }
   });
 
-  // 7. Pulse History / Candles
-  app.get('/api/pulse/history/:item', async (req, res) => {
-    const { item } = req.params;
-    const tf = req.query.tf || 'week';
-    try {
-      const response = await fetch(
-        `https://www.warera-pulse.info/api/history/${encodeURIComponent(item)}?tf=${encodeURIComponent(String(tf))}`,
-        { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; EraPlanner/1.0)' } }
-      );
-      if (!response.ok) {
-        return res.status(response.status).json({
-          success: false,
-          error: 'Failed to fetch candle data',
-        });
-      }
-      const data = await response.json();
-      res.set('Cache-Control', 'public, max-age=60');
-      res.json(data);
-    } catch (err: any) {
-      console.error('[Pulse History Error]', err);
-      res.status(502).json({ success: false, error: 'WarEra Pulse unavailable' });
-    }
-  });
-
-  // 7a. Realmarijn series — fallback candle untuk item yang belum punya history di Pulse
+  // 7a. Realmarijn series — fallback candle dari API komunitas
   app.get('/api/markt/series/:item', async (req, res) => {
     const { item } = req.params;
     const days = req.query.days || 7;
@@ -906,51 +993,7 @@ async function startServer() {
     }
   });
 
-  // 7b. Pulse Live Transactions
-  app.get('/api/pulse/transactions', async (req, res) => {
-    const limit = req.query.limit || 100;
-    try {
-      const url = `https://www.warera-pulse.info/api/transactions?limit=${encodeURIComponent(String(limit))}`;
-      const response = await fetch(url, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; EraPlanner/1.0)' },
-      });
-      if (!response.ok) {
-        return res.status(response.status).json({
-          success: false,
-          error: 'Failed to fetch transactions',
-        });
-      }
-      const data: any = await response.json();
-      
-      // Enrich with user data if userId is present
-      const transactions = Array.isArray(data?.items) ? data.items : [];
-      const userIds = Array.from(
-        new Set(
-          transactions
-            .map((t: any) => t?.userId)
-            .filter(Boolean)
-        )
-      ) as string[];
-
-      const userCache = await fetchUserLiteThrottled(userIds);
-
-      // Enrich transactions with user data
-      const enrichedTransactions = transactions.map((t: any) => {
-        const user = t?.userId ? userCache.get(t.userId) : undefined;
-        return {
-          ...t,
-          username: user?.username || 'Unknown',
-          avatarUrl: user?.avatarUrl || '',
-        };
-      });
-
-      res.set('Cache-Control', 'public, max-age=5');
-      res.json({ ...data, items: enrichedTransactions });
-    } catch (err: any) {
-      console.error('[Pulse Transactions Error]', err);
-      res.status(502).json({ success: false, error: 'WarEra Pulse unavailable' });
-    }
-  });
+  // 7b. Pulse Live Transactions — DIHAPUS (sumber community API via /api/market/offers)
 
   // 8. Stats per Item / Orderbook — dibangun dari API komunitas
   app.get('/api/stats/item/:item', async (req, res) => {
