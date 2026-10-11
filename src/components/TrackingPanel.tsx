@@ -644,11 +644,6 @@ export default function TrackingPanel({ token }: TrackerProps) {
                 </div>
               </div>
             )}
-            {tax.citizenStale && (
-              <div className="text-[10px] text-amber-400/80">
-                Daftar citizen mungkin basi (spywarera tidak dapat dihubungi) — angka memakai snapshot terakhir.
-              </div>
-            )}
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">

@@ -12,12 +12,16 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0';
 
 const COMMUNITY = 'https://warera.realmarijn.nl';
-const SPYWARERA_VERSION = 'ee14c2f9da9bbf9e74e553c15c93e0cf';
 const DEFAULT_COUNTRY_ID = '6813b6d546e731854c7ac829'; // Indonesia
-const CITIZEN_TTL_MS = 24 * 60 * 60 * 1000;
 const BURSA_BATCH_ITEMS = 4;
 const BURSA_BATCH_PAGES = 8;
 const TAX_BATCH_PAGES = 25;
+// Peta seller->negara milik sendiri (pengganti spywarera): resolve via
+// user.getUserLite, cache permanen di seller_country (negatif ikut disimpan
+// agar seller asing tidak di-resolve ulang).
+const RESOLVE_BUDGET = 100;
+const ROTATE_N = 15;
+const RECONCILE_LIMIT = 200;
 
 const BURSA_ITEMS = [
   'ammo', 'bread', 'case1', 'case2', 'coca', 'cocain', 'concrete', 'cookedFish',
@@ -189,32 +193,41 @@ async function ingestBursaItem(sb: any, itemCode: string, maxPages: number) {
   return { itemCode, done, scanned, newTx: txs.length, bucketsTouched };
 }
 
-// ─── CITIZENS ───
-async function refreshCitizens(sb: any, countryId: string, slug = 'indonesia') {
+// ─── Seller resolver (peta milik sendiri via user.getUserLite) ───
+async function resolveSellers(
+  sb: any,
+  sellerIds: string[],
+  budget: number,
+): Promise<{ resolved: Map<string, { country: string; username: string }>; used: number }> {
+  const resolved = new Map<string, { country: string; username: string }>();
+  const queue = sellerIds.slice(0, Math.max(0, budget));
   const nowIso = new Date().toISOString();
-  const res = await fetch(`https://spywarera.com/countries/${slug}`, {
-    headers: {
-      'X-Inertia': 'true',
-      'X-Inertia-Version': SPYWARERA_VERSION,
-      'X-Inertia-Partial-Data': 'citizens',
-      'X-Inertia-Partial-Component': 'Countries/Show',
-      Accept: 'application/json',
-    },
-  });
-  if (!res.ok) return { ok: false, status: res.status, count: 0 };
-  const sj: any = await res.json();
-  const list = Array.isArray(sj?.props?.citizens) ? sj.props.citizens : [];
-  if (list.length === 0) return { ok: false, status: 200, count: 0 };
-  const rows = list
-    .filter((c: any) => c?.player_warera_id)
-    .map((c: any) => ({
-      country_id: countryId,
-      user_id: String(c.player_warera_id),
-      username: c.username || c.display_name || '',
-      fetched_at: nowIso,
-    }));
-  await sb.from('country_citizens').upsert(rows, { onConflict: 'country_id,user_id' });
-  return { ok: true, status: 200, count: rows.length };
+  for (const sid of queue) {
+    try {
+      const json = await community('user.getUserLite', { userId: sid }, 5000);
+      await sleep(350);
+      const user = json?.result?.data;
+      const country = String(user?.country || '');
+      const username = String(user?.username || '');
+      if (country || username) {
+        resolved.set(sid, { country, username });
+        await sb.from('seller_country').upsert(
+          {
+            seller_id: sid,
+            country_id: country,
+            username,
+            source: 'api',
+            verified_at: nowIso,
+            updated_at: nowIso,
+          },
+          { onConflict: 'seller_id' },
+        );
+      }
+    } catch {
+      // lewati; dicoba lagi run berikutnya
+    }
+  }
+  return { resolved, used: queue.length };
 }
 
 // ─── TAX ───
@@ -222,31 +235,13 @@ async function ingestTax(sb: any, countryId: string, weekStart: string, maxPages
   const nowIso = new Date().toISOString();
   const weekStartMs = new Date(`${weekStart}T00:00:00.000Z`).getTime();
 
-  const { data: crows } = await sb
-    .from('country_citizens')
-    .select('user_id,username,fetched_at')
+  // Peta milik sendiri: seller yang sudah terverifikasi negara X.
+  const { data: mrows } = await sb
+    .from('seller_country')
+    .select('seller_id,username')
     .eq('country_id', countryId);
-  let citizens: any[] = crows || [];
-  const newestFetch = citizens.reduce(
-    (m: number, r: any) => Math.max(m, new Date(r.fetched_at || 0).getTime()),
-    0,
-  );
-  let citizenStale = false;
-  if (citizens.length === 0 || Date.now() - newestFetch > CITIZEN_TTL_MS) {
-    const ref = await refreshCitizens(sb, countryId);
-    if (ref.ok) {
-      const { data: fresh } = await sb
-        .from('country_citizens')
-        .select('user_id,username,fetched_at')
-        .eq('country_id', countryId);
-      citizens = fresh || citizens;
-    } else {
-      if (citizens.length === 0) return { ok: false, error: 'citizen set kosong & spywarera gagal' };
-      citizenStale = true;
-    }
-  }
   const names = new Map<string, string>();
-  for (const r of citizens) names.set(String(r.user_id), String(r.username || ''));
+  for (const r of mrows || []) names.set(String(r.seller_id), String(r.username || ''));
 
   let rate = 1;
   const cj = await community('country.getCountryById', { countryId }, 6000);
@@ -254,7 +249,9 @@ async function ingestTax(sb: any, countryId: string, weekStart: string, maxPages
   const t = Number(cj?.result?.data?.taxes?.market);
   if (Number.isFinite(t) && t > 0) rate = t;
 
-  const matched: any[] = [];
+  // Kumpulkan SEMUA tx chunk ini (tanpa filter negara) + seller unik.
+  const raw: { tx: any; t: number; money: number; sid: string }[] = [];
+  const seenSellers = new Set<string>();
   let cursor: string | null = null;
   let done = false;
   let scanned = 0;
@@ -282,28 +279,11 @@ async function ingestTax(sb: any, countryId: string, weekStart: string, maxPages
       }
       scanned++;
       const sid = String(tx?.sellerId || '');
-      if (!sid || !names.has(sid)) continue;
+      if (!sid) continue;
       const money = Number(tx?.money) || 0;
       if (!(money > 0)) continue;
-      const d = new Date(tt);
-      const ws = new Date(
-        Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - ((d.getUTCDay() + 6) % 7)),
-      )
-        .toISOString()
-        .slice(0, 10);
-      matched.push({
-        tx_id: String(tx?._id || ''),
-        country_id: countryId,
-        item_code: String(tx?.itemCode || ''),
-        money,
-        tax: money * (rate / 100),
-        seller_id: sid,
-        seller_name: names.get(sid) || '',
-        buyer_id: String(tx?.buyerId || ''),
-        sold_at: new Date(tt).toISOString(),
-        week_start: ws,
-        inserted_at: nowIso,
-      });
+      seenSellers.add(sid);
+      raw.push({ tx, t: tt, money, sid });
     }
     if (stopChunk) break;
     cursor = json?.result?.data?.nextCursor || null;
@@ -311,6 +291,69 @@ async function ingestTax(sb: any, countryId: string, weekStart: string, maxPages
       done = true;
       break;
     }
+  }
+
+  // Seller belum dikenal -> cek mapping (mungkin sudah ter-resolve sbg negara
+  // lain), resolve sisanya via API (budget), sisanya ditunda (unattributed).
+  const unknownIds = [...seenSellers].filter((sid) => !names.has(sid));
+  const knownForeign = new Set<string>();
+  if (unknownIds.length > 0) {
+    for (let i = 0; i < unknownIds.length; i += 100) {
+      const { data: erows } = await sb
+        .from('seller_country')
+        .select('seller_id,country_id,username')
+        .in('seller_id', unknownIds.slice(i, i + 100));
+      for (const r of erows || []) {
+        if (String(r.country_id) === countryId && !names.has(String(r.seller_id))) {
+          names.set(String(r.seller_id), String(r.username || ''));
+        } else if (String(r.country_id) !== countryId) {
+          knownForeign.add(String(r.seller_id));
+        }
+      }
+    }
+    const trulyUnknown = unknownIds.filter(
+      (sid) => !names.has(sid) && !knownForeign.has(sid),
+    );
+    if (trulyUnknown.length > 0) {
+      const { resolved } = await resolveSellers(sb, trulyUnknown, RESOLVE_BUDGET);
+      for (const [sid, info] of resolved) {
+        if (info.country === countryId) names.set(sid, info.username);
+        else knownForeign.add(sid);
+      }
+    }
+  }
+  const stillUnknown = new Set(
+    [...seenSellers].filter((sid) => !names.has(sid) && !knownForeign.has(sid)),
+  );
+
+  // Partisi: milik negara -> matched; belum dikenal -> unattributed ('_pending');
+  // asing -> buang.
+  const matched: any[] = [];
+  const unattributed: any[] = [];
+  const mkRow = (r: { tx: any; t: number; money: number; sid: string }, cc: string) => {
+    const d = new Date(r.t);
+    const ws = new Date(
+      Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - ((d.getUTCDay() + 6) % 7)),
+    )
+      .toISOString()
+      .slice(0, 10);
+    return {
+      tx_id: String(r.tx?._id || ''),
+      country_id: cc,
+      item_code: String(r.tx?.itemCode || ''),
+      money: r.money,
+      tax: r.money * (rate / 100),
+      seller_id: r.sid,
+      seller_name: cc === countryId ? names.get(r.sid) || '' : '',
+      buyer_id: String(r.tx?.buyerId || ''),
+      sold_at: new Date(r.t).toISOString(),
+      week_start: ws,
+      inserted_at: nowIso,
+    };
+  };
+  for (const r of raw) {
+    if (names.has(r.sid)) matched.push(mkRow(r, countryId));
+    else if (stillUnknown.has(r.sid)) unattributed.push(mkRow(r, '_pending'));
   }
 
   // Catat state cakupan (delta cron: newest_seen; backfill: oldest+done).
@@ -353,12 +396,65 @@ async function ingestTax(sb: any, countryId: string, weekStart: string, maxPages
     );
   }
 
-  // Upsert yang benar-benar baru + agregat inkremental.
+  // Upsert yang benar-benar baru (milik negara + unattributed) + agregat inkremental.
   const { data: inserted } = await sb
     .from('market_tx')
-    .upsert(matched, { onConflict: 'tx_id', ignoreDuplicates: true })
-    .select('week_start,money,tax,seller_id');
-  const fresh = inserted || [];
+    .upsert([...matched, ...unattributed], { onConflict: 'tx_id', ignoreDuplicates: true })
+    .select('week_start,money,tax,seller_id,country_id');
+  const freshOwn = (inserted || []).filter((r: any) => String(r.country_id) === countryId);
+
+  // Rekonsiliasi: unattributed lama yang seller-nya kini dikenal.
+  const extra: any[] = [];
+  let reconciled = 0;
+  try {
+    const { data: pend } = await sb
+      .from('market_tx')
+      .select('tx_id,seller_id,money')
+      .eq('country_id', '_pending')
+      .limit(RECONCILE_LIMIT);
+    const pendRows = pend || [];
+    if (pendRows.length > 0) {
+      const pSellers = [...new Set(pendRows.map((p: any) => String(p.seller_id)))];
+      const pmap = new Map<string, string>();
+      for (let i = 0; i < pSellers.length; i += 100) {
+        const { data: erows } = await sb
+          .from('seller_country')
+          .select('seller_id,country_id')
+          .in('seller_id', pSellers.slice(i, i + 100));
+        for (const er of erows || []) pmap.set(String(er.seller_id), String(er.country_id));
+      }
+      const bySeller = new Map<string, string[]>();
+      for (const p of pendRows) {
+        const cc = pmap.get(String(p.seller_id));
+        if (!cc) continue;
+        const arr = bySeller.get(cc) || [];
+        arr.push(String(p.tx_id));
+        bySeller.set(cc, arr);
+      }
+      for (const [cc, ids] of bySeller) {
+        for (let i = 0; i < ids.length; i += 100) {
+          const chunk = ids.slice(i, i + 100);
+          const patch: any = { country_id: cc };
+          if (cc === countryId) {
+            const { data: moved } = await sb
+              .from('market_tx')
+              .update(patch)
+              .in('tx_id', chunk)
+              .select('week_start,money,tax,seller_id');
+            for (const m of moved || []) {
+              extra.push({ ...m, seller_name: names.get(String(m.seller_id)) || '' });
+              reconciled++;
+            }
+          } else {
+            await sb.from('market_tx').update(patch).in('tx_id', chunk);
+          }
+        }
+      }
+    }
+  } catch {
+    // rekonsiliasi opsional
+  }
+  const fresh = [...freshOwn, ...extra];
   const byWeek = new Map<string, { volume: number; tax: number; sellers: Set<string>; count: number }>();
   for (const row of fresh) {
     const w = String((row as any).week_start);
@@ -401,7 +497,38 @@ async function ingestTax(sb: any, countryId: string, weekStart: string, maxPages
     );
   }
 
-  return { ok: true, done, scanned, newRows: fresh.length, citizenCount: names.size, citizenStale, rate };
+  // Rotasi verifikasi ulang: seller negara ini yang paling lama diverifikasi
+  // (tangkap yang pindah negara).
+  let rotated = 0;
+  try {
+    const { data: rot } = await sb
+      .from('seller_country')
+      .select('seller_id')
+      .eq('country_id', countryId)
+      .order('verified_at', { ascending: true })
+      .limit(ROTATE_N);
+    const rotIds = (rot || []).map((r: any) => String(r.seller_id));
+    if (rotIds.length > 0) {
+      const { resolved } = await resolveSellers(sb, rotIds, ROTATE_N);
+      rotated = resolved.size;
+      for (const [sid, info] of resolved) {
+        if (info.country === countryId && info.username) names.set(sid, info.username);
+      }
+    }
+  } catch {
+    // rotasi opsional
+  }
+
+  return {
+    ok: true,
+    done,
+    scanned,
+    newRows: fresh.length,
+    reconciled,
+    rotated,
+    sellersKnown: names.size,
+    rate,
+  };
 }
 
 function getServiceClient() {
@@ -430,10 +557,6 @@ export default {
   const countryId = String(body.countryId || DEFAULT_COUNTRY_ID);
   const started = Date.now();
   try {
-    if (entity === 'citizens') {
-      const r = await refreshCitizens(sb, countryId, String(body.slug || 'indonesia'));
-      return Response.json({ entity, ...r, ms: Date.now() - started });
-    }
     if (entity === 'tax') {
       const weekStart = String(body.weekStart || mondayOf(new Date()));
       const r = await ingestTax(sb, countryId, weekStart, Number(body.pages) || TAX_BATCH_PAGES);
@@ -463,7 +586,7 @@ export default {
       }
       return Response.json({ entity, mode: 'round-robin', results, ms: Date.now() - started });
     }
-    return Response.json({ error: 'entity harus: bursa | tax | citizens' }, { status: 400 });
+    return Response.json({ error: 'entity harus: bursa | tax' }, { status: 400 });
   } catch (e: any) {
     console.error('[ingest]', e?.message || e);
     return Response.json({ entity, ok: false, error: String(e?.message || e) }, { status: 500 });

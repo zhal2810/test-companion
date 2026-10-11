@@ -72,3 +72,17 @@ export function sbUpsert(
     body: JSON.stringify(rows),
   });
 }
+
+// Update by filter + kembalikan baris terpengaruh (untuk rekonsiliasi).
+export function sbUpdateReturn(
+  creds: SbCreds,
+  table: string,
+  patch: Record<string, any>,
+  query: string,
+): Promise<any[]> {
+  return sbFetch(creds, `${table}?${query}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=representation' },
+    body: JSON.stringify(patch),
+  });
+}

@@ -359,6 +359,31 @@ async function startServer() {
     const t = await r.text();
     return t ? JSON.parse(t) : [];
   }
+  async function sbDevUpdateReturn(sbUrl: string, sbKey: string, table: string, patch: Record<string, any>, query: string): Promise<any[]> {
+    const r = await fetch(`${sbUrl}/rest/v1/${table}?${query}`, {
+      method: 'PATCH',
+      headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}`, 'Content-Type': 'application/json', Prefer: 'return=representation' },
+      body: JSON.stringify(patch),
+    });
+    if (!r.ok) throw new Error(`Supabase update ${r.status}`);
+    const t = await r.text();
+    return t ? JSON.parse(t) : [];
+  }
+  async function resolveSellersDev(sellerIds: string[], budget: number): Promise<Map<string, { country: string; username: string }>> {
+    const resolved = new Map<string, { country: string; username: string }>();
+    const queue = sellerIds.slice(0, Math.max(0, budget));
+    for (const sid of queue) {
+      try {
+        const json = await callCommunity('user.getUserLite', { userId: sid }, 5000);
+        const user = json?.result?.data;
+        const country = String(user?.country || '');
+        const username = String(user?.username || '');
+        if (country || username) resolved.set(sid, { country, username });
+      } catch { /* lewati */ }
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    return resolved;
+  }
 
   // 2.4.2 Tracker Donations (dev mirror: EVENT-based, transactionType=donation)
   app.get('/api/tracker/donations', async (req, res) => {
@@ -452,33 +477,21 @@ async function startServer() {
       } catch { istate = null; }
       const stateFresh = istate && istate.updated_at && (Date.now() - new Date(istate.updated_at).getTime() < 900000);
       const skipIngest = !!(istate && istate.done) && (isPastWeek || stateFresh) && !forceRefresh;
-      let citizenRows: any[] = await sbDev(sbUrl, sbKey, `country_citizens?country_id=eq.${countryId}&select=user_id,username,fetched_at`).catch(() => []);
-      const newestFetch = citizenRows.reduce((m: number, r: any) => Math.max(m, new Date(r.fetched_at || 0).getTime()), 0);
-      let citizenStale = false;
-      if (citizenRows.length === 0 || Date.now() - newestFetch > 86400000) {
-        try {
-          const spy = await fetch('https://spywarera.com/countries/indonesia', { headers: { 'X-Inertia': 'true', 'X-Inertia-Version': 'ee14c2f9da9bbf9e74e553c15c93e0cf', 'X-Inertia-Partial-Data': 'citizens', 'X-Inertia-Partial-Component': 'Countries/Show', Accept: 'application/json' } });
-          if (!spy.ok) throw new Error(`spywarera ${spy.status}`);
-          const sj: any = await spy.json();
-          const list = Array.isArray(sj?.props?.citizens) ? sj.props.citizens : [];
-          if (list.length > 0) {
-            await sbDevUpsert(sbUrl, sbKey, 'country_citizens', list.filter((c: any) => c?.player_warera_id).map((c: any) => ({ country_id: countryId, user_id: String(c.player_warera_id), username: c.username || c.display_name || '', fetched_at: nowIso })), 'country_id,user_id', true).catch(() => null);
-            citizenRows = await sbDev(sbUrl, sbKey, `country_citizens?country_id=eq.${countryId}&select=user_id,username,fetched_at`).catch(() => citizenRows);
-          } else citizenStale = citizenRows.length > 0;
-        } catch {
-          if (citizenRows.length === 0) return res.status(502).json({ success: false, error: 'Gagal memuat daftar citizen' });
-          citizenStale = true;
-        }
-      }
+      // Peta seller milik sendiri (seller_country). Tanpa spywarera.
+      const mapRows: any[] = await sbDev(sbUrl, sbKey, `seller_country?country_id=eq.${countryId}&select=seller_id,username`).catch(() => []);
       const citizenNames = new Map<string, string>();
-      for (const r of citizenRows) citizenNames.set(String(r.user_id), String(r.username || ''));
+      for (const r of mapRows) citizenNames.set(String(r.seller_id), String(r.username || ''));
+      const citizenStale = false;
       let rate = 1;
       try {
         const cj = await callCommunity('country.getCountryById', { countryId }, 6000);
         const t = Number(cj?.result?.data?.taxes?.market);
         if (Number.isFinite(t) && t > 0) rate = t;
       } catch { /* default */ }
+      const raw: { tx: any; t: number; money: number; sid: string }[] = [];
+      const seenSellers = new Set<string>();
       const matched: Record<string, any>[] = [];
+      const unattributed: Record<string, any>[] = [];
       let done = !!(istate && istate.done);
       let scanned = 0;
       let newRowsTotal = 0;
@@ -521,22 +534,102 @@ async function startServer() {
           if (!backfill && stopNewest && t <= stopNewest) { stopChunk = true; break; }
           scanned++;
           const sid = String(tx?.sellerId || '');
-          if (!sid || !citizenNames.has(sid)) continue;
+          if (!sid) continue;
           const money = Number(tx?.money) || 0;
           if (!(money > 0)) continue;
-          const soldAt = new Date(t).toISOString();
-          const d = new Date(t);
-          const ws = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - ((d.getUTCDay() + 6) % 7))).toISOString().slice(0, 10);
-          matched.push({ tx_id: String(tx?._id || ''), country_id: countryId, item_code: String(tx?.itemCode || ''), money, tax: money * (rate / 100), seller_id: sid, seller_name: citizenNames.get(sid) || '', buyer_id: String(tx?.buyerId || ''), sold_at: soldAt, week_start: ws, inserted_at: nowIso });
+          seenSellers.add(sid);
+          raw.push({ tx, t, money, sid });
         }
         if (stopChunk) break;
         cursor = json?.result?.data?.nextCursor || null;
         if (!cursor) { if (backfill) done = true; break; }
       }
-      inserted = await sbDevUpsert(sbUrl, sbKey, 'market_tx', matched, 'tx_id', false).catch(() => []) || [];
-      newRowsTotal = inserted.length;
+      // Seller belum dikenal -> cek mapping, resolve sisanya (budget dev longgar).
+      const unknownIds = [...seenSellers].filter((sid) => !citizenNames.has(sid));
+      const knownForeign = new Set<string>();
+      if (unknownIds.length > 0) {
+        for (let i = 0; i < unknownIds.length; i += 100) {
+          const erows: any[] = await sbDev(sbUrl, sbKey, `seller_country?seller_id=in.(${unknownIds.slice(i, i + 100).join(',')})&select=seller_id,country_id,username`).catch(() => []);
+          for (const r of erows) {
+            if (String(r.country_id) === countryId && !citizenNames.has(String(r.seller_id))) citizenNames.set(String(r.seller_id), String(r.username || ''));
+            else if (String(r.country_id) !== countryId) knownForeign.add(String(r.seller_id));
+          }
+        }
+        const trulyUnknown = unknownIds.filter((sid) => !citizenNames.has(sid) && !knownForeign.has(sid));
+        if (trulyUnknown.length > 0) {
+          const resolved = await resolveSellersDev(trulyUnknown, 40);
+          const ups: Record<string, any>[] = [];
+          for (const [sid, info] of resolved) {
+            ups.push({ seller_id: sid, country_id: info.country, username: info.username, source: 'api', verified_at: nowIso, updated_at: nowIso });
+            if (info.country === countryId) citizenNames.set(sid, info.username);
+            else knownForeign.add(sid);
+          }
+          if (ups.length > 0) await sbDevUpsert(sbUrl, sbKey, 'seller_country', ups, 'seller_id', true).catch(() => null);
+        }
+      }
+      const stillUnknown = new Set([...seenSellers].filter((sid) => !citizenNames.has(sid) && !knownForeign.has(sid)));
+      const mkRow = (r: { tx: any; t: number; money: number; sid: string }, cc: string) => {
+        const d = new Date(r.t);
+        const ws = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - ((d.getUTCDay() + 6) % 7))).toISOString().slice(0, 10);
+        return { tx_id: String(r.tx?._id || ''), country_id: cc, item_code: String(r.tx?.itemCode || ''), money: r.money, tax: r.money * (rate / 100), seller_id: r.sid, seller_name: cc === countryId ? citizenNames.get(r.sid) || '' : '', buyer_id: String(r.tx?.buyerId || ''), sold_at: new Date(r.t).toISOString(), week_start: ws, inserted_at: nowIso };
+      };
+      for (const r of raw) {
+        if (citizenNames.has(r.sid)) matched.push(mkRow(r, countryId));
+        else if (stillUnknown.has(r.sid)) unattributed.push(mkRow(r, '_pending'));
+      }
+      inserted = await sbDevUpsert(sbUrl, sbKey, 'market_tx', [...matched, ...unattributed], 'tx_id', false).catch(() => []) || [];
+      const freshOwn = inserted.filter((r: any) => String(r.country_id) === countryId);
+      newRowsTotal = freshOwn.length;
+      // Rekonsiliasi unattributed lama yang seller-nya kini dikenal.
+      const extra: any[] = [];
+      try {
+        const pend: any[] = await sbDev(sbUrl, sbKey, `market_tx?country_id=eq._pending&select=tx_id,seller_id,money&limit=200`).catch(() => []);
+        const pendRows = Array.isArray(pend) ? pend : [];
+        if (pendRows.length > 0) {
+          const pSellers = [...new Set(pendRows.map((p: any) => String(p.seller_id)))];
+          const pmap = new Map<string, string>();
+          for (let i = 0; i < pSellers.length; i += 100) {
+            const erows: any[] = await sbDev(sbUrl, sbKey, `seller_country?seller_id=in.(${pSellers.slice(i, i + 100).join(',')})&select=seller_id,country_id`).catch(() => []);
+            for (const er of erows) pmap.set(String(er.seller_id), String(er.country_id));
+          }
+          const bySeller = new Map<string, string[]>();
+          for (const p of pendRows) {
+            const cc = pmap.get(String(p.seller_id));
+            if (!cc) continue;
+            const arr = bySeller.get(cc) || [];
+            arr.push(String(p.tx_id));
+            bySeller.set(cc, arr);
+          }
+          for (const [cc, ids] of bySeller) {
+            for (let i = 0; i < ids.length; i += 100) {
+              const chunk = ids.slice(i, i + 100);
+              if (cc === countryId) {
+                const moved: any[] = await sbDevUpdateReturn(sbUrl, sbKey, 'market_tx', { country_id: countryId }, `tx_id=in.(${chunk.join(',')})&select=week_start,money,tax,seller_id`).catch(() => []);
+                for (const m of moved) extra.push({ ...m, seller_name: citizenNames.get(String(m.seller_id)) || '' });
+              } else {
+                await sbDevUpsert(sbUrl, sbKey, 'market_tx', chunk.map((id) => ({ tx_id: id, country_id: cc })), 'tx_id', true).catch(() => null);
+              }
+            }
+          }
+        }
+      } catch { /* rekonsiliasi opsional */ }
+      // Rotasi verifikasi ulang seller negara ini yang paling lama diverifikasi.
+      try {
+        const rot: any[] = await sbDev(sbUrl, sbKey, `seller_country?country_id=eq.${countryId}&select=seller_id&order=verified_at.asc&limit=15`).catch(() => []);
+        const rotIds = (Array.isArray(rot) ? rot : []).map((r: any) => String(r.seller_id));
+        if (rotIds.length > 0) {
+          const resolved = await resolveSellersDev(rotIds, 15);
+          const ups: Record<string, any>[] = [];
+          for (const [sid, info] of resolved) {
+            ups.push({ seller_id: sid, country_id: info.country, username: info.username, source: 'api', verified_at: nowIso, updated_at: nowIso });
+            if (info.country === countryId && info.username) citizenNames.set(sid, info.username);
+          }
+          if (ups.length > 0) await sbDevUpsert(sbUrl, sbKey, 'seller_country', ups, 'seller_id', true).catch(() => null);
+        }
+      } catch { /* rotasi opsional */ }
+      const fresh = [...freshOwn, ...extra];
       const byWeek = new Map<string, { volume: number; tax: number; sellers: Set<string>; count: number }>();
-      for (const row of inserted) {
+      for (const row of fresh) {
         const w = String(row.week_start);
         let b = byWeek.get(w);
         if (!b) { b = { volume: 0, tax: 0, sellers: new Set(), count: 0 }; byWeek.set(w, b); }
