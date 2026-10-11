@@ -16,16 +16,8 @@ import {
 import CurrencyIcon from './CurrencyIcon';
 import ItemIcon from './ItemIcon';
 import DonationIcon from './DonationIcon';
-import { fetchWarera } from '../api/apiClient';
-import { getCached, setCache } from '../utils/trackerCache';
-
-interface TrackerProps {
-  token?: string | null;
-  onOpenSettings?: () => void;
-}
 
 const DEFAULT_COUNTRY_ID = '6813b6d546e731854c7ac829'; // Indonesia
-const COUNTRY_STORAGE_KEY = 'tracker_country_id';
 const TRUNCATED_ID_RE = /^[0-9a-f]{8}$/i;
 
 // ─── Util minggu: Senin 00:00 UTC (= Senin 07:00 WIB, yang ditulis di label)
@@ -180,11 +172,9 @@ function Avatar({ url, name }: { url?: string; name: string }) {
   );
 }
 
-export default function TrackingPanel({ token }: TrackerProps) {
-  const [countryId, setCountryId] = useState(
-    () => localStorage.getItem(COUNTRY_STORAGE_KEY) || DEFAULT_COUNTRY_ID,
-  );
-  const [countries, setCountries] = useState<{ _id: string; name: string }[]>([]);
+export default function TrackingPanel() {
+  // Terkunci Indonesia (dropdown negara disembunyikan).
+  const [countryId] = useState(DEFAULT_COUNTRY_ID);
   const [weekStart, setWeekStart] = useState(() => mondayOf(new Date()));
   const isCurrentWeek = weekStart === mondayOf(new Date());
 
@@ -201,42 +191,6 @@ export default function TrackingPanel({ token }: TrackerProps) {
   const [ingesting, setIngesting] = useState(false);
   const [pollCount, setPollCount] = useState(0);
   const pollRef = useRef(0);
-
-  useEffect(() => {
-    localStorage.setItem(COUNTRY_STORAGE_KEY, countryId);
-  }, [countryId]);
-
-  // Daftar negara (cache 30 menit)
-  useEffect(() => {
-    const cached = getCached<{ _id: string; name: string }[]>('countries', 30 * 60 * 1000);
-    if (cached) {
-      setCountries(cached);
-      return;
-    }
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetchWarera('country.getAllCountries', {}, token ?? null);
-        const list = Array.isArray(res.data)
-          ? res.data
-          : Array.isArray(res.data?.data)
-            ? res.data.data
-            : [];
-        if (!cancelled && list.length > 0) {
-          const mapped = list
-            .map((c: any) => ({ _id: c._id || c.id, name: c.name || c.code || '' }))
-            .filter((c) => c._id);
-          setCountries(mapped);
-          setCache('countries', mapped, 30 * 60 * 1000);
-        }
-      } catch {
-        // abaikan — selector disembunyikan bila kosong
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [token]);
 
   // ─── Load donasi ───
   const loadDonations = useCallback(
@@ -425,22 +379,9 @@ export default function TrackingPanel({ token }: TrackerProps) {
             <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Tracking Negara</span>
           </div>
           <div className="flex items-center gap-2">
-            {countries.length > 0 && (
-              <select
-                value={countryId}
-                onChange={(e) => setCountryId(e.target.value)}
-                className="bg-[#0C0D13] border border-slate-800 hover:border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-300 outline-none focus:border-sky-500/50 cursor-pointer"
-              >
-                {countries
-                  .slice()
-                  .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
-                  .map((c) => (
-                    <option key={c._id} value={c._id}>
-                      {c.name}
-                    </option>
-                  ))}
-              </select>
-            )}
+            <span className="bg-[#0C0D13] border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-300">
+              Indonesia
+            </span>
             <button
               onClick={refreshAll}
               disabled={donLoading}

@@ -809,6 +809,82 @@ async function startServer() {
     }
   });
 
+  // 2.4.5 Trading Ingest (dev mirror of tracker/trading-ingest.ts)
+  app.get('/api/tracker/trading-ingest', async (req, res) => {
+    const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
+    const fromParam = String(req.query.from || '2026-10-01');
+    const fromMs = /^\d{4}-\d{2}-\d{2}$/.test(fromParam) ? new Date(`${fromParam}T00:00:00.000Z`).getTime() : new Date('2026-10-01T00:00:00.000Z').getTime();
+    const pages = Math.max(1, Math.min(40, Number(req.query.pages) || 25));
+    let cursor: string | null = (req.query.cursor as string) || null;
+    const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+    const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
+    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    try {
+      const nowIso = new Date().toISOString();
+      const mapRows: any[] = await sbDev(sbUrl, sbKey, `seller_country?select=seller_id,country_id,username`).catch(() => []);
+      const sellerCountry = new Map<string, string>();
+      for (const r of mapRows) sellerCountry.set(String(r.seller_id), String(r.country_id));
+      let done = false, scanned = 0;
+      const raws: { tx: any; t: number; money: number; qty: number }[] = [];
+      for (let page = 0; page < pages; page++) {
+        const input: Record<string, any> = { countryId, transactionType: 'trading', limit: 100 };
+        if (cursor) input.cursor = cursor;
+        let json: any = null;
+        try { json = await callCommunity('transaction.getPaginatedTransactions', input, 8000); } catch { json = null; }
+        if (!json) break;
+        const items = Array.isArray(json?.result?.data?.items) ? json.result.data.items : [];
+        if (items.length === 0) {
+          if (!json?.result?.data?.nextCursor) done = true;
+          else cursor = json.result.data.nextCursor;
+          if (done) break;
+          continue;
+        }
+        let stopChunk = false;
+        for (const tx of items) {
+          const t = new Date(tx?.createdAt || 0).getTime();
+          if (!Number.isFinite(t)) continue;
+          if (t < fromMs) { done = true; stopChunk = true; break; }
+          scanned++;
+          raws.push({ tx, t, money: Number(tx?.money) || 0, qty: Number(tx?.quantity) || 0 });
+        }
+        if (stopChunk) break;
+        cursor = json?.result?.data?.nextCursor || null;
+        if (!cursor) { done = true; break; }
+      }
+      const needResolve = [...new Set(raws.map((r) => String(r.tx?.sellerId || '')).filter((sid) => sid && !sellerCountry.has(sid)))].slice(0, 40);
+      if (needResolve.length > 0) {
+        const resolved = await resolveSellersDev(needResolve, 40);
+        const ups: Record<string, any>[] = [];
+        for (const [sid, info] of resolved) {
+          ups.push({ seller_id: sid, country_id: info.country, username: info.username, source: 'api', verified_at: nowIso, updated_at: nowIso });
+          if (info.country) sellerCountry.set(sid, info.country);
+        }
+        if (ups.length > 0) await sbDevUpsert(sbUrl, sbKey, 'seller_country', ups, 'seller_id', true).catch(() => null);
+      }
+      const rows: Record<string, any>[] = [];
+      let skipped = 0;
+      for (const r of raws) {
+        const buyerC = String(r.tx?.buyerCountryId || '');
+        const sellerC = String(r.tx?.sellerCountryId || '') || sellerCountry.get(String(r.tx?.sellerId || '')) || '';
+        const isBuy = buyerC === countryId;
+        const isSell = sellerC === countryId;
+        if (!isBuy && !isSell) { skipped++; continue; }
+        rows.push({
+          tx_id: String(r.tx?._id || ''), country_id: countryId, item_code: String(r.tx?.itemCode || ''),
+          money: r.money, quantity: r.qty, unit_price: r.qty > 0 ? r.money / r.qty : 0,
+          buyer_id: String(r.tx?.buyerId || ''), seller_id: String(r.tx?.sellerId || ''),
+          buyer_country_id: buyerC, seller_country_id: sellerC, is_buy: isBuy, is_sell: isSell,
+          created_at: new Date(r.t).toISOString(), inserted_at: nowIso,
+        });
+      }
+      const inserted: any[] = await sbDevUpsert(sbUrl, sbKey, 'trading_tx', rows, 'tx_id', false).catch(() => []) || [];
+      res.json({ success: true, data: { countryId, from: fromParam, done, nextCursor: done ? null : cursor, scanned, newRows: inserted.length, skipped, resolved: needResolve.length, fetchedAt: nowIso } });
+    } catch (err: any) {
+      console.error('[Trading Ingest] Error:', err);
+      res.status(502).json({ success: false, error: 'Gagal ingest trading' });
+    }
+  });
+
   // 2.5 Gevechten — agregasi bonus/order dari komunitas warera.realmarijn.nl
   app.get('/api/gevechten/battles', async (_req, res) => {
     try {

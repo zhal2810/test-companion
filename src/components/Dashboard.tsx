@@ -479,7 +479,7 @@ export default function Dashboard() {
             ) : activeTab === 'bonus' ? (
               <ProductionBonusMap token={config?.token} />
             ) : activeTab === 'tracking' ? (
-              <TrackingPanel token={config?.token} onOpenSettings={() => setIsConfigOpen(true)} />
+              <TrackingPanel />
             ) : (
               <MarketIntel token={config?.token} />
             )
@@ -622,7 +622,7 @@ export default function Dashboard() {
               )}
 
               {activeTab === 'tracking' && (
-                <TrackingPanel token={config?.token} onOpenSettings={() => setIsConfigOpen(true)} />
+                <TrackingPanel />
               )}
 
               {activeTab === 'battle' && (

@@ -531,6 +531,113 @@ async function ingestTax(sb: any, countryId: string, weekStart: string, maxPages
   };
 }
 
+// ─── TRADING (P&L negara: kumulatif sejak `from`, mentah di trading_tx) ───
+async function ingestTrading(sb: any, countryId: string, from: string, maxPages: number, startCursor: string | null = null) {
+  const nowIso = new Date().toISOString();
+  const fromMs = /^\d{4}-\d{2}-\d{2}$/.test(from)
+    ? new Date(`${from}T00:00:00.000Z`).getTime()
+    : new Date('2026-10-01T00:00:00.000Z').getTime();
+
+  const { data: mrows } = await sb.from('seller_country').select('seller_id,country_id');
+  const sellerCountry = new Map<string, string>();
+  for (const r of mrows || []) sellerCountry.set(String(r.seller_id), String(r.country_id));
+
+  let cursor: string | null = startCursor;
+  let done = false;
+  let scanned = 0;
+  const raws: { tx: any; t: number; money: number; qty: number }[] = [];
+  for (let page = 0; page < maxPages; page++) {
+    const input: Record<string, any> = { countryId, transactionType: 'trading', limit: 100 };
+    if (cursor) input.cursor = cursor;
+    const json = await community('transaction.getPaginatedTransactions', input);
+    await sleep(350);
+    if (!json) break;
+    const items = Array.isArray(json?.result?.data?.items) ? json.result.data.items : [];
+    if (items.length === 0) {
+      if (!json?.result?.data?.nextCursor) done = true;
+      else cursor = json.result.data.nextCursor;
+      if (done) break;
+      continue;
+    }
+    let stopChunk = false;
+    for (const tx of items) {
+      const t = new Date(tx?.createdAt || 0).getTime();
+      if (!Number.isFinite(t)) continue;
+      if (t < fromMs) {
+        done = true;
+        stopChunk = true;
+        break;
+      }
+      scanned++;
+      raws.push({ tx, t, money: Number(tx?.money) || 0, qty: Number(tx?.quantity) || 0 });
+    }
+    if (stopChunk) break;
+    cursor = json?.result?.data?.nextCursor || null;
+    if (!cursor) {
+      done = true;
+      break;
+    }
+  }
+
+  const needResolve = [...new Set(
+    raws.map((r) => String(r.tx?.sellerId || '')).filter((sid) => sid && !sellerCountry.has(sid)),
+  )].slice(0, 60);
+  if (needResolve.length > 0) {
+    const { resolved } = await (async () => {
+      const out = new Map<string, { country: string; username: string }>();
+      for (const sid of needResolve) {
+        try {
+          const json = await community('user.getUserLite', { userId: sid }, 5000);
+          await sleep(350);
+          const u = json?.result?.data;
+          if (u?.country || u?.username) out.set(sid, { country: String(u?.country || ''), username: String(u?.username || '') });
+        } catch { /* lewati */ }
+      }
+      return { resolved: out };
+    })();
+    const ups: any[] = [];
+    for (const [sid, info] of resolved) {
+      ups.push({ seller_id: sid, country_id: info.country, username: info.username, source: 'api', verified_at: nowIso, updated_at: nowIso });
+      if (info.country) sellerCountry.set(sid, info.country);
+    }
+    if (ups.length > 0) await sb.from('seller_country').upsert(ups, { onConflict: 'seller_id' });
+  }
+
+  const rows: any[] = [];
+  let skipped = 0;
+  for (const r of raws) {
+    const buyerC = String(r.tx?.buyerCountryId || '');
+    const sellerC = String(r.tx?.sellerCountryId || '') || sellerCountry.get(String(r.tx?.sellerId || '')) || '';
+    const isBuy = buyerC === countryId;
+    const isSell = sellerC === countryId;
+    if (!isBuy && !isSell) {
+      skipped++;
+      continue;
+    }
+    rows.push({
+      tx_id: String(r.tx?._id || ''),
+      country_id: countryId,
+      item_code: String(r.tx?.itemCode || ''),
+      money: r.money,
+      quantity: r.qty,
+      unit_price: r.qty > 0 ? r.money / r.qty : 0,
+      buyer_id: String(r.tx?.buyerId || ''),
+      seller_id: String(r.tx?.sellerId || ''),
+      buyer_country_id: buyerC,
+      seller_country_id: sellerC,
+      is_buy: isBuy,
+      is_sell: isSell,
+      created_at: new Date(r.t).toISOString(),
+      inserted_at: nowIso,
+    });
+  }
+  const { data: inserted } = await sb
+    .from('trading_tx')
+    .upsert(rows, { onConflict: 'tx_id', ignoreDuplicates: true })
+    .select('tx_id');
+  return { ok: true, done, nextCursor: done ? null : cursor, scanned, newRows: (inserted || []).length, skipped, resolved: needResolve.length };
+}
+
 function getServiceClient() {
   const url = Deno.env.get('SUPABASE_URL')!;
   // Runtime baru: sb_secret_* (SUPABASE_SECRET_KEY); lama: service_role.
@@ -586,7 +693,11 @@ export default {
       }
       return Response.json({ entity, mode: 'round-robin', results, ms: Date.now() - started });
     }
-    return Response.json({ error: 'entity harus: bursa | tax' }, { status: 400 });
+    if (entity === 'trading') {
+      const r = await ingestTrading(sb, countryId, String(body.from || '2026-10-01'), Number(body.pages) || 25, body.cursor || null);
+      return Response.json({ entity, ...r, ms: Date.now() - started });
+    }
+    return Response.json({ error: 'entity harus: bursa | tax | trading' }, { status: 400 });
   } catch (e: any) {
     console.error('[ingest]', e?.message || e);
     return Response.json({ entity, ok: false, error: String(e?.message || e) }, { status: 500 });
