@@ -8,9 +8,11 @@
 // citizen dari spywarera (1 request, cache Supabase 24 jam), BUKAN resolve
 // per-seller.
 //
-// Chunked ingest: 1 request memproses N halaman dari cursor (CF Free limit
-// 50 subrequest). Frontend mem-poll dengan nextCursor sampai done. Supabase
-// adalah cache persisten: market_tx (dedupe tx_id), weekly_tax (agregat).
+// Model baca-utama-Supabase: tabel ingest_state mencatat cakupan per minggu.
+// - Minggu lalu yang done=true -> TIDAK PERNAH narik API lagi (instan).
+// - Minggu berjalan + state segar (<15 mnt) -> langsung tampil (instan).
+// - Basi/baru -> ingest DELTA saja (dari terbaru sampai newest_seen_at),
+//   atau BACKFILL penuh bila belum done. Frontend poll nextCursor sampai done.
 import { callCommunity } from '../_shared/community';
 import { getSupabaseCreds, sbSelect, sbUpsert, sbUpsertNew } from '../_shared/supabase';
 import { currentMonday, weekRangeUTC, isValidWeekStart } from '../_shared/week';
@@ -23,6 +25,8 @@ const ALLOWED_ORIGINS = [
 
 const DEFAULT_COUNTRY_ID = '6813b6d546e731854c7ac829'; // Indonesia
 const CITIZEN_TTL_MS = 24 * 60 * 60 * 1000; // refresh citizen 1x sehari
+const FRESH_MS = 15 * 60 * 1000; // agregat dianggap segar 15 menit
+const OVERLAP_MS = 60 * 1000; // overlap delta 60 detik (dedupe via tx_id)
 const RATE_TTL_SECONDS = 3600; // cache rate pajak 1 jam
 const SPYWARERA_VERSION = '6a7d711f474908a8ccf2e6a0923e8865';
 const DEFAULT_PAGES = 25;
@@ -30,11 +34,6 @@ const MAX_PAGES = 40;
 const USER_CACHE_TTL_SECONDS = 60 * 60 * 24; // 24 jam
 const AVATAR_BUDGET = 30;
 const AVATAR_CONCURRENCY = 6;
-
-function userCacheUrl(uid: string): URL {
-  const safe = uid.replace(/[^a-zA-Z0-9_-]/g, '_');
-  return new URL(`https://cache.internal/__tracker_user_cache/${safe}`);
-}
 
 function getCorsHeaders(request: Request): Record<string, string> {
   const origin = request.headers.get('origin') || '';
@@ -51,6 +50,11 @@ function toNumber(v: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+function userCacheUrl(uid: string): URL {
+  const safe = uid.replace(/[^a-zA-Z0-9_-]/g, '_');
+  return new URL(`https://cache.internal/__tracker_user_cache/${safe}`);
+}
+
 export const onRequestOptions: PagesFunction = async ({ request }) =>
   new Response(null, { status: 204, headers: getCorsHeaders(request) });
 
@@ -64,6 +68,7 @@ export const onRequestGet: PagesFunction = async (context) => {
   const weekParam = url.searchParams.get('weekStart') || '';
   const weekStart = weekParam && isValidWeekStart(weekParam) ? weekParam : currentMonday();
   const startCursor = url.searchParams.get('cursor') || null;
+  const forceRefresh = url.searchParams.has('_');
   const pages = Math.max(
     1,
     Math.min(MAX_PAGES, Number(url.searchParams.get('pages')) || DEFAULT_PAGES),
@@ -81,6 +86,23 @@ export const onRequestGet: PagesFunction = async (context) => {
     const cache = caches.default;
     const nowIso = new Date().toISOString();
     const { start: weekStartDate, end: weekEndDate } = weekRangeUTC(weekStart);
+    const isPastWeek = weekEndDate.getTime() <= Date.now();
+
+    // 0) Status ingest minggu ini.
+    let istate: any = null;
+    try {
+      const rows: any[] = await sbSelect(
+        creds,
+        'ingest_state',
+        `country_id=eq.${countryId}&week_start=eq.${weekStart}&select=newest_seen_at,oldest_covered_at,done,updated_at`,
+      );
+      istate = rows[0] || null;
+    } catch {
+      istate = null; // tabel belum ada -> anggap belum pernah ingest
+    }
+    const stateFresh =
+      !!istate?.updated_at && Date.now() - new Date(istate.updated_at).getTime() < FRESH_MS;
+    const skipIngest = !!istate?.done && (isPastWeek || stateFresh) && !forceRefresh;
 
     // 1) Himpunan citizen (Supabase; refresh dari spywarera bila basi).
     let citizenRows: any[] = await sbSelect(
@@ -126,7 +148,6 @@ export const onRequestGet: PagesFunction = async (context) => {
           citizenStale = citizenRows.length > 0;
         }
       } catch {
-        // spywarera gagal: lanjut dengan set lama bila ada.
         if (citizenRows.length === 0) {
           return Response.json(
             { success: false, error: 'Gagal memuat daftar citizen (spywarera tidak dapat dihubungi)' },
@@ -163,137 +184,200 @@ export const onRequestGet: PagesFunction = async (context) => {
       // tetap rate default
     }
 
-    // 3) Paginasi chunk itemMarket terbaru->terlama, berhenti di weekStart.
+    // 3) Ingest bila perlu: DELTA (sudah done -> kejar terbaru) atau
+    // BACKFILL (belum done -> sampai awal minggu).
     const matched: Record<string, any>[] = [];
     let cursor: string | null = startCursor;
-    let done = false;
+    let done = !!istate?.done;
     let scanned = 0;
-    let oldestSeen: string | null = null;
-    for (let page = 0; page < pages; page++) {
-      const input: Record<string, any> = { transactionType: 'itemMarket', limit: 100 };
-      if (cursor) input.cursor = cursor;
-      let json: any = null;
-      try {
-        json = await callCommunity('transaction.getPaginatedTransactions', input, 8000);
-      } catch {
-        json = null;
-      }
-      if (!json) {
-        // Gagal fetch (timeout) — JANGAN tandai done, biarkan poll berikutnya
-        // lanjut dari cursor terakhir yang valid.
+    let newRowsTotal = 0;
+    let oldestSeen: string | null = istate?.oldest_covered_at || null;
+    let runMaxT = 0;
+    let runMinT = 0;
+
+    if (!skipIngest) {
+      const backfill = !istate?.done;
+      const stopNewest = !backfill && istate?.newest_seen_at
+        ? new Date(istate.newest_seen_at).getTime() - OVERLAP_MS
+        : 0;
+      for (let page = 0; page < pages; page++) {
+        const input: Record<string, any> = { transactionType: 'itemMarket', limit: 100 };
+        if (cursor) input.cursor = cursor;
+        let json: any = null;
         try {
-          await new Promise((r) => setTimeout(r, 500));
           json = await callCommunity('transaction.getPaginatedTransactions', input, 8000);
         } catch {
           json = null;
         }
-        if (!json) break;
-      }
-      const data = json?.result?.data;
-      const items = Array.isArray(data?.items) ? data.items : [];
-      if (items.length === 0) {
-        const next = data?.nextCursor || null;
-        if (!next) {
-          done = true;
+        if (!json) {
+          try {
+            await new Promise((r) => setTimeout(r, 500));
+            json = await callCommunity('transaction.getPaginatedTransactions', input, 8000);
+          } catch {
+            json = null;
+          }
+          if (!json) break; // gagal fetch — poll berikutnya lanjutkan
+        }
+        const data = json?.result?.data;
+        const items = Array.isArray(data?.items) ? data.items : [];
+        if (items.length === 0) {
+          const next = data?.nextCursor || null;
+          if (!next) {
+            if (backfill) done = true;
+            break;
+          }
+          cursor = next;
+          continue;
+        }
+        let stopChunk = false;
+        for (const tx of items) {
+          const created = String(tx?.createdAt || '');
+          const t = new Date(created).getTime();
+          if (!Number.isFinite(t)) continue;
+          if (!oldestSeen || t < new Date(oldestSeen).getTime()) oldestSeen = created;
+          if (!runMaxT || t > runMaxT) runMaxT = t;
+          if (!runMinT || t < runMinT) runMinT = t;
+          if (backfill && t < weekStartDate.getTime()) {
+            done = true;
+            stopChunk = true;
+            break;
+          }
+          if (!backfill && stopNewest && t <= stopNewest) {
+            stopChunk = true; // masuk zona sudah tersimpan
+            break;
+          }
+          scanned++;
+          const sid = String(tx?.sellerId || '');
+          if (!sid || !citizenNames.has(sid)) continue;
+          const money = toNumber(tx?.money);
+          if (money <= 0) continue;
+          const soldAt = new Date(t).toISOString();
+          const d = new Date(t);
+          const ws = new Date(
+            Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - ((d.getUTCDay() + 6) % 7)),
+          )
+            .toISOString()
+            .slice(0, 10);
+          matched.push({
+            tx_id: String(tx?._id || ''),
+            country_id: countryId,
+            item_code: String(tx?.itemCode || ''),
+            money,
+            tax: money * (rate / 100),
+            seller_id: sid,
+            seller_name: citizenNames.get(sid) || '',
+            buyer_id: String(tx?.buyerId || ''),
+            sold_at: soldAt,
+            week_start: ws,
+            inserted_at: nowIso,
+          });
+        }
+        if (stopChunk) break;
+        cursor = data?.nextCursor || null;
+        if (!cursor) {
+          if (backfill) done = true;
           break;
         }
-        cursor = next; // halaman kosong sesaat — lanjut, bukan selesai
-        continue;
       }
-      for (const tx of items) {
-        const created = String(tx?.createdAt || '');
-        const t = new Date(created).getTime();
-        if (!Number.isFinite(t)) continue;
-        oldestSeen = created;
-        if (t < weekStartDate.getTime()) {
-          done = true;
-          break;
-        }
-        scanned++;
-        const sid = String(tx?.sellerId || '');
-        if (!sid || !citizenNames.has(sid)) continue;
-        const money = toNumber(tx?.money);
-        if (money <= 0) continue;
-        const soldAt = new Date(t).toISOString();
-        matched.push({
-          tx_id: String(tx?._id || ''),
-          country_id: countryId,
-          item_code: String(tx?.itemCode || ''),
-          money,
-          tax: money * (rate / 100),
-          seller_id: sid,
-          seller_name: citizenNames.get(sid) || '',
-          buyer_id: String(tx?.buyerId || ''),
-          sold_at: soldAt,
-          week_start: soldAt.slice(0, 10) >= weekStart ? weekStart : soldAt.slice(0, 10),
-          inserted_at: nowIso,
-        });
-      }
-      if (done) break;
-      cursor = data?.nextCursor || null;
-      if (!cursor) {
-        done = true;
-        break;
-      }
-    }
-    // week_start per baris: bucket Senin-nya masing-masing (chunk bisa
-    // melewati beberapa minggu saat backfill).
-    for (const m of matched) {
-      const d = new Date(m.sold_at);
-      const day = d.getUTCDay();
-      const diff = (day + 6) % 7;
-      m.week_start = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - diff))
-        .toISOString()
-        .slice(0, 10);
-    }
 
-    // 4) Simpan yang benar-benar baru (dedupe tx_id) per minggu.
-    const inserted = await sbUpsertNew(creds, 'market_tx', matched, 'tx_id').catch(() => []);
-    const byWeek = new Map<string, { volume: number; tax: number; sellers: Set<string>; count: number }>();
-    for (const row of inserted || []) {
-      const w = String((row as any).week_start);
-      let b = byWeek.get(w);
-      if (!b) {
-        b = { volume: 0, tax: 0, sellers: new Set(), count: 0 };
-        byWeek.set(w, b);
+      // 4) Simpan yang benar-benar baru + agregat inkremental + state.
+      const inserted = await sbUpsertNew(creds, 'market_tx', matched, 'tx_id').catch(() => []);
+      newRowsTotal = (inserted || []).length;
+      const byWeek = new Map<string, { volume: number; tax: number; sellers: Set<string>; count: number }>();
+      for (const row of inserted || []) {
+        const w = String((row as any).week_start);
+        let b = byWeek.get(w);
+        if (!b) {
+          b = { volume: 0, tax: 0, sellers: new Set(), count: 0 };
+          byWeek.set(w, b);
+        }
+        b.volume += toNumber((row as any).money);
+        b.tax += toNumber((row as any).tax);
+        b.sellers.add(String((row as any).seller_id));
+        b.count++;
       }
-      b.volume += toNumber((row as any).money);
-      b.tax += toNumber((row as any).tax);
-      b.sellers.add(String((row as any).seller_id));
-      b.count++;
-    }
-    for (const [w, b] of byWeek) {
+      for (const [w, b] of byWeek) {
+        try {
+          const existing: any[] = await sbSelect(
+            creds,
+            'weekly_tax',
+            `country_id=eq.${countryId}&week_start=eq.${w}&select=total_tax,total_volume,tx_count,seller_count`,
+          );
+          const cur = existing[0] || { total_tax: 0, total_volume: 0, tx_count: 0, seller_count: 0 };
+          const sellerRows: any[] = await sbSelect(
+            creds,
+            'market_tx',
+            `country_id=eq.${countryId}&week_start=eq.${w}&select=seller_id&limit=5000`,
+          ).catch(() => []);
+          await sbUpsert(
+            creds,
+            'weekly_tax',
+            [
+              {
+                country_id: countryId,
+                week_start: w,
+                total_tax: toNumber(cur.total_tax) + b.tax,
+                total_volume: toNumber(cur.total_volume) + b.volume,
+                tx_count: toNumber(cur.tx_count) + b.count,
+                seller_count: new Set(sellerRows.map((r: any) => String(r.seller_id))).size,
+                rate,
+                updated_at: nowIso,
+              },
+            ],
+            'country_id,week_start',
+          );
+        } catch {
+          // lanjut minggu lain
+        }
+      }
+
+      // State cakupan: delta hanya majukan newest; backfill juga oldest+done.
       try {
-        const existing: any[] = await sbSelect(
-          creds,
-          'weekly_tax',
-          `country_id=eq.${countryId}&week_start=eq.${w}&select=total_tax,total_volume,tx_count,seller_count`,
-        );
-        const cur = existing[0] || { total_tax: 0, total_volume: 0, tx_count: 0, seller_count: 0 };
-        const sellerRows: any[] = await sbSelect(
-          creds,
-          'market_tx',
-          `country_id=eq.${countryId}&week_start=eq.${w}&select=seller_id&limit=2000`,
-        ).catch(() => []);
-        await sbUpsert(
-          creds,
-          'weekly_tax',
-          [
-            {
-              country_id: countryId,
-              week_start: w,
-              total_tax: toNumber(cur.total_tax) + b.tax,
-              total_volume: toNumber(cur.total_volume) + b.volume,
-              tx_count: toNumber(cur.tx_count) + b.count,
-              seller_count: new Set(sellerRows.map((r: any) => String(r.seller_id))).size,
-              rate,
-              updated_at: nowIso,
-            },
-          ],
-          'country_id,week_start',
-        );
+        const prevNewest = istate?.newest_seen_at ? new Date(istate.newest_seen_at).getTime() : 0;
+        const nextNewest = Math.max(prevNewest, runMaxT);
+        if (backfill) {
+          const prevOldest = istate?.oldest_covered_at ? new Date(istate.oldest_covered_at).getTime() : 0;
+          const nextOldest = runMinT && (!prevOldest || runMinT < prevOldest) ? runMinT : prevOldest;
+          await sbUpsert(
+            creds,
+            'ingest_state',
+            [
+              {
+                country_id: countryId,
+                week_start: weekStart,
+                newest_seen_at: nextNewest ? new Date(nextNewest).toISOString() : nowIso,
+                oldest_covered_at: nextOldest ? new Date(nextOldest).toISOString() : oldestSeen,
+                done,
+                updated_at: nowIso,
+              },
+            ],
+            'country_id,week_start',
+          ).catch(() => null);
+        } else if (runMaxT > 0) {
+          await sbUpsert(
+            creds,
+            'ingest_state',
+            [
+              {
+                country_id: countryId,
+                week_start: weekStart,
+                newest_seen_at: new Date(nextNewest).toISOString(),
+                updated_at: nowIso,
+              },
+            ],
+            'country_id,week_start',
+          ).catch(() => null);
+        } else {
+          // Tidak ada data baru — segarkan updated_at agar tidak di-scan ulang sia-sia.
+          await sbUpsert(
+            creds,
+            'ingest_state',
+            [{ country_id: countryId, week_start: weekStart, updated_at: nowIso }],
+            'country_id,week_start',
+          ).catch(() => null);
+        }
       } catch {
-        // lanjut minggu lain
+        // state gagal simpan -> perilaku fallback seperti dulu (aman)
       }
     }
 
@@ -311,8 +395,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       rate,
       updated_at: null,
     };
-    // weekRows: seluruh minggu untuk top seller (bukan cuma 300 terbaru —
-    // minggu sibuk >300 tx akan memotong top seller). Recent = 30 teratas.
+    // weekRows: seluruh minggu untuk top seller (minggu sibuk >300 tx).
     const weekRows: any[] = await sbSelect(
       creds,
       'market_tx',
@@ -358,7 +441,6 @@ export const onRequestGet: PagesFunction = async (context) => {
         try {
           const json = await callCommunity('user.getUserLite', { userId: uid }, 5000);
           const user = json?.result?.data;
-          // Simpan gabungan username+avatar agar cache dipakai kedua endpoint.
           const entry = { username: user?.username || '', avatarUrl: user?.avatarUrl || '' };
           if (entry.avatarUrl || entry.username) {
             if (entry.avatarUrl) avatars.set(uid, entry.avatarUrl);
@@ -424,8 +506,9 @@ export const onRequestGet: PagesFunction = async (context) => {
             done,
             nextCursor: done ? null : cursor,
             scanned,
-            newRows: (inserted || []).length,
+            newRows: newRowsTotal,
             oldestSeen,
+            skipped: skipIngest,
           },
           weeks: weeks.map((w: any) => ({
             weekStart: w.week_start,

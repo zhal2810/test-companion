@@ -265,9 +265,10 @@ export default function TrackingPanel({ token }: TrackerProps) {
 
   // ─── Load pajak market + poll ingest sampai done ───
   const fetchTaxPage = useCallback(
-    async (cursor: string | null, week: string, cid: string) => {
+    async (cursor: string | null, week: string, cid: string, force = false) => {
       const params = new URLSearchParams({ countryId: cid, weekStart: week, pages: '25' });
       if (cursor) params.set('cursor', cursor);
+      if (force) params.set('_', String(Date.now()));
       const res = await fetch(`/api/tracker/market-tax?${params.toString()}`);
       const json = await res.json();
       if (!json.success || !json.data) throw new Error(json.error || 'Gagal memuat pajak market');
@@ -392,7 +393,7 @@ export default function TrackingPanel({ token }: TrackerProps) {
         // eslint-disable-next-line no-constant-condition
         while (true) {
           if (pollRef.current !== runId) return;
-          const data = await fetchTaxPage(cursor, weekStart, countryId);
+          const data = await fetchTaxPage(cursor, weekStart, countryId, rounds === 0);
           if (pollRef.current !== runId) return;
           setTax(data);
           setTaxLoading(false);

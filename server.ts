@@ -435,12 +435,22 @@ async function startServer() {
     const weekStart = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.weekStart || '')) ? String(req.query.weekStart) : mondayDev(new Date());
     let cursor: string | null = (req.query.cursor as string) || null;
     const pages = Math.max(1, Math.min(40, Number(req.query.pages) || 25));
+    const forceRefresh = ('_' in (req.query as any));
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
     if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
     try {
       const nowIso = new Date().toISOString();
       const weekStartMs = new Date(`${weekStart}T00:00:00.000Z`).getTime();
+      const weekEndMs = weekStartMs + 7 * 86400000;
+      const isPastWeek = weekEndMs <= Date.now();
+      let istate: any = null;
+      try {
+        const srows: any[] = await sbDev(sbUrl, sbKey, `ingest_state?country_id=eq.${countryId}&week_start=eq.${weekStart}&select=newest_seen_at,oldest_covered_at,done,updated_at`);
+        istate = srows[0] || null;
+      } catch { istate = null; }
+      const stateFresh = istate && istate.updated_at && (Date.now() - new Date(istate.updated_at).getTime() < 900000);
+      const skipIngest = !!(istate && istate.done) && (isPastWeek || stateFresh) && !forceRefresh;
       let citizenRows: any[] = await sbDev(sbUrl, sbKey, `country_citizens?country_id=eq.${countryId}&select=user_id,username,fetched_at`).catch(() => []);
       const newestFetch = citizenRows.reduce((m: number, r: any) => Math.max(m, new Date(r.fetched_at || 0).getTime()), 0);
       let citizenStale = false;
@@ -468,8 +478,15 @@ async function startServer() {
         if (Number.isFinite(t) && t > 0) rate = t;
       } catch { /* default */ }
       const matched: Record<string, any>[] = [];
-      let done = false, scanned = 0;
-      let oldestSeen: string | null = null;
+      let done = !!(istate && istate.done);
+      let scanned = 0;
+      let newRowsTotal = 0;
+      let oldestSeen: string | null = (istate && istate.oldest_covered_at) || null;
+      let runMaxT = 0, runMinT = 0;
+      let inserted: any[] = [];
+      if (!skipIngest) {
+      const backfill = !(istate && istate.done);
+      const stopNewest = !backfill && istate && istate.newest_seen_at ? new Date(istate.newest_seen_at).getTime() - 60000 : 0;
       for (let page = 0; page < pages; page++) {
         const input: Record<string, any> = { transactionType: 'itemMarket', limit: 100 };
         if (cursor) input.cursor = cursor;
@@ -487,16 +504,20 @@ async function startServer() {
         const items = Array.isArray(json?.result?.data?.items) ? json.result.data.items : [];
         if (items.length === 0) {
           const next = json?.result?.data?.nextCursor || null;
-          if (!next) { done = true; break; }
+          if (!next) { if (backfill) done = true; break; }
           cursor = next; // halaman kosong sesaat — lanjut, bukan selesai
           continue;
         }
+        let stopChunk = false;
         for (const tx of items) {
           const created = String(tx?.createdAt || '');
           const t = new Date(created).getTime();
           if (!Number.isFinite(t)) continue;
-          oldestSeen = created;
-          if (t < weekStartMs) { done = true; break; }
+          if (!oldestSeen || t < new Date(oldestSeen).getTime()) oldestSeen = created;
+          if (!runMaxT || t > runMaxT) runMaxT = t;
+          if (!runMinT || t < runMinT) runMinT = t;
+          if (backfill && t < weekStartMs) { done = true; stopChunk = true; break; }
+          if (!backfill && stopNewest && t <= stopNewest) { stopChunk = true; break; }
           scanned++;
           const sid = String(tx?.sellerId || '');
           if (!sid || !citizenNames.has(sid)) continue;
@@ -507,11 +528,12 @@ async function startServer() {
           const ws = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - ((d.getUTCDay() + 6) % 7))).toISOString().slice(0, 10);
           matched.push({ tx_id: String(tx?._id || ''), country_id: countryId, item_code: String(tx?.itemCode || ''), money, tax: money * (rate / 100), seller_id: sid, seller_name: citizenNames.get(sid) || '', buyer_id: String(tx?.buyerId || ''), sold_at: soldAt, week_start: ws, inserted_at: nowIso });
         }
-        if (done) break;
+        if (stopChunk) break;
         cursor = json?.result?.data?.nextCursor || null;
-        if (!cursor) { done = true; break; }
+        if (!cursor) { if (backfill) done = true; break; }
       }
-      const inserted: any[] = await sbDevUpsert(sbUrl, sbKey, 'market_tx', matched, 'tx_id', false).catch(() => []) || [];
+      inserted = await sbDevUpsert(sbUrl, sbKey, 'market_tx', matched, 'tx_id', false).catch(() => []) || [];
+      newRowsTotal = inserted.length;
       const byWeek = new Map<string, { volume: number; tax: number; sellers: Set<string>; count: number }>();
       for (const row of inserted) {
         const w = String(row.week_start);
@@ -526,10 +548,24 @@ async function startServer() {
         try {
           const existing: any[] = await sbDev(sbUrl, sbKey, `weekly_tax?country_id=eq.${countryId}&week_start=eq.${w}&select=total_tax,total_volume,tx_count`);
           const cur = existing[0] || { total_tax: 0, total_volume: 0, tx_count: 0 };
-          const sellerRows: any[] = await sbDev(sbUrl, sbKey, `market_tx?country_id=eq.${countryId}&week_start=eq.${w}&select=seller_id&limit=2000`).catch(() => []);
+          const sellerRows: any[] = await sbDev(sbUrl, sbKey, `market_tx?country_id=eq.${countryId}&week_start=eq.${w}&select=seller_id&limit=5000`).catch(() => []);
           await sbDevUpsert(sbUrl, sbKey, 'weekly_tax', [{ country_id: countryId, week_start: w, total_tax: Number(cur.total_tax || 0) + b.tax, total_volume: Number(cur.total_volume || 0) + b.volume, tx_count: Number(cur.tx_count || 0) + b.count, seller_count: new Set(sellerRows.map((r: any) => String(r.seller_id))).size, rate, updated_at: nowIso }], 'country_id,week_start', true);
         } catch { /* lanjut */ }
       }
+      try {
+        const prevNewest = istate && istate.newest_seen_at ? new Date(istate.newest_seen_at).getTime() : 0;
+        const nextNewest = Math.max(prevNewest, runMaxT);
+        if (backfill) {
+          const prevOldest = istate && istate.oldest_covered_at ? new Date(istate.oldest_covered_at).getTime() : 0;
+          const nextOldest = runMinT && (!prevOldest || runMinT < prevOldest) ? runMinT : prevOldest;
+          await sbDevUpsert(sbUrl, sbKey, 'ingest_state', [{ country_id: countryId, week_start: weekStart, newest_seen_at: nextNewest ? new Date(nextNewest).toISOString() : nowIso, oldest_covered_at: nextOldest ? new Date(nextOldest).toISOString() : oldestSeen, done, updated_at: nowIso }], 'country_id,week_start', true).catch(() => null);
+        } else if (runMaxT > 0) {
+          await sbDevUpsert(sbUrl, sbKey, 'ingest_state', [{ country_id: countryId, week_start: weekStart, newest_seen_at: new Date(nextNewest).toISOString(), updated_at: nowIso }], 'country_id,week_start', true).catch(() => null);
+        } else {
+          await sbDevUpsert(sbUrl, sbKey, 'ingest_state', [{ country_id: countryId, week_start: weekStart, updated_at: nowIso }], 'country_id,week_start', true).catch(() => null);
+        }
+      } catch { /* state opsional */ }
+      } // end if (!skipIngest)
       const aggRows: any[] = await sbDev(sbUrl, sbKey, `weekly_tax?country_id=eq.${countryId}&week_start=eq.${weekStart}&select=total_tax,total_volume,tx_count,seller_count,updated_at`).catch(() => []);
       const agg = aggRows[0] || { total_tax: 0, total_volume: 0, tx_count: 0, seller_count: 0, updated_at: null };
       const weekRows: any[] = await sbDev(sbUrl, sbKey, `market_tx?country_id=eq.${countryId}&week_start=eq.${weekStart}&select=tx_id,item_code,money,tax,seller_id,seller_name,sold_at&order=sold_at.desc&limit=5000`).catch(() => []);
@@ -553,7 +589,7 @@ async function startServer() {
           aggregate: { totalTax: Number(agg.total_tax) || 0, totalVolume: Number(agg.total_volume) || 0, txCount: Number(agg.tx_count) || 0, sellerCount: Number(agg.seller_count) || 0, updatedAt: agg.updated_at || null },
           topSellers: [...sellerMap.entries()].map(([sellerId, e]) => ({ sellerId, ...e, avatarUrl: avatarMap.get(sellerId)?.avatarUrl || '' })).sort((a, b) => b.tax - a.tax).slice(0, 15),
           recent: weekRows.slice(0, 30).map((r: any) => ({ txId: r.tx_id, itemCode: r.item_code, money: Number(r.money) || 0, tax: Number(r.tax) || 0, sellerId: r.seller_id, sellerName: r.seller_name, sellerAvatar: avatarMap.get(String(r.seller_id))?.avatarUrl || '', soldAt: r.sold_at })),
-          ingest: { done, nextCursor: done ? null : cursor, scanned, newRows: inserted.length, oldestSeen },
+          ingest: { done, nextCursor: done ? null : cursor, scanned, newRows: newRowsTotal, oldestSeen, skipped: skipIngest },
           weeks: weeks.map((w: any) => ({ weekStart: w.week_start, totalTax: Number(w.total_tax) || 0, txCount: Number(w.tx_count) || 0 })),
           fetchedAt: nowIso,
         },
