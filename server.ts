@@ -456,7 +456,7 @@ async function startServer() {
       let citizenStale = false;
       if (citizenRows.length === 0 || Date.now() - newestFetch > 86400000) {
         try {
-          const spy = await fetch('https://spywarera.com/countries/indonesia', { headers: { 'X-Inertia': 'true', 'X-Inertia-Version': '6a7d711f474908a8ccf2e6a0923e8865', 'X-Inertia-Partial-Data': 'citizens', 'X-Inertia-Partial-Component': 'Countries/Show', Accept: 'application/json' } });
+          const spy = await fetch('https://spywarera.com/countries/indonesia', { headers: { 'X-Inertia': 'true', 'X-Inertia-Version': 'ee14c2f9da9bbf9e74e553c15c93e0cf', 'X-Inertia-Partial-Data': 'citizens', 'X-Inertia-Partial-Component': 'Countries/Show', Accept: 'application/json' } });
           if (!spy.ok) throw new Error(`spywarera ${spy.status}`);
           const sj: any = await spy.json();
           const list = Array.isArray(sj?.props?.citizens) ? sj.props.citizens : [];
