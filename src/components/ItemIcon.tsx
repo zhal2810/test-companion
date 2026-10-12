@@ -6,6 +6,27 @@ interface ItemIconProps {
   size?: 'sm' | 'md' | 'lg' | 'xl';
 }
 
+// Basename PNG yang benar-benar ada di public/assets/items (+ manifest).
+// Disimpan lowercase; equipment (helmet1..) dinormalisasi ke base-nya.
+const KNOWN_IMAGE_BASES = new Set([
+  'ammo', 'boots', 'bread', 'case1', 'case2', 'chest', 'coca', 'cocain',
+  'concrete', 'cookedfish', 'fish', 'gloves', 'grain', 'gun', 'heavyammo',
+  'helmet', 'iron', 'jet', 'knife', 'lead', 'lightammo', 'limestone',
+  'livestock', 'oil', 'pants', 'paper', 'petroleum', 'rifle', 'scraps',
+  'sniper', 'steak', 'steel', 'tank', 'wood', 'woodencase',
+]);
+
+const EQUIP_BASE_SET = new Set(['helmet', 'chest', 'boots', 'gloves', 'pants']);
+
+// True bila item punya gambar (PNG) — untuk filter baris tanpa ikon.
+export function hasItemImage(itemCode: string): boolean {
+  const code = (itemCode || '').toLowerCase();
+  if (KNOWN_IMAGE_BASES.has(code)) return true;
+  const stripped = code.replace(/[0-9]+$/, '');
+  if (stripped !== code && (KNOWN_IMAGE_BASES.has(stripped) || EQUIP_BASE_SET.has(stripped))) return true;
+  return false;
+}
+
 export default function ItemIcon({ itemCode, className = '', size = 'md' }: ItemIconProps) {
   const [imgError, setImgError] = useState(false);
 

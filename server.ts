@@ -936,7 +936,8 @@ async function startServer() {
         success: true,
         data: {
           countryId, from, fetchedAt: new Date().toISOString(),
-          totalBuy, buyCount, totalSell, sellCount, net: totalSell - totalBuy, txCount: rows.length,
+          totalBuy, buyCount, totalSell, sellCount, net: totalSell - totalBuy,
+          txCount: rows.length,
           items: [...byItem.entries()].map(([itemCode, e]) => ({ itemCode, ...e, net: e.sell - e.buy }))
             .sort((a, b) => (b.buy + b.sell) - (a.buy + a.sell)),
           recent: recentRows.map((r: any) => {
@@ -1289,6 +1290,70 @@ async function startServer() {
     } catch (err: any) {
       console.error('[Battle Orders] Error:', err);
       res.status(502).json({ success: false, error: 'Gagal mengambil battle orders' });
+    }
+  });
+
+  // 2.4.7 Trading TXs mentah (dev mirror of tracker/trading-txs.ts, untuk FIFO)
+  app.get('/api/tracker/trading-txs', async (req, res) => {
+    const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
+    const fromParam = String(req.query.from || '2026-10-01');
+    const from = /^\d{4}-\d{2}-\d{2}$/.test(fromParam) ? fromParam : '2026-10-01';
+    const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+    const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
+    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    try {
+      const txs: any[] = [];
+      for (let off = 0; off < 50000; off += 1000) {
+        const page: any[] = await sbDev(sbUrl, sbKey, `trading_tx?country_id=eq.${countryId}&created_at=gte.${from}T00:00:00.000Z&select=item_code,money,quantity,is_buy,is_sell,created_at&order=created_at.asc&limit=1000&offset=${off}`).catch(() => []);
+        for (const r of page) {
+          const qty = Number(r.quantity) || 0;
+          const money = Number(r.money) || 0;
+          if (!(qty > 0) || !(money > 0)) continue;
+          if (r.is_buy) txs.push({ item: String(r.item_code || ''), side: 'buy', qty, price: money / qty, at: r.created_at });
+          if (r.is_sell) txs.push({ item: String(r.item_code || ''), side: 'sell', qty, price: money / qty, at: r.created_at });
+        }
+        if (page.length < 1000) break;
+      }
+      txs.sort((a: any, b: any) => String(a.at).localeCompare(String(b.at)));
+      res.json({ success: true, data: { countryId, from, count: txs.length, txs, fetchedAt: new Date().toISOString() } });
+    } catch (err: any) {
+      console.error('[Trading TXs] Error:', err);
+      res.status(502).json({ success: false, error: 'Gagal mengambil transaksi' });
+    }
+  });
+
+  // 2.4.9 Open Orders / Antrian (dev mirror of tracker/open-orders.ts)
+  app.get('/api/tracker/open-orders', async (req, res) => {
+    const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
+    try {
+      const json = await callCommunity('tradingOrder.getPublicOrdersByOwner', { countryId }, 8000);
+      const data = json?.result?.data;
+      if (!data) return res.status(502).json({ success: false, error: 'Community API unavailable' });
+      const mapOrder = (o: any, side: 'buy' | 'sell') => ({
+        id: String(o?._id || ''),
+        itemCode: String(o?.itemCode || ''),
+        quantity: Number(o?.quantity) || 0,
+        price: Number(o?.price) || 0,
+        total: (Number(o?.quantity) || 0) * (Number(o?.price) || 0),
+        side,
+        at: o?.offerAt || null,
+      });
+      const buys = (Array.isArray(data.buyOrders) ? data.buyOrders : []).map((o: any) => mapOrder(o, 'buy'));
+      const sells = (Array.isArray(data.sellOrders) ? data.sellOrders : []).map((o: any) => mapOrder(o, 'sell'));
+      const sum = (list: { total: number }[]) => list.reduce((s, x) => s + x.total, 0);
+      res.set('Cache-Control', 'public, max-age=60');
+      res.json({
+        success: true,
+        data: {
+          countryId, fetchedAt: new Date().toISOString(),
+          buyLocked: sum(buys), buyCount: buys.length,
+          sellExpected: sum(sells), sellCount: sells.length,
+          buys: buys.slice(0, 50), sells: sells.slice(0, 50),
+        },
+      });
+    } catch (err: any) {
+      console.error('[Open Orders] Error:', err);
+      res.status(502).json({ success: false, error: 'Gagal mengambil antrian order' });
     }
   });
 

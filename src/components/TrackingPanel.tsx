@@ -14,8 +14,9 @@ import {
   HandCoins,
 } from 'lucide-react';
 import CurrencyIcon from './CurrencyIcon';
-import ItemIcon from './ItemIcon';
+import ItemIcon, { hasItemImage } from './ItemIcon';
 import DonationIcon from './DonationIcon';
+import { computeFifo, type Flip, type Position } from '../utils/fifo';
 
 const DEFAULT_COUNTRY_ID = '6813b6d546e731854c7ac829'; // Indonesia
 const TRUNCATED_ID_RE = /^[0-9a-f]{8}$/i;
@@ -71,6 +72,13 @@ function formatMoney(value: number): string {
 function formatFullMoney(value: number): string {
   if (value === null || value === undefined || isNaN(value)) return '0';
   return value.toLocaleString('id-ID', { maximumFractionDigits: 2 });
+}
+
+// Harga satuan: presisi penuh (0.085 tetap 0,085, bukan 0,09).
+function formatUnitPrice(value: number): string {
+  if (value === null || value === undefined || isNaN(value)) return '0';
+  const rounded = Math.round(value * 1000000) / 1000000;
+  return rounded.toLocaleString('id-ID', { maximumFractionDigits: 6 });
 }
 
 function formatDate(dateString: string | null): string {
@@ -285,7 +293,85 @@ export default function TrackingPanel() {
   const [pollCount, setPollCount] = useState(0);
   const pollRef = useRef(0);
 
-  // P&L trading (kumulatif sejak 1 Okt, dari trading_tx) + delta otomatis saat dibuka.
+  // FIFO realized: hanya yang sudah laku dihitung (stok awal = 0).
+  const [fifoFlips, setFifoFlips] = useState<Flip[]>([]);
+  const [fifoRealized, setFifoRealized] = useState(0);
+  const [fifoLoading, setFifoLoading] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setFifoLoading(true);
+      try {
+        const res = await fetch(`/api/tracker/trading-txs?countryId=${countryId}&from=2026-10-01`);
+        const json = await res.json();
+        const list = Array.isArray(json?.data?.txs) ? json.data.txs : [];
+        if (!cancelled && list.length > 0) {
+          const r = computeFifo(
+            list.map((t: any, i: number) => ({
+              _id: String(i),
+              itemCode: String(t.item || ''),
+              side: t.side === 'sell' ? 'sell' : ('buy' as const),
+              quantity: Number(t.qty) || 0,
+              unitPrice: Number(t.price) || 0,
+              time: new Date(t.at || 0).getTime(),
+              counterpartyName: '',
+            })),
+          );
+          setFifoFlips(r.flips);
+          setFifoRealized(r.realizedProfit);
+        }
+      } catch {
+        // abaikan — section Net kas tetap tampil
+      } finally {
+        if (!cancelled) setFifoLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [countryId]);
+
+  // Antrian order terbuka (live, tanpa simpan).
+  interface OpenOrder {
+    id: string;
+    itemCode: string;
+    quantity: number;
+    price: number;
+    total: number;
+    side: string;
+    at: string | null;
+  }
+  const [openBuys, setOpenBuys] = useState<OpenOrder[]>([]);
+  const [openSells, setOpenSells] = useState<OpenOrder[]>([]);
+  const [openBuyLocked, setOpenBuyLocked] = useState(0);
+  const [openSellExpected, setOpenSellExpected] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`/api/tracker/open-orders?countryId=${countryId}`);
+        const json = await res.json();
+        if (!cancelled && json.success && json.data) {
+          setOpenBuys(Array.isArray(json.data.buys) ? json.data.buys : []);
+          setOpenSells(Array.isArray(json.data.sells) ? json.data.sells : []);
+          setOpenBuyLocked(Number(json.data.buyLocked) || 0);
+          setOpenSellExpected(Number(json.data.sellExpected) || 0);
+        }
+      } catch {
+        // abaikan — blok antrian disembunyikan bila kosong
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [countryId]);
+
+  const fifoWinRate = useMemo(() => {
+    if (fifoFlips.length === 0) return 0;
+    return (fifoFlips.filter((f) => f.profit > 0).length / fifoFlips.length) * 100;
+  }, [fifoFlips]);
   const [pnl, setPnl] = useState<PnlData | null>(null);
   const [pnlLoading, setPnlLoading] = useState(true);
   const [pnlError, setPnlError] = useState<string | null>(null);
@@ -878,7 +964,7 @@ export default function TrackingPanel() {
       <div className="bg-[#0C0D13] border border-slate-800 rounded-2xl overflow-hidden min-w-0">
         <div className="px-3 py-2.5 border-b border-slate-800 flex items-center justify-between">
           <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-            <Coins className="w-3.5 h-3.5 text-emerald-400" /> Pajak Market ({tax?.rate ?? 1}%)
+            <Coins className="w-3.5 h-3.5 text-emerald-400" /> Pajak Market
           </h3>
           <span className="text-[10px] text-slate-500">
             {tax ? `${tax.aggregate.txCount.toLocaleString('id-ID')} penjualan` : '…'}
@@ -1064,7 +1150,7 @@ export default function TrackingPanel() {
       <div className="bg-[#0C0D13] border border-slate-800 rounded-2xl overflow-hidden min-w-0">
         <div className="px-3 py-2.5 border-b border-slate-800 flex items-center justify-between">
           <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-            <TrendingUp className="w-3.5 h-3.5 text-sky-400" /> P&amp;L Trading INDONESIA
+            <TrendingUp className="w-3.5 h-3.5 text-sky-400" /> Trading INDONESIA
           </h3>
           <span className="text-[10px] text-slate-500">
             {pnl ? `sejak 1 Okt · ${pnl.txCount.toLocaleString('id-ID')} transaksi` : '…'}
@@ -1119,6 +1205,122 @@ export default function TrackingPanel() {
               </div>
             </div>
 
+            {/* FIFO REALIZED — hanya yang sudah laku (stok awal = 0) */}
+            <div className="bg-[#12141C] border border-emerald-500/25 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Realized FIFO (yang sudah laku)</div>
+                <div className={`text-xl font-black font-mono mt-0.5 ${fifoRealized >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {fifoLoading ? '…' : `${fifoRealized >= 0 ? '+' : ''}${formatMoney(fifoRealized)}`}
+                </div>
+              </div>
+              <div className="text-right text-[11px] font-mono space-y-0.5">
+                <div className="text-slate-400">{fifoFlips.length} flip · win {fifoWinRate.toFixed(0)}%</div>
+              </div>
+            </div>
+
+            {fifoFlips.length > 0 && (
+              <div>
+                <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                  Flip selesai (FIFO)
+                </div>
+                <div className="overflow-x-auto max-h-72 overflow-y-auto rounded-xl border border-slate-800/60">
+                  <table className="w-full text-left text-[11px] min-w-0">
+                    <thead className="sticky top-0 bg-[#12141C]">
+                      <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
+                        <th className="px-2 py-1.5 font-bold">Item</th>
+                        <th className="px-2 py-1.5 font-bold text-right">Beli</th>
+                        <th className="px-2 py-1.5 font-bold text-right">Jual</th>
+                        <th className="px-2 py-1.5 font-bold text-right">Qty</th>
+                        <th className="px-2 py-1.5 font-bold text-right">Selesai</th>
+                        <th className="px-2 py-1.5 font-bold text-right">Profit</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[...fifoFlips].sort((a, b) => b.sellTime - a.sellTime).slice(0, 30).map((f, i) => (
+                        <tr key={i} className="border-b border-slate-800/40 hover:bg-slate-800/20">
+                          <td className="px-2 py-1.5">
+                            <div className="flex items-center gap-1.5">
+                              <div className="w-5 h-5 shrink-0 flex items-center justify-center">
+                                <ItemIcon itemCode={f.itemCode} size="sm" className="w-full h-full object-contain" />
+                              </div>
+                              <span className="font-semibold text-slate-200 truncate max-w-[110px]" title={getItemName(f.itemCode)}>{getItemName(f.itemCode)}</span>
+                            </div>
+                          </td>
+                          <td className="px-2 py-1.5 text-right font-mono text-amber-300 whitespace-nowrap">{formatUnitPrice(f.buyUnitPrice)}</td>
+                          <td className="px-2 py-1.5 text-right font-mono text-sky-300 whitespace-nowrap">{formatUnitPrice(f.sellUnitPrice)}</td>
+                          <td className="px-2 py-1.5 text-right font-mono text-slate-300 whitespace-nowrap">{f.buyQty.toLocaleString('id-ID')}</td>
+                          <td className="px-2 py-1.5 text-right font-mono text-slate-400 whitespace-nowrap">{formatDate(new Date(f.sellTime).toISOString())}</td>
+                          <td className={`px-2 py-1.5 text-right font-mono font-bold whitespace-nowrap ${f.profit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            {f.profit >= 0 ? '+' : ''}{formatFullMoney(f.profit)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {(openBuys.length > 0 || openSells.length > 0) && (
+              <div>
+                <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                  Antrian order terbuka
+                </div>
+                <div className="grid sm:grid-cols-2 gap-2.5 mb-2">
+                  <div className="bg-[#12141C] border border-slate-800 rounded-xl p-2.5 flex items-center justify-between">
+                    <span className="text-[11px] text-slate-400">Buy Orders Total :</span>
+                    <span className="text-sm font-black font-mono text-sky-300">{formatFullMoney(openBuyLocked)}</span>
+                  </div>
+                  <div className="bg-[#12141C] border border-slate-800 rounded-xl p-2.5 flex items-center justify-between">
+                    <span className="text-[11px] text-slate-400">Sell Orders Total : </span>
+                    <span className="text-sm font-black font-mono text-slate-200">{formatFullMoney(openSellExpected)}</span>
+                  </div>
+                </div>
+                <div className="grid sm:grid-cols-2 gap-2.5">
+                  {[
+                    { title: 'Buy order', list: openBuys, accent: 'text-sky-400' },
+                    { title: 'Sell order', list: openSells, accent: 'text-rose-400' },
+                  ].map((tbl) => {
+                    // Khusus blok ini: hanya tampilkan item yang punya gambar.
+                    const rows = tbl.list.filter((o) => hasItemImage(o.itemCode)).slice(0, 20);
+                    if (rows.length === 0) return null;
+                    return (
+                    <div key={tbl.title} className="overflow-x-auto max-h-64 overflow-y-auto rounded-xl border border-slate-800/60">
+                      <table className="w-full text-left text-[11px] min-w-0">
+                        <thead className="sticky top-0 bg-[#12141C]">
+                          <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
+                            <th className="px-2 py-1.5 font-bold" colSpan={3}>
+                              <span className={tbl.accent}>{tbl.title}</span>
+                              <span className="text-slate-600 font-mono"> · {rows.length}</span>
+                            </th>
+                          </tr>
+                          <tr className="text-[9px] uppercase tracking-wider text-slate-600 border-b border-slate-800/60">
+                            <th className="px-2 py-1 font-bold">Item</th>
+                            <th className="px-2 py-1 font-bold text-right">Harga/u</th>
+                            <th className="px-2 py-1 font-bold text-right">Qty</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {rows.map((o) => (
+                            <tr key={o.id} className="border-b border-slate-800/40 hover:bg-slate-800/20">
+                              <td className="px-2 py-1.5">
+                                <div className="w-6 h-6 flex items-center justify-center" title={getItemName(o.itemCode)}>
+                                  <ItemIcon itemCode={o.itemCode} size="sm" className="w-full h-full object-contain" />
+                                </div>
+                              </td>
+                              <td className="px-2 py-1.5 text-right font-mono text-slate-200 whitespace-nowrap">{formatUnitPrice(o.price)}</td>
+                              <td className="px-2 py-1.5 text-right font-mono text-slate-400 whitespace-nowrap">{o.quantity.toLocaleString('id-ID')}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {pnl.items.length > 0 && (
               <div className="overflow-x-auto max-h-80 overflow-y-auto rounded-xl border border-slate-800/60">
                 <table className="w-full text-left text-xs min-w-[520px]">
@@ -1165,9 +1367,8 @@ export default function TrackingPanel() {
                       <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
                         <th className="px-3 py-2 font-bold">Waktu</th>
                         <th className="px-3 py-2 font-bold">Item</th>
-                        <th className="px-3 py-2 font-bold">Arah</th>
-                        <th className="px-3 py-2 font-bold">Lawan</th>
-                        <th className="px-3 py-2 font-bold">Lawan</th>
+                        <th className="px-3 py-2 font-bold">Tindakan</th>
+                        <th className="px-3 py-2 font-bold">User</th>
                         <th className="px-3 py-2 font-bold text-right">Qty × Harga</th>
                         <th className="px-3 py-2 font-bold text-right">Total</th>
                       </tr>
@@ -1195,7 +1396,7 @@ export default function TrackingPanel() {
                           </td>
                           <td className="px-3 py-2 text-slate-300 max-w-[140px] truncate" title={donorName(t.counterpartyId, t.counterpartyName)}>{donorName(t.counterpartyId, t.counterpartyName)}</td>
                           <td className="px-3 py-2 text-right font-mono text-slate-300">
-                            {t.quantity.toLocaleString('id-ID')} × {formatFullMoney(t.unitPrice)}
+                            {t.quantity.toLocaleString('id-ID')} × {formatUnitPrice(t.unitPrice)}
                           </td>
                           <td className="px-3 py-2 text-right font-mono text-slate-200">{formatFullMoney(t.money)}</td>
                         </tr>
@@ -1337,7 +1538,7 @@ export default function TrackingPanel() {
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <ChevronRight className={`w-3.5 h-3.5 text-slate-500 transition-transform ${oilOpen ? 'rotate-90' : ''}`} />
-                    <span className="text-xs font-bold text-slate-200">Oil per region</span>
+                    <span className="text-xs font-bold text-slate-200">Maintenance Oil</span>
                     <span className="text-[10px] text-slate-500">{costs.oil.regions.length} region</span>
                   </span>
                   <span className="text-xs font-black font-mono text-orange-300 shrink-0">
@@ -1428,7 +1629,7 @@ export default function TrackingPanel() {
             {spendDays.length > 0 && (
               <div>
                 <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
-                  Paper keluar sejak 1 Okt (hanya yang ber-paper)
+                  Paper keluar sejak 1 Okt 
                 </div>
                 <div className="space-y-1.5">
                   {spendDays.map((g) => {
@@ -1442,7 +1643,7 @@ export default function TrackingPanel() {
                           <span className="flex items-center gap-2 min-w-0">
                             <ChevronRight className={`w-3.5 h-3.5 text-slate-500 transition-transform ${open ? 'rotate-90' : ''}`} />
                             <span className="text-xs font-bold text-slate-200 truncate">{g.label}</span>
-                            <span className="text-[10px] text-slate-500">{g.rows.length} kejadian</span>
+                            <span className="text-[10px] text-slate-500">{g.rows.length} aktifitas</span>
                           </span>
                           <span className="text-xs font-black font-mono text-amber-300 shrink-0">
                             {formatMoney(g.paper)}

@@ -63,6 +63,8 @@ export function computeFifo(trades: Trade[]): FifoResult {
   let realizedQtySold = 0;
 
   for (const [itemCode, itemTrades] of byItem) {
+    // Pertahankan casing asli (cookedFish, bukan cookedfish) untuk icon & nama.
+    const displayCode = itemTrades[0]?.itemCode || itemCode;
     const sorted = [...itemTrades].sort((a, b) => a.time - b.time);
     const lots: Lot[] = []; // deque di JS: shift() = lot tertua
 
@@ -76,7 +78,7 @@ export function computeFifo(trades: Trade[]): FifoResult {
           const matchedQty = Math.min(remaining, lot.quantity);
 
           flips.push({
-            itemCode,
+            itemCode: displayCode,
             buyQty: matchedQty,
             sellQty: matchedQty,
             buyUnitPrice: lot.unitPrice,
@@ -102,7 +104,7 @@ export function computeFifo(trades: Trade[]): FifoResult {
       const totalQty = lots.reduce((sum, l) => sum + l.quantity, 0);
       const totalCost = lots.reduce((sum, l) => sum + l.quantity * l.unitPrice, 0);
       positions.push({
-        itemCode,
+        itemCode: displayCode,
         quantity: totalQty,
         avgCost: totalQty > 0 ? totalCost / totalQty : 0,
         totalCost,
