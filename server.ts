@@ -1229,30 +1229,46 @@ async function startServer() {
       const activePop = num(country.currentPopulation) || num(country.rankings?.countryActivePopulation?.value);
       const factor = Math.max(1, Math.floor(activePop / 5));
       const enemyId = String(country.enemy || '');
+      const pactIds: string[] = Array.isArray(country.defensivePacts) ? country.defensivePacts.map(String) : [];
       const battles: any[] = Array.isArray((gevRes as any)?.battles) ? (gevRes as any).battles : [];
+      let regionOwner = new Map<string, string>();
+      try {
+        const rj = await callCommunity('region.getRegionsObject', {}, 8000);
+        const robj = rj?.result?.data || {};
+        for (const k of Object.keys(robj)) {
+          const rid = String(robj[k]?._id || k);
+          if (robj[k]?.country) regionOwner.set(rid, String(robj[k].country));
+        }
+      } catch { /* tanpa peta region, diskon pact dilewati */ }
       const sightings: Record<string, any>[] = [];
       for (const b of battles) {
         const battleId = String(b?.id || '');
         if (!battleId) continue;
+        const regionId = String(b?.region_id || '');
         for (const side of ['attacker', 'defender'] as const) {
           const s = b?.[side] || {};
           const vsCountryId = String((side === 'attacker' ? b?.defender : b?.attacker)?.country_id || '');
+          const defendsPactPartner =
+            side === 'defender' &&
+            (!!regionOwner.get(regionId) && pactIds.includes(regionOwner.get(regionId)!));
           const details = Array.isArray(s.order_details) ? s.order_details : [];
           for (const od of details) {
             const oc = String(od?.country_id || '');
             if (oc !== countryId) continue;
             const base = baseFromPriority(String(od?.priority || ''));
             const vsEnemy = !!enemyId && vsCountryId === enemyId;
+            const discount = vsEnemy || defendsPactPartner ? 0.5 : 1;
             sightings.push({
               battle_id: battleId, country_id: oc, side,
-              priority: String(od?.priority || ''), paper: base * factor * (vsEnemy ? 0.5 : 1),
+              priority: String(od?.priority || ''), paper: base * factor * discount,
+              discount_reason: vsEnemy ? 'vs-enemy' : defendsPactPartner ? 'pact-support' : '',
               vs_country_id: vsCountryId, region_name: String(b?.region_name || ''), first_seen_at: nowIso,
             });
           }
         }
       }
       const inserted: any[] = await sbDevUpsert(sbUrl, sbKey, 'battle_orders', sightings, 'battle_id,country_id', false).catch(() => []) || [];
-      const rows: any[] = await sbDev(sbUrl, sbKey, `battle_orders?country_id=eq.${countryId}&select=battle_id,side,priority,paper,region_name,vs_country_id,first_seen_at&order=first_seen_at.desc&limit=200`).catch(() => []);
+      const rows: any[] = await sbDev(sbUrl, sbKey, `battle_orders?country_id=eq.${countryId}&select=battle_id,side,priority,paper,discount_reason,region_name,vs_country_id,first_seen_at&order=first_seen_at.desc&limit=200`).catch(() => []);
       const vsIds = [...new Set(rows.map((r: any) => String(r.vs_country_id || '')).filter(Boolean))];
       const vsNames = new Map<string, string>();
       for (const id of vsIds) {
@@ -1284,7 +1300,7 @@ async function startServer() {
           countryId, fetchedAt: nowIso, battlesActive: battles.length, citizenFactor: factor,
           countryName: ownName,
           newSightings: inserted.length,
-          orders: rows.map((r: any) => ({ battleId: r.battle_id, side: r.side, priority: r.priority, paper: Number(r.paper) || 0, region: r.region_name, vsCountryId: r.vs_country_id, vsCountryName: vsNames.get(String(r.vs_country_id)) || '', at: r.first_seen_at })),
+          orders: rows.map((r: any) => ({ battleId: r.battle_id, side: r.side, priority: r.priority, paper: Number(r.paper) || 0, discountReason: String(r.discount_reason || ''), region: r.region_name, vsCountryId: r.vs_country_id, vsCountryName: vsNames.get(String(r.vs_country_id)) || '', at: r.first_seen_at })),
         },
       });
     } catch (err: any) {

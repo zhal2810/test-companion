@@ -164,6 +164,7 @@ interface BattleOrder {
   side: string;
   priority: string;
   paper: number;
+  discountReason: string;
   region: string;
   vsCountryId: string;
   vsCountryName: string;
@@ -371,6 +372,23 @@ export default function TrackingPanel() {
   const fifoWinRate = useMemo(() => {
     if (fifoFlips.length === 0) return 0;
     return (fifoFlips.filter((f) => f.profit > 0).length / fifoFlips.length) * 100;
+  }, [fifoFlips]);
+
+  const fifoGross = useMemo(() => {
+    let win = 0;
+    let loss = 0;
+    let winCount = 0;
+    let lossCount = 0;
+    for (const f of fifoFlips) {
+      if (f.profit > 0) {
+        win += f.profit;
+        winCount++;
+      } else if (f.profit < 0) {
+        loss += -f.profit;
+        lossCount++;
+      }
+    }
+    return { win, loss, winCount, lossCount };
   }, [fifoFlips]);
   const [pnl, setPnl] = useState<PnlData | null>(null);
   const [pnlLoading, setPnlLoading] = useState(true);
@@ -616,6 +634,7 @@ export default function TrackingPanel() {
     for (const o of battleOrders) {
       const base = baseOf(o.priority);
       const vsE = !!enemyId && o.vsCountryId === enemyId;
+      const pactSup = o.discountReason === 'pact-support';
       rows.push({
         at: o.at, kind: 'order',
         side: String(o.side || '').toUpperCase() === 'ATTACKER' ? 'ATK' : 'DEF',
@@ -623,7 +642,7 @@ export default function TrackingPanel() {
         region: o.region || '',
         priority: o.priority || '',
         paper: Number(o.paper) || 0,
-        calc: `${base} × ${factor}${vsE ? ' × ½' : ''}`,
+        calc: `${base} × ${factor}${vsE ? ' × ½ enemy' : pactSup ? ' × ½ pact' : ''}`,
       });
     }
     const groups = new Map<string, { rows: Row[]; paper: number; coins: number }>();
@@ -1215,6 +1234,11 @@ export default function TrackingPanel() {
               </div>
               <div className="text-right text-[11px] font-mono space-y-0.5">
                 <div className="text-slate-400">{fifoFlips.length} flip · win {fifoWinRate.toFixed(0)}%</div>
+                <div className="text-slate-500">
+                  <span className="text-emerald-400/80">+{formatMoney(fifoGross.win)} ({fifoGross.winCount})</span>
+                  {' · '}
+                  <span className="text-rose-400/80">-{formatMoney(fifoGross.loss)} ({fifoGross.lossCount})</span>
+                </div>
               </div>
             </div>
 

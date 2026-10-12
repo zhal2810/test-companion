@@ -714,8 +714,19 @@ async function ingestBattles(sb: any) {
     if (v >= 10) return 10;
     return 5;
   };
-  // Info per negara peng-order (populasi utk factor + enemy utk diskon).
-  const countryInfo = new Map<string, { factor: number; enemy: string }>();
+  // Peta region -> pemilik (untuk diskon bela pact partner).
+  const regionOwner = new Map<string, string>();
+  try {
+    const rj = await community('region.getRegionsObject', {});
+    await sleep(350);
+    const robj = rj?.result?.data || {};
+    for (const k of Object.keys(robj)) {
+      const rid = String(robj[k]?._id || k);
+      if (robj[k]?.country) regionOwner.set(rid, String(robj[k].country));
+    }
+  } catch { /* tanpa peta, diskon pact dilewati */ }
+  // Info per negara peng-order (populasi utk factor + enemy/pact utk diskon).
+  const countryInfo = new Map<string, { factor: number; enemy: string; pacts: string[] }>();
   const sightings: any[] = [];
   const touchedCountries = new Set<string>();
   for (const b of battles) {
@@ -740,12 +751,14 @@ async function ingestBattles(sb: any) {
       countryInfo.set(oc, {
         factor: Math.max(1, Math.floor(pop / 5)),
         enemy: String(c.enemy || ''),
+        pacts: Array.isArray(c.defensivePacts) ? c.defensivePacts.map(String) : [],
       });
     } catch { /* lewati */ }
   }
   for (const b of battles) {
     const battleId = String(b?.id || '');
     if (!battleId) continue;
+    const regionId = String(b?.region_id || '');
     for (const side of ['attacker', 'defender'] as const) {
       const s = b?.[side] || {};
       const vsCountryId = String((side === 'attacker' ? b?.defender : b?.attacker)?.country_id || '');
@@ -756,12 +769,17 @@ async function ingestBattles(sb: any) {
         if (!oc || !info) continue;
         const base = baseFromPriority(String(od?.priority || ''));
         const vsEnemy = !!info.enemy && vsCountryId === info.enemy;
+        const defendsPactPartner =
+          side === 'defender' &&
+          (!!regionOwner.get(regionId) && info.pacts.includes(regionOwner.get(regionId)!));
+        const discount = vsEnemy || defendsPactPartner ? 0.5 : 1;
         sightings.push({
           battle_id: battleId,
           country_id: oc,
           side,
           priority: String(od?.priority || ''),
-          paper: base * info.factor * (vsEnemy ? 0.5 : 1),
+          paper: base * info.factor * discount,
+          discount_reason: vsEnemy ? 'vs-enemy' : defendsPactPartner ? 'pact-support' : '',
           vs_country_id: vsCountryId,
           region_name: String(b?.region_name || ''),
           first_seen_at: nowIso,
