@@ -407,7 +407,7 @@ async function fetchSeriesFallback(
 export const getCandleHistory = async (
   itemCode: string,
   tf: string = 'week'
-): Promise<{ success: boolean; error: string | null; data: Candle[] }> => {
+): Promise<{ success: boolean; error: string | null; data: Candle[]; source: 'own' | 'pulse' | 'series' | null }> => {
   try {
     // Candle buatan sendiri (Supabase, dari transaksi Bursa) — primer.
     // Respons identik format Pulse ({ candles }) sehingga chart jalan sama.
@@ -415,25 +415,27 @@ export const getCandleHistory = async (
     const ownData = await fetchPulseJson<{ candles?: Candle[] }>(ownUrl);
     const ownCandles = Array.isArray(ownData?.candles) ? ownData!.candles : [];
     if (ownCandles.length > 0) {
-      return { success: true, error: null, data: ownCandles };
+      return { success: true, error: null, data: ownCandles, source: 'own' };
     }
 
     // Fallback ke series Realmarijn (Pulse sudah dilepas total)
     const fallback = await fetchSeriesFallback(itemCode, tf);
     if (fallback && fallback.length > 0) {
-      return { success: true, error: null, data: fallback };
+      return { success: true, error: null, data: fallback, source: 'series' };
     }
 
     return {
       success: false,
       error: 'Belum ada data candle buat item ini.',
       data: [],
+      source: null,
     };
   } catch (error: any) {
     return {
       success: false,
       error: 'Gagal mengambil data candle.',
       data: [],
+      source: null,
     };
   }
 };

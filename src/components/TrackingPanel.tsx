@@ -1223,7 +1223,7 @@ export default function TrackingPanel() {
                 <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
                   Flip selesai (FIFO)
                 </div>
-                <div className="overflow-x-auto max-h-72 overflow-y-auto rounded-xl border border-slate-800/60">
+                <div className="overflow-x-auto max-h-30 overflow-y-auto rounded-xl border border-slate-800/60">
                   <table className="w-full text-left text-[11px] min-w-0">
                     <thead className="sticky top-0 bg-[#12141C]">
                       <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
@@ -1264,7 +1264,7 @@ export default function TrackingPanel() {
             {(openBuys.length > 0 || openSells.length > 0) && (
               <div>
                 <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
-                  Antrian order terbuka
+                  Antrian order
                 </div>
                 <div className="grid sm:grid-cols-2 gap-2.5 mb-2">
                   <div className="bg-[#12141C] border border-slate-800 rounded-xl p-2.5 flex items-center justify-between">
@@ -1322,7 +1322,7 @@ export default function TrackingPanel() {
             )}
 
             {pnl.items.length > 0 && (
-              <div className="overflow-x-auto max-h-80 overflow-y-auto rounded-xl border border-slate-800/60">
+              <div className="overflow-x-auto max-h-30 overflow-y-auto rounded-xl border border-slate-800/60">
                 <table className="w-full text-left text-xs min-w-[520px]">
                   <thead className="sticky top-0 bg-[#12141C]">
                     <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
@@ -1361,44 +1361,44 @@ export default function TrackingPanel() {
                 <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
                   Riwayat transaksi
                 </div>
-                <div className="overflow-x-auto max-h-72 overflow-y-auto rounded-xl border border-slate-800/60">
-                  <table className="w-full text-left text-xs min-w-[640px]">
+                <div className="overflow-x-auto max-h-30 overflow-y-auto rounded-xl border border-slate-800/60">
+                  <table className="w-full text-left text-[11px] min-w-0">
                     <thead className="sticky top-0 bg-[#12141C]">
                       <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
-                        <th className="px-3 py-2 font-bold">Waktu</th>
-                        <th className="px-3 py-2 font-bold">Item</th>
-                        <th className="px-3 py-2 font-bold">Tindakan</th>
-                        <th className="px-3 py-2 font-bold">User</th>
-                        <th className="px-3 py-2 font-bold text-right">Qty × Harga</th>
-                        <th className="px-3 py-2 font-bold text-right">Total</th>
+                        <th className="px-2 py-1.5 font-bold">Waktu</th>
+                        <th className="px-2 py-1.5 font-bold">Item</th>
+                        <th className="px-2 py-1.5 font-bold">Tindakan</th>
+                        <th className="px-2 py-1.5 font-bold">User</th>
+                        <th className="px-2 py-1.5 font-bold text-right">Qty × Harga</th>
+                        <th className="px-2 py-1.5 font-bold text-right">Total</th>
                       </tr>
                     </thead>
                     <tbody>
                       {pnl.recent.map((t, i) => (
                         <tr key={`${t.at}-${i}`} className="border-b border-slate-800/40 hover:bg-slate-800/20">
-                          <td className="px-3 py-2 text-slate-400 whitespace-nowrap">{formatDate(t.at)}</td>
-                          <td className="px-3 py-2">
-                            <div className="flex items-center gap-2">
+                          <td className="px-2 py-1.5 text-slate-400 whitespace-nowrap">{formatDate(t.at)}</td>
+                          <td className="px-2 py-1.5">
+                            <div className="flex items-center gap-1.5">
                               <div className="w-5 h-5 shrink-0 flex items-center justify-center">
                                 <ItemIcon itemCode={t.itemCode} size="sm" className="w-full h-full object-contain" />
                               </div>
-                              <span className="font-semibold text-slate-200">{getItemName(t.itemCode)}</span>
+                              <span className="font-semibold text-slate-200 truncate max-w-[110px]" title={getItemName(t.itemCode)}>{getItemName(t.itemCode)}</span>
                             </div>
                           </td>
-                          <td className="px-3 py-2">
+                          <td className="px-2 py-1.5">
                             {t.side === 'both' ? (
-                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-700 text-slate-200">BELI+JUAL</span>
+                              <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-slate-700 text-slate-200">B+J</span>
                             ) : t.side === 'sell' ? (
-                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">JUAL</span>
+                              <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-rose-500/15 text-rose-400">JUAL</span>
                             ) : (
-                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">BELI</span>
+                              <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-emerald-500/15 text-emerald-400">BELI</span>
                             )}
                           </td>
-                          <td className="px-3 py-2 text-slate-300 max-w-[140px] truncate" title={donorName(t.counterpartyId, t.counterpartyName)}>{donorName(t.counterpartyId, t.counterpartyName)}</td>
-                          <td className="px-3 py-2 text-right font-mono text-slate-300">
+                          <td className="px-2 py-1.5 text-slate-300 max-w-[110px] truncate" title={donorName(t.counterpartyId, t.counterpartyName)}>{donorName(t.counterpartyId, t.counterpartyName)}</td>
+                          <td className="px-2 py-1.5 text-right font-mono text-slate-300 whitespace-nowrap">
                             {t.quantity.toLocaleString('id-ID')} × {formatUnitPrice(t.unitPrice)}
                           </td>
-                          <td className="px-3 py-2 text-right font-mono text-slate-200">{formatFullMoney(t.money)}</td>
+                          <td className="px-2 py-1.5 text-right font-mono text-slate-200 whitespace-nowrap">{formatFullMoney(t.money)}</td>
                         </tr>
                       ))}
                     </tbody>

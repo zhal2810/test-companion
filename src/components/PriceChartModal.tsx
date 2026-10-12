@@ -44,6 +44,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
   const [chartView, setChartView] = React.useState<'line' | 'candle'>('candle');
   const [displayTf, setDisplayTf] = useState('day'); // 'day' 24H·1H default, 'week' 7D, 'month' 30D
   const [candles, setCandles] = useState<Candle[]>([]);
+  const [candleSource, setCandleSource] = useState<'own' | 'pulse' | 'series' | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [orderBookRaw, setOrderBookRaw] = useState<{ buy: { price: number; quantity: number }[]; sell: { price: number; quantity: number }[] } | null>(null);
@@ -76,28 +77,39 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
   useEffect(() => {
     let cancelled = false;
 
-    const load = async () => {
-      setLoading(true);
-      setErrorMsg('');
+    const load = async (silent = false) => {
+      if (!silent) {
+        setLoading(true);
+        setErrorMsg('');
+      }
 
       const res = await getCandleHistory(item.item, fetchTf);
       if (cancelled) return;
 
       if (!res.success || res.data.length === 0) {
-        setErrorMsg('Belum ada data candle buat item ini di WarEra Pulse.');
+        setErrorMsg('Belum ada data candle buat item ini.');
         setCandles([]);
+        setCandleSource(null);
         setLoading(false);
         return;
       }
 
       setCandles(res.data);
+      setCandleSource(res.source ?? null);
       setLoading(false);
     };
 
-    load();
+    load(false);
+
+    // Refresh periodik 60 dtk: bucket baru (cron tiap 5 mnt) masuk tanpa
+    // tutup-buka modal. Interval dibersihkan saat unmount/ganti item.
+    const candlesTimer = setInterval(() => {
+      load(true);
+    }, 60000);
 
     return () => {
       cancelled = true;
+      clearInterval(candlesTimer);
     };
   }, [item.item, fetchTf]);
 
@@ -446,6 +458,11 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
           <div className="text-[10px] uppercase tracking-widest font-bold text-emerald-400 flex items-center gap-1.5">
             <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
             Grafik Candle
+            {candleSource && (
+              <span className={`text-[8px] font-mono px-1.5 py-0.5 rounded border ${candleSource === 'own' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' : 'bg-amber-500/10 text-amber-400 border-amber-500/30'}`}>
+                SRC:{candleSource}
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-1">
             <button
@@ -475,6 +492,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
             errorMsg={errorMsg} 
             tf={displayTf} 
             setTf={setDisplayTf} 
+            source={candleSource}
             buyLevels={orderBookRaw?.buy ?? []}
             sellLevels={orderBookRaw?.sell ?? []}
           />

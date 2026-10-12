@@ -49,6 +49,7 @@ interface CandleChartProps {
   errorMsg: string;
   tf: string;
   setTf: (tf: string) => void;
+  source?: 'own' | 'pulse' | 'series' | null;
   buyLevels?: OrderBookLevel[];
   sellLevels?: OrderBookLevel[];
 }
@@ -67,6 +68,7 @@ export default function CandleChart({
   errorMsg,
   tf,
   setTf,
+  source = null,
   buyLevels = [],
   sellLevels = [],
 }: CandleChartProps) {
@@ -151,11 +153,14 @@ export default function CandleChart({
     else { pricePrecision = 2; minMove = 0.01; }
 
     // Data fallback dari series Realmarijn berupa candle sintetis
-    // (open===high===low===close). Deteksi itu dan render sebagai line,
-    // bukan candlestick, supaya chart terlihat sebagai garis harga.
+    // (open===high===low===close) dan dirender sebagai line. Sumbernya
+    // diketahui eksplisit (BUKAN tebakan): hanya 'series' yang jadi garis.
+    // OHLC asli yang kebetulan datar (item sepi, 1 tx/bucket) tetap candle.
     const isSeriesFallback =
-      candles.length > 0 &&
-      candles.every((c) => c.open === c.high && c.high === c.low && c.low === c.close);
+      source !== null && source !== undefined
+        ? source === 'series'
+        : candles.length > 0 &&
+          candles.every((c) => c.open === c.high && c.high === c.low && c.low === c.close);
 
     const series = isSeriesFallback
       ? chart.addSeries(LineSeries, {
