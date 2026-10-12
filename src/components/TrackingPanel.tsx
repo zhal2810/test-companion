@@ -693,8 +693,11 @@ export default function TrackingPanel() {
         </div>
       </div>
 
+      {/* Grid 2 kolom di desktop (hemat ruang vertikal), 1 kolom di mobile */}
+      <div className="grid gap-4 lg:grid-cols-2 items-start">
+
       {/* ══════════ SECTION: DONASI MINGGUAN ══════════ */}
-      <div className="bg-[#0C0D13] border border-slate-800 rounded-2xl overflow-hidden">
+      <div className="bg-[#0C0D13] border border-slate-800 rounded-2xl overflow-hidden min-w-0">
         <div className="px-3 py-2.5 border-b border-slate-800 flex items-center justify-between">
           <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
             <DonationIcon className="w-3.5 h-3.5 text-amber-400" /> Donasi Mingguan
@@ -805,12 +808,44 @@ export default function TrackingPanel() {
                 </table>
               </div>
             )}
+            {(donation?.recent?.length || 0) > 0 && (
+              <div>
+                <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                  Donasi yang masuk
+                </div>
+                <div className="overflow-x-auto max-h-64 overflow-y-auto rounded-xl border border-slate-800/60">
+                  <table className="w-full text-left text-xs min-w-[420px]">
+                    <thead className="sticky top-0 bg-[#12141C]">
+                      <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
+                        <th className="px-3 py-2 font-bold">Waktu</th>
+                        <th className="px-3 py-2 font-bold">Donatur</th>
+                        <th className="px-3 py-2 font-bold text-right">Masuk</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {donation!.recent.map((e, i) => (
+                        <tr key={`${e.at}-${i}`} className="border-b border-slate-800/40 hover:bg-slate-800/20">
+                          <td className="px-3 py-2 text-slate-400 whitespace-nowrap">{formatDate(e.at)}</td>
+                          <td className="px-3 py-2 font-semibold text-slate-200">
+                            <div className="flex items-center gap-2">
+                              <Avatar url={avatarFor(e.donorId, e.donorAvatar)} name={donorName(e.donorId, e.donorName)} />
+                              <span>{donorName(e.donorId, e.donorName)}</span>
+                            </div>
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono text-amber-300">+{formatFullMoney(e.money)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
 
       {/* ══════════ SECTION: PAJAK MARKET (1%) ══════════ */}
-      <div className="bg-[#0C0D13] border border-slate-800 rounded-2xl overflow-hidden">
+      <div className="bg-[#0C0D13] border border-slate-800 rounded-2xl overflow-hidden min-w-0">
         <div className="px-3 py-2.5 border-b border-slate-800 flex items-center justify-between">
           <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
             <Coins className="w-3.5 h-3.5 text-emerald-400" /> Pajak Market ({tax?.rate ?? 1}%)
@@ -996,7 +1031,7 @@ export default function TrackingPanel() {
       </div>
 
       {/* ══════════ SECTION: P&L TRADING (sejak 1 Okt) ══════════ */}
-      <div className="bg-[#0C0D13] border border-slate-800 rounded-2xl overflow-hidden">
+      <div className="bg-[#0C0D13] border border-slate-800 rounded-2xl overflow-hidden min-w-0">
         <div className="px-3 py-2.5 border-b border-slate-800 flex items-center justify-between">
           <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
             <TrendingUp className="w-3.5 h-3.5 text-sky-400" /> P&amp;L Trading INDONESIA
@@ -1093,7 +1128,7 @@ export default function TrackingPanel() {
       </div>
 
       {/* ══════════ SECTION: BIAYA NEGARA (oil + paper) ══════════ */}
-      <div className="bg-[#0C0D13] border border-slate-800 rounded-2xl overflow-hidden">
+      <div className="bg-[#0C0D13] border border-slate-800 rounded-2xl overflow-hidden min-w-0">
         <div className="px-3 py-2.5 border-b border-slate-800 flex items-center justify-between">
           <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
             <Coins className="w-3.5 h-3.5 text-orange-400" /> Biaya Negara
@@ -1366,6 +1401,7 @@ export default function TrackingPanel() {
             )}
           </div>
         )}
+      </div>
       </div>
     </div>
   );
