@@ -532,7 +532,7 @@ async function ingestTax(sb: any, countryId: string, weekStart: string, maxPages
 }
 
 // ─── TRADING (P&L negara: kumulatif sejak `from`, mentah di trading_tx) ───
-async function ingestTrading(sb: any, countryId: string, from: string, maxPages: number, startCursor: string | null = null) {
+async function ingestTrading(sb: any, countryId: string, from: string, maxPages: number, startCursor: string | null = null, force = false) {
   const nowIso = new Date().toISOString();
   const fromMs = /^\d{4}-\d{2}-\d{2}$/.test(from)
     ? new Date(`${from}T00:00:00.000Z`).getTime()
@@ -541,6 +541,19 @@ async function ingestTrading(sb: any, countryId: string, from: string, maxPages:
   const { data: mrows } = await sb.from('seller_country').select('seller_id,country_id');
   const sellerCountry = new Map<string, string>();
   for (const r of mrows || []) sellerCountry.set(String(r.seller_id), String(r.country_id));
+
+  // Delta-stop dari data terbaru tersimpan (kecuali force).
+  let stopMs = fromMs;
+  if (!force) {
+    const { data: latest } = await sb
+      .from('trading_tx')
+      .select('created_at')
+      .eq('country_id', countryId)
+      .order('created_at', { ascending: false })
+      .limit(1);
+    const lt = latest?.[0]?.created_at ? new Date(latest[0].created_at).getTime() : 0;
+    if (lt > stopMs) stopMs = lt - 60000;
+  }
 
   let cursor: string | null = startCursor;
   let done = false;
@@ -563,7 +576,7 @@ async function ingestTrading(sb: any, countryId: string, from: string, maxPages:
     for (const tx of items) {
       const t = new Date(tx?.createdAt || 0).getTime();
       if (!Number.isFinite(t)) continue;
-      if (t < fromMs) {
+      if (t < stopMs) {
         done = true;
         stopChunk = true;
         break;
@@ -762,6 +775,59 @@ async function ingestBattles(sb: any) {
   return { ok: true, battles: battles.length, sightings: sightings.length };
 }
 
+// ─── CENSUS (sinkronisasi tambah-saja dari user.getUsersByCountry) ───
+// Endpoint sensus TIDAK lengkap (melewatkan ~41 warga lama) → hanya dipakai
+// untuk MENAMBAH yang belum dikenal, tidak pernah menghapus. Penghapusan/
+// pindah ditangani rotasi verifikasi (getUserLite) seperti biasa.
+async function ingestCensus(sb: any, countryId: string) {
+  const nowIso = new Date().toISOString();
+  const ids: string[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < 20; page++) {
+    const input: Record<string, any> = { countryId, limit: 100 };
+    if (cursor) input.cursor = cursor;
+    const json = await community('user.getUsersByCountry', input);
+    await sleep(350);
+    const items = Array.isArray(json?.result?.data?.items) ? json.result.data.items : [];
+    for (const it of items) {
+      if (it?._id) ids.push(String(it._id));
+    }
+    cursor = json?.result?.data?.nextCursor || null;
+    if (!cursor) break;
+  }
+  if (ids.length === 0) return { ok: false, error: 'sensus kosong' };
+  const known = new Set<string>();
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data: rows } = await sb
+      .from('seller_country')
+      .select('seller_id')
+      .in('seller_id', ids.slice(i, i + 200));
+    for (const r of rows || []) known.add(String(r.seller_id));
+  }
+  const missing = ids.filter((id) => !known.has(id));
+  let added = 0;
+  for (const sid of missing) {
+    try {
+      const json = await community('user.getUserLite', { userId: sid }, 5000);
+      await sleep(350);
+      const u = json?.result?.data;
+      await sb.from('seller_country').upsert(
+        {
+          seller_id: sid,
+          country_id: countryId,
+          username: String(u?.username || ''),
+          source: 'census',
+          verified_at: nowIso,
+          updated_at: nowIso,
+        },
+        { onConflict: 'seller_id' },
+      );
+      added++;
+    } catch { /* lewati */ }
+  }
+  return { ok: true, census: ids.length, added };
+}
+
 function getServiceClient() {
   const url = Deno.env.get('SUPABASE_URL')!;
   // Runtime baru: sb_secret_* (SUPABASE_SECRET_KEY); lama: service_role.
@@ -818,7 +884,7 @@ export default {
       return Response.json({ entity, mode: 'round-robin', results, ms: Date.now() - started });
     }
     if (entity === 'trading') {
-      const r = await ingestTrading(sb, countryId, String(body.from || '2026-10-01'), Number(body.pages) || 25, body.cursor || null);
+      const r = await ingestTrading(sb, countryId, String(body.from || '2026-10-01'), Number(body.pages) || 25, body.cursor || null, !!body.force);
       return Response.json({ entity, ...r, ms: Date.now() - started });
     }
     if (entity === 'country') {
@@ -829,7 +895,11 @@ export default {
       const r = await ingestBattles(sb);
       return Response.json({ entity, ...r, ms: Date.now() - started });
     }
-    return Response.json({ error: 'entity harus: bursa | tax | trading | country | battles' }, { status: 400 });
+    if (entity === 'census') {
+      const r = await ingestCensus(sb, countryId);
+      return Response.json({ entity, ...r, ms: Date.now() - started });
+    }
+    return Response.json({ error: 'entity harus: bursa | tax | trading | country | battles | census' }, { status: 400 });
   } catch (e: any) {
     console.error('[ingest]', e?.message || e);
     return Response.json({ entity, ok: false, error: String(e?.message || e) }, { status: 500 });

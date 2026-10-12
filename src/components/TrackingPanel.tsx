@@ -227,6 +227,8 @@ interface PnlTx {
   quantity: number;
   unitPrice: number;
   side: string;
+  counterpartyId: string;
+  counterpartyName: string;
   at: string;
 }
 interface PnlData {
@@ -283,7 +285,7 @@ export default function TrackingPanel() {
   const [pollCount, setPollCount] = useState(0);
   const pollRef = useRef(0);
 
-  // P&L trading (kumulatif sejak 1 Okt, dari trading_tx)
+  // P&L trading (kumulatif sejak 1 Okt, dari trading_tx) + delta otomatis saat dibuka.
   const [pnl, setPnl] = useState<PnlData | null>(null);
   const [pnlLoading, setPnlLoading] = useState(true);
   const [pnlError, setPnlError] = useState<string | null>(null);
@@ -309,8 +311,23 @@ export default function TrackingPanel() {
   );
 
   useEffect(() => {
-    loadPnl();
-  }, [loadPnl]);
+    let cancelled = false;
+    (async () => {
+      await loadPnl();
+      if (cancelled) return;
+      // Delta ingest ringan (5 halaman) lalu muat ulang bila ada data baru.
+      try {
+        const r = await fetch(`/api/tracker/trading-ingest?countryId=${countryId}&from=2026-10-01&pages=5`);
+        const j = await r.json();
+        if (!cancelled && j.success && (j.data?.newRows || 0) > 0) await loadPnl();
+      } catch {
+        // abaikan — data cache tetap tampil
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [countryId, loadPnl]);
 
   // ─── Load donasi ───
   const loadDonations = useCallback(
@@ -411,6 +428,7 @@ export default function TrackingPanel() {
     for (const e of donation?.recent || []) consider(e.donorId, e.donorName, e.donorAvatar);
     for (const s of tax?.topSellers || []) consider(s.sellerId, s.name, s.avatarUrl);
     for (const t of tax?.recent || []) consider(t.sellerId, t.sellerName, t.sellerAvatar);
+    for (const p of pnl?.recent || []) consider(p.counterpartyId, p.counterpartyName, '');
     if (ids.size === 0) return;
     ids.forEach((id) => pendingRef.current.add(id));
     (async () => {
@@ -430,7 +448,7 @@ export default function TrackingPanel() {
         }),
       );
     })();
-  }, [donation, tax, usernameCache, avatarCache]);
+  }, [donation, tax, pnl, usernameCache, avatarCache]);
 
   const donorName = useCallback(
     (id: string, fallback: string): string => {
@@ -1142,12 +1160,14 @@ export default function TrackingPanel() {
                   Riwayat transaksi
                 </div>
                 <div className="overflow-x-auto max-h-72 overflow-y-auto rounded-xl border border-slate-800/60">
-                  <table className="w-full text-left text-xs min-w-[520px]">
+                  <table className="w-full text-left text-xs min-w-[640px]">
                     <thead className="sticky top-0 bg-[#12141C]">
                       <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
                         <th className="px-3 py-2 font-bold">Waktu</th>
                         <th className="px-3 py-2 font-bold">Item</th>
                         <th className="px-3 py-2 font-bold">Arah</th>
+                        <th className="px-3 py-2 font-bold">Lawan</th>
+                        <th className="px-3 py-2 font-bold">Lawan</th>
                         <th className="px-3 py-2 font-bold text-right">Qty × Harga</th>
                         <th className="px-3 py-2 font-bold text-right">Total</th>
                       </tr>
@@ -1173,6 +1193,7 @@ export default function TrackingPanel() {
                               <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">BELI</span>
                             )}
                           </td>
+                          <td className="px-3 py-2 text-slate-300 max-w-[140px] truncate" title={donorName(t.counterpartyId, t.counterpartyName)}>{donorName(t.counterpartyId, t.counterpartyName)}</td>
                           <td className="px-3 py-2 text-right font-mono text-slate-300">
                             {t.quantity.toLocaleString('id-ID')} × {formatFullMoney(t.unitPrice)}
                           </td>

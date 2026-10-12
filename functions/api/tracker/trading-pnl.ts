@@ -3,6 +3,7 @@
 // Instan (tanpa paginasi API) — ingest dilakukan terpisah via trading-ingest.
 //
 // GET /api/tracker/trading-pnl?countryId=&from=2026-10-01
+import { callCommunity } from '../_shared/community';
 import { getSupabaseCreds, sbSelect } from '../_shared/supabase';
 
 const ALLOWED_ORIGINS = [
@@ -14,6 +15,12 @@ const ALLOWED_ORIGINS = [
 const DEFAULT_COUNTRY_ID = '6813b6d546e731854c7ac829'; // Indonesia
 const DEFAULT_FROM = '2026-10-01';
 const CACHE_TTL_SECONDS = 300;
+const USER_CACHE_TTL_SECONDS = 60 * 60 * 24;
+
+function userCacheUrl(uid: string): URL {
+  const safe = uid.replace(/[^a-zA-Z0-9_-]/g, '_');
+  return new URL(`https://cache.internal/__tracker_user_cache/${safe}`);
+}
 
 function getCorsHeaders(request: Request): Record<string, string> {
   const origin = request.headers.get('origin') || '';
@@ -117,8 +124,48 @@ export const onRequestGet: PagesFunction = async (context) => {
     const recent: any[] = await sbSelect(
       creds,
       'trading_tx',
-      `country_id=eq.${countryId}&created_at=gte.${from}T00:00:00.000Z&select=item_code,money,quantity,unit_price,is_buy,is_sell,created_at&order=created_at.desc&limit=30`,
+      `country_id=eq.${countryId}&created_at=gte.${from}T00:00:00.000Z&select=item_code,money,quantity,unit_price,is_buy,is_sell,buyer_id,seller_id,created_at&order=created_at.desc&limit=30`,
     ).catch(() => []);
+
+    // Nama lawan (cache dulu semua; resolve maksimal 12 yang miss).
+    const partyIds = [...new Set(
+      recent.flatMap((r: any) => [r.is_buy ? String(r.seller_id || '') : String(r.buyer_id || '')]).filter(Boolean),
+    )].slice(0, 25);
+    const partyNames = new Map<string, string>();
+    const partyMiss: string[] = [];
+    try {
+      const cache = caches.default;
+      for (const pid of partyIds) {
+        try {
+          const hit = await cache.match(userCacheUrl(pid));
+          if (hit) {
+            const j = (await hit.json()) as { username?: string };
+            if (j?.username) {
+              partyNames.set(pid, j.username);
+              continue;
+            }
+          }
+        } catch { /* miss */ }
+        partyMiss.push(pid);
+      }
+    } catch { /* tanpa cache */ }
+    for (const pid of partyMiss.slice(0, 12)) {
+      try {
+        const json = await callCommunity('user.getUserLite', { userId: pid }, 5000);
+        const u = json?.result?.data;
+        if (u?.username) {
+          partyNames.set(pid, String(u.username));
+          try {
+            await caches.default.put(
+              userCacheUrl(pid),
+              new Response(JSON.stringify({ username: String(u.username), avatarUrl: u?.avatarUrl || '' }), {
+                headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${USER_CACHE_TTL_SECONDS}` },
+              }),
+            );
+          } catch { /* abaikan */ }
+        }
+      } catch { /* abaikan */ }
+    }
 
     const payload = {
       success: true,
@@ -133,14 +180,19 @@ export const onRequestGet: PagesFunction = async (context) => {
         net: totalSell - totalBuy,
         txCount: rows.length,
         items,
-        recent: recent.map((r: any) => ({
-          itemCode: r.item_code,
-          money: toNumber(r.money),
-          quantity: toNumber(r.quantity),
-          unitPrice: toNumber(r.unit_price),
-          side: r.is_sell && r.is_buy ? 'both' : r.is_sell ? 'sell' : 'buy',
-          at: r.created_at,
-        })),
+        recent: recent.map((r: any) => {
+          const pid = r.is_buy ? String(r.seller_id || '') : String(r.buyer_id || '');
+          return {
+            itemCode: r.item_code,
+            money: toNumber(r.money),
+            quantity: toNumber(r.quantity),
+            unitPrice: toNumber(r.unit_price),
+            side: r.is_sell && r.is_buy ? 'both' : r.is_sell ? 'sell' : 'buy',
+            counterpartyId: pid,
+            counterpartyName: partyNames.get(pid) || '',
+            at: r.created_at,
+          };
+        }),
       },
     };
 

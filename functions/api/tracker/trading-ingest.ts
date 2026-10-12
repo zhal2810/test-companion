@@ -59,6 +59,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     : new Date(`${DEFAULT_FROM}T00:00:00.000Z`).getTime();
   const pages = Math.max(1, Math.min(MAX_PAGES, Number(url.searchParams.get('pages')) || DEFAULT_PAGES));
   let cursor: string | null = url.searchParams.get('cursor') || null;
+  const forceFull = url.searchParams.has('_');
 
   const creds = getSupabaseCreds((context as any)?.env || {});
   if (!creds) {
@@ -71,6 +72,22 @@ export const onRequestGet: PagesFunction = async (context) => {
   try {
     const cache = caches.default;
     const nowIso = new Date().toISOString();
+
+    // Delta-stop: berhenti di data terbaru tersimpan (kecuali force).
+    let stopMs = fromMs;
+    if (!forceFull) {
+      try {
+        const latest: any[] = await sbSelect(
+          creds,
+          'trading_tx',
+          `country_id=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`,
+        );
+        const lt = latest[0]?.created_at ? new Date(latest[0].created_at).getTime() : 0;
+        if (lt > stopMs) stopMs = lt - 60000;
+      } catch {
+        // tabel belum ada -> backfill penuh
+      }
+    }
 
     // Peta seller milik sendiri (tumbuh bersama tax ingest — dipakai ulang).
     const mapRows: any[] = await sbSelect(
@@ -110,7 +127,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       for (const tx of items) {
         const t = new Date(tx?.createdAt || 0).getTime();
         if (!Number.isFinite(t)) continue;
-        if (t < fromMs) {
+        if (t < stopMs) {
           done = true;
           stopChunk = true;
           break;

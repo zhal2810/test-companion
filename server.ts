@@ -816,11 +816,20 @@ async function startServer() {
     const fromMs = /^\d{4}-\d{2}-\d{2}$/.test(fromParam) ? new Date(`${fromParam}T00:00:00.000Z`).getTime() : new Date('2026-10-01T00:00:00.000Z').getTime();
     const pages = Math.max(1, Math.min(40, Number(req.query.pages) || 25));
     let cursor: string | null = (req.query.cursor as string) || null;
+    const forceFull = ('_' in (req.query as any));
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
     if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
     try {
       const nowIso = new Date().toISOString();
+      let stopMs = fromMs;
+      if (!forceFull) {
+        try {
+          const latest: any[] = await sbDev(sbUrl, sbKey, `trading_tx?country_id=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`);
+          const lt = latest[0]?.created_at ? new Date(latest[0].created_at).getTime() : 0;
+          if (lt > stopMs) stopMs = lt - 60000;
+        } catch { /* backfill penuh */ }
+      }
       const mapRows: any[] = await sbDev(sbUrl, sbKey, `seller_country?select=seller_id,country_id,username`).catch(() => []);
       const sellerCountry = new Map<string, string>();
       for (const r of mapRows) sellerCountry.set(String(r.seller_id), String(r.country_id));
@@ -843,7 +852,7 @@ async function startServer() {
         for (const tx of items) {
           const t = new Date(tx?.createdAt || 0).getTime();
           if (!Number.isFinite(t)) continue;
-          if (t < fromMs) { done = true; stopChunk = true; break; }
+          if (t < stopMs) { done = true; stopChunk = true; break; }
           scanned++;
           raws.push({ tx, t, money: Number(tx?.money) || 0, qty: Number(tx?.quantity) || 0 });
         }
@@ -896,7 +905,7 @@ async function startServer() {
     try {
       const rows: any[] = [];
       for (let off = 0; off < 50000; off += 1000) {
-        const page: any[] = await sbDev(sbUrl, sbKey, `trading_tx?country_id=eq.${countryId}&created_at=gte.${from}T00:00:00.000Z&select=item_code,money,is_buy,is_sell,created_at&order=created_at.asc&limit=1000&offset=${off}`).catch(() => []);
+        const page: any[] = await sbDev(sbUrl, sbKey, `trading_tx?country_id=eq.${countryId}&created_at=gte.${from}T00:00:00.000Z&select=item_code,money,quantity,unit_price,is_buy,is_sell,buyer_id,seller_id,created_at&order=created_at.asc&limit=1000&offset=${off}`).catch(() => []);
         rows.push(...page);
         if (page.length < 1000) break;
       }
@@ -915,6 +924,14 @@ async function startServer() {
           e.tx++;
         }
       }
+      const recentRows = rows
+        .slice()
+        .sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at)))
+        .slice(0, 30);
+      const partyIds = [...new Set(
+        recentRows.flatMap((r: any) => [r.is_buy ? String(r.seller_id || '') : String(r.buyer_id || '')]).filter(Boolean),
+      )].slice(0, 25);
+      const partyMap = await fetchUserLiteThrottled(partyIds);
       res.json({
         success: true,
         data: {
@@ -922,18 +939,19 @@ async function startServer() {
           totalBuy, buyCount, totalSell, sellCount, net: totalSell - totalBuy, txCount: rows.length,
           items: [...byItem.entries()].map(([itemCode, e]) => ({ itemCode, ...e, net: e.sell - e.buy }))
             .sort((a, b) => (b.buy + b.sell) - (a.buy + a.sell)),
-          recent: rows
-            .slice()
-            .sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at)))
-            .slice(0, 30)
-            .map((r: any) => ({
+          recent: recentRows.map((r: any) => {
+            const pid = r.is_buy ? String(r.seller_id || '') : String(r.buyer_id || '');
+            return {
               itemCode: r.item_code,
               money: Number(r.money) || 0,
               quantity: Number(r.quantity) || 0,
               unitPrice: Number(r.unit_price) || 0,
               side: r.is_sell && r.is_buy ? 'both' : r.is_sell ? 'sell' : 'buy',
+              counterpartyId: pid,
+              counterpartyName: partyMap.get(pid)?.username || '',
               at: r.created_at,
-            })),
+            };
+          }),
         },
       });
     } catch (err: any) {
