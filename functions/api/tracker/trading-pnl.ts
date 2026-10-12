@@ -114,6 +114,12 @@ export const onRequestGet: PagesFunction = async (context) => {
       .map(([itemCode, e]) => ({ itemCode, ...e, net: e.sell - e.buy }))
       .sort((a, b) => b.buy + b.sell - (a.buy + a.sell));
 
+    const recent: any[] = await sbSelect(
+      creds,
+      'trading_tx',
+      `country_id=eq.${countryId}&created_at=gte.${from}T00:00:00.000Z&select=item_code,money,quantity,unit_price,is_buy,is_sell,created_at&order=created_at.desc&limit=30`,
+    ).catch(() => []);
+
     const payload = {
       success: true,
       data: {
@@ -127,6 +133,14 @@ export const onRequestGet: PagesFunction = async (context) => {
         net: totalSell - totalBuy,
         txCount: rows.length,
         items,
+        recent: recent.map((r: any) => ({
+          itemCode: r.item_code,
+          money: toNumber(r.money),
+          quantity: toNumber(r.quantity),
+          unitPrice: toNumber(r.unit_price),
+          side: r.is_sell && r.is_buy ? 'both' : r.is_sell ? 'sell' : 'buy',
+          at: r.created_at,
+        })),
       },
     };
 

@@ -922,6 +922,18 @@ async function startServer() {
           totalBuy, buyCount, totalSell, sellCount, net: totalSell - totalBuy, txCount: rows.length,
           items: [...byItem.entries()].map(([itemCode, e]) => ({ itemCode, ...e, net: e.sell - e.buy }))
             .sort((a, b) => (b.buy + b.sell) - (a.buy + a.sell)),
+          recent: rows
+            .slice()
+            .sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at)))
+            .slice(0, 30)
+            .map((r: any) => ({
+              itemCode: r.item_code,
+              money: Number(r.money) || 0,
+              quantity: Number(r.quantity) || 0,
+              unitPrice: Number(r.unit_price) || 0,
+              side: r.is_sell && r.is_buy ? 'both' : r.is_sell ? 'sell' : 'buy',
+              at: r.created_at,
+            })),
         },
       });
     } catch (err: any) {
@@ -945,11 +957,12 @@ async function startServer() {
     const LAW_KINDS = new Set(['defensivePactFormed', 'warDeclared', 'countryMoneyTransfer', 'newPresident']);
     try {
       const nowIso = new Date().toISOString();
-      const [countryJson, regionsJson, gameJson, pricesJson] = await Promise.all([
+      const [countryJson, regionsJson, gameJson, pricesJson, diploJson] = await Promise.all([
         callCommunity('country.getCountryById', { countryId }, 8000),
         callCommunity('region.getRegionsObject', {}, 15000),
         callCommunity('gameConfig.getGameConfig', {}, 8000).catch(() => null),
         callCommunity('itemTrading.getPrices', {}, 6000).catch(() => null),
+        callCommunity('countryDiplomacy.getByCountry', { countryId }, 8000).catch(() => null),
       ]);
       const country = countryJson?.result?.data;
       if (!country) return res.status(502).json({ success: false, error: 'Country tidak ditemukan' });
@@ -960,6 +973,9 @@ async function startServer() {
       const pactIds: string[] = Array.isArray(country.defensivePacts) ? country.defensivePacts : [];
       const enemyId: string = country.enemy || '';
       const allianceId: string = country.allianceId || '';
+      const allySet = new Set<string>();
+      if (Array.isArray(country.allies)) for (const a of country.allies) allySet.add(String(a));
+      for (const p of pactIds) allySet.add(String(p));
       let allianceAvgDev = 0, allianceMembers = 0, allianceName = '';
       if (allianceId) {
         try {
@@ -969,6 +985,9 @@ async function startServer() {
             allianceAvgDev = num(ad.averageDevelopment);
             allianceMembers = Array.isArray(ad.memberCountries) ? ad.memberCountries.length : 0;
             allianceName = String(ad.name || '');
+            if (Array.isArray(ad.memberCountries)) {
+              for (const m of ad.memberCountries) allySet.add(String((m as any)?.country || m));
+            }
           }
         } catch { /* abaikan */ }
       }
@@ -1004,15 +1023,23 @@ async function startServer() {
       }
       regions.sort((a, b) => b.oilPerHour - a.oilPerHour);
       oilPerHour = r2(oilPerHour);
+      const diplo = (diploJson as any)?.result?.data;
+      const enemyFidelity = num(diplo?.swornEnemy?.bonusPercent) || 10;
+      const enemyDamages = num(diplo?.swornEnemy?.damagesDealt);
+      const fidelityLive = !!diplo?.swornEnemy;
+      const diploPacts: { partner: string; bonus: number; damages: number }[] = Array.isArray(diplo?.defensivePacts)
+        ? diplo.defensivePacts.map((p: any) => ({ partner: String(p?.partner || ''), bonus: num(p?.bonusPercent), damages: num(p?.damagesDealt) }))
+        : [];
       const pactUnit = Math.floor(avgDev / 10);
       const upkeepAlliance = allianceId ? r2(avgDev + 0.5 * (allianceMembers > 0 ? allianceAvgDev / allianceMembers : 0)) : 0;
-      const upkeepEnemy = enemyId ? r2(pactUnit * 10 * 2) : 0;
+      const upkeepEnemy = enemyId ? r2(pactUnit * enemyFidelity * 2) : 0;
       const upkeepPacts = r2(pactUnit * 5 * pactIds.length * 0.5);
       const citizenFactor = Math.max(1, Math.floor(activePop / 5));
       let lawEvents: any[] = [];
       let done = false, scanned = 0, newRows = 0;
       let stopAt = fromMs;
-      if (sbUrl && sbKey) {
+      const forceFull = ('_' in (req.query as any));
+      if (!forceFull && sbUrl && sbKey) {
         try {
           const latest: any[] = await sbDev(sbUrl, sbKey, `law_spend?country_id=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`);
           if (latest[0]?.created_at) {
@@ -1049,7 +1076,21 @@ async function startServer() {
           const detail: Record<string, any> = { eventType: type };
           if (type === 'defensivePactFormed') paper = r2((10 * avgDev) / 10);
           else if (type === 'warDeclared') { detail.side = String(ev?.data?.attackerCountry || '') === countryId ? 'attacker' : 'defender'; paper = null; }
-          else if (type === 'countryMoneyTransfer') { const money = num(ev?.data?.money); detail.money = money; paper = null; }
+          else if (type === 'countryMoneyTransfer') {
+            const money = num(ev?.data?.money);
+            const sender = countries[0] || '';
+            const other = countries.find((c) => c !== countryId) || '';
+            if (sender === countryId) {
+              const feeRate = allySet.has(other) ? 0.5 : 1;
+              paper = r2(money * feeRate);
+              detail.money = money;
+              detail.direction = 'out';
+              detail.feeRate = feeRate;
+              detail.to = other;
+            } else {
+              continue; // kita penerima -> tidak ada biaya
+            }
+          }
           else if (type === 'newPresident') coins = 20;
           lawEvents.push({ event_id: String(ev?._id || ''), country_id: countryId, kind: type, paper, coins, detail, created_at: new Date(t).toISOString(), inserted_at: nowIso });
         }
@@ -1058,7 +1099,7 @@ async function startServer() {
         if (!cursor) { done = true; break; }
       }
       if (sbUrl && sbKey && lawEvents.length > 0) {
-        const inserted: any[] = await sbDevUpsert(sbUrl, sbKey, 'law_spend', lawEvents, 'event_id', false).catch(() => []) || [];
+        const inserted: any[] = await sbDevUpsert(sbUrl, sbKey, 'law_spend', lawEvents, 'event_id', true).catch(() => []) || [];
         newRows = inserted.length;
       }
       let spendRows: any[] = [];
@@ -1085,13 +1126,41 @@ async function startServer() {
           ordersPaper = Math.round(ordersPaper * 100) / 100;
         } catch { /* abaikan */ }
       }
+      const pactNames = new Map<string, string>();
+      for (const p of diploPacts) {
+        if (!p.partner) continue;
+        const hit = devCountryNameCache.get(p.partner);
+        if (hit) {
+          pactNames.set(p.partner, hit);
+          continue;
+        }
+        try {
+          const cj = await callCommunity('country.getCountryById', { countryId: p.partner }, 5000);
+          const nm = String((cj as any)?.result?.data?.name || p.partner.slice(0, 6));
+          devCountryNameCache.set(p.partner, nm);
+          pactNames.set(p.partner, nm);
+        } catch {
+          pactNames.set(p.partner, p.partner.slice(0, 6));
+        }
+      }
       res.json({
         success: true,
         data: {
           countryId, from: fromParam, fetchedAt: nowIso,
           inputs: { averageDevelopment: avgDev, activePopulation: activePop, citizenFactor, pactCount: pactIds.length, enemyId, allianceId, allianceName, allianceAvgDev: r2(allianceAvgDev), allianceMembers, oilPrice: r2(oilPrice) },
           oil: { perHour: oilPerHour, perDay: r2(oilPerHour * 24), goldPerDay: r2(oilPerHour * 24 * oilPrice), regions },
-          upkeep: { alliance: upkeepAlliance, enemy: upkeepEnemy, fidelity: 10, fidelityLive: false, pacts: upkeepPacts, pactUnit, total: r2(upkeepAlliance + upkeepEnemy + upkeepPacts) },
+          upkeep: {
+            alliance: upkeepAlliance, enemy: upkeepEnemy, enemyDamages,
+            fidelity: enemyFidelity, fidelityLive,
+            pacts: upkeepPacts, pactUnit,
+            pactDetail: diploPacts.map((p) => ({
+              partnerId: p.partner,
+              partnerName: pactNames.get(p.partner) || p.partner.slice(0, 6),
+              bonus: p.bonus,
+              damages: p.damages,
+            })),
+            total: r2(upkeepAlliance + upkeepEnemy + upkeepPacts),
+          },
           calculator: {
             orders: { low: 5 * citizenFactor, medium: 10 * citizenFactor, high: 20 * citizenFactor, vsEnemyFactor: 0.5 },
             laws: [
@@ -1099,10 +1168,6 @@ async function startServer() {
               { key: 'create_alliance', label: 'Create Alliance', base: lawBase.create_alliance, cost: r2((lawBase.create_alliance * avgDev) / 10) },
               { key: 'set_color_scheme', label: 'Set Country Color', base: lawBase.set_color_scheme, cost: r2((lawBase.set_color_scheme * avgDev) / 10) },
               { key: 'propose_pact', label: 'Propose Defensive Pact', base: 10, cost: r2((10 * avgDev) / 10), estimatedBase: true },
-              { key: 'declare_war', label: 'Declare War', base: null, cost: null, unknownBase: true },
-              { key: 'election', label: 'Elections (President/Congress)', base: null, cost: 20, unit: 'coins' },
-              { key: 'break_pact', label: 'Break Defensive Pact', base: 0, cost: 0 },
-              { key: 'remove_enemy', label: 'Remove Enemy', base: 0, cost: 0 },
               { key: 'transfer_fee', label: 'Transfer Money fee', base: null, cost: null, note: '50% ally / 100% eksternal (paper)' },
             ],
           },

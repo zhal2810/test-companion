@@ -16,7 +16,7 @@
 //
 // GET /api/tracker/state-costs?countryId=&from=2026-10-01&cursor=&pages=15
 import { callCommunity } from '../_shared/community';
-import { getSupabaseCreds, sbSelect, sbUpsertNew } from '../_shared/supabase';
+import { getSupabaseCreds, sbSelect, sbUpsert, sbUpsertNew } from '../_shared/supabase';
 
 const ALLOWED_ORIGINS = [
   'https://test-companion.pages.dev',
@@ -81,11 +81,12 @@ export const onRequestGet: PagesFunction = async (context) => {
     const nowIso = new Date().toISOString();
 
     // 1) Country + alliance + regions + gameConfig(law) + oil price (paralel).
-    const [countryJson, regionsJson, gameJson, pricesJson] = await Promise.all([
+    const [countryJson, regionsJson, gameJson, pricesJson, diploJson] = await Promise.all([
       callCommunity('country.getCountryById', { countryId }, 8000),
       callCommunity('region.getRegionsObject', {}, 15000),
       callCommunity('gameConfig.getGameConfig', {}, 8000).catch(() => null),
       callCommunity('itemTrading.getPrices', {}, 6000).catch(() => null),
+      callCommunity('countryDiplomacy.getByCountry', { countryId }, 8000).catch(() => null),
     ]);
     const country = countryJson?.result?.data;
     if (!country) {
@@ -96,6 +97,10 @@ export const onRequestGet: PagesFunction = async (context) => {
     const pactIds: string[] = Array.isArray(country.defensivePacts) ? country.defensivePacts : [];
     const enemyId: string = country.enemy || '';
     const allianceId: string = country.allianceId || '';
+    // Himpunan "ally" untuk fee transfer: allies[] + pact partners + se-aliansi.
+    const allySet = new Set<string>();
+    if (Array.isArray(country.allies)) for (const a of country.allies) allySet.add(String(a));
+    for (const p of pactIds) allySet.add(String(p));
 
     let allianceAvgDev = 0;
     let allianceMembers = 0;
@@ -108,6 +113,9 @@ export const onRequestGet: PagesFunction = async (context) => {
           allianceAvgDev = toNumber(ad.averageDevelopment);
           allianceMembers = Array.isArray(ad.memberCountries) ? ad.memberCountries.length : 0;
           allianceName = String(ad.name || '');
+          if (Array.isArray(ad.memberCountries)) {
+            for (const m of ad.memberCountries) allySet.add(String((m as any)?.country || m));
+          }
         }
       } catch {
         // abaikan
@@ -165,11 +173,47 @@ export const onRequestGet: PagesFunction = async (context) => {
     oilPerHour = round2(oilPerHour);
 
     // 3) Paper upkeep harian.
+    // Diplomasi live: fidelity enemy + bonus per pact (pengganti konstanta).
+    const diplo = diploJson?.result?.data;
+    const enemyFidelity = toNumber(diplo?.swornEnemy?.bonusPercent) || FIDELITY_DEFAULT;
+    const enemyDamages = toNumber(diplo?.swornEnemy?.damagesDealt);
+    const diploPacts: { partner: string; bonus: number; damages: number }[] = Array.isArray(diplo?.defensivePacts)
+      ? diplo.defensivePacts.map((p: any) => ({
+          partner: String(p?.partner || ''),
+          bonus: toNumber(p?.bonusPercent),
+          damages: toNumber(p?.damagesDealt),
+        }))
+      : [];
     const pactUnit = Math.floor(avgDev / 10);
     const upkeepAlliance = allianceId ? round2(avgDev + 0.5 * (allianceMembers > 0 ? allianceAvgDev / allianceMembers : 0)) : 0;
-    const upkeepEnemy = enemyId ? round2(pactUnit * FIDELITY_DEFAULT * 2) : 0;
+    const upkeepEnemy = enemyId ? round2(pactUnit * enemyFidelity * 2) : 0;
     const upkeepPacts = round2(pactUnit * 5 * pactIds.length * 0.5);
     const upkeepTotal = round2(upkeepAlliance + upkeepEnemy + upkeepPacts);
+
+    // Nama partner pact (cache 24 jam).
+    const pactNames = new Map<string, string>();
+    try {
+      const cache = caches.default;
+      for (const p of diploPacts) {
+        if (!p.partner) continue;
+        const key = new URL(`https://cache.internal/__tracker_country_name/${p.partner.replace(/[^a-zA-Z0-9_-]/g, '_')}`);
+        let nm = '';
+        try {
+          const hit = await cache.match(key);
+          if (hit) nm = String(((await hit.json()) as any)?.name || '');
+        } catch { /* miss */ }
+        if (!nm) {
+          try {
+            const cj = await callCommunity('country.getCountryById', { countryId: p.partner }, 5000);
+            nm = String(cj?.result?.data?.name || p.partner.slice(0, 6));
+            await cache.put(key, new Response(JSON.stringify({ name: nm }), {
+              headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=86400' },
+            })).catch(() => null);
+          } catch { nm = p.partner.slice(0, 6); }
+        }
+        pactNames.set(p.partner, nm);
+      }
+    } catch { /* abaikan */ }
 
     // 4) Kalkulator harga aksi.
     const citizenFactor = Math.max(1, Math.floor(activePop / 5));
@@ -184,10 +228,6 @@ export const onRequestGet: PagesFunction = async (context) => {
       { key: 'create_alliance', label: 'Create Alliance', base: lawBase.create_alliance, cost: round2((lawBase.create_alliance * avgDev) / 10) },
       { key: 'set_color_scheme', label: 'Set Country Color', base: lawBase.set_color_scheme, cost: round2((lawBase.set_color_scheme * avgDev) / 10) },
       { key: 'propose_pact', label: 'Propose Defensive Pact', base: 10, cost: round2((10 * avgDev) / 10), estimatedBase: true },
-      { key: 'declare_war', label: 'Declare War', base: null as number | null, cost: null as number | null, unknownBase: true },
-      { key: 'election', label: 'Elections (President/Congress)', base: null as number | null, cost: 20, unit: 'coins' },
-      { key: 'break_pact', label: 'Break Defensive Pact', base: 0, cost: 0 },
-      { key: 'remove_enemy', label: 'Remove Enemy', base: 0, cost: 0 },
       { key: 'transfer_fee', label: 'Transfer Money fee', base: null as number | null, cost: null as number | null, note: '50% ally / 100% eksternal (paper)' },
     ];
 
@@ -197,8 +237,10 @@ export const onRequestGet: PagesFunction = async (context) => {
     let scanned = 0;
     let newRows = 0;
     // Batas awal = event terbaru tersimpan (delta) atau fromMs (backfill).
+    // Force refresh (?) = jalan penuh dari terbaru sampai fromMs (hitung ulang).
     let stopAt = fromMs;
-    if (creds) {
+    const forceFull = url.searchParams.has('_');
+    if (!forceFull && creds) {
       try {
         const latest: any[] = await sbSelect(
           creds,
@@ -255,9 +297,18 @@ export const onRequestGet: PagesFunction = async (context) => {
           detail = { ...detail, side: isAttacker ? 'attacker' : 'defender' };
           paper = null; // base Declare War belum diketahui
         } else if (type === 'countryMoneyTransfer') {
+          // Konvensi: countries[0] = pengirim (terverifikasi kasus ID->Laos).
+          // Fee paper hanya bila kita yang kirim: 50% ke ally (allies/pact/se-aliansi), 100% eksternal.
           const money = toNumber(ev?.data?.money);
-          detail = { ...detail, money };
-          paper = null; // fee butuh arah transfer (cek manual)
+          const sender = countries[0] || '';
+          const other = countries.find((c) => c !== countryId) || '';
+          if (sender === countryId) {
+            const feeRate = allySet.has(other) ? 0.5 : 1;
+            paper = round2(money * feeRate);
+            detail = { ...detail, money, direction: 'out', feeRate, to: other };
+          } else {
+            continue; // kita penerima -> tidak ada biaya, jangan simpan
+          }
         } else if (type === 'newPresident') {
           coins = 20;
         }
@@ -280,7 +331,8 @@ export const onRequestGet: PagesFunction = async (context) => {
       }
     }
     if (creds && lawEvents.length > 0) {
-      const inserted: any[] = await sbUpsertNew(creds, 'law_spend', lawEvents, 'event_id').catch(() => []);
+      // Merge (bukan ignore) supaya paper yang dihitung ulang menimpa baris lama.
+      const inserted: any[] = await sbUpsert(creds, 'law_spend', lawEvents, 'event_id').catch(() => []);
       newRows = (inserted || []).length;
     } else if (creds && done) {
       // Tandai selesai via baris penjaga? Cukup mengandalkan stopAt berikutnya.
@@ -357,10 +409,17 @@ export const onRequestGet: PagesFunction = async (context) => {
           upkeep: {
             alliance: upkeepAlliance,
             enemy: upkeepEnemy,
-            fidelity: FIDELITY_DEFAULT,
-            fidelityLive: false,
+            enemyDamages,
+            fidelity: enemyFidelity,
+            fidelityLive: !!diplo?.swornEnemy,
             pacts: upkeepPacts,
             pactUnit,
+            pactDetail: diploPacts.map((p) => ({
+              partnerId: p.partner,
+              partnerName: pactNames.get(p.partner) || p.partner.slice(0, 6),
+              bonus: p.bonus,
+              damages: p.damages,
+            })),
             total: upkeepTotal,
           },
           calculator: { orders, laws },

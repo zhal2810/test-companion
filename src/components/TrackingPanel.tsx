@@ -190,10 +190,12 @@ interface StateCosts {
   upkeep: {
     alliance: number;
     enemy: number;
+    enemyDamages: number;
     fidelity: number;
     fidelityLive: boolean;
     pacts: number;
     pactUnit: number;
+    pactDetail: { partnerId: string; partnerName: string; bonus: number; damages: number }[];
     total: number;
   };
   calculator: {
@@ -219,6 +221,14 @@ interface PnlItem {
   net: number;
   tx: number;
 }
+interface PnlTx {
+  itemCode: string;
+  money: number;
+  quantity: number;
+  unitPrice: number;
+  side: string;
+  at: string;
+}
 interface PnlData {
   from: string;
   fetchedAt: string;
@@ -229,6 +239,7 @@ interface PnlData {
   net: number;
   txCount: number;
   items: PnlItem[];
+  recent: PnlTx[];
 }
 
 // Avatar bulat + fallback inisial bila tidak ada/gagal load.
@@ -449,6 +460,7 @@ export default function TrackingPanel() {
   const costsPollRef = useRef(0);
   const [battleOrders, setBattleOrders] = useState<BattleOrder[]>([]);
   const [openDay, setOpenDay] = useState<string | null>(null);
+  const [oilOpen, setOilOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -484,7 +496,9 @@ export default function TrackingPanel() {
       } else if (e.kind === 'warDeclared') {
         rows.push({ at: e.at, kind: 'law', title: `War declared (${d.side || '?'})`, sub: 'base TBD', paper: null, coins: null });
       } else if (e.kind === 'countryMoneyTransfer') {
-        rows.push({ at: e.at, kind: 'law', title: `Transfer ${formatFullMoney(Number(d.money) || 0)}`, sub: 'arah fee TBD', paper: null, coins: null });
+        const rate = Number(d.feeRate ?? 1);
+        const dir = d.direction === 'out' ? 'keluar' : 'masuk';
+        rows.push({ at: e.at, kind: 'law', title: `Transfer ${formatFullMoney(Number(d.money) || 0)} (${dir})`, sub: d.direction === 'out' ? `fee ${rate * 100}%` : '', paper: e.paper, coins: null });
       } else if (e.kind === 'newPresident') {
         rows.push({ at: e.at, kind: 'law', title: 'Presiden baru', sub: '', paper: null, coins: e.coins });
       }
@@ -537,14 +551,13 @@ export default function TrackingPanel() {
       }));
   }, [costs, battleOrders]);
 
-  useEffect(() => {
-    if (openDay === null && spendDays.length > 0) setOpenDay(spendDays[0].day);
-  }, [spendDays, openDay]);
+  // Accordion hari default TERTUTUP (buka manual per tanggal).
 
   const fetchCostsPage = useCallback(
-    async (cursor: string | null, cid: string) => {
+    async (cursor: string | null, cid: string, force = false) => {
       const params = new URLSearchParams({ countryId: cid, from: '2026-10-01', pages: '15' });
       if (cursor) params.set('cursor', cursor);
+      if (force) params.set('_', String(Date.now()));
       const res = await fetch(`/api/tracker/state-costs?${params.toString()}`);
       const json = await res.json();
       if (!json.success || !json.data) throw new Error(json.error || 'Gagal memuat biaya negara');
@@ -559,7 +572,6 @@ export default function TrackingPanel() {
       const runId = costsPollRef.current;
       setCostsLoading(true);
       setCostsError(null);
-      void force;
       (async () => {
         try {
           let cursor: string | null = null;
@@ -567,7 +579,7 @@ export default function TrackingPanel() {
           // eslint-disable-next-line no-constant-condition
           while (true) {
             if (costsPollRef.current !== runId) return;
-            const data = await fetchCostsPage(cursor, countryId);
+            const data = await fetchCostsPage(cursor, countryId, force && rounds === 0);
             if (costsPollRef.current !== runId) return;
             setCosts(data);
             setCostsLoading(false);
@@ -1123,6 +1135,55 @@ export default function TrackingPanel() {
                 </table>
               </div>
             )}
+
+            {(pnl.recent?.length || 0) > 0 && (
+              <div>
+                <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                  Riwayat transaksi
+                </div>
+                <div className="overflow-x-auto max-h-72 overflow-y-auto rounded-xl border border-slate-800/60">
+                  <table className="w-full text-left text-xs min-w-[520px]">
+                    <thead className="sticky top-0 bg-[#12141C]">
+                      <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
+                        <th className="px-3 py-2 font-bold">Waktu</th>
+                        <th className="px-3 py-2 font-bold">Item</th>
+                        <th className="px-3 py-2 font-bold">Arah</th>
+                        <th className="px-3 py-2 font-bold text-right">Qty × Harga</th>
+                        <th className="px-3 py-2 font-bold text-right">Total</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pnl.recent.map((t, i) => (
+                        <tr key={`${t.at}-${i}`} className="border-b border-slate-800/40 hover:bg-slate-800/20">
+                          <td className="px-3 py-2 text-slate-400 whitespace-nowrap">{formatDate(t.at)}</td>
+                          <td className="px-3 py-2">
+                            <div className="flex items-center gap-2">
+                              <div className="w-5 h-5 shrink-0 flex items-center justify-center">
+                                <ItemIcon itemCode={t.itemCode} size="sm" className="w-full h-full object-contain" />
+                              </div>
+                              <span className="font-semibold text-slate-200">{getItemName(t.itemCode)}</span>
+                            </div>
+                          </td>
+                          <td className="px-3 py-2">
+                            {t.side === 'both' ? (
+                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-700 text-slate-200">BELI+JUAL</span>
+                            ) : t.side === 'sell' ? (
+                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">JUAL</span>
+                            ) : (
+                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">BELI</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono text-slate-300">
+                            {t.quantity.toLocaleString('id-ID')} × {formatFullMoney(t.unitPrice)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono text-slate-200">{formatFullMoney(t.money)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -1239,6 +1300,7 @@ export default function TrackingPanel() {
               <div className="bg-[#12141C] border border-slate-800 rounded-xl p-2">
                 <div className="text-[9px] text-slate-500 uppercase font-bold">Enemy</div>
                 <div className="text-sm font-black font-mono text-slate-200">{formatMoney(costs.upkeep.enemy)}</div>
+                <div className="text-[9px] text-slate-600 font-mono">fidelity {costs.upkeep.fidelity}%{costs.upkeep.fidelityLive ? ' · live' : ''}</div>
               </div>
               <div className="bg-[#12141C] border border-slate-800 rounded-xl p-2">
                 <div className="text-[9px] text-slate-500 uppercase font-bold">Pact ({costs.inputs.pactCount})</div>
@@ -1247,7 +1309,22 @@ export default function TrackingPanel() {
             </div>
 
             {costs.oil.regions.length > 0 && (
-              <div className="overflow-x-auto max-h-72 overflow-y-auto rounded-xl border border-slate-800/60">
+              <div className="rounded-xl border border-slate-800/60 overflow-hidden">
+                <button
+                  onClick={() => setOilOpen(!oilOpen)}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2 bg-[#12141C] hover:bg-slate-800/30 transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <ChevronRight className={`w-3.5 h-3.5 text-slate-500 transition-transform ${oilOpen ? 'rotate-90' : ''}`} />
+                    <span className="text-xs font-bold text-slate-200">Oil per region</span>
+                    <span className="text-[10px] text-slate-500">{costs.oil.regions.length} region</span>
+                  </span>
+                  <span className="text-xs font-black font-mono text-orange-300 shrink-0">
+                    {formatMoney(costs.oil.perHour)}/jam
+                  </span>
+                </button>
+                {oilOpen && (
+              <div className="overflow-x-auto max-h-72 overflow-y-auto">
                 <table className="w-full text-left text-xs min-w-[520px]">
                   <thead className="sticky top-0 bg-[#12141C]">
                     <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
@@ -1285,6 +1362,8 @@ export default function TrackingPanel() {
                     })}
                   </tbody>
                 </table>
+                </div>
+              )}
               </div>
             )}
 
