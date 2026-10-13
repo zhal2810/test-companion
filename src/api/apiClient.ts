@@ -412,8 +412,12 @@ export const getCandleHistory = async (
     // Candle buatan sendiri (Supabase, dari transaksi Bursa) — primer.
     // Respons identik format Pulse ({ candles }) sehingga chart jalan sama.
     const ownUrl = `/api/tracker/candles?itemCode=${encodeURIComponent(itemCode)}&tf=${tf}`;
-    const ownData = await fetchPulseJson<{ candles?: Candle[] }>(ownUrl);
-    const ownCandles = Array.isArray(ownData?.candles) ? ownData!.candles : [];
+    const ownData = await fetchPulseJson<any>(ownUrl);
+    const ownCandles = Array.isArray((ownData as any)?.candles)
+      ? (ownData as any).candles
+      : Array.isArray((ownData as any)?.data?.candles)
+        ? (ownData as any).data.candles
+        : [];
     if (ownCandles.length > 0) {
       return { success: true, error: null, data: ownCandles, source: 'own' };
     }

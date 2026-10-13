@@ -298,7 +298,7 @@ export default function Dashboard() {
 
       {/* DASHBOARD CORE CONTAINER */}
       <main 
-        className="max-w-7xl mx-auto px-4 md:px-8 py-6 space-y-6"
+        className="w-full max-w-none mx-auto px-4 md:px-8 py-6 space-y-6"
       >
 
         {/* PROFILE PROMPT FOR DISCONNECTED STATES - hidden jika SHOW_ONLY_MARKET */}

@@ -41,7 +41,7 @@ function formatVolume(value: any): string {
 }
 
 export default function PriceChartModal({ item, onClose, priceMap = {}, avgWagePerPP, isInline = false }: PriceChartModalProps) {
-  const [chartView, setChartView] = React.useState<'line' | 'candle'>('candle');
+  const [chartView, setChartView] = React.useState<'line' | 'candle'>('line');
   const [displayTf, setDisplayTf] = useState('day'); // 'day' 24H·1H default, 'week' 7D, 'month' 30D
   const [candles, setCandles] = useState<Candle[]>([]);
   const [candleSource, setCandleSource] = useState<'own' | 'pulse' | 'series' | null>(null);
