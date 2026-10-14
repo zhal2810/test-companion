@@ -5,7 +5,7 @@ import ItemIcon from './ItemIcon';
 import { GAME_ITEMS } from '../data/gameConfig';
 import { computeMarketSignal, DEFAULT_AVG_WAGE_PER_PP, calculateOrderBookImbalance, extractAverageWagePerPP, type TradeSignal } from '../utils/signalEngine';
 import { getItemStats, getCandleHistory } from '../api/apiClient';
-import { getConsistentPrice, getCacheStats, formatPrice, computeAnchoredChange } from '../utils/priceHelper';
+import { getConsistentPrice, getCacheStats, formatPrice, computeRollingChange } from '../utils/priceHelper';
 
 const PriceChartModal = React.lazy(() => import('./PriceChartModal'));
 
@@ -398,9 +398,10 @@ export default function MarketIntel({ token }: MarketIntelProps) {
                 const sorted = [...candleRes.data].sort((a,b)=> Number(a.time)-Number(b.time));
                 const closes = sorted.map(c=> Number(c.close)).filter(n=> Number.isFinite(n) && n>0);
                 candlePoints = closes;
-                // In-game anchor (UTC): day = 00:00 UTC hari berjalan, week = Senin 00:00 UTC
-                candleChange24h = computeAnchoredChange(sorted, 'day');
-                candleChange7d = computeAnchoredChange(sorted, 'week');
+                // Rolling mundur (bukan anchor kalender): 24H = 86400 dtk, 7D = 604800 dtk.
+                // Anchor 00:00 UTC bikin +0.00% semua kalau hari berjalan baru ada 1 bucket.
+                candleChange24h = computeRollingChange(sorted, 24 * 3600);
+                candleChange7d = computeRollingChange(sorted, 7 * 24 * 3600);
               }
             } catch {}
             // Merge: prioritas candle > statsMap > fallback

@@ -144,6 +144,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     // Lipat ke bucket 1h + 12h (baca existing sekaligus, merge, upsert).
     const tfs: CandleTF[] = ['1h', '12h'];
     let bucketsTouched = 0;
+    let writeError: string | null = null;
     if (txs.length > 0) {
       const minT = Math.min(...txs.map((x) => x.t));
       const rangeStart = new Date(Math.min(minT, Date.now() - 32 * 86400000)).toISOString();
@@ -157,7 +158,14 @@ export const onRequestGet: PagesFunction = async (context) => {
         for (const r of rows) existing.push(r as CandleRow);
       }
       const byKey = new Map<string, CandleRow>();
-      for (const r of existing) byKey.set(`${r.tf}|${r.bucket_start}`, r);
+      // Normalisasi bucket_start DB ke ISO (.000Z): PostgREST mengembalikan
+      // timestamptz sebagai "+00:00" sedangkan key hitungan memakai .toISOString().
+      // Tanpa ini merge TIDAK PERNAH kena row existing -> batch upsert berisi
+      // duplikat instant yang sama -> "ON CONFLICT DO UPDATE cannot affect row
+      // a second time" -> write gagal total tapi dibungkam catch (bug Okt 2026).
+      for (const r of existing) {
+        byKey.set(`${r.tf}|${new Date(r.bucket_start).toISOString()}`, r);
+      }
       for (const tx of txs) {
         for (const tf of tfs) {
           const bStart = new Date(bucketStartMs(tx.t, tf)).toISOString();
@@ -173,8 +181,15 @@ export const onRequestGet: PagesFunction = async (context) => {
         (r) => new Date(r.bucket_start).getTime() >= bucketStartMs(minT, r.tf as CandleTF),
       );
       if (touched.length > 0) {
-        await sbUpsert(creds, 'bursa_candles', touched, 'item_code,tf,bucket_start').catch(() => null);
-        bucketsTouched = touched.length;
+        // JANGAN bungkam error write: kegagalan di sini harus terlihat di respons
+        // (dulu .catch(()=>null) bikin endpoint lapor sukses padahal candle tak tersimpan).
+        try {
+          await sbUpsert(creds, 'bursa_candles', touched, 'item_code,tf,bucket_start');
+          bucketsTouched = touched.length;
+        } catch (e: any) {
+          bucketsTouched = 0;
+          writeError = e?.message || String(e);
+        }
       }
       const newest = Math.max(...txs.map((x) => x.t));
       await sbUpsert(
@@ -205,6 +220,7 @@ export const onRequestGet: PagesFunction = async (context) => {
           bucketsTouched,
           oldestSeen,
           fetchedAt: nowIso,
+          ...(writeError ? { writeError } : {}),
         },
       },
       { headers },

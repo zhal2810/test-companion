@@ -183,6 +183,36 @@ export function getCacheStats(): { total: number; hitRate: string } {
 }
 
 /**
+ * % perubahan rolling (mundur N detik dari candle terakhir).
+ * Beda dengan computeAnchoredChange (anchor kalender 00:00 UTC yang bikin 0%
+ * kalau hari berjalan baru ada 1 bucket — persis bug tabel +0.00% semua).
+ * Dipakai untuk kolom 24H (86400) dan 7D (604800).
+ */
+export function computeRollingChange(
+  candles: AnchorableCandle[],
+  windowSeconds: number
+): number | null {
+  if (!Array.isArray(candles) || candles.length < 2) return null;
+  const sorted = [...candles].sort((a, b) => Number(a.time) - Number(b.time));
+  const last = sorted[sorted.length - 1];
+  const lastClose = Number(last.close);
+  if (!Number.isFinite(lastClose) || lastClose <= 0) return null;
+
+  const cutoff = Number(last.time) - windowSeconds;
+  let idx = sorted.findIndex((c) => Number(c.time) >= cutoff);
+  if (idx === -1) idx = 0;
+  // Kalau satu-satunya candle dalam window adalah candle terakhir itu sendiri
+  // (item sepi), mundur 1 candle supaya tetap ada pembanding.
+  if (sorted[idx] && Number(sorted[idx].time) === Number(last.time) && idx > 0) {
+    idx = idx - 1;
+  }
+  const base = sorted[idx] ?? sorted[0];
+  const baseClose = Number(base.close);
+  if (!Number.isFinite(baseClose) || baseClose <= 0) return null;
+  if (Number(base.time) === Number(last.time)) return 0;
+  return ((lastClose - baseClose) / baseClose) * 100;
+}
+/**
  * Anchor kalender dalam UTC (reset in-game: 00:00 UTC = 07:00 WIB).
  * day  -> awal hari UTC berjalan (00:00 UTC)
  * week -> awal minggu ISO berjalan (Senin 00:00 UTC)

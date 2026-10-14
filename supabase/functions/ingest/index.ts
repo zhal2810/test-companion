@@ -133,7 +133,11 @@ async function ingestBursaItem(sb: any, itemCode: string, maxPages: number) {
         .gte('bucket_start', rangeStart)
         .order('bucket_start', { ascending: true })
         .limit(2000);
-      for (const r of rows || []) byKey.set(`${r.tf}|${r.bucket_start}`, r);
+      for (const r of rows || []) {
+        // Normalisasi key ke ISO (.000Z): cegah duplikat instant yang bikin
+        // upsert batch gagal total ("cannot affect row a second time", bug Okt 2026).
+        byKey.set(`${r.tf}|${new Date(r.bucket_start).toISOString()}`, r);
+      }
     }
     for (const tx of txs) {
       for (const tf of ['1h', '12h'] as const) {
@@ -176,8 +180,14 @@ async function ingestBursaItem(sb: any, itemCode: string, maxPages: number) {
       (r) => new Date(r.bucket_start).getTime() >= bucketStartMs(minT, r.tf as '1h' | '12h'),
     );
     if (touched.length > 0) {
-      await sb.from('bursa_candles').upsert(touched, { onConflict: 'item_code,tf,bucket_start' });
-      bucketsTouched = touched.length;
+      // JANGAN bungkam error: supabase-js tidak throw, kembalikan { error } —
+      // kegagalan write harus tercatat, bukan hilang diam-diam.
+      const { error: upErr } = await sb.from('bursa_candles').upsert(touched, { onConflict: 'item_code,tf,bucket_start' });
+      if (upErr) {
+        console.error('[ingest bursa] candle upsert gagal:', (upErr as any)?.message || upErr);
+      } else {
+        bucketsTouched = touched.length;
+      }
     }
     const newest = Math.max(...txs.map((x) => x.t));
     await sb.from('bursa_frontier').upsert(

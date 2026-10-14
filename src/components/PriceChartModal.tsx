@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
+import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import { X, TrendingUp, TrendingDown, RefreshCw } from 'lucide-react';
 import ItemIcon from './ItemIcon';
-import CandleChart from './CandleChart';
+// Candle disembunyikan dulu — default balik ke line/area (lihat screenshot).
+// import CandleChart from './CandleChart';
 import { GAME_ITEMS } from '../data/gameConfig';
 import { getCandleHistory, Candle, getItemStats, LiveTransaction, getMarketOrders, type MarketOrder } from '../api/apiClient';
 import OrderBook from './OrderBook';
 import CurrencyIcon from './CurrencyIcon';
 import { calculateProductionMargin, calculateOrderBookImbalance, computeMarketSignal, DEFAULT_AVG_WAGE_PER_PP, computeTechnicalSignal } from '../utils/signalEngine';
-import { getConsistentPrice, formatPrice, computeAnchoredChange } from '../utils/priceHelper';
+import { getConsistentPrice, formatPrice, computeRollingChange } from '../utils/priceHelper';
 
 interface PriceChartModalProps {
   item: {
@@ -41,8 +42,8 @@ function formatVolume(value: any): string {
 }
 
 export default function PriceChartModal({ item, onClose, priceMap = {}, avgWagePerPP, isInline = false }: PriceChartModalProps) {
-  const [chartView, setChartView] = React.useState<'line' | 'candle'>('line');
-  const [displayTf, setDisplayTf] = useState('day'); // 'day' 24H·1H default, 'week' 7D, 'month' 30D
+  // Line-only (candle disembunyikan). Period ikut displayTf.
+  const [displayTf, setDisplayTf] = useState('day'); // 'day' 24H default (sama kayak Interval Bursa), 'week' 7D, 'month' 30D
   const [candles, setCandles] = useState<Candle[]>([]);
   const [candleSource, setCandleSource] = useState<'own' | 'pulse' | 'series' | null>(null);
   const [loading, setLoading] = useState(true);
@@ -220,10 +221,18 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
     return [...candles].sort((a, b) => Number(a.time) - Number(b.time));
   }, [candles]);
 
-  // Saring candle sesuai timeframe visual yang dipilih (slice) - 24H = 24 candle terakhir dari week
+  // Saring candle sesuai timeframe visual — POTONG BERDASAR WAKTU (rolling),
+  // bukan jumlah candle. Bucket sepi itu bolong-bolong (24 candle bisa 3 hari),
+  // jadi slice(-24) bikin sumbu X ngaco kayak screenshot Bread kemarin.
   const filteredCandles = React.useMemo(() => {
     if (sortedCandles.length === 0) return [];
-    if (displayTf === 'day') return sortedCandles.slice(-24);
+    if (displayTf === 'day') {
+      const lastT = Number(sortedCandles[sortedCandles.length - 1].time);
+      const win = sortedCandles.filter((c) => Number(c.time) >= lastT - 24 * 3600);
+      // Item super sepi (<2 bucket dalam 24 jam): fallback 24 candle terakhir
+      // biar chart tetap bisa digambar.
+      return win.length >= 2 ? win : sortedCandles.slice(-24);
+    }
     // 'week' (7D · 1H) dan 'month' (30D · 12H) menampilkan semua candle yang ditarik
     return sortedCandles;
   }, [sortedCandles, displayTf]);
@@ -270,8 +279,8 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
       return Number(change24h);
     }
     if (lastCandle && sortedCandles.length > 1) {
-      const anchored = computeAnchoredChange(sortedCandles, 'day');
-      if (anchored !== null) return anchored;
+      const rolling = computeRollingChange(sortedCandles, 24 * 3600);
+      if (rolling !== null) return rolling;
     }
     if (Number.isFinite(Number(item.changeValue))) return Number(item.changeValue);
     return 0;
@@ -410,6 +419,21 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
     return '24 Jam';
   }, [usingFallback]);
 
+  // Data line/area default ala screenshot: pakai close candle bila ada (ada timestamp),
+  // fallback ke points bila candle kosong. X = waktu, Y = harga.
+  const areaData = React.useMemo(() => {
+    if (filteredCandles.length > 1) {
+      return filteredCandles.map((c) => ({
+        time: Number(c.time) * 1000,
+        price: Number(c.close),
+      })).filter((d) => Number.isFinite(d.price) && d.price > 0);
+    }
+    return chartData.filter((d) => Number.isFinite(Number(d.price)) && Number(d.price) > 0)
+      .map((d, i) => ({ time: i, price: Number(d.price) }));
+  }, [filteredCandles, chartData]);
+
+  const areaHasTime = filteredCandles.length > 1;
+
   const content = (
     <div className={`bg-[#0C0D13] border border-slate-800 rounded-2xl w-full shadow-2xl overflow-hidden ${isInline ? '' : 'max-w-2xl max-h-[92vh] overflow-y-auto'}`}>
       {/* HEADER */}
@@ -452,79 +476,89 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
         </div>
       </div>
 
-      {/* 1. CANDLE / LINE CHART (UTAMA) */}
+      {/* 1. PRICE CHART (LINE/AREA UTAMA — candle disembunyikan) */}
       <div className="p-3 sm:p-4 border-b border-slate-800/80 bg-[#090A0F]">
         <div className="flex items-center justify-between mb-2">
-          <div className="text-[10px] uppercase tracking-widest font-bold text-emerald-400 flex items-center gap-1.5">
-            <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            Grafik Candle
-            {candleSource && (
-              <span className={`text-[8px] font-mono px-1.5 py-0.5 rounded border ${candleSource === 'own' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' : 'bg-amber-500/10 text-amber-400 border-amber-500/30'}`}>
-                SRC:{candleSource}
-              </span>
-            )}
+          <div className="text-sm font-bold text-slate-200">
+            Price chart
           </div>
-          <div className="flex items-center gap-1">
-            <button
-              onClick={() => setChartView('candle')}
-              className={`text-[10px] font-bold px-2 py-0.5 rounded transition duration-150 cursor-pointer ${
-                chartView === 'candle' ? 'bg-slate-800 text-white border border-slate-700' : 'text-slate-500 hover:text-slate-300'
-              }`}
+          <label className="flex items-center gap-1.5 text-[11px] text-slate-500">
+            Period:
+            <select
+              value={displayTf}
+              onChange={(e) => setDisplayTf(e.target.value)}
+              className="bg-[#0C0D13] text-slate-300 border border-slate-700 rounded-md px-1.5 py-1 text-[11px] outline-none cursor-pointer"
             >
-              Candle
-            </button>
-            <button
-              onClick={() => setChartView('line')}
-              className={`text-[10px] font-bold px-2 py-0.5 rounded transition duration-150 cursor-pointer ${
-                chartView === 'line' ? 'bg-slate-800 text-white border border-slate-700' : 'text-slate-500 hover:text-slate-300'
-              }`}
-            >
-              Line
-            </button>
-          </div>
+              <option value="day">24 hours</option>
+              <option value="week">7 days</option>
+              <option value="month">30 days</option>
+            </select>
+          </label>
         </div>
 
-        {chartView === 'candle' ? (
-          <CandleChart 
-            itemCode={item.item} 
-            candles={filteredCandles} 
-            loading={loading} 
-            errorMsg={errorMsg} 
-            tf={displayTf} 
-            setTf={setDisplayTf} 
-            source={candleSource}
-            buyLevels={orderBookRaw?.buy ?? []}
-            sellLevels={orderBookRaw?.sell ?? []}
-          />
-        ) : chartData.length > 1 ? (
-          <ResponsiveContainer width="100%" height={240}>
-            <LineChart data={chartData} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
+        {loading && areaData.length === 0 ? (
+          <div className="flex items-center justify-center py-16 text-xs text-slate-500">
+            <RefreshCw className="w-5 h-5 animate-spin" />
+          </div>
+        ) : areaData.length > 1 ? (
+          <ResponsiveContainer width="100%" height={260}>
+            <AreaChart data={areaData} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
+              <defs>
+                <linearGradient id="priceFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#38BDF8" stopOpacity={0.35} />
+                  <stop offset="100%" stopColor="#38BDF8" stopOpacity={0.02} />
+                </linearGradient>
+              </defs>
               <CartesianGrid stroke="#1E293B" strokeDasharray="3 3" vertical={false} />
-              <XAxis dataKey="index" hide />
+              <XAxis
+                dataKey="time"
+                tick={{ fill: '#64748B', fontSize: 9 }}
+                tickLine={false}
+                axisLine={{ stroke: '#1E293B' }}
+                minTickGap={48}
+                tickFormatter={(v) => {
+                  if (!areaHasTime) return '';
+                  const d = new Date(Number(v));
+                  if (Number.isNaN(d.getTime())) return '';
+                  const mm = String(d.getMonth() + 1).padStart(2, '0');
+                  const dd = String(d.getDate()).padStart(2, '0');
+                  const hh = String(d.getHours()).padStart(2, '0');
+                  const mi = String(d.getMinutes()).padStart(2, '0');
+                  return `${d.getFullYear()}-${mm}-${dd} ${hh}:${mi}`;
+                }}
+              />
               <YAxis
                 domain={['auto', 'auto']}
-                tick={{ fill: '#64748B', fontSize: 10 }}
-                width={50}
-                tickFormatter={(v) => formatPrice(v)}
+                tick={{ fill: '#94A3B8', fontSize: 10 }}
+                width={52}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={(v) => formatPrice(Number(v))}
               />
               <Tooltip
                 contentStyle={{ background: '#0C0D13', border: '1px solid #1E293B', borderRadius: 8, fontSize: 12 }}
-                labelFormatter={() => ''}
+                labelFormatter={(v) => {
+                  if (!areaHasTime) return '';
+                  const d = new Date(Number(v));
+                  if (Number.isNaN(d.getTime())) return '';
+                  return d.toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+                }}
                 formatter={(value) => [formatPrice(Number(value ?? 0)), 'Harga']}
               />
-              <Line
+              <Area
                 type="monotone"
                 dataKey="price"
-                stroke={isUp ? '#34D399' : '#FB7185'}
+                stroke="#38BDF8"
                 strokeWidth={2}
+                fill="url(#priceFill)"
                 dot={false}
                 isAnimationActive={false}
               />
-            </LineChart>
+            </AreaChart>
           </ResponsiveContainer>
         ) : (
           <div className="text-center py-12 text-xs text-slate-500">
-            Belum ada data histori harga yang cukup buat chart item ini.
+            {errorMsg || 'Belum ada data histori harga yang cukup buat chart item ini.'}
           </div>
         )}
       </div>

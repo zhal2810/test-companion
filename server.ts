@@ -757,13 +757,17 @@ async function startServer() {
       }
       const tfs: CandleTF[] = ['1h', '12h'];
       let bucketsTouched = 0;
+      let writeError: string | null = null;
       if (txs.length > 0) {
         const minT = Math.min(...txs.map((x) => x.t));
         const rangeStart = new Date(Math.min(minT, Date.now() - 32 * 86400000)).toISOString();
         const byKey = new Map<string, CandleRow>();
         for (const tf of tfs) {
           const rows: any[] = await sbDev(sbUrl, sbKey, `bursa_candles?item_code=eq.${itemCode}&tf=eq.${tf}&bucket_start=gte.${encodeURIComponent(rangeStart)}&select=item_code,tf,bucket_start,open,high,low,close,volume,tx_count,open_time,close_time&order=bucket_start.asc&limit=2000`).catch(() => []);
-          for (const r of rows) byKey.set(`${r.tf}|${r.bucket_start}`, r as CandleRow);
+          const byKey = new Map<string, CandleRow>();
+        // Normalisasi key seperti CF bursa-ingest (lihat komentar di sana):
+        // cegah duplikat instant "ON CONFLICT ... cannot affect row a second time".
+        for (const r of rows) byKey.set(`${r.tf}|${new Date(r.bucket_start).toISOString()}`, r as CandleRow);
         }
         for (const tx of txs) {
           for (const tf of tfs) {
@@ -774,15 +778,21 @@ async function startServer() {
         }
         const touched = [...byKey.values()].filter((r) => new Date(r.bucket_start).getTime() >= bucketStartMs(minT, r.tf as CandleTF));
         if (touched.length > 0) {
-          await sbDevUpsert(sbUrl, sbKey, 'bursa_candles', touched, 'item_code,tf,bucket_start', true).catch(() => null);
-          bucketsTouched = touched.length;
+          try {
+            await sbDevUpsert(sbUrl, sbKey, 'bursa_candles', touched, 'item_code,tf,bucket_start', true);
+            bucketsTouched = touched.length;
+          } catch (e: any) {
+            bucketsTouched = 0;
+            writeError = e?.message || String(e);
+            console.error('[Bursa Ingest] candle upsert gagal:', writeError);
+          }
         }
         const newest = Math.max(...txs.map((x) => x.t));
         await sbDevUpsert(sbUrl, sbKey, 'bursa_frontier', [{ item_code: itemCode, newest_seen_at: new Date(newest).toISOString(), updated_at: nowIso }], 'item_code', true).catch(() => null);
       } else if (done) {
         await sbDevUpsert(sbUrl, sbKey, 'bursa_frontier', [{ item_code: itemCode, newest_seen_at: nowIso, updated_at: nowIso }], 'item_code', true).catch(() => null);
       }
-      res.json({ success: true, data: { itemCode, done, nextCursor: done ? null : cursor, scanned, newTx: txs.length, bucketsTouched, oldestSeen, fetchedAt: nowIso } });
+      res.json({ success: true, data: { itemCode, done, nextCursor: done ? null : cursor, scanned, newTx: txs.length, bucketsTouched, oldestSeen, fetchedAt: nowIso, ...(writeError ? { writeError } : {}) } });
     } catch (err: any) {
       console.error('[Bursa Ingest] Error:', err);
       res.status(502).json({ success: false, error: 'Gagal ingest bursa' });
