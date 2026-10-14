@@ -45,14 +45,16 @@ function flagEmoji(code: string): string {
 function CountryFlagPng({ code, className = 'w-4.5 h-3.5 object-cover rounded shadow-sm border border-slate-800/40 inline-block align-middle' }: { code?: string; className?: string }) {
   const [error, setError] = React.useState(false);
   const clean = code?.toLowerCase() || '';
-  const url = clean.length === 2 ? `https://flagcdn.com/w40/${clean}.png` : '';
+  // Game memakai 'uk', ISO/flagcdn memakai 'gb'.
+  const iso = clean === 'uk' ? 'gb' : clean;
+  const url = iso.length === 2 ? `https://flagcdn.com/w40/${iso}.png` : '';
 
   React.useEffect(() => {
     setError(!url);
   }, [url]);
 
   if (error || !url) {
-    const emoji = flagEmoji(clean);
+    const emoji = flagEmoji(iso);
     return <span className="inline-block align-middle leading-none">{emoji || '🏳️'}</span>;
   }
 

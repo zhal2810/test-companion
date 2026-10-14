@@ -971,6 +971,117 @@ async function startServer() {
     }
   });
 
+  // 2.4.6b Account Ingest + Account TXs (dev mirror of tracker/account-ingest.ts & account-txs.ts)
+  // Riwayat per userId (semua tipe) -> tabel account_tx. Delta-stop dari
+  // created_at terbaru tersimpan, kecuali force (?_).
+  app.get('/api/tracker/account-ingest', async (req, res) => {
+    const userId = String(req.query.userId || '').trim();
+    if (!userId) return res.status(400).json({ success: false, error: 'userId wajib diisi' });
+    const pages = Math.max(1, Math.min(40, Number(req.query.pages) || 25));
+    let cursor: string | null = (req.query.cursor as string) || null;
+    const forceFull = ('_' in (req.query as any));
+    const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+    const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
+    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    try {
+      const nowIso = new Date().toISOString();
+      let stopMs = 0;
+      if (!forceFull) {
+        try {
+          const latest: any[] = await sbDev(sbUrl, sbKey, `account_tx?user_id=eq.${encodeURIComponent(userId)}&select=created_at&order=created_at.desc&limit=1`);
+          const lt = latest[0]?.created_at ? new Date(latest[0].created_at).getTime() : 0;
+          if (lt > 0) stopMs = lt - 60000;
+        } catch { /* backfill penuh */ }
+      }
+      let done = false, scanned = 0;
+      const raws: any[] = [];
+      for (let page = 0; page < pages; page++) {
+        const input: Record<string, any> = { userId, limit: 100 };
+        if (cursor) input.cursor = cursor;
+        let json: any = null;
+        try { json = await callCommunity('transaction.getPaginatedTransactions', input, 10000); } catch { json = null; }
+        if (!json) break;
+        const data = json?.result?.data;
+        const items = Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
+        if (items.length === 0) {
+          if (!data?.nextCursor) done = true;
+          else cursor = data.nextCursor;
+          if (done) break;
+          continue;
+        }
+        let stopChunk = false;
+        for (const tx of items) {
+          const t = new Date(tx?.createdAt || 0).getTime();
+          if (!Number.isFinite(t)) continue;
+          if (stopMs && t <= stopMs) { stopChunk = true; break; }
+          scanned++;
+          raws.push(tx);
+        }
+        if (stopChunk) break;
+        cursor = data?.nextCursor || null;
+        if (!cursor) { done = true; break; }
+      }
+      const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+      const rows: Record<string, any>[] = [];
+      for (const tx of raws) {
+        const txId = String(tx?._id || tx?.id || '');
+        if (!txId) continue;
+        const created = String(tx?.createdAt || tx?.offerCreatedAt || '');
+        const t = new Date(created).getTime();
+        if (!Number.isFinite(t)) continue;
+        const money = toNum(tx?.money ?? tx?.amount ?? tx?.price);
+        const qty = toNum(tx?.quantity);
+        rows.push({
+          tx_id: txId, user_id: userId,
+          transaction_type: String(tx?.transactionType || ''),
+          item_code: String(tx?.itemCode || ''),
+          money, quantity: qty, unit_price: qty > 0 ? money / qty : 0,
+          buyer_id: String(tx?.buyerId || ''), seller_id: String(tx?.sellerId || ''),
+          buyer_country_id: String(tx?.buyerCountryId || ''),
+          seller_country_id: String(tx?.sellerCountryId || ''),
+          created_at: new Date(t).toISOString(), inserted_at: nowIso,
+        });
+      }
+      const inserted: any[] = await sbDevUpsert(sbUrl, sbKey, 'account_tx', rows, 'tx_id', false).catch(() => []) || [];
+      res.json({ success: true, data: { userId, done, nextCursor: done ? null : cursor, scanned, newRows: inserted.length, fetchedAt: nowIso } });
+    } catch (err: any) {
+      console.error('[Account Ingest] Error:', err);
+      res.status(502).json({ success: false, error: 'Gagal ingest akun' });
+    }
+  });
+
+  app.get('/api/tracker/account-txs', async (req, res) => {
+    const userId = String(req.query.userId || '').trim();
+    if (!userId) return res.status(400).json({ success: false, error: 'userId wajib diisi' });
+    const fromParam = String(req.query.from || '2026-10-01');
+    const from = /^\d{4}-\d{2}-\d{2}$/.test(fromParam) ? fromParam : '2026-10-01';
+    const limit = Math.max(1, Math.min(20000, Number(req.query.limit) || 5000));
+    const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+    const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
+    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    try {
+      const txs: any[] = [];
+      for (let off = 0; off < limit; off += 1000) {
+        const page: any[] = await sbDev(sbUrl, sbKey, `account_tx?user_id=eq.${encodeURIComponent(userId)}&created_at=gte.${from}T00:00:00.000Z&select=tx_id,transaction_type,item_code,money,quantity,unit_price,buyer_id,seller_id,buyer_country_id,seller_country_id,created_at&order=created_at.desc&limit=1000&offset=${off}`).catch(() => []);
+        for (const r of page) {
+          txs.push({
+            _id: String(r.tx_id || ''), transactionType: String(r.transaction_type || ''),
+            itemCode: String(r.item_code || ''), money: Number(r.money) || 0,
+            quantity: Number(r.quantity) || 0, buyerId: String(r.buyer_id || ''),
+            sellerId: String(r.seller_id || ''), buyerCountryId: String(r.buyer_country_id || ''),
+            sellerCountryId: String(r.seller_country_id || ''), createdAt: String(r.created_at || ''),
+          });
+        }
+        if (page.length < 1000) break;
+        if (txs.length >= limit) break;
+      }
+      res.json({ success: true, data: { userId, from, count: txs.length, txs, fetchedAt: new Date().toISOString() } });
+    } catch (err: any) {
+      console.error('[Account TXs] Error:', err);
+      res.status(502).json({ success: false, error: 'Gagal mengambil transaksi akun' });
+    }
+  });
+
   // 2.4.7 State Costs (dev mirror of tracker/state-costs.ts)
   app.get('/api/tracker/state-costs', async (req, res) => {
     const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
@@ -1633,6 +1744,156 @@ async function startServer() {
     } catch (err: any) {
       console.error('[Tracker Prices Error]', err);
       res.status(502).json({ success: false, error: 'Gagal mengambil harga pasar' });
+    }
+  });
+
+  // 6b. Tracker Countries — nav Negara dari tabel Supabase (countries + alliances).
+  // Delta vs snapshot sebelumnya bila tabel country_snapshots ada isinya.
+  app.get('/api/tracker/countries', async (req, res) => {
+    const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+    const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
+    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    try {
+      const [countries, alliances] = await Promise.all([
+        sbDev(sbUrl, sbKey, 'countries?select=country_id,name,code,money,tax_income,tax_market,tax_selfwork,orgs,production_bonus,specialized_item,enemy,core_development,average_development,current_development,current_population,active_population,defensive_pacts,alliance_id,ruling_party,country_wealth,country_wealth_rank,captured_at&order=name.asc&limit=250').catch(() => []),
+        sbDev(sbUrl, sbKey, 'alliances?select=alliance_id,name,avatar_url,members&limit=100').catch(() => []),
+      ]);
+      // Snapshot 4 hari terakhir untuk delta (tabel boleh belum ada).
+      let snaps: any[] = [];
+      try {
+        const since = new Date(Date.now() - 4 * 86400000).toISOString();
+        snaps = await sbDev(sbUrl, sbKey, `country_snapshots?captured_at=gte.${encodeURIComponent(since)}&select=country_id,captured_at,wealth,current_population,active_population,average_development&order=captured_at.desc&limit=2000`);
+      } catch { snaps = []; }
+      const byId = new Map<string, any>((countries as any[]).map((c: any) => [c.country_id, c]));
+      const alMap = new Map<string, any>((alliances as any[]).map((a: any) => [a.alliance_id, a]));
+      // Kelompokkan snapshot per tanggal (YYYY-MM-DD): terbaru vs sebelumnya.
+      const dayOf = (iso: string) => String(iso).slice(0, 10);
+      const days = Array.from(new Set(snaps.map((s: any) => dayOf(s.captured_at)))).sort().reverse();
+      const prevByCountry = new Map<string, any>();
+      if (days.length >= 2) {
+        for (const s of snaps) {
+          if (dayOf(s.captured_at) === days[1] && !prevByCountry.has(s.country_id)) {
+            prevByCountry.set(s.country_id, s);
+          }
+        }
+      }
+      const num = (v: any) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
+      const pct = (cur: number | null, prev: number | null) => {
+        if (cur === null || prev === null || prev === 0) return null;
+        return ((cur - prev) / Math.abs(prev)) * 100;
+      };
+      const out = (countries as any[]).map((c: any) => {
+        const ally = c.alliance_id ? alMap.get(c.alliance_id) : null;
+        const members: any[] = Array.isArray(ally?.members) ? ally.members : [];
+        const mates = members
+          .map((m: any) => (typeof m === 'string' ? m : m?.country))
+          .filter((id: any) => id && id !== c.country_id)
+          .map((id: string) => ({ id, name: byId.get(id)?.name || null, code: byId.get(id)?.code || null }));
+        const pacts: any[] = Array.isArray(c.defensive_pacts) ? c.defensive_pacts : [];
+        const prev = prevByCountry.get(c.country_id) || null;
+        const wealth = num(c.country_wealth);
+        const dev = num(c.average_development);
+        const pop = num(c.current_population);
+        const active = num(c.active_population);
+        return {
+          id: c.country_id,
+          name: c.name,
+          code: c.code,
+          taxIncome: num(c.tax_income),
+          taxMarket: num(c.tax_market),
+          taxSelf: num(c.tax_selfwork),
+          item: c.specialized_item || null,
+          bonus: num(c.production_bonus),
+          dev, pop, active, wealth,
+          wealthRank: c.country_wealth_rank ?? null,
+          wealthPerCapita: wealth !== null && pop ? wealth / pop : null,
+          alliance: ally ? { id: ally.alliance_id, name: ally.name, avatarUrl: ally.avatar_url || null } : null,
+          mates,
+          enemy: c.enemy ? { id: c.enemy, name: byId.get(c.enemy)?.name || null, code: byId.get(c.enemy)?.code || null } : null,
+          pactCount: pacts.length,
+          pacts: pacts.map((id: string) => ({ id, name: byId.get(id)?.name || null, code: byId.get(id)?.code || null })),
+          capturedAt: c.captured_at || null,
+          prev: prev ? {
+            wealth: num(prev.wealth), dev: num(prev.average_development),
+            pop: num(prev.current_population), active: num(prev.active_population),
+          } : null,
+          change: prev ? {
+            wealth: pct(wealth, num(prev.wealth)), dev: pct(dev, num(prev.average_development)),
+            pop: pct(pop, num(prev.current_population)), active: pct(active, num(prev.active_population)),
+          } : null,
+        };
+      });
+      res.set('Cache-Control', 'public, max-age=120');
+      res.json({ success: true, data: { countries: out, prevDay: days[1] || null, fetchedAt: new Date().toISOString() } });
+    } catch (err: any) {
+      console.error('[Tracker Countries Error]', err);
+      res.status(502).json({ success: false, error: 'Gagal mengambil data negara' });
+    }
+  });
+
+  // 6c. Tracker Country Regions — regions milik 1 negara (untuk drawer nav Negara).
+  app.get('/api/tracker/country-regions', async (req, res) => {
+    const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+    const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
+    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    const countryId = String(req.query.countryId || '').trim();
+    if (!countryId) return res.status(400).json({ success: false, error: 'countryId wajib diisi' });
+    try {
+      const regions = await sbDev(sbUrl, sbKey, `regions?country_id=eq.${encodeURIComponent(countryId)}&select=region_id,code,name,development,base_development,deposit_type,deposit_bonus_percent,current_population,lvl_base,lvl_bunker,lvl_pacification_center,has_active_battle&order=development.desc&limit=200`).catch(() => []);
+      res.set('Cache-Control', 'public, max-age=120');
+      res.json({ success: true, data: { countryId, regions } });
+    } catch (err: any) {
+      console.error('[Tracker Country Regions Error]', err);
+      res.status(502).json({ success: false, error: 'Gagal mengambil region negara' });
+    }
+  });
+
+  // 6d. Tracker Wealth History — histori wealth akun (untuk badge delta di tab Akun).
+  app.get('/api/tracker/wealth-history', async (req, res) => {
+    const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+    const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
+    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    const userId = String(req.query.userId || '').trim();
+    if (!userId) return res.status(400).json({ success: false, error: 'userId wajib diisi' });
+    try {
+      const rows = await sbDev(sbUrl, sbKey, `wealth_snapshots?user_id=eq.${encodeURIComponent(userId)}&select=captured_at,total,money,companies,items,equipments,weapons&order=captured_at.desc&limit=30`).catch(() => []);
+      res.set('Cache-Control', 'public, max-age=120');
+      res.json({ success: true, data: { userId, snapshots: rows } });
+    } catch (err: any) {
+      console.error('[Tracker Wealth History Error]', err);
+      res.status(502).json({ success: false, error: 'Gagal mengambil histori wealth' });
+    }
+  });
+
+  // 6e. Tracker Wealth Snapshot — simpan 1 row/hari per user (upsert by tanggal UTC).
+  app.post('/api/tracker/wealth-snapshot', async (req, res) => {
+    const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+    const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
+    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    const userId = String(req.body?.userId || '').trim();
+    const w = req.body?.wealth || {};
+    if (!userId) return res.status(400).json({ success: false, error: 'userId wajib diisi' });
+    const num = (v: any) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
+    if (num(w.total) === null && num(w.money) === null) {
+      return res.status(400).json({ success: false, error: 'wealth kosong' });
+    }
+    try {
+      const dayStart = new Date().toISOString().slice(0, 10) + 'T00:00:00.000Z';
+      await sbDevUpsert(sbUrl, sbKey, 'wealth_snapshots', [{
+        user_id: userId,
+        captured_at: dayStart,
+        total: num(w.total), money: num(w.money), companies: num(w.companies),
+        items: num(w.items), equipments: num(w.equipments), weapons: num(w.weapons),
+      }], 'user_id,captured_at', true);
+      // Retensi 30 hari per user.
+      await fetch(`${sbUrl}/rest/v1/wealth_snapshots?user_id=eq.${encodeURIComponent(userId)}&captured_at=lt.${encodeURIComponent(new Date(Date.now() - 30 * 86400000).toISOString())}`, {
+        method: 'DELETE',
+        headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}` },
+      }).catch(() => null);
+      res.json({ success: true, data: { userId, capturedAt: dayStart } });
+    } catch (err: any) {
+      console.error('[Tracker Wealth Snapshot Error]', err);
+      res.status(502).json({ success: false, error: 'Gagal menyimpan snapshot wealth' });
     }
   });
 

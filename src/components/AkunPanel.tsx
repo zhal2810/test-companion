@@ -1,0 +1,810 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { RefreshCw, User as UserIcon, TrendingUp, Wallet, Package } from 'lucide-react';
+import { fetchWarera } from '../api/apiClient';
+import TransactionLedger from './TransactionLedger';
+import ItemIcon from './ItemIcon';
+import CurrencyIcon from './CurrencyIcon';
+import { computeFifo, type Flip } from '../utils/fifo';
+import { GAME_ITEMS } from '../data/gameConfig';
+
+interface AkunPanelProps {
+  userId: string | null;
+  token: string | null;
+}
+
+type PeriodKey = '1d' | '7d' | '30d' | 'all';
+type DirFilter = 'all' | 'buy' | 'sell' | 'other';
+
+// Kepemilikan tx: HANYA trade yang di-split (stok pribadi vs stok negara via
+// penanda sellerCountryId/buyerCountryId). Tipe lain (donasi, wage, case…)
+// selalu arus kas akun sendiri — mis. donasi ke negara = uang lu keluar.
+function ownership(tx: any, userId: string): 'country' | 'personal' | 'other' {
+  const t = String(tx?.transactionType || '');
+  if (t === 'trading' || t === 'itemMarket') {
+    if (tx?.sellerId === userId) return tx?.sellerCountryId ? 'country' : 'personal';
+    if (tx?.buyerId === userId) return tx?.buyerCountryId ? 'country' : 'personal';
+  } else if (tx?.sellerId === userId || tx?.buyerId === userId) {
+    return 'personal';
+  }
+  return 'other';
+}
+
+function moneyOf(tx: any): number {
+  return Number(tx?.money || tx?.amount || tx?.price || 0) || 0;
+}
+
+function fmtCoins(v: number): string {
+  if (!Number.isFinite(v)) return '—';
+  return v.toLocaleString('id-ID', { maximumFractionDigits: 2 });
+}
+
+function fmtCompact(v: number): string {
+  if (!Number.isFinite(v)) return '—';
+  const abs = Math.abs(v);
+  if (abs >= 1000) return (v / 1000).toLocaleString('id-ID', { maximumFractionDigits: 1 }) + 'k';
+  return v.toLocaleString('id-ID', { maximumFractionDigits: 2 });
+}
+
+// Format ala Tracking negara: 90100 -> 90.1K
+function formatMoneyK(value: number): string {
+  if (value === null || value === undefined || isNaN(value)) return '0';
+  const absValue = Math.abs(value);
+  if (absValue >= 1000) return (value / 1000).toFixed(1).replace(/\.0$/, '') + 'K';
+  return parseFloat(value.toFixed(2)).toString();
+}
+
+// Estimasi pajak market 1% dari nilai jual (fix, contoh jet 438 -> 4,38).
+const MARKET_TAX_RATE = 0.01;
+
+// GEAR = item bertipe weapon/equipment (knife/gun/rifle/sniper/tank/jet +
+// helmet/chest/boots/gloves/pants 1-6). Hanya gear yang kena pajak market;
+// komoditas (oil/fish/...) tidak kena.
+function isGearItem(code: string | undefined | null): boolean {
+  if (!code) return false;
+  const t = (GAME_ITEMS[code] || GAME_ITEMS[code.toLowerCase()])?.type;
+  return t === 'weapon' || t === 'equipment';
+}
+
+function dayKey(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// Kategori arus kas dari 1 tx (versi ringkas, selaras dengan TransactionLedger).
+function categorize(tx: any, userId: string): { cat: string; label: string; dir: 'in' | 'out' | 'flat' } {
+  const t = String(tx?.transactionType || '');
+  const isBuy = tx?.buyerId === userId;
+  const isSell = tx?.sellerId === userId;
+  if (t === 'wage') {
+    if (isSell) return { cat: 'wage-in', label: 'Gaji diterima', dir: 'in' };
+    if (isBuy) return { cat: 'wage-out', label: 'Gaji dibayar', dir: 'out' };
+    return { cat: 'wage', label: 'Gaji', dir: 'flat' };
+  }
+  if (t === 'trading' || t === 'itemMarket') {
+    if (isBuy) return { cat: 'buy', label: 'Beli barang', dir: 'out' };
+    if (isSell) return { cat: 'sell', label: 'Jual barang', dir: 'in' };
+    return { cat: 'trade', label: 'Trading', dir: 'flat' };
+  }
+  if (t === 'openCase') return { cat: 'case', label: 'Buka case', dir: isBuy || (!isSell) ? 'out' : 'in' };
+  if (/^articleTip$/i.test(t)) return { cat: 'tip', label: 'Tip Artikel', dir: isSell ? 'in' : 'out' };
+  if (/donat|tip|donation/i.test(t)) return { cat: 'donation', label: 'Donasi/Tip', dir: isSell ? 'in' : 'out' };
+  if (/consumption|konsumsi/i.test(t)) return { cat: 'consume', label: 'Konsumsi', dir: 'out' };
+  if (/wear|repair|keausan|perbaikan/i.test(t)) return { cat: 'repair', label: 'Repair/Keausan', dir: 'out' };
+  if (/loot|jarah|reward|bounty/i.test(t)) return { cat: 'loot', label: 'Loot/Reward', dir: 'in' };
+  if (isSell) return { cat: 'other', label: `Lainnya (${t || '?'})`, dir: 'in' };
+  if (isBuy) return { cat: 'other', label: `Lainnya (${t || '?'})`, dir: 'out' };
+  return { cat: 'other', label: `Lainnya (${t || '?'})`, dir: 'flat' };
+}
+
+const PER_PAGE = 100;
+
+export default function AkunPanel({ userId, token }: AkunPanelProps) {
+  const [txs, setTxs] = useState<any[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [ingestCursor, setIngestCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [period, setPeriod] = useState<PeriodKey>('1d');
+  const [dirFilter, setDirFilter] = useState<DirFilter>('all');
+  const [catFilter, setCatFilter] = useState<string | null>(null);
+  const [cashOpen, setCashOpen] = useState(false);
+  const [profile, setProfile] = useState<{ username: string; avatarUrl: string; countryId: string | null } | null>(null);
+  const [wealth, setWealth] = useState<any>(null);
+  const [wealthPrev, setWealthPrev] = useState<any>(null);
+  const [wealthPrevDay, setWealthPrevDay] = useState<string | null>(null);
+  // Snapshot wealth harian (1 row/hari, fire-and-forget) + ambil histori
+  // buat badge delta vs snapshot sebelumnya.
+  const [countryMap, setCountryMap] = useState<Record<string, { name: string; code: string | null }>>({});
+  useEffect(() => {
+    if (!userId || !wealth || typeof wealth !== 'object') return;
+    let cancelled = false;
+    (async () => {
+      try {
+        await fetch('/api/tracker/wealth-snapshot', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId, wealth }),
+        }).catch(() => null);
+        const r = await fetch(`/api/tracker/wealth-history?userId=${encodeURIComponent(userId)}`);
+        const j = await r.json().catch(() => null);
+        if (cancelled) return;
+        const snaps = Array.isArray(j?.data?.snapshots) ? j.data.snapshots : [];
+        const today = new Date().toISOString().slice(0, 10);
+        const prev = snaps.find((s: any) => String(s.captured_at || '').slice(0, 10) < today) || null;
+        setWealthPrev(prev);
+        setWealthPrevDay(prev ? String(prev.captured_at).slice(0, 10) : null);
+      } catch { /* histori opsional */ }
+    })();
+    return () => { cancelled = true; };
+  }, [userId, wealth]);
+
+  const wealthDelta = useMemo(() => {
+    const cur = Number(wealth?.total);
+    const prv = Number(wealthPrev?.total);
+    if (!Number.isFinite(cur) || !Number.isFinite(prv) || prv === 0) return null;
+    return ((cur - prv) / Math.abs(prv)) * 100;
+  }, [wealth, wealthPrev]);
+  const [countryVol, setCountryVol] = useState<number | null>(null);
+  const [countryVolLoading, setCountryVolLoading] = useState(false);
+
+  // Profil + wealth (stats.wealth) — sekali per userId.
+  useEffect(() => {
+    if (!userId) { setProfile(null); setWealth(null); return; }
+    fetchWarera('user.getUserById', { userId }, token).then((res) => {
+      const d = res?.data || {};
+      setProfile({
+        username: d?.username || d?.name || userId.slice(0, 8),
+        avatarUrl: d?.avatarUrl || d?.avatar || '',
+        countryId: d?.countryId || d?.country || d?.country_id || null,
+      });
+      setWealth(d?.stats?.wealth || null);
+    }).catch(() => { setProfile(null); setWealth(null); });
+    fetch('/api/tracker/countries').then((r) => r.json()).then((j) => {
+      const list = Array.isArray(j?.data?.countries) ? j.data.countries : [];
+      const m: Record<string, { name: string; code: string | null }> = {};
+      for (const c of list) m[c.id] = { name: c.name, code: c.code || null };
+      setCountryMap(m);
+    }).catch(() => {});
+  }, [userId, token]);
+
+  // Baca instan dari Supabase (tabel account_tx) — tanpa pagination API.
+  const loadFromSupabase = async (): Promise<any[] | null> => {
+    if (!userId) return null;
+    try {
+      const r = await fetch(`/api/tracker/account-txs?userId=${encodeURIComponent(userId)}&limit=20000`);
+      const j = await r.json().catch(() => null);
+      const list = Array.isArray(j?.data?.txs) ? j.data.txs : null;
+      return list;
+    } catch {
+      return null;
+    }
+  };
+
+  const loadTx = async (reset = false) => {
+    if (!userId) return;
+    setLoading(true);
+    try {
+      // Jalur utama: Supabase dulu (instan), lalu delta-ingest di server.
+      if (reset) {
+        const cached = await loadFromSupabase();
+        if (cached && cached.length > 0) {
+          setTxs(cached);
+          setHasMore(true);
+          try {
+            const ir = await fetch(`/api/tracker/account-ingest?userId=${encodeURIComponent(userId)}&pages=25`);
+            const ij = await ir.json().catch(() => null);
+            const d = ij?.data;
+            if (d) {
+              setIngestCursor(d.nextCursor || null);
+              setHasMore(!d.done);
+              if ((d.newRows || 0) > 0) {
+                const fresh = await loadFromSupabase();
+                if (fresh && fresh.length > 0) setTxs(fresh);
+              }
+            }
+          } catch { /* ingest opsional, data cache tetap tampil */ }
+          return;
+        }
+        // Tabel kosong / Supabase belum di-setup -> fallback API langsung.
+        setIngestCursor(null);
+      } else if (ingestCursor) {
+        // Lanjutan backfill via ingest server-side (cursor komunitas).
+        try {
+          const ir = await fetch(`/api/tracker/account-ingest?userId=${encodeURIComponent(userId)}&pages=10&cursor=${encodeURIComponent(ingestCursor)}`);
+          const ij = await ir.json().catch(() => null);
+          const d = ij?.data;
+          if (d) {
+            setIngestCursor(d.nextCursor || null);
+            setHasMore(!d.done);
+            const fresh = await loadFromSupabase();
+            if (fresh && fresh.length > 0) setTxs(fresh);
+            return;
+          }
+        } catch { /* jatuh ke fetch langsung di bawah */ }
+      }
+      const res = await fetchWarera('transaction.getPaginatedTransactions', {
+        userId,
+        limit: PER_PAGE,
+        cursor: reset ? undefined : (cursor || undefined),
+      }, token);
+      if (res.success && res.data) {
+        let rows = Array.isArray(res.data) ? res.data : (Array.isArray(res.data.items) ? res.data.items : []);
+        // Donasi tenggelam di ribuan trade terbaru → tarik pakai filter
+        // transactionType sekalian (digabung, dedupe by _id). Filter periode
+        // tetap berlaku di bawah via createdAt.
+        if (reset) {
+          try {
+            const don = await fetchWarera('transaction.getPaginatedTransactions', {
+              userId, limit: PER_PAGE, transactionType: 'donation',
+            }, token);
+            const drows = Array.isArray((don as any)?.data)
+              ? (don as any).data
+              : (Array.isArray((don as any)?.data?.items) ? (don as any).data.items : []);
+            if (drows.length > 0) {
+              const seen = new Set(rows.map((r: any) => r._id || r.id));
+              rows = [...rows, ...drows.filter((r: any) => !seen.has(r._id || r.id))];
+            }
+          } catch { /* donasi opsional, jangan gagalkan load utama */ }
+        }
+        const nextCursor = res.data?.nextCursor ?? null;
+        setTxs((prev) => (reset ? rows : [...prev, ...rows]));
+        setCursor(nextCursor);
+        setHasMore(res.data?.hasMore ?? Boolean(nextCursor));
+      } else {
+        if (reset) setTxs([]);
+        setHasMore(false);
+      }
+    } catch {
+      setHasMore(false);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (userId) {
+      setTxs([]); setCursor(null); setIngestCursor(null); setHasMore(true);
+      loadTx(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId]);
+
+  // Filter periode.
+  const periodTx = useMemo(() => {
+    if (period === 'all') return txs;
+    const days = period === '1d' ? 1 : period === '7d' ? 7 : 30;
+    const cut = Date.now() - days * 86400000;
+    return txs.filter((t) => new Date(t.createdAt).getTime() >= cut);
+  }, [txs, period]);
+
+  // Tab Akun = transaksi PRIBADI saja (tanpa penanda negara).
+  // Trade atas nama negara masuk tab Tracking.
+  const scopedTx = useMemo(() => {
+    if (!userId) return periodTx;
+    return periodTx.filter((t) => ownership(t, userId) === 'personal');
+  }, [periodTx, userId]);
+
+  // Ringkasan trade + arus kas per kategori (dari periode aktif).
+  const summary = useMemo(() => {
+    if (!userId) return null;
+    let buy = 0, sell = 0, gearSell = 0, buyQty = 0, sellQty = 0, buyTx = 0, sellTx = 0;
+    const cats: Record<string, { label: string; in: number; out: number; n: number }> = {};
+    const perItem: Record<string, { code: string; buyQty: number; sellQty: number; buy: number; sell: number; n: number }> = {};
+    const perDay: Record<string, { buy: number; sell: number }> = {};
+    for (const tx of scopedTx) {
+      const m = moneyOf(tx);
+      const { cat, label, dir } = categorize(tx, userId);
+      if (!cats[cat]) cats[cat] = { label, in: 0, out: 0, n: 0 };
+      cats[cat].n += 1;
+      if (dir === 'in') cats[cat].in += m;
+      else if (dir === 'out') cats[cat].out += m;
+      const t = String(tx?.transactionType || '');
+      const qty = Number(tx?.quantity || 0) || 0;
+      if (t === 'trading' || t === 'itemMarket') {
+        if (tx?.buyerId === userId) { buy += m; buyQty += qty; buyTx += 1; }
+        if (tx?.sellerId === userId) { sell += m; sellQty += qty; sellTx += 1; if (isGearItem(tx?.itemCode)) gearSell += m; }
+        const code = tx?.itemCode || 'unknown';
+        if (!perItem[code]) perItem[code] = { code, buyQty: 0, sellQty: 0, buy: 0, sell: 0, n: 0 };
+        const it = perItem[code];
+        it.n += 1;
+        if (tx?.buyerId === userId) { it.buy += m; it.buyQty += qty; }
+        if (tx?.sellerId === userId) { it.sell += m; it.sellQty += qty; }
+      }
+      const dk = dayKey(tx.createdAt);
+      if (dk) {
+        if (!perDay[dk]) perDay[dk] = { buy: 0, sell: 0 };
+        if (tx?.buyerId === userId && (t === 'trading' || t === 'itemMarket')) perDay[dk].buy += m;
+        if (tx?.sellerId === userId && (t === 'trading' || t === 'itemMarket')) perDay[dk].sell += m;
+      }
+    }
+    return { buy, sell, gearSell, buyQty, sellQty, buyTx, sellTx, cats, perItem, perDay };
+  }, [scopedTx, userId]);
+
+  // Share vs volume negara (periode sama) — dari trading_tx yg sudah diatribusikan.
+  useEffect(() => {
+    const cid = profile?.countryId;
+    if (!cid || !summary) { setCountryVol(null); return; }
+    const days = period === '1d' ? 1 : period === '7d' ? 7 : 30;
+    const from = new Date(Date.now() - (period === 'all' ? 90 : days) * 86400000).toISOString().slice(0, 10);
+    setCountryVolLoading(true);
+    fetch(`/api/tracker/trading-txs?countryId=${encodeURIComponent(cid)}&from=${from}`)
+      .then((r) => r.json())
+      .then((j) => {
+        const list = Array.isArray(j?.data?.txs) ? j.data.txs : [];
+        let vol = 0;
+        for (const t of list) {
+          const m = Number(t?.money || 0);
+          const q = Number(t?.quantity || 0);
+          if (m > 0 && q > 0) vol += m;
+        }
+        setCountryVol(vol > 0 ? vol : null);
+      })
+      .catch(() => setCountryVol(null))
+      .finally(() => setCountryVolLoading(false));
+  }, [profile?.countryId, period, summary !== null]);
+
+  // Tx yang diteruskan ke ledger (filter kepemilikan + arah + kategori).
+  const visibleTx = useMemo(() => {
+    if (!userId) return scopedTx;
+    return scopedTx.filter((tx) => {
+      const { cat, dir } = categorize(tx, userId);
+      if (catFilter && cat !== catFilter) return false;
+      if (dirFilter === 'buy') {
+        const t = String(tx?.transactionType || '');
+        return (t === 'trading' || t === 'itemMarket') && tx?.buyerId === userId;
+      }
+      if (dirFilter === 'sell') {
+        const t = String(tx?.transactionType || '');
+        return (t === 'trading' || t === 'itemMarket') && tx?.sellerId === userId;
+      }
+      if (dirFilter === 'other') {
+        const t = String(tx?.transactionType || '');
+        return t !== 'trading' && t !== 'itemMarket' && t !== 'wage';
+      }
+      return true;
+    });
+  }, [scopedTx, dirFilter, catFilter, userId]);
+
+  if (!userId) {
+    return (
+      <div className="bg-[#12141C] border border-dashed border-slate-800 rounded-xl p-8 text-center">
+        <UserIcon className="w-10 h-10 text-slate-600 mx-auto mb-2.5" />
+        <h3 className="text-sm font-bold text-slate-300">Tab Akun butuh koneksi player</h3>
+        <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+          Hubungkan akun WarEra untuk melihat ringkasan trade, arus kas, dan riwayat transaksi akun.
+        </p>
+      </div>
+    );
+  }
+
+  const myTrade = (summary?.buy || 0) + (summary?.sell || 0);
+  const share = countryVol && myTrade > 0 ? (myTrade / countryVol) * 100 : null;
+
+  // FIFO realized ala TrackingPanel — dari trade PRIBADI periode aktif.
+  // Sell tanpa lot beli (stok sebelum periode) diabaikan engine.
+  const fifo = useMemo(() => {
+    if (!userId) return { flips: [] as Flip[], realized: 0 };
+    const trades = scopedTx
+      .filter((tx) => {
+        const t = String(tx?.transactionType || '');
+        if (t !== 'trading' && t !== 'itemMarket') return false;
+        const qty = Number(tx?.quantity || 0);
+        const m = moneyOf(tx);
+        if (!(qty > 0) || !(m > 0)) return false;
+        const time = new Date(tx.createdAt).getTime();
+        if (!Number.isFinite(time)) return false;
+        return tx?.buyerId === userId || tx?.sellerId === userId;
+      })
+      .map((tx, i) => ({
+        _id: String(tx._id || tx.id || i),
+        itemCode: String(tx?.itemCode || ''),
+        side: (tx?.buyerId === userId ? 'buy' : 'sell') as 'buy' | 'sell',
+        quantity: Number(tx?.quantity || 0),
+        unitPrice: moneyOf(tx) / (Number(tx?.quantity || 1)),
+        time: new Date(tx.createdAt).getTime(),
+        counterpartyName: '',
+      }))
+      .sort((a, b) => a.time - b.time);
+    if (trades.length === 0) return { flips: [] as Flip[], realized: 0 };
+    const r = computeFifo(trades);
+    return { flips: r.flips, realized: r.realizedProfit };
+  }, [scopedTx, userId]);
+
+  // Realized bersih pajak: tiap flip GEAR dipotong 1% dari nilai jualnya.
+  // Komoditas (oil/fish/…) tidak kena pajak.
+  const fifoNet = useMemo(() => fifo.flips.map((f) => {
+    const taxable = isGearItem(f.itemCode) ? f.sellUnitPrice * f.sellQty * MARKET_TAX_RATE : 0;
+    return { ...f, tax: taxable, net: f.profit - taxable };
+  }), [fifo.flips]);
+  const fifoTaxTotal = useMemo(() => fifoNet.reduce((s, f) => s + f.tax, 0), [fifoNet]);
+  const fifoRealizedNet = useMemo(() => fifoNet.reduce((s, f) => s + f.net, 0), [fifoNet]);
+  const fifoWinRate = fifoNet.length === 0
+    ? 0
+    : (fifoNet.filter((f) => f.net > 0).length / fifoNet.length) * 100;
+  const fifoGross = useMemo(() => {
+    let win = 0, loss = 0, winCount = 0, lossCount = 0;
+    for (const f of fifoNet) {
+      if (f.net > 0) { win += f.net; winCount++; }
+      else if (f.net < 0) { loss += -f.net; lossCount++; }
+    }
+    return { win, loss, winCount, lossCount };
+  }, [fifoNet]);
+  const countryName = profile?.countryId ? (countryMap[profile.countryId]?.name || null) : null;
+  const catRows = summary ? Object.entries(summary.cats).sort((a, b) => (b[1].in + b[1].out) - (a[1].in + a[1].out)) : [];
+  const itemRows = summary ? Object.values(summary.perItem).sort((a, b) => (b.buy + b.sell) - (a.buy + a.sell)).slice(0, 15) : [];
+  const dayRows = summary ? Object.entries(summary.perDay).sort().slice(-14) : [];
+  const maxDay = Math.max(1, ...dayRows.map(([, d]) => Math.max(d.buy, d.sell)));
+
+  return (
+    <div className="bg-[#10121A]/80 backdrop-blur-md border border-slate-800/80 rounded-xl p-3 md:p-4 text-slate-100 shadow-xl space-y-4">
+      {/* PROFIL + PERIODE */}
+      <div className="flex items-center justify-between gap-3 flex-wrap border-b border-slate-800/80 pb-3">
+        <div className="flex items-center gap-2.5">
+          {profile?.avatarUrl ? (
+            <img src={profile.avatarUrl} alt="" className="w-9 h-9 rounded-full border border-emerald-500/20 object-cover" />
+          ) : (
+            <div className="w-9 h-9 rounded-full bg-emerald-500/20 flex items-center justify-center text-emerald-400 font-bold">
+              {(profile?.username || '?').charAt(0).toUpperCase()}
+            </div>
+          )}
+          <div>
+            <h3 className="text-sm font-bold text-white">{profile?.username || 'Akun Saya'}</h3>
+            <p className="text-[10px] text-slate-500">
+              {countryName || '—'} · {txs.length} tx termuat{hasMore ? '+' : ''}
+            </p>
+            {wealth && typeof wealth === 'object' && (
+              <p className="text-[10px] font-mono text-slate-400 mt-0.5">
+                Total <span className="text-emerald-400 font-black">{formatMoneyK(Number(wealth.total) || 0)}</span>
+                {wealthDelta !== null && (
+                  <span className={`font-bold ${wealthDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'}`} title={wealthPrevDay ? `vs snapshot ${wealthPrevDay}` : ''}>
+                    {' '}{wealthDelta >= 0 ? '▲' : '▼'}{Math.abs(wealthDelta) >= 10 ? Math.abs(wealthDelta).toFixed(0) : Math.abs(wealthDelta).toFixed(1)}%
+                  </span>
+                )}
+                {(typeof wealth.money === 'number' || typeof wealth.companies === 'number' || typeof wealth.items === 'number' || typeof wealth.equipments === 'number' || typeof wealth.weapons === 'number') && (
+                  <span className="text-slate-500">
+                    {' '}· Cash {formatMoneyK(Number(wealth.money) || 0)}
+                    {' '}· Co {formatMoneyK(Number(wealth.companies) || 0)}
+                    {' '}· Item {formatMoneyK(Number(wealth.items) || 0)}
+                    {' '}· Eq {formatMoneyK(Number(wealth.equipments) || 0)}
+                    {' '}· Wpn {formatMoneyK(Number(wealth.weapons) || 0)}
+                  </span>
+                )}
+              </p>
+            )}
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {(['1d', '7d', '30d', 'all'] as PeriodKey[]).map((p) => (
+            <button
+              key={p}
+              onClick={() => setPeriod(p)}
+              className={`text-[10px] font-bold px-2.5 py-1 rounded-md transition cursor-pointer ${period === p ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' : 'text-slate-500 hover:text-slate-300 border border-transparent'}`}
+            >
+              {p === '1d' ? '1 Hari' : p === '7d' ? '7 Hari' : p === '30d' ? '30 Hari' : 'Semua'}
+            </button>
+          ))}
+          <button onClick={() => loadTx(true)} disabled={loading} className="flex items-center gap-1 text-slate-400 hover:text-white text-xs px-2 py-1 cursor-pointer disabled:opacity-50">
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
+      </div>
+
+      {/* RINGKASAN — layout sama kayak P&L Trading negara */}
+      <div className="grid grid-cols-3 gap-2.5">
+        <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+          <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
+            <Wallet className="w-3 h-3" /> Belanja
+          </div>
+          <div className="text-lg font-black font-mono text-rose-400 flex items-center gap-1 mt-1">
+            {formatMoneyK(summary?.buy || 0)} <CurrencyIcon className="w-3.5 h-3.5" />
+          </div>
+          <div className="text-[10px] text-slate-500 mt-0.5">{(summary?.buyTx || 0).toLocaleString('id-ID')}× beli</div>
+        </div>
+        <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+          <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
+            <TrendingUp className="w-3 h-3" /> Pendapatan
+          </div>
+          <div className="text-lg font-black font-mono text-emerald-400 flex items-center gap-1 mt-1">
+            {formatMoneyK(summary?.sell || 0)} <CurrencyIcon className="w-3.5 h-3.5" />
+          </div>
+          <div className="text-[10px] text-slate-500 mt-0.5">{(summary?.sellTx || 0).toLocaleString('id-ID')}× jual</div>
+        </div>
+        <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+          <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
+            <Package className="w-3 h-3" /> Net
+          </div>
+          <div className={`text-lg font-black font-mono mt-1 flex items-center gap-1 ${((summary?.sell || 0) - (summary?.buy || 0)) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+            {((summary?.sell || 0) - (summary?.buy || 0)) >= 0 ? '+' : ''}{formatMoneyK((summary?.sell || 0) - (summary?.buy || 0))} <CurrencyIcon className="w-3.5 h-3.5" />
+          </div>
+          <div className="text-[10px] text-slate-500 mt-0.5">
+            {((summary?.sell || 0) - (summary?.buy || 0)) >= 0 ? 'surplus' : 'defisit'}
+            {countryVolLoading ? '' : share !== null ? ` · share ${share >= 10 ? share.toFixed(0) : share.toFixed(1)}% vs ${countryName || 'negara'}` : ''}
+          </div>
+        </div>
+      </div>
+
+      {/* REALIZED FIFO (yang sudah laku) — sama kayak Tracking */}
+      <section>
+        <div className="bg-[#12141C] border border-emerald-500/25 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Realized FIFO</div>
+            <div className={`text-xl font-black font-mono mt-0.5 ${fifoRealizedNet >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {fifoRealizedNet >= 0 ? '+' : ''}{fmtCoins(fifoRealizedNet)}
+            </div>
+            <div className="text-[9px] font-mono text-slate-500 mt-0.5">
+              gross {fmtCoins(fifo.realized)} − pajak {fmtCoins(fifoTaxTotal)}
+            </div>
+          </div>
+          <div className="text-right text-[11px] font-mono space-y-0.5">
+            <div className="text-slate-400">{fifoNet.length} flip · win {fifoWinRate.toFixed(0)}%</div>
+            <div className="text-slate-500">
+              <span className="text-emerald-400/80">+{fmtCoins(fifoGross.win)} ({fifoGross.winCount})</span>
+              {' · '}
+              <span className="text-rose-400/80">−{fmtCoins(fifoGross.loss)} ({fifoGross.lossCount})</span>
+            </div>
+          </div>
+        </div>
+        {fifoNet.length > 0 && (
+          <div className="mt-2">
+            <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Flip selesai (FIFO)</div>
+            <div className="overflow-x-auto max-h-44 overflow-y-auto rounded-xl border border-slate-800/60">
+              <table className="w-full text-left text-[11px] min-w-0">
+                <thead className="sticky top-0 bg-[#12141C]">
+                  <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
+                    <th className="px-2 py-1.5 font-bold">Item</th>
+                    <th className="px-2 py-1.5 font-bold text-right">Flip</th>
+                    <th className="px-2 py-1.5 font-bold text-right">Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(() => {
+                    const byItem = new Map<string, { net: number; n: number }>();
+                    for (const f of fifoNet) {
+                      let e = byItem.get(f.itemCode);
+                      if (!e) { e = { net: 0, n: 0 }; byItem.set(f.itemCode, e); }
+                      e.net += f.net; e.n += 1;
+                    }
+                    return [...byItem.entries()].sort((a, b) => b[1].net - a[1].net).map(([code, e]) => {
+                      const nm = (GAME_ITEMS[code] || GAME_ITEMS[code.toLowerCase()])?.name || code;
+                      return (
+                        <tr key={code} className="border-b border-slate-800/40 hover:bg-slate-800/20">
+                          <td className="px-2 py-1.5">
+                            <div className="flex items-center gap-1.5">
+                              <ItemIcon itemCode={code} size="sm" className="w-5 h-5 object-contain shrink-0" />
+                              <span className="font-semibold text-slate-200 truncate max-w-[110px]" title={nm}>{nm}</span>
+                            </div>
+                          </td>
+                          <td className="px-2 py-1.5 text-right font-mono text-slate-400 whitespace-nowrap">{e.n}×</td>
+                          <td className={`px-2 py-1.5 text-right font-mono font-bold whitespace-nowrap ${e.net >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            {e.net >= 0 ? '+' : ''}{fmtCoins(e.net)}
+                          </td>
+                        </tr>
+                      );
+                    });
+                  })()}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* ARUS KAS — 1 bar ringkasan, klik buat buka rincian */}
+      <section>
+        <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
+          Arus Kas · Uang Masuk vs Keluar {catFilter && <button onClick={() => setCatFilter(null)} className="ml-2 text-[9px] text-amber-400 underline cursor-pointer">reset filter</button>}
+        </div>
+        {(() => {
+          const totIn = catRows.reduce((s, [, c]) => s + c.in, 0);
+          const totOut = catRows.reduce((s, [, c]) => s + c.out, 0);
+          const tot = totIn + totOut;
+          const inPct = tot > 0 ? (totIn / tot) * 100 : 50;
+          return (
+            <button
+              onClick={() => setCashOpen((v) => !v)}
+              className="w-full text-left border border-slate-800/70 bg-[#07080C] hover:border-slate-700 rounded-lg px-2.5 py-1.5 transition cursor-pointer"
+            >
+              <div className="flex items-center justify-between text-[11px] mb-1">
+                <span className="font-bold text-slate-200">
+                  {cashOpen ? '▾' : '▸'} Total ({catRows.reduce((s, [, c]) => s + c.n, 0)} tx)
+                </span>
+                <span className="font-mono text-[10px]">
+                  <span className="text-emerald-400">+{fmtCompact(totIn)}</span>
+                  <span className="text-slate-600"> / </span>
+                  <span className="text-rose-400">−{fmtCompact(totOut)}</span>
+                </span>
+              </div>
+              <div className="h-1.5 rounded-full overflow-hidden flex bg-[#0A0C10]">
+                <div className="bg-emerald-500/80" style={{ width: `${inPct}%` }} />
+                <div className="bg-rose-500/80" style={{ width: `${100 - inPct}%` }} />
+              </div>
+            </button>
+          );
+        })()}
+        {cashOpen && (
+          <div className="space-y-1 mt-1">
+            {catRows.length === 0 && !(summary && summary.gearSell > 0) && (
+              <div className="text-[11px] text-slate-600">Belum ada data pada periode ini.</div>
+            )}
+            {summary && summary.gearSell > 0 && (
+              <div
+                className="w-full text-left border border-amber-500/20 bg-amber-500/5 rounded-lg px-2.5 py-1.5"
+                title="Estimasi fix 1% dari jual GEAR periode (weapon/equipment saja, contoh jet 438 → 4,38 ke kas negara)"
+              >
+                <div className="flex items-center justify-between text-[11px] mb-1">
+                  <span className="font-bold text-slate-200">Pajak market gear (est 1%)</span>
+                  <span className="font-mono text-[10px]">
+                    <span className="text-slate-600">+0</span>
+                    <span className="text-slate-600"> / </span>
+                    <span className="text-rose-400">−{fmtCompact(summary.gearSell * MARKET_TAX_RATE)}</span>
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full overflow-hidden flex bg-[#0A0C10]">
+                  <div className="bg-rose-500/80" style={{ width: '100%' }} />
+                </div>
+              </div>
+            )}
+            {catRows.map(([cat, c]) => {
+              const tot = c.in + c.out;
+              const inPct = tot > 0 ? (c.in / tot) * 100 : 50;
+              return (
+                <button
+                  key={cat}
+                  onClick={() => setCatFilter((f) => (f === cat ? null : cat))}
+                  className={`w-full text-left border rounded-lg px-2.5 py-1.5 transition cursor-pointer ${catFilter === cat ? 'border-amber-500/50 bg-amber-500/5' : 'border-slate-800/70 bg-[#07080C] hover:border-slate-700'}`}
+                >
+                  <div className="flex items-center justify-between text-[11px] mb-1">
+                    <span className="font-bold text-slate-200">{c.label} <span className="text-slate-600 font-normal">({c.n})</span></span>
+                    <span className="font-mono text-[10px]">
+                      <span className="text-emerald-400">+{fmtCompact(c.in)}</span>
+                      <span className="text-slate-600"> / </span>
+                      <span className="text-rose-400">−{fmtCompact(c.out)}</span>
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full overflow-hidden flex bg-[#0A0C10]">
+                    <div className="bg-emerald-500/80" style={{ width: `${inPct}%` }} />
+                    <div className="bg-rose-500/80" style={{ width: `${100 - inPct}%` }} />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* PER ITEM */}
+      {itemRows.length > 0 && (() => {
+        const tBuy = itemRows.reduce((s, it) => s + it.buy, 0);
+        const tSell = itemRows.reduce((s, it) => s + it.sell, 0);
+        return (
+          <section>
+            <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Per Item (15 teratas)</div>
+            <div className="overflow-x-auto max-h-56 overflow-y-auto rounded-xl border border-slate-800/60">
+              <table className="w-full text-left text-[11px] min-w-0">
+                <thead className="sticky top-0 bg-[#12141C]">
+                  <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
+                    <th className="px-2 py-1.5 font-bold">Item</th>
+                    <th className="px-2 py-1.5 font-bold text-right">Beli</th>
+                    <th className="px-2 py-1.5 font-bold text-right">Jual</th>
+                    <th className="px-2 py-1.5 font-bold text-right">Net</th>
+                    <th className="px-2 py-1.5 font-bold text-right">Tx</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {itemRows.map((it) => {
+                    const net = it.sell - it.buy;
+                    const nm = (GAME_ITEMS[it.code] || GAME_ITEMS[it.code.toLowerCase()])?.name || it.code;
+                    return (
+                      <tr key={it.code} className="border-b border-slate-800/40 hover:bg-slate-800/20">
+                        <td className="px-2 py-1.5 font-bold text-slate-200 truncate max-w-[130px]" title={it.code}>{nm}</td>
+                        <td className="px-2 py-1.5 text-right font-mono text-rose-400 whitespace-nowrap">{fmtCompact(it.buy)}</td>
+                        <td className="px-2 py-1.5 text-right font-mono text-emerald-400 whitespace-nowrap">{fmtCompact(it.sell)}</td>
+                        <td className={`px-2 py-1.5 text-right font-mono font-bold whitespace-nowrap ${net >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{fmtCompact(net)}</td>
+                        <td className="px-2 py-1.5 text-right font-mono text-slate-500 whitespace-nowrap">{it.n}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot className="sticky bottom-0 bg-[#12141C]">
+                  <tr className="text-[11px] border-t border-slate-800/60">
+                    <td className="px-2 py-1.5 font-bold text-slate-400">Total</td>
+                    <td className="px-2 py-1.5 text-right font-mono font-bold text-rose-400 whitespace-nowrap">{fmtCompact(tBuy)}</td>
+                    <td className="px-2 py-1.5 text-right font-mono font-bold text-emerald-400 whitespace-nowrap">{fmtCompact(tSell)}</td>
+                    <td className={`px-2 py-1.5 text-right font-mono font-black whitespace-nowrap ${tSell - tBuy >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{fmtCompact(tSell - tBuy)}</td>
+                    <td className="px-2 py-1.5 text-right font-mono text-slate-500 whitespace-nowrap">{itemRows.reduce((s, it) => s + it.n, 0)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </section>
+        );
+      })()}
+
+      {/* TIMELINE */}
+      {dayRows.length > 1 && (
+        <section>
+          <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Timeline Harian</div>
+          <div className="border border-slate-800/70 rounded-xl p-2 bg-[#07080C]">
+            <div className="flex gap-1">
+              {/* Sumbu Y: nilai */}
+              <div className="flex flex-col justify-between text-[8px] text-slate-500 font-mono text-right h-20 py-0 w-8 shrink-0">
+                <span>{formatMoneyK(maxDay)}</span>
+                <span>{formatMoneyK(maxDay / 2)}</span>
+                <span>0</span>
+              </div>
+              {/* Bar grup per tanggal: beli & jual berdampingan */}
+              <div className="flex-1 h-20 min-w-0 relative">
+                {/* Garis grid horizontal (sejajar label sumbu Y) */}
+                <div className="absolute inset-0 flex flex-col justify-between pointer-events-none">
+                  <div className="border-t border-dashed border-slate-800" />
+                  <div className="border-t border-dashed border-slate-800" />
+                  <div className="border-t border-dashed border-slate-800" />
+                </div>
+                <div className="relative flex items-end gap-1 h-full">
+                {dayRows.map(([day, d]) => {
+                  const buyH = Math.max(d.buy > 0 ? 3 : 0, (d.buy / maxDay) * 100);
+                  const sellH = Math.max(d.sell > 0 ? 3 : 0, (d.sell / maxDay) * 100);
+                  return (
+                    <div key={day} className="flex-1 flex items-end justify-center gap-0.5 h-full min-w-0">
+                      <div title={`${day}: beli ${fmtCoins(d.buy)}`} className="flex-1 max-w-3 bg-rose-500/70 rounded-sm" style={{ height: `${buyH}%` }} />
+                      <div title={`${day}: jual ${fmtCoins(d.sell)}`} className="flex-1 max-w-3 bg-emerald-500/70 rounded-sm" style={{ height: `${sellH}%` }} />
+                    </div>
+                  );
+                })}
+                </div>
+              </div>
+            </div>
+            {/* Sumbu X: tanggal */}
+            <div className="flex gap-1 mt-1">
+              <div className="w-8 shrink-0" />
+              <div className="flex-1 flex gap-1 min-w-0">
+                {dayRows.map(([day]) => (
+                  <div key={day} className="flex-1 text-center text-[8px] text-slate-500 font-mono truncate min-w-0">
+                    {day.slice(8, 10)}/{day.slice(5, 7)}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-3 mt-1 text-[9px] text-slate-500">
+            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-emerald-500/70 inline-block" /> Jual</span>
+            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-rose-500/70 inline-block" /> Beli</span>
+            <span className="flex items-center gap-1"><TrendingUp className="w-2.5 h-2.5" /> hover bar untuk angka</span>
+          </div>
+        </section>
+      )}
+
+      {/* FILTER ARAH + DETAIL LEDGER */}
+      <section className="space-y-2">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <Wallet className="w-3.5 h-3.5 text-slate-500" />
+          <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Detail Transaksi</span>
+          <div className="flex gap-1 ml-1">
+            {([['all', 'Semua'], ['buy', 'Beli'], ['sell', 'Jual'], ['other', 'Lainnya']] as [DirFilter, string][]).map(([v, label]) => (
+              <button
+                key={v}
+                onClick={() => setDirFilter(v)}
+                className={`text-[10px] font-bold px-2 py-0.5 rounded transition cursor-pointer ${dirFilter === v ? 'bg-slate-800 text-white border border-slate-700' : 'text-slate-500 hover:text-slate-300'}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <TransactionLedger transactions={visibleTx} userId={userId || ''} filterActive={period !== 'all' || dirFilter !== 'all' || !!catFilter} hidePnl />
+        {hasMore && txs.length > 0 && (
+          <div className="text-center pt-1">
+            <button
+              onClick={() => loadTx(false)}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 bg-slate-900 border border-slate-800 hover:border-slate-700 text-slate-300 font-semibold px-5 py-2 rounded-xl text-xs cursor-pointer disabled:opacity-50"
+            >
+              {loading ? 'Mengunduh…' : 'Load More History'}
+            </button>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

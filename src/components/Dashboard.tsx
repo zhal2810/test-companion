@@ -6,12 +6,14 @@ import CompanyAnalysis, { WealthSummary } from './CompanyAnalysis';
 import MarketIntel from './MarketIntel';
 import NewsEvents from './NewsEvents';
 import TrackingPanel from './TrackingPanel';
+import CountriesPanel from './CountriesPanel';
+import AkunPanel from './AkunPanel';
 import LiveBattles from './LiveBattles';
 import CombatUnitOptimizer from './CombatUnitOptimizer';
 import PlayerLocations from './PlayerLocations';
 import ProductionBonusMap from './ProductionBonusMap';
 import Logo from './Logo';
-import { Wallet, Building2, TrendingUp, Settings, ChevronRight, FileText, RefreshCw, LogIn, AlertCircle, Newspaper, Radar, Swords, Target, MapPin, Percent } from 'lucide-react';
+import { Wallet, Building2, TrendingUp, Settings, ChevronRight, FileText, RefreshCw, LogIn, AlertCircle, Newspaper, Radar, Swords, Target, MapPin, Percent, Flag, User } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { DEFAULT_TOKEN, DEFAULT_USER_ID, DEFAULT_USERNAME, SHOW_ONLY_MARKET } from '../config/appDefaults';
 
@@ -20,7 +22,7 @@ function formatRangeDate(date: Date): string {
 }
 
 export default function Dashboard() {
-  const [activeTab, setActiveTab] = useState<'transaction' | 'company' | 'market' | 'optimizer' | 'news' | 'tracking' | 'battle' | 'location' | 'bonus'>(SHOW_ONLY_MARKET ? 'market' : 'company');  const [config, setConfig] = useState<any>(null);
+  const [activeTab, setActiveTab] = useState<'transaction' | 'company' | 'market' | 'optimizer' | 'news' | 'tracking' | 'battle' | 'location' | 'bonus' | 'negara' | 'akun'>(SHOW_ONLY_MARKET ? 'market' : 'company');  const [config, setConfig] = useState<any>(null);
   const [isConfigOpen, setIsConfigOpen] = useState(false);
   const [playerWealth, setPlayerWealth] = useState<any>(null);
 
@@ -78,7 +80,7 @@ export default function Dashboard() {
     
     // Swipe hanya di nav, threshold diperberat biar tidak kesenggol pas scroll
     if (Math.abs(diffX) > 90 && Math.abs(diffX) > Math.abs(diffY) * 2) {
-      const tabs: ('company' | 'transaction' | 'market' | 'optimizer' | 'news' | 'tracking' | 'battle' | 'location' | 'bonus')[] = ['company', 'transaction', 'market', 'location', 'bonus', 'optimizer', 'news', 'tracking', 'battle'];
+      const tabs: ('company' | 'transaction' | 'market' | 'optimizer' | 'news' | 'tracking' | 'battle' | 'location' | 'bonus' | 'negara' | 'akun')[] = ['company', 'transaction', 'market', 'location', 'bonus', 'optimizer', 'news', 'tracking', 'battle', 'negara', 'akun'];
       const currentIndex = tabs.indexOf(activeTab);
       
       if (diffX > 0) {
@@ -385,6 +387,18 @@ export default function Dashboard() {
               label="Pertempuran"
               icon={<Swords className="w-4 h-4" />}
             />
+            <TabButton 
+              active={activeTab === 'negara'} 
+              onClick={() => setActiveTab('negara')}
+              label="Negara"
+              icon={<Flag className="w-4 h-4" />}
+            />
+            <TabButton 
+              active={activeTab === 'akun'} 
+              onClick={() => setActiveTab('akun')}
+              label="Akun"
+              icon={<User className="w-4 h-4" />}
+            />
           </div>
         ) : (
           <div className="flex border-b border-slate-800/80 overflow-x-auto scrollbar-none flex-nowrap">
@@ -411,6 +425,18 @@ export default function Dashboard() {
               onClick={() => setActiveTab('tracking')}
               label="Tracking"
               icon={<Radar className="w-4 h-4" />}
+            />
+            <TabButton 
+              active={activeTab === 'negara'} 
+              onClick={() => setActiveTab('negara')}
+              label="Negara"
+              icon={<Flag className="w-4 h-4" />}
+            />
+            <TabButton 
+              active={activeTab === 'akun'} 
+              onClick={() => setActiveTab('akun')}
+              label="Akun"
+              icon={<User className="w-4 h-4" />}
             />
           </div>
         )}
@@ -467,6 +493,16 @@ export default function Dashboard() {
                 className={`h-1.5 rounded-full transition-all duration-300 ${activeTab === 'battle' ? 'bg-emerald-500 w-5' : 'bg-slate-700 w-1.5'}`}
                 aria-label="Pertempuran"
               />
+              <button 
+                onClick={() => setActiveTab('negara')} 
+                className={`h-1.5 rounded-full transition-all duration-300 ${activeTab === 'negara' ? 'bg-emerald-500 w-5' : 'bg-slate-700 w-1.5'}`}
+                aria-label="Negara"
+              />
+              <button 
+                onClick={() => setActiveTab('akun')} 
+                className={`h-1.5 rounded-full transition-all duration-300 ${activeTab === 'akun' ? 'bg-emerald-500 w-5' : 'bg-slate-700 w-1.5'}`}
+                aria-label="Akun"
+              />
             </div>
           </div>
         )}
@@ -480,6 +516,10 @@ export default function Dashboard() {
               <ProductionBonusMap token={config?.token} />
             ) : activeTab === 'tracking' ? (
               <TrackingPanel />
+            ) : activeTab === 'negara' ? (
+              <CountriesPanel />
+            ) : activeTab === 'akun' ? (
+              <AkunPanel userId={config?.userId || null} token={config?.token || null} />
             ) : (
               <MarketIntel token={config?.token} />
             )
@@ -627,6 +667,14 @@ export default function Dashboard() {
 
               {activeTab === 'battle' && (
                 <LiveBattles />
+              )}
+
+              {activeTab === 'negara' && (
+                <CountriesPanel />
+              )}
+
+              {activeTab === 'akun' && (
+                <AkunPanel userId={config?.userId || null} token={config?.token || null} />
               )}
             </motion.div>
           </AnimatePresence>

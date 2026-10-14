@@ -77,6 +77,7 @@ function getCountryFlag(countryId: string | null | undefined): string {
     'DE': '🇩🇪',
     'UNITED KINGDOM': '🇬🇧',
     'GB': '🇬🇧',
+    'UK': '🇬🇧',
   };
   
   if (knownFlags[cleanId]) return knownFlags[cleanId];
@@ -139,6 +140,7 @@ function getCountryFlagUrl(countryIdOrCodeOrName: string | null | undefined): st
     'de': 'de',
     'united kingdom': 'gb',
     'gb': 'gb',
+    'uk': 'gb',
     'vatican': 'va',
     'va': 'va',
     'comoros': 'km',

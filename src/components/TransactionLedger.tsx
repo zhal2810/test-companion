@@ -209,9 +209,12 @@ interface TransactionLedgerProps {
   transactions: Transaction[];
   userId: string;
   filterActive?: boolean;
+  // Sembunyikan blok Pelacak P&L Harian (dipakai tab Akun yg sudah punya
+  // ringkasan sendiri; P&L ikut kefilter kalau dihitung dari array terfilter).
+  hidePnl?: boolean;
 }
 
-export default function TransactionLedger({ transactions, userId, filterActive = false }: TransactionLedgerProps) {
+export default function TransactionLedger({ transactions, userId, filterActive = false, hidePnl = false }: TransactionLedgerProps) {
   if (!transactions || transactions.length === 0) {
     return (
       <div className="bg-[#12141C] border border-slate-800 rounded-xl p-6 text-center">
@@ -314,6 +317,7 @@ export default function TransactionLedger({ transactions, userId, filterActive =
     <div className="bg-[#10121A]/80 backdrop-blur-md border border-slate-800/80 rounded-xl p-5 md:p-6 text-slate-100">
       
       {/* HEADER SECTION - Daily P&L Tracker ala gambar tapi Indonesia */}
+      {!hidePnl && (<>
       <div className="flex items-center justify-between gap-2 mb-3">
         <div className="flex items-center gap-2">
           <Wallet className="w-5 h-5 text-emerald-400" />
@@ -448,6 +452,7 @@ export default function TransactionLedger({ transactions, userId, filterActive =
           </div>
         );
       })()}
+      </>)}
 
 
 

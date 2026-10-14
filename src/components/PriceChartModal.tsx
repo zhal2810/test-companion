@@ -2,12 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import { X, TrendingUp, TrendingDown, RefreshCw } from 'lucide-react';
 import ItemIcon from './ItemIcon';
-// Candle disembunyikan dulu — default balik ke line/area (lihat screenshot).
-// import CandleChart from './CandleChart';
+import CandleChart from './CandleChart';
 import { GAME_ITEMS } from '../data/gameConfig';
 import { getCandleHistory, Candle, getItemStats, LiveTransaction, getMarketOrders, type MarketOrder } from '../api/apiClient';
 import OrderBook from './OrderBook';
 import CurrencyIcon from './CurrencyIcon';
+import { DEFAULT_USERNAME, DEFAULT_USER_ID } from '../config/appDefaults';
 import { calculateProductionMargin, calculateOrderBookImbalance, computeMarketSignal, DEFAULT_AVG_WAGE_PER_PP, computeTechnicalSignal } from '../utils/signalEngine';
 import { getConsistentPrice, formatPrice, computeRollingChange } from '../utils/priceHelper';
 
@@ -42,7 +42,8 @@ function formatVolume(value: any): string {
 }
 
 export default function PriceChartModal({ item, onClose, priceMap = {}, avgWagePerPP, isInline = false }: PriceChartModalProps) {
-  // Line-only (candle disembunyikan). Period ikut displayTf.
+  // Line default, candle balik tersedia via toggle.
+  const [chartView, setChartView] = React.useState<'line' | 'candle'>('line');
   const [displayTf, setDisplayTf] = useState('day'); // 'day' 24H default (sama kayak Interval Bursa), 'week' 7D, 'month' 30D
   const [candles, setCandles] = useState<Candle[]>([]);
   const [candleSource, setCandleSource] = useState<'own' | 'pulse' | 'series' | null>(null);
@@ -58,6 +59,8 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
   const [marketOrdersError, setMarketOrdersError] = useState('');
   const [liveTrades, setLiveTrades] = useState<LiveTransaction[]>([]);
   const [liveTradesLoading, setLiveTradesLoading] = useState(false);
+  const [liveMineOnly, setLiveMineOnly] = useState(false);
+  const [liveUserQuery, setLiveUserQuery] = useState('');
   const [isFilteredByItem, setIsFilteredByItem] = useState(false);
   const [priceSource, setPriceSource] = useState<'candle' | 'cache' | 'api' | 'fallback' | 'live' | 'snapshot'>('fallback');
   const [manualWagePerPP, setManualWagePerPP] = useState<string>(() => {
@@ -214,6 +217,41 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
     }, 8000); // realtime: 8 detik (dari 15s)
     return () => clearInterval(interval);
   }, [item.item]);
+
+  // Identitas sendiri (buat filter "Saya") — dari koneksi tersimpan.
+  const selfIdentity = React.useMemo(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('warera_config') || '{}');
+      const username = String(saved.username || DEFAULT_USERNAME || '').toLowerCase();
+      const userId = String(saved.userId || saved.user?._id || DEFAULT_USER_ID || '');
+      return { username, userId };
+    } catch {
+      return { username: String(DEFAULT_USERNAME || '').toLowerCase(), userId: String(DEFAULT_USER_ID || '') };
+    }
+  }, []);
+
+  const isOwnTrade = (offer: any) => {
+    const names = [offer.username, offer.usernameSeller].map((s) => String(s || '').toLowerCase());
+    const ids = [offer.user, offer.userId, offer.buyerId, offer.sellerId].map((s) => String(s || ''));
+    if (selfIdentity.username && names.includes(selfIdentity.username)) return true;
+    if (selfIdentity.userId && ids.includes(selfIdentity.userId)) return true;
+    return false;
+  };
+
+  // Filter feed: milik saya (pembeli/penjual = akun sendiri) + cari username.
+  // Misal akun negara (Dalgjux/Vurado) vs akun sendiri (zxz) tinggal ketik namanya.
+  const visibleTrades = React.useMemo(() => {
+    const q = liveUserQuery.trim().toLowerCase();
+    return liveTrades.filter((offer: any) => {
+      if (liveMineOnly && !isOwnTrade(offer)) return false;
+      if (q) {
+        const hay = `${offer.username || ''} ${offer.usernameSeller || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveTrades, liveMineOnly, liveUserQuery]);
 
   // Sort candles chronologically to guarantee correct first/last selection
   const sortedCandles = React.useMemo(() => {
@@ -476,27 +514,66 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
         </div>
       </div>
 
-      {/* 1. PRICE CHART (LINE/AREA UTAMA — candle disembunyikan) */}
+      {/* 1. PRICE CHART (LINE/AREA + CANDLE) */}
       <div className="p-3 sm:p-4 border-b border-slate-800/80 bg-[#090A0F]">
-        <div className="flex items-center justify-between mb-2">
-          <div className="text-sm font-bold text-slate-200">
+        <div className="flex items-center justify-between mb-2 gap-2 flex-wrap">
+          <div className="text-sm font-bold text-slate-200 flex items-center gap-1.5">
             Price chart
+            {candleSource && chartView === 'candle' && (
+              <span className={`text-[8px] font-mono px-1.5 py-0.5 rounded border ${candleSource === 'own' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' : 'bg-amber-500/10 text-amber-400 border-amber-500/30'}`}>
+                SRC:{candleSource}
+              </span>
+            )}
           </div>
-          <label className="flex items-center gap-1.5 text-[11px] text-slate-500">
-            Period:
-            <select
-              value={displayTf}
-              onChange={(e) => setDisplayTf(e.target.value)}
-              className="bg-[#0C0D13] text-slate-300 border border-slate-700 rounded-md px-1.5 py-1 text-[11px] outline-none cursor-pointer"
-            >
-              <option value="day">24 hours</option>
-              <option value="week">7 days</option>
-              <option value="month">30 days</option>
-            </select>
-          </label>
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => setChartView('line')}
+                className={`text-[10px] font-bold px-2 py-0.5 rounded transition duration-150 cursor-pointer ${
+                  chartView === 'line' ? 'bg-slate-800 text-white border border-slate-700' : 'text-slate-500 hover:text-slate-300'
+                }`}
+              >
+                Line
+              </button>
+              <button
+                onClick={() => setChartView('candle')}
+                className={`text-[10px] font-bold px-2 py-0.5 rounded transition duration-150 cursor-pointer ${
+                  chartView === 'candle' ? 'bg-slate-800 text-white border border-slate-700' : 'text-slate-500 hover:text-slate-300'
+                }`}
+              >
+                Candle
+              </button>
+            </div>
+            {chartView === 'line' && (
+              <label className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                Period:
+                <select
+                  value={displayTf}
+                  onChange={(e) => setDisplayTf(e.target.value)}
+                  className="bg-[#0C0D13] text-slate-300 border border-slate-700 rounded-md px-1.5 py-1 text-[11px] outline-none cursor-pointer"
+                >
+                  <option value="day">24 hours</option>
+                  <option value="week">7 days</option>
+                  <option value="month">30 days</option>
+                </select>
+              </label>
+            )}
+          </div>
         </div>
 
-        {loading && areaData.length === 0 ? (
+        {chartView === 'candle' ? (
+          <CandleChart
+            itemCode={item.item}
+            candles={filteredCandles}
+            loading={loading}
+            errorMsg={errorMsg}
+            tf={displayTf}
+            setTf={setDisplayTf}
+            source={candleSource}
+            buyLevels={orderBookRaw?.buy ?? []}
+            sellLevels={orderBookRaw?.sell ?? []}
+          />
+        ) : loading && areaData.length === 0 ? (
           <div className="flex items-center justify-center py-16 text-xs text-slate-500">
             <RefreshCw className="w-5 h-5 animate-spin" />
           </div>
@@ -563,7 +640,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
         )}
       </div>
 
-      {/* 2. KETERANGAN & STATS (DI BAWAH CANDLE) */}
+      {/* 2. KETERANGAN & STATS (DI BAWAH CHART) */}
       <div className="p-3 sm:p-4 space-y-4">
         <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5 border-b border-slate-800/60 pb-1.5">
           <span>Keterangan & Ringkasan Pasar</span>
@@ -939,6 +1016,28 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
             </button>
           </div>
 
+          {/* FILTER: saya vs username (mis. akun negara vs akun sendiri) */}
+          <div className="flex items-center gap-1.5 mb-1.5 flex-wrap">
+            <button
+              onClick={() => setLiveMineOnly((v) => !v)}
+              title="Hanya transaksi yang melibatkan akun sendiri (pembeli/penjual)"
+              className={`text-[9px] font-bold px-2 py-0.5 rounded border transition cursor-pointer ${liveMineOnly ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' : 'bg-slate-900 text-slate-500 border-slate-800'}`}
+            >
+              Saya
+            </button>
+            <input
+              value={liveUserQuery}
+              onChange={(e) => setLiveUserQuery(e.target.value)}
+              placeholder="Filter username… (mis. Dalgjux)"
+              className="bg-slate-900 border border-slate-800 rounded px-1.5 py-0.5 text-[9.5px] text-slate-200 outline-none focus:border-emerald-500/50 w-36"
+            />
+            {(liveMineOnly || liveUserQuery.trim()) && (
+              <span className="text-[8.5px] text-slate-500 font-mono">
+                {visibleTrades.length}/{liveTrades.length}
+              </span>
+            )}
+          </div>
+
           <div className="bg-[#07080C] border border-slate-800/50 rounded-lg overflow-hidden">
             <div className="grid grid-cols-12 gap-1 px-2 py-1 bg-slate-900/40 border-b border-slate-800/40 text-[7.5px] uppercase tracking-wider font-bold text-slate-500">
               <div className="col-span-2">Waktu</div>
@@ -951,11 +1050,13 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
 
             {liveTradesLoading && liveTrades.length === 0 ? (
               <div className="text-center py-4 text-xs text-slate-600 animate-pulse">Menghubungkan ke WarEra API...</div>
-            ) : liveTrades.length === 0 ? (
-              <div className="text-center py-4 text-xs text-slate-600">Tidak ada transaksi terbaru untuk item ini.</div>
+            ) : visibleTrades.length === 0 ? (
+              <div className="text-center py-4 text-xs text-slate-600">
+                {(liveMineOnly || liveUserQuery.trim()) ? 'Tidak ada transaksi yang cocok dengan filter.' : 'Tidak ada transaksi terbaru untuk item ini.'}
+              </div>
             ) : (
               <div className="max-h-[160px] overflow-y-auto divide-y divide-slate-800/30 scrollbar-thin">
-                {liveTrades.map((offer: any, idx) => {
+                {visibleTrades.map((offer: any, idx) => {
                   const date = new Date(offer.offerAt || offer.createdAt);
                   const timeStr = date.toLocaleTimeString('id-ID', {
                     hour: '2-digit',
@@ -966,7 +1067,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
                   const typeColor = 'text-sky-400';
 
                   return (
-                    <div key={offer._id || offer.offerId || idx} className="grid grid-cols-12 gap-1 items-center px-2 py-1 hover:bg-slate-900/30 text-[9.5px] font-mono transition duration-150">
+                    <div key={offer._id || offer.offerId || idx} className={`grid grid-cols-12 gap-1 items-center px-2 py-1 hover:bg-slate-900/30 text-[9.5px] font-mono transition duration-150 ${isOwnTrade(offer) ? 'bg-emerald-500/5 border-l-2 border-l-emerald-500/60' : ''}`}>
                       <div className="col-span-2 text-slate-500 text-[8px] leading-none">{timeStr.slice(0,5)}</div>
                       <div className={`hidden sm:block col-span-2 font-bold text-[7.5px] uppercase leading-none ${typeColor}`}>
                         TRADING

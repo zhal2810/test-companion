@@ -29,9 +29,9 @@ export function WealthSummary({ wealth }: { wealth: any }) {
   const rows = [
     { key: 'money', label: 'Cash', icon: Coins, value: wealth.money },
     { key: 'companies', label: 'Nilai Company', icon: Building2, value: wealth.companies },
-    { key: 'items', label: 'Item / Barang', icon: Package, value: wealth.items },
+    { key: 'items', label: 'Items', icon: Package, value: wealth.items },
     { key: 'equipments', label: 'Equipment', icon: Shirt, value: wealth.equipments },
-    { key: 'weapons', label: 'Senjata', icon: Sword, value: wealth.weapons },
+    { key: 'weapons', label: 'Weapons', icon: Sword, value: wealth.weapons },
   ].filter((row) => typeof row.value === 'number');
 
   const total = typeof wealth.total === 'number'
@@ -42,7 +42,7 @@ export function WealthSummary({ wealth }: { wealth: any }) {
     <div className="bg-[#12141C] border border-slate-800 rounded-xl p-4 mb-4">
       <div className="flex items-center gap-2 mb-3 text-[10px] uppercase tracking-widest font-bold text-slate-500">
         <Landmark className="w-3.5 h-3.5" />
-        Rincian Kekayaan 
+        Wealth
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
         {rows.map(({ key, label, icon: Icon, value }) => (
@@ -58,7 +58,7 @@ export function WealthSummary({ wealth }: { wealth: any }) {
       <div className="border-t border-slate-800 mt-3 pt-3 flex items-center justify-between">
         <div className="flex items-center gap-1.5 text-xs font-bold text-slate-400">
           <Wallet className="w-3.5 h-3.5" />
-          Total Kekayaan
+          Total Wealth
         </div>
         <div className="text-lg font-black font-mono text-emerald-400 flex items-center gap-1">{formatMoney(total)} <CurrencyIcon className="w-4 h-4 inline-block align-[-3px]" /></div>
       </div>
