@@ -1,7 +1,11 @@
 // Isi data kamu di sini biar tidak perlu input di Settings tiap buka app
 // Aman untuk pemakaian PRIVATE. JANGAN commit token asli ke repo public!
 
-export const DEFAULT_TOKEN = "wae_8c8da10d55b563349028856baa5e1fc165feff38ddb6074e9e6520bd2cc949a7";
+// Token game JANGAN ditulis di sini — pindah ke secret server:
+// - Lokal: OWNER_API_TOKEN di .env (gitignored)
+// - Production: secret OWNER_API_TOKEN di Cloudflare Pages.
+// Server menempelkannya otomatis untuk pengunjung tanpa token.
+export const DEFAULT_TOKEN = "";
 export const DEFAULT_USERNAME = "zxz";
 export const DEFAULT_USER_ID = "69b6e417eb350ea7e6ec9bc6";
 

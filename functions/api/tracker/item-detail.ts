@@ -9,6 +9,7 @@
 import { callCommunity } from '../_shared/community';
 import { getSupabaseCreds, sbSelect } from '../_shared/supabase';
 import { isValidItemCode } from '../_shared/candles';
+import { batchGetUsers } from '../_shared/batchUsers';
 
 const ALLOWED_ORIGINS = [
   'https://test-companion.pages.dev',
@@ -113,16 +114,34 @@ async function resolveUser(
   return info;
 }
 
-// Resolve ber-batch (5 konkuren + jeda) agar tidak kena 429 Cloudflare.
+// Resolve berlapis: cache memori -> cache persisten -> batch api2
+// (1 request/50 user) -> sisa getUserLite ber-batch kecil.
 async function enrichUsers(
   cache: Cache,
   waitUntil: ((p: Promise<unknown>) => void) | undefined,
   ids: string[],
 ): Promise<void> {
   const uniq = [...new Set(ids.filter(Boolean))].filter((id) => !userCache.has(id));
-  for (let i = 0; i < uniq.length; i += 5) {
-    await Promise.all(uniq.slice(i, i + 5).map((id) => resolveUser(cache, waitUntil, id)));
-    if (i + 5 < uniq.length) await new Promise((r) => setTimeout(r, 300));
+  if (uniq.length === 0) return;
+  const uncached: string[] = [];
+  for (const id of uniq) {
+    const p = await readUserCache(cache, id);
+    if (p?.username) userCache.set(id, p);
+    else uncached.push(id);
+  }
+  if (uncached.length === 0) return;
+  try {
+    const m = await batchGetUsers(uncached);
+    for (const [id, info] of m) {
+      const entry = { username: info.username, avatarUrl: info.avatarUrl };
+      userCache.set(id, entry);
+      writeUserCache(cache, waitUntil, id, entry);
+    }
+  } catch { /* lanjut fallback bawah */ }
+  const rest = uncached.filter((id) => !userCache.has(id));
+  for (let i = 0; i < rest.length; i += 5) {
+    await Promise.all(rest.slice(i, i + 5).map((id) => resolveUser(cache, waitUntil, id)));
+    if (i + 5 < rest.length) await new Promise((r) => setTimeout(r, 300));
   }
 }
 

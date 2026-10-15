@@ -6,6 +6,7 @@ import fs from 'fs/promises';
 import dotenv from 'dotenv';
 dotenv.config(); // SUPABASE_URL / SUPABASE_SERVICE_KEY lokal via .env (gitignored)
 import { handleWareraProxy, handleLiveMarketStats, callCommunity } from './src/utils/proxyHandler';
+import { callApi2, getOwnerToken } from './functions/api/_shared/api2';
 import { BURSA_ITEMS_FALLBACK, bucketStartMs, isValidItemCode, mergeTxIntoRow, tfSpec, type CandleRow, type CandleTF, type CandleTx } from './functions/api/_shared/candles';
 
 // ─── Simple File Cache ─────────────────────────────────────────────
@@ -154,7 +155,10 @@ async function startServer() {
     }
 
     try {
-      const json = await callCommunity(procedure, input);
+      // Key user didahulukan; kalau tidak ada, pakai owner token (.env / CF secret).
+      const callerKey = String(req.headers['x-api-key'] || '');
+      const json = (await callApi2(procedure, input, callerKey || getOwnerToken(null))) 
+        ?? await callCommunity(procedure, input);
       if (!json) {
         return res.status(502).json({ error: `Upstream API unavailable (${procedure})` });
       }
@@ -940,6 +944,14 @@ async function startServer() {
         ...sellOrders.slice(0, 12).map((o: any) => String(o?.user || '')).filter(Boolean),
         ...txItems.flatMap((t: any) => [String(t?.buyerId || ''), String(t?.sellerId || '')]).filter(Boolean),
       ])];
+      // Batch api2 dulu (1 request/50 user), sisa via throttle getUserLite.
+      try {
+        const { batchGetUsers } = await import('./functions/api/_shared/batchUsers');
+        const bm = await batchGetUsers(userIds);
+        for (const [id, info] of bm) {
+          userLiteCache.set(id, { username: info.username, avatarUrl: info.avatarUrl, fetchedAt: Date.now() });
+        }
+      } catch { /* fallback throttle bawah */ }
       const userMap = await fetchUserLiteThrottled(userIds);
       const withUser = (o: any) => {
         const u = userMap.get(String(o?.user || ''));

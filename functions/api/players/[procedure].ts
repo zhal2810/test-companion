@@ -1,8 +1,10 @@
 // functions/api/players/[procedure].ts
-// Cloudflare Pages Function: proxy ke API WarEra (tRPC) via API komunitas
-// warera.realmarijn.nl — satu-satunya sumber. api2.warera.io & gateway.warerastats.io
-// sudah TIDAK dipakai lagi (dipangkas jadi satu).
+// Cloudflare Pages Function: proxy ke API WarEra.
+// Utama: api2.warera.io LANGSUNG (key user via X-API-Key, fallback
+// OWNER_API_TOKEN server agar gov tanpa token tetap bisa). Gagal ->
+// community proxy warera.realmarijn.nl (cadangan, tanpa key).
 import { callCommunity } from '../_shared/community';
+import { callApi2, getOwnerToken } from '../_shared/api2';
 
 const ALLOWED_ORIGINS = [
   'https://test-companion.pages.dev',
@@ -55,6 +57,13 @@ export const onRequest: PagesFunction = async (context) => {
   }
 
   try {
+    // Key user didahulukan; kalau pengunjung tidak bawa, pakai owner token.
+    const callerKey = request.headers.get('X-API-Key') || '';
+    const key = callerKey || getOwnerToken((context as any)?.env || {});
+    const direct = await callApi2(procedure, input, key);
+    if (direct) {
+      return Response.json(direct, { status: 200, headers: getCorsHeaders(request) });
+    }
     const json = await callCommunity(procedure, input);
     if (json) {
       return Response.json(json, { status: 200, headers: getCorsHeaders(request) });
