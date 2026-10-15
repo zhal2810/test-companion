@@ -329,10 +329,8 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
     if (!userId) return;
     setLoading(true);
     const cut = periodCutoff;
-    // Baca Supabase lebih lebar (30 hari) buat konteks lot FIFO;
-    // tarikan API berhenti 7 hari sebelum cutoff (bounded, hemat).
-    const cutDate = cut > 0 ? new Date(cut - 30 * 86400000).toISOString().slice(0, 10) : undefined;
-    const fetchCut = cut > 0 ? cut - 7 * 86400000 : 0;
+    // Baca Supabase pas batas jendela (tanpa lookback: pairing ketat dalam window).
+    const cutDate = cut > 0 ? new Date(cut).toISOString().slice(0, 10) : undefined;
     try {
       // Jalur utama: Supabase dulu (instan), lalu delta-ingest di server.
       if (reset) {
@@ -433,11 +431,11 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
           } catch { /* donasi opsional, jangan gagalkan load utama */ }
         }
         const nextCursor = res.data?.nextCursor ?? null;
-        // Batas tarikan: halaman utama lebih tua dari fetchCut (cutoff - 7 hari
-        // konteks lot) -> stop. Donasi-merge dikecualikan.
+        // Batas tarikan: halaman utama lebih tua dari cutoff -> stop.
+        // (Donasi-merge dikecualikan — umurnya tidak mewakili progres paging.)
         let more = res.data?.hasMore ?? Boolean(nextCursor);
         let cur: string | null = nextCursor;
-        if (fetchCut > 0 && pageOldest !== Infinity && pageOldest <= fetchCut) {
+        if (cut > 0 && pageOldest !== Infinity && pageOldest <= cut) {
           more = false;
           cur = null;
         }
@@ -560,14 +558,6 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
     if (!userId) return periodTx;
     return periodTx.filter((t) => ownership(t, userId) === 'personal');
   }, [periodTx, userId]);
-
-  // Semua trade pribadi TANPA batas periode — bahan lot FIFO (lookback).
-  // Flip diatribusikan ke periode berdasarkan WAKTU JUAL, jadi jual hari ini
-  // yang belinya minggu lalu tetap kepasangan (tidak hangus seperti dulu).
-  const personalTx = useMemo(() => {
-    if (!userId) return txs;
-    return txs.filter((t) => ownership(t, userId) === 'personal');
-  }, [txs, userId]);
 
   // Ringkasan trade + arus kas per kategori (dari periode aktif).
   const summary = useMemo(() => {
@@ -730,11 +720,12 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
   const myTrade = (summary?.buy || 0) + (summary?.sell || 0);
   const share = countryVol && myTrade > 0 ? (myTrade / countryVol) * 100 : null;
 
-  // FIFO realized ala TrackingPanel — dari SEMUA trade pribadi (lookback lot).
-  // Atribusi periode di bawah (fifoNet) pakai waktu JUAL.
+  // FIFO realized ala TrackingPanel — BELI DAN JUAL harus dalam jendela yang sama.
+  // Barang raw bisa kemakan produksi, jadi lot lama tidak valid buat flip.
+  // Jual dari stok luar jendela diabaikan (tidak masuk tabel).
   const fifo = useMemo(() => {
     if (!userId) return { flips: [] as Flip[], realized: 0 };
-    const trades = personalTx
+    const trades = scopedTx
       .filter((tx) => {
         const t = String(tx?.transactionType || '');
         if (t !== 'trading' && t !== 'itemMarket') return false;
@@ -758,18 +749,15 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
     if (trades.length === 0) return { flips: [] as Flip[], realized: 0 };
     const r = computeFifo(trades);
     return { flips: r.flips, realized: r.realizedProfit };
-  }, [personalTx, userId]);
+  }, [scopedTx, userId]);
 
   // Realized bersih pajak: tiap flip GEAR dipotong 1% dari nilai jualnya.
-  // Komoditas (oil/fish/…) tidak kena pajak.
-  const fifoNetAll = useMemo(() => fifo.flips.map((f) => {
+  // Komoditas (oil/fish/…) tidak kena pajak. Hanya flip yang beli & jualnya
+  // sama-sama dalam jendela (tanpa lookback lot lama).
+  const fifoNet = useMemo(() => fifo.flips.map((f) => {
     const taxable = isGearItem(f.itemCode) ? f.sellUnitPrice * f.sellQty * MARKET_TAX_RATE : 0;
     return { ...f, tax: taxable, net: f.profit - taxable };
   }), [fifo.flips]);
-  // Saring ke periode aktif BERDASARKAN WAKTU JUAL (beli boleh dari luar jendela).
-  const fifoNet = useMemo(() => fifoNetAll.filter((f) =>
-    f.sellTime >= periodCutoff && (periodEndUTC <= 0 || f.sellTime < periodEndUTC),
-  ), [fifoNetAll, periodCutoff, periodEndUTC]);
   const fifoTaxTotal = useMemo(() => fifoNet.reduce((s, f) => s + f.tax, 0), [fifoNet]);
   const fifoRealizedNet = useMemo(() => fifoNet.reduce((s, f) => s + f.net, 0), [fifoNet]);
   const fifoWinRate = fifoNet.length === 0
