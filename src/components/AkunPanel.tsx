@@ -17,7 +17,7 @@ interface AkunPanelProps {
   onClearSearch?: () => void;
 }
 
-type PeriodKey = '1d' | '7d' | '30d' | 'all';
+type PeriodKey = '1d' | '7d' | '30d' | 'today';
 type DirFilter = 'all' | 'buy' | 'sell' | 'other';
 
 // Kepemilikan tx: HANYA trade yang di-split (stok pribadi vs stok negara via
@@ -151,7 +151,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
   useEffect(() => {
     onLoadingChange?.(loading);
   }, [loading, onLoadingChange]);
-  const [period, setPeriod] = useState<PeriodKey>('1d');
+  const [period, setPeriod] = useState<PeriodKey>('today');
   const [dirFilter, setDirFilter] = useState<DirFilter>('all');
   const [catFilter, setCatFilter] = useState<string | null>(null);
   const [cashOpen, setCashOpen] = useState(false);
@@ -295,20 +295,20 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
   }, [userId, token]);
 
   // Batas tarikan sesuai tombol periode — JANGKAR KALENDER UTC (reset game 00:00 UTC).
-  // N Hari = N hari kalender penuh terakhir: [00:00 UTC N hari lalu, 00:00 UTC hari ini].
-  // 1 Hari = kemarin 00:00 s/d hari ini 00:00 UTC. 0 = tanpa batas (Semua).
-  const periodDays = period === '1d' ? 1 : period === '7d' ? 7 : 30;
+  // MULAI = 00:00 UTC N hari lalu. AKHIR = sekarang (live, termasuk hari berjalan).
+  // 1 Hari = [kemarin 00:00 UTC, sekarang]. Berjalan = [hari ini 00:00 UTC, sekarang].
+  const periodDays = period === '1d' ? 1 : period === '7d' ? 7 : period === 'today' ? 0 : 30;
   const todayUTC00 = Date.UTC(
     new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate(),
   );
-  const periodCutoff = period === 'all' ? 0 : todayUTC00 - periodDays * 86400000;
-  const periodEndUTC = period === 'all' ? 0 : todayUTC00;
-  const periodRangeLabel = period === 'all' ? null : (() => {
+  const periodCutoff = todayUTC00 - periodDays * 86400000;
+  const periodEndUTC = Date.now();
+  const periodRangeLabel = (() => {
     const f = (t: number) => {
       const d = new Date(t);
       return `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
     };
-    return `${f(periodCutoff)}–${f(periodEndUTC)} UTC`;
+    return period === 'today' ? `${f(todayUTC00)} • live` : `${f(periodCutoff)}–${f(todayUTC00)}+live`;
   })();
 
   // Baca instan dari Supabase (tabel account_tx) — tanpa pagination API.
@@ -325,11 +325,14 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
     }
   };
 
-  const loadTx = async (reset = false, forceBackfill = false) => {
+  const loadTx = async (reset = false) => {
     if (!userId) return;
     setLoading(true);
     const cut = periodCutoff;
-    const cutDate = cut > 0 ? new Date(cut).toISOString().slice(0, 10) : undefined;
+    // Baca Supabase lebih lebar (30 hari) buat konteks lot FIFO;
+    // tarikan API berhenti 7 hari sebelum cutoff (bounded, hemat).
+    const cutDate = cut > 0 ? new Date(cut - 30 * 86400000).toISOString().slice(0, 10) : undefined;
+    const fetchCut = cut > 0 ? cut - 7 * 86400000 : 0;
     try {
       // Jalur utama: Supabase dulu (instan), lalu delta-ingest di server.
       if (reset) {
@@ -339,8 +342,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
           setHasMore(true);
           try {
             const stopQ = cut > 0 ? `&stopAt=${cut}` : '';
-            const forceQ = forceBackfill ? '&_' : '';
-            const ir = await fetch(`/api/tracker/account-ingest?userId=${encodeURIComponent(userId)}&pages=25${stopQ}${forceQ}`);
+            const ir = await fetch(`/api/tracker/account-ingest?userId=${encodeURIComponent(userId)}&pages=25${stopQ}`);
             const ij = await ir.json().catch(() => null);
             const d = ij?.data;
             if (d) {
@@ -431,11 +433,11 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
           } catch { /* donasi opsional, jangan gagalkan load utama */ }
         }
         const nextCursor = res.data?.nextCursor ?? null;
-        // Batas periode: kalau halaman utama sudah lebih tua dari cutoff, stop.
-        // (Donasi-merge dikecualikan — umurnya tidak mewakili progres paging.)
+        // Batas tarikan: halaman utama lebih tua dari fetchCut (cutoff - 7 hari
+        // konteks lot) -> stop. Donasi-merge dikecualikan.
         let more = res.data?.hasMore ?? Boolean(nextCursor);
         let cur: string | null = nextCursor;
-        if (cut > 0 && pageOldest !== Infinity && pageOldest <= cut) {
+        if (fetchCut > 0 && pageOldest !== Infinity && pageOldest <= fetchCut) {
           more = false;
           cur = null;
         }
@@ -480,7 +482,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
     }
     return m;
   }, [txs]);
-  const covered = period === 'all' ? false : oldestTx > 0 && oldestTx <= periodCutoff;
+  const covered = oldestTx > 0 && oldestTx <= periodCutoff;
   const autoGuard = useRef({ cursor: null as string | null, len: -1 });
   // Cermin nilai terbaru buat interval (hindari closure basi).
   const cutoffRef = useRef(0);
@@ -491,7 +493,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
   }, [loading]);
   useEffect(() => {
     if (!hasMore || loading) return;
-    if (period !== 'all' && covered) return;
+    if (covered) return;
     const cur = (cursor ?? ingestCursor ?? null) as string | null;
     if (txs.length === autoGuard.current.len && cur === autoGuard.current.cursor) return;
     autoGuard.current = { cursor: cur, len: txs.length };
@@ -499,13 +501,20 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [period, hasMore, txs.length, loading, cursor, ingestCursor, covered]);
 
-  // Periode dilebarkan / jangkar digeser tapi data yang ada belum mencakup:
-  // reset + backfill paksa (abaikan delta-stop) sampai batas baru.
+  // Cakupan belum memenuhi jendela dua sisi (lebih tua ATAU basi >10 mnt):
+  // reset delta (murah bila Supabase hangat) agar/autolanjut mengisi.
   useEffect(() => {
-    if (!userId || txs.length === 0 || period === 'all') return;
-    if (oldestTx > 0 && oldestTx > periodCutoff) {
+    if (!userId || txs.length === 0) return;
+    const needOlder = oldestTx > 0 && oldestTx > periodCutoff;
+    let newest = 0;
+    for (const t of txs) {
+      const x = new Date(t.createdAt || 0).getTime();
+      if (Number.isFinite(x) && x > newest) newest = x;
+    }
+    const needNewer = newest > 0 && newest < Date.now() - 10 * 60000;
+    if (needOlder || needNewer) {
       setCursor(null); setIngestCursor(null); setHasMore(true);
-      loadTx(true, true);
+      loadTx(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [period]);
@@ -532,9 +541,8 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
 
-  // Filter periode (blok kalender UTC penuh, hari berjalan tidak ikut).
+  // Filter periode: [cutoff, sekarang]. Semua mode berbatas + live.
   const periodTx = useMemo(() => {
-    if (period === 'all') return txs;
     const cut = periodCutoff;
     const end = periodEndUTC;
     return txs.filter((t) => {
@@ -552,6 +560,14 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
     if (!userId) return periodTx;
     return periodTx.filter((t) => ownership(t, userId) === 'personal');
   }, [periodTx, userId]);
+
+  // Semua trade pribadi TANPA batas periode — bahan lot FIFO (lookback).
+  // Flip diatribusikan ke periode berdasarkan WAKTU JUAL, jadi jual hari ini
+  // yang belinya minggu lalu tetap kepasangan (tidak hangus seperti dulu).
+  const personalTx = useMemo(() => {
+    if (!userId) return txs;
+    return txs.filter((t) => ownership(t, userId) === 'personal');
+  }, [txs, userId]);
 
   // Ringkasan trade + arus kas per kategori (dari periode aktif).
   const summary = useMemo(() => {
@@ -593,7 +609,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
   useEffect(() => {
     const cid = profile?.countryId;
     if (!cid || !summary) { setCountryVol(null); return; }
-    const days = period === 'all' ? 90 : periodDays;
+    const days = periodDays;
     const from = periodCutoff > 0
       ? new Date(periodCutoff).toISOString().slice(0, 10)
       : new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
@@ -714,11 +730,11 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
   const myTrade = (summary?.buy || 0) + (summary?.sell || 0);
   const share = countryVol && myTrade > 0 ? (myTrade / countryVol) * 100 : null;
 
-  // FIFO realized ala TrackingPanel — dari trade PRIBADI periode aktif.
-  // Sell tanpa lot beli (stok sebelum periode) diabaikan engine.
+  // FIFO realized ala TrackingPanel — dari SEMUA trade pribadi (lookback lot).
+  // Atribusi periode di bawah (fifoNet) pakai waktu JUAL.
   const fifo = useMemo(() => {
     if (!userId) return { flips: [] as Flip[], realized: 0 };
-    const trades = scopedTx
+    const trades = personalTx
       .filter((tx) => {
         const t = String(tx?.transactionType || '');
         if (t !== 'trading' && t !== 'itemMarket') return false;
@@ -742,14 +758,18 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
     if (trades.length === 0) return { flips: [] as Flip[], realized: 0 };
     const r = computeFifo(trades);
     return { flips: r.flips, realized: r.realizedProfit };
-  }, [scopedTx, userId]);
+  }, [personalTx, userId]);
 
   // Realized bersih pajak: tiap flip GEAR dipotong 1% dari nilai jualnya.
   // Komoditas (oil/fish/…) tidak kena pajak.
-  const fifoNet = useMemo(() => fifo.flips.map((f) => {
+  const fifoNetAll = useMemo(() => fifo.flips.map((f) => {
     const taxable = isGearItem(f.itemCode) ? f.sellUnitPrice * f.sellQty * MARKET_TAX_RATE : 0;
     return { ...f, tax: taxable, net: f.profit - taxable };
   }), [fifo.flips]);
+  // Saring ke periode aktif BERDASARKAN WAKTU JUAL (beli boleh dari luar jendela).
+  const fifoNet = useMemo(() => fifoNetAll.filter((f) =>
+    f.sellTime >= periodCutoff && (periodEndUTC <= 0 || f.sellTime < periodEndUTC),
+  ), [fifoNetAll, periodCutoff, periodEndUTC]);
   const fifoTaxTotal = useMemo(() => fifoNet.reduce((s, f) => s + f.tax, 0), [fifoNet]);
   const fifoRealizedNet = useMemo(() => fifoNet.reduce((s, f) => s + f.net, 0), [fifoNet]);
   const fifoWinRate = fifoNet.length === 0
@@ -816,13 +836,13 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
           </div>
         </div>
         <div className="flex items-center gap-1.5">
-          {(['1d', '7d', '30d', 'all'] as PeriodKey[]).map((p) => (
+          {(['1d', '7d', '30d', 'today'] as PeriodKey[]).map((p) => (
             <button
               key={p}
               onClick={() => setPeriod(p)}
               className={`text-[10px] font-bold px-2.5 py-1 rounded-md transition cursor-pointer ${period === p ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' : 'text-slate-500 hover:text-slate-300 border border-transparent'}`}
             >
-              {p === '1d' ? '1 Hari' : p === '7d' ? '7 Hari' : p === '30d' ? '30 Hari' : 'Semua'}
+              {p === '1d' ? '1 Hari' : p === '7d' ? '7 Hari' : p === '30d' ? '30 Hari' : 'Berjalan'}
             </button>
           ))}
           {periodRangeLabel && (
@@ -850,8 +870,8 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
           <span>Memuat transaksi baru… angka di bawah bisa bertambah.</span>
         </div>
       )}
-      {/* Peringatan: periode Semua tapi riwayat belum lengkap (backfill pertama). */}
-      {period === 'all' && hasMore && txs.length > 0 && (
+      {/* Peringatan: riwayat belum lengkap (backfill/auto-load masih jalan). */}
+      {hasMore && txs.length > 0 && (
         <div className="flex items-center gap-2 text-[10px] text-amber-400/90 bg-amber-500/5 border border-amber-500/20 rounded-lg px-2.5 py-1.5">
           <span className="shrink-0">⚠️</span>
           <span>Riwayat belum lengkap ({txs.length} tx termuat+) Sabar.</span>
@@ -896,12 +916,12 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
       <section>
         <div className="bg-[#12141C] border border-emerald-500/25 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Realized FIFO</div>
+            <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Net Profit · Realized FIFO</div>
             <div className={`text-xl font-black font-mono mt-0.5 ${fifoRealizedNet >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
               {fifoRealizedNet >= 0 ? '+' : ''}{fmtCoins(fifoRealizedNet)}
             </div>
             <div className="text-[9px] font-mono text-slate-500 mt-0.5">
-              gross {fmtCoins(fifo.realized)} − pajak {fmtCoins(fifoTaxTotal)}
+              gross {fmtCoins(fifoRealizedNet + fifoTaxTotal)} − pajak {fmtCoins(fifoTaxTotal)}
             </div>
           </div>
           <div className="text-right text-[11px] font-mono space-y-0.5">
@@ -1097,7 +1117,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
 
       {/* ANTRIAN ORDER terbuka (hanya tampil bila ada) */}
       {(userOrders && (userOrders.buys.length > 0 || userOrders.sells.length > 0)) && (() => {
-        const fmtID = (v: number) => Number(v || 0).toLocaleString('id-ID', { maximumFractionDigits: 2 });
+        const fmtID = (v: number) => Number(v || 0).toLocaleString('id-ID', { maximumFractionDigits: 4 });
         const orderTable = (title: string, rows: { id: string; itemCode: string; price: number; quantity: number }[], color: string) => (
           <div className="border border-slate-800/70 rounded-xl overflow-hidden bg-[#07080C]">
             <div className="px-2.5 py-1.5 border-b border-slate-800/60 bg-slate-900/30 text-[9px] font-black uppercase tracking-wider">
@@ -1182,7 +1202,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
             ))}
           </div>
         </div>
-        <TransactionLedger transactions={visibleTx} userId={userId || ''} filterActive={period !== 'all' || dirFilter !== 'all' || !!catFilter} hidePnl />
+        <TransactionLedger transactions={visibleTx} userId={userId || ''} filterActive={dirFilter !== 'all' || !!catFilter} hidePnl />
         {loading && visibleTx.length === 0 && (
           <div className="border border-slate-800/60 rounded-xl py-6 flex flex-col items-center gap-2 text-center">
             <RefreshCw className="w-5 h-5 animate-spin text-emerald-400" />

@@ -510,6 +510,7 @@ export default function TransactionLedger({ transactions, userId, filterActive =
                   </span>
 
                     <span className={`font-medium truncate flex items-center gap-1.5 ${isOut ? 'text-amber-500/95' : 'text-sky-400/95'}`}>
+                    {(tx as any).itemCode ? <ItemIcon itemCode={(tx as any).itemCode} size="sm" className="w-5 h-5 object-contain shrink-0" /> : null}
                     <span className="truncate">{tx.displayLabel} {tx.quantity ? <span className="text-slate-600 font-mono">({tx.quantity}u)</span> : ''}{lootExtra}</span>
                     {displayCounterpart && <span className="hidden lg:inline-flex items-center gap-1 text-[10px] text-slate-500 shrink-0">→ {cp?.avatarUrl && <img src={cp.avatarUrl} alt="" className="w-3.5 h-3.5 rounded-full" />}{cpIso(counterpartId) ? <img src={flagImgUrl(cpIso(counterpartId))} alt="" loading="lazy" className="w-3 h-2.5 object-cover rounded-[2px]" /> : null}{displayCounterpart}</span>}
                     {showTrunc && <span className="hidden lg:inline text-[10px] text-slate-600">→ {counterpartId!.slice(0,6)}...</span>}
@@ -550,7 +551,10 @@ export default function TransactionLedger({ transactions, userId, filterActive =
               >
                 <div className="space-y-1 min-w-0 flex-1">
                   <span className={`font-bold block truncate ${isOut ? 'text-amber-500/95' : 'text-sky-400/95'}`}>
-                    {tx.displayLabel} {tx.quantity ? <span className="text-slate-500 font-mono text-[10px]">({tx.quantity}u)</span> : ''}
+                    <span className="inline-flex items-center gap-1.5">
+                    {(tx as any).itemCode ? <ItemIcon itemCode={(tx as any).itemCode} size="sm" className="w-5 h-5 object-contain shrink-0 inline-block" /> : null}
+                    <span>{tx.displayLabel} {tx.quantity ? <span className="text-slate-500 font-mono text-[10px]">({tx.quantity}u)</span> : ''}</span>
+                    </span>
                   </span>
                   <span className="text-slate-500 text-[10px] font-mono flex items-center gap-1">
                     <Calendar className="w-3 h-3 text-slate-600 shrink-0" />
