@@ -731,53 +731,56 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
           const sellMax = Math.max(1, sellDepth.length ? sellDepth[sellDepth.length - 1].depth : 0);
           const fmtQty = (v: number) => Math.round(v).toLocaleString('id-ID');
           const rowCount = Math.max(buyDepth.length, sellDepth.length);
-          const cellCls = 'relative truncate text-right text-[8px] font-mono tabular-nums';
-          const bidCell = (r: { price: number; qty: number; n: number; depth: number } | undefined) => (
-            <div className="grid grid-cols-5 items-center px-2 py-[3px] relative overflow-hidden">
-              {r && <div className="absolute inset-y-0 left-0 bg-emerald-500/15" style={{ width: `${(r.depth / buyMax) * 100}%` }} />}
-              <div className={`${cellCls} text-slate-500`}>{r ? fmtQty(r.depth) : ''}</div>
-              <div className={`${cellCls} text-slate-300`}>{r ? fmtQty(r.qty) : ''}</div>
-              <div className={`${cellCls} font-black text-emerald-400`}>{r ? formatPrice(r.price) : ''}</div>
-              <div className={`${cellCls} text-slate-400`}>{r ? r.n : ''}</div>
-              <div className={`${cellCls} text-slate-200`}>{r ? fmtQty(r.price * r.qty) : ''}</div>
-            </div>
-          );
-          const askCell = (r: { price: number; qty: number; n: number; depth: number } | undefined) => (
-            <div className="grid grid-cols-5 items-center px-2 py-[3px] relative overflow-hidden">
-              {r && <div className="absolute inset-y-0 right-0 bg-rose-500/15" style={{ width: `${(r.depth / sellMax) * 100}%` }} />}
-              <div className={`${cellCls} text-slate-200`}>{r ? fmtQty(r.price * r.qty) : ''}</div>
-              <div className={`${cellCls} text-slate-400`}>{r ? r.n : ''}</div>
-              <div className={`${cellCls} font-black text-rose-400`}>{r ? formatPrice(r.price) : ''}</div>
-              <div className={`${cellCls} text-slate-300`}>{r ? fmtQty(r.qty) : ''}</div>
-              <div className={`${cellCls} text-slate-500`}>{r ? fmtQty(r.depth) : ''}</div>
-            </div>
-          );
+          const numCls = 'px-2 py-[3px] text-right text-[8px] font-mono tabular-nums whitespace-nowrap overflow-hidden text-ellipsis';
+          const bidRows = buyDepth.map((r) => (
+            <tr
+              key={r.price}
+              className="border-b border-slate-800/30"
+              style={{ background: `linear-gradient(to right, rgb(16 185 129 / 0.15) ${(r.depth / buyMax) * 100}%, transparent ${(r.depth / buyMax) * 100}%)` }}
+            >
+              <td className="px-2 py-[3px] text-left text-[8px] font-mono tabular-nums whitespace-nowrap overflow-hidden text-ellipsis text-slate-500">{fmtQty(r.depth)}</td>
+              <td className={`${numCls} text-slate-300`}>{fmtQty(r.qty)}</td>
+              <td className={`${numCls} font-black text-emerald-400`}>{formatPrice(r.price)}</td>
+              <td className={`${numCls} text-slate-400`}>{r.n}</td>
+              <td className={`${numCls} text-slate-200`}>{fmtQty(r.price * r.qty)}</td>
+            </tr>
+          ));
+          const askRows = sellDepth.map((r) => (
+            <tr
+              key={r.price}
+              className="border-b border-slate-800/30"
+              style={{ background: `linear-gradient(to left, rgb(244 63 94 / 0.15) ${(r.depth / sellMax) * 100}%, transparent ${(r.depth / sellMax) * 100}%)` }}
+            >
+              <td className={`${numCls} text-slate-200`}>{fmtQty(r.price * r.qty)}</td>
+              <td className={`${numCls} text-slate-400`}>{r.n}</td>
+              <td className={`${numCls} font-black text-rose-400`}>{formatPrice(r.price)}</td>
+              <td className={`${numCls} text-slate-300`}>{fmtQty(r.qty)}</td>
+              <td className={`${numCls} text-slate-500`}>{fmtQty(r.depth)}</td>
+            </tr>
+          ));
+          const headCls = 'px-2 py-1 text-right text-[8px] uppercase tracking-wider font-bold text-slate-500 whitespace-nowrap';
           return (
             <div className="border border-slate-800/70 rounded-xl overflow-hidden bg-[#07080C]">
               <div className="px-2.5 py-1.5 border-b border-slate-800/60 bg-slate-900/30 text-[9px] font-black uppercase tracking-wider text-slate-400">
                 Depth <span className="text-slate-600 font-bold">· {buyDepth.length + sellDepth.length} level</span>
               </div>
-              <div className="max-h-64 overflow-y-auto">
-                <div className="grid grid-cols-2 text-[8px] uppercase tracking-wider font-bold text-slate-500 border-b border-slate-800/40 sticky top-0 bg-[#07080C] z-10">
-                  <div className="grid grid-cols-5 px-2 py-1">
-                    <div className="text-right truncate">Depth</div><div className="text-right truncate">Size</div><div className="text-right truncate">Price</div><div className="text-right truncate">Ord</div><div className="text-right truncate">Total</div>
-                  </div>
-                  <div className="grid grid-cols-5 px-2 py-1 border-l border-slate-800/40">
-                    <div className="text-right truncate">Total</div><div className="text-right truncate">Ord</div><div className="text-right truncate">Price</div><div className="text-right truncate">Size</div><div className="text-right truncate">Depth</div>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 divide-x divide-slate-800/40">
-                  <div className="divide-y divide-slate-800/30">
-                    {Array.from({ length: rowCount }).map((_, i) => (
-                      <div key={i}>{bidCell(buyDepth[i])}</div>
-                    ))}
-                  </div>
-                  <div className="divide-y divide-slate-800/30">
-                    {Array.from({ length: rowCount }).map((_, i) => (
-                      <div key={i}>{askCell(sellDepth[i])}</div>
-                    ))}
-                  </div>
-                </div>
+              <div className="grid grid-cols-2 max-h-64 overflow-y-auto">
+                <table className="w-full table-fixed border-collapse">
+                  <thead className="sticky top-0 bg-[#07080C] z-10">
+                    <tr className="border-b border-slate-800/40">
+                      <th className="px-2 py-1 text-left text-[8px] uppercase tracking-wider font-bold text-slate-500 whitespace-nowrap">Depth</th><th className={headCls}>Size</th><th className={headCls}>Price</th><th className={headCls}>Ord</th><th className={headCls}>Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>{bidRows}</tbody>
+                </table>
+                <table className="w-full table-fixed border-collapse border-l border-slate-800/40">
+                  <thead className="sticky top-0 bg-[#07080C] z-10">
+                    <tr className="border-b border-slate-800/40">
+                      <th className={headCls}>Total</th><th className={headCls}>Ord</th><th className={headCls}>Price</th><th className={headCls}>Size</th><th className={headCls}>Depth</th>
+                    </tr>
+                  </thead>
+                  <tbody>{askRows}</tbody>
+                </table>
               </div>
               <div className="border-t border-slate-800/60 py-1.5 text-center">
                 <div className="text-sm font-mono font-black text-emerald-400">{formatPrice(displayPrice)}</div>
