@@ -482,6 +482,13 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
   }, [txs]);
   const covered = period === 'all' ? false : oldestTx > 0 && oldestTx <= periodCutoff;
   const autoGuard = useRef({ cursor: null as string | null, len: -1 });
+  // Cermin nilai terbaru buat interval (hindari closure basi).
+  const cutoffRef = useRef(0);
+  cutoffRef.current = periodCutoff;
+  const loadingRef = useRef(false);
+  useEffect(() => {
+    loadingRef.current = loading;
+  }, [loading]);
   useEffect(() => {
     if (!hasMore || loading) return;
     if (period !== 'all' && covered) return;
@@ -502,6 +509,28 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [period]);
+
+  // Refresh ringan 60 dtk: delta-ingest 5 halaman + baca ulang bila ada yang baru.
+  // Biar mutasi ledger ikut update tanpa refresh manual.
+  useEffect(() => {
+    if (!userId) return;
+    const t = setInterval(async () => {
+      if (loadingRef.current || document.hidden) return;
+      try {
+        const cut = cutoffRef.current;
+        const stopQ = cut > 0 ? `&stopAt=${cut}` : '';
+        const ir = await fetch(`/api/tracker/account-ingest?userId=${encodeURIComponent(userId)}&pages=5${stopQ}`);
+        const d = (await ir.json().catch(() => null))?.data;
+        if (d && (d.newRows || 0) > 0) {
+          const from = cut > 0 ? new Date(cut).toISOString().slice(0, 10) : undefined;
+          const fresh = await loadFromSupabase(from);
+          if (fresh && fresh.length > 0) setTxs(fresh);
+        }
+      } catch { /* abaikan, coba lagi 60 dtk berikut */ }
+    }, 60000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId]);
 
   // Filter periode (blok kalender UTC penuh, hari berjalan tidak ikut).
   const periodTx = useMemo(() => {
