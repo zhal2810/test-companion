@@ -936,8 +936,8 @@ async function startServer() {
       const sellOrders = Array.isArray(topData?.sellOrders) ? topData.sellOrders : [];
       const txItems = Array.isArray(txJson?.result?.data?.items) ? txJson.result.data.items : [];
       const userIds = [...new Set<string>([
-        ...buyOrders.map((o: any) => String(o?.user || '')).filter(Boolean),
-        ...sellOrders.map((o: any) => String(o?.user || '')).filter(Boolean),
+        ...buyOrders.slice(0, 12).map((o: any) => String(o?.user || '')).filter(Boolean),
+        ...sellOrders.slice(0, 12).map((o: any) => String(o?.user || '')).filter(Boolean),
         ...txItems.flatMap((t: any) => [String(t?.buyerId || ''), String(t?.sellerId || '')]).filter(Boolean),
       ])];
       const userMap = await fetchUserLiteThrottled(userIds);

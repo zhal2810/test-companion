@@ -207,8 +207,11 @@ export const onRequestGet: PagesFunction = async (context) => {
     const txItems = Array.isArray(txJson?.result?.data?.items) ? txJson.result.data.items : [];
 
     await enrichUsers(cache, waitUntil, [
-      ...buyOrders.map((o: any) => String(o?.user || '')),
-      ...sellOrders.map((o: any) => String(o?.user || '')),
+      // Hanya yang tampil di UI yang di-resolve: 12 teratas per sisi
+      // (OrderBook tampil 10) + semua party trades (maks 40). Depth/orderbook
+      // agregat tidak butuh nama. Ini yang bikin lolos rate-limit.
+      ...buyOrders.slice(0, 12).map((o: any) => String(o?.user || '')),
+      ...sellOrders.slice(0, 12).map((o: any) => String(o?.user || '')),
       ...txItems.flatMap((t: any) => [String(t?.buyerId || ''), String(t?.sellerId || '')]),
     ]);
 
