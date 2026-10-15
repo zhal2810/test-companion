@@ -35,7 +35,7 @@ function toNum(v: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-const userCache = new Map<string, { username: string; avatarUrl: string }>();
+const userCache = new Map<string, { username: string; avatarUrl: string; country: string }>();
 const USER_CACHE_TTL_SECONDS = 60 * 60 * 24; // 24 jam
 
 function userCacheUrl(uid: string): URL {
@@ -43,10 +43,10 @@ function userCacheUrl(uid: string): URL {
   return new URL(`https://cache.internal/__itemdetail_user/${safe}`);
 }
 
-async function readUserCache(cache: Cache, uid: string): Promise<{ username: string; avatarUrl: string } | null> {
+async function readUserCache(cache: Cache, uid: string): Promise<{ username: string; avatarUrl: string; country: string } | null> {
   try {
     const hit = await cache.match(userCacheUrl(uid));
-    if (hit) return (await hit.json()) as { username: string; avatarUrl: string };
+    if (hit) return (await hit.json()) as { username: string; avatarUrl: string; country: string };
   } catch { /* miss */ }
   return null;
 }
@@ -55,7 +55,7 @@ function writeUserCache(
   cache: Cache,
   waitUntil: ((p: Promise<unknown>) => void) | undefined,
   uid: string,
-  info: { username: string; avatarUrl: string },
+  info: { username: string; avatarUrl: string; country?: string },
 ): void {
   try {
     const p = cache.put(
@@ -69,7 +69,7 @@ function writeUserCache(
   } catch { /* abaikan */ }
 }
 
-async function fetchUserLite(uid: string, timeoutMs = 6000): Promise<{ username: string; avatarUrl: string } | null> {
+async function fetchUserLite(uid: string, timeoutMs = 6000): Promise<{ username: string; avatarUrl: string; country: string } | null> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -85,7 +85,7 @@ async function fetchUserLite(uid: string, timeoutMs = 6000): Promise<{ username:
       const json: any = await res.json();
       const u = json?.ok && json?.data ? json.data.result?.data : null;
       if (u?.username) {
-        return { username: String(u.username), avatarUrl: u?.avatarUrl ? String(u.avatarUrl) : '' };
+        return { username: String(u.username), avatarUrl: u?.avatarUrl ? String(u.avatarUrl) : '', country: String(u?.country || '') };
       }
     } catch { /* retry sekali */ }
     finally {
@@ -100,8 +100,8 @@ async function resolveUser(
   cache: Cache,
   waitUntil: ((p: Promise<unknown>) => void) | undefined,
   userId: string,
-): Promise<{ username: string; avatarUrl: string }> {
-  if (!userId) return { username: 'Unknown', avatarUrl: '' };
+): Promise<{ username: string; avatarUrl: string; country: string }> {
+  if (!userId) return { username: 'Unknown', avatarUrl: '', country: '' };
   const hit = userCache.get(userId);
   if (hit) return hit;
   const persisted = await readUserCache(cache, userId);
@@ -109,7 +109,7 @@ async function resolveUser(
     userCache.set(userId, persisted);
     return persisted;
   }
-  const info = (await fetchUserLite(userId)) || { username: userId.slice(0, 8), avatarUrl: '' };
+  const info = (await fetchUserLite(userId)) || { username: userId.slice(0, 8), avatarUrl: '', country: '' };
   userCache.set(userId, info);
   if (info.avatarUrl || !info.username.endsWith('...')) writeUserCache(cache, waitUntil, userId, info);
   return info;
@@ -134,7 +134,7 @@ async function enrichUsers(
   try {
     const m = await batchGetUsers(uncached);
     for (const [id, info] of m) {
-      const entry = { username: info.username, avatarUrl: info.avatarUrl };
+      const entry = { username: info.username, avatarUrl: info.avatarUrl, country: info.country || '' };
       userCache.set(id, entry);
       writeUserCache(cache, waitUntil, id, entry);
     }
@@ -228,17 +228,18 @@ export const onRequestGet: PagesFunction = async (context) => {
     const txItems = Array.isArray(txJson?.result?.data?.items) ? txJson.result.data.items : [];
 
     await enrichUsers(cache, waitUntil, [
-      // Hanya yang tampil di UI yang di-resolve: 12 teratas per sisi
-      // (OrderBook tampil 10) + semua party trades (maks 40). Depth/orderbook
-      // agregat tidak butuh nama. Ini yang bikin lolos rate-limit.
-      ...buyOrders.slice(0, 12).map((o: any) => String(o?.user || '')),
-      ...sellOrders.slice(0, 12).map((o: any) => String(o?.user || '')),
+      // Semua user di-enrich (batch api2 1 req/50 user, murah) agar tidak
+      // ada lagi ID mentah di depth/order book.
+      ...buyOrders.map((o: any) => String(o?.user || '')),
+      ...sellOrders.map((o: any) => String(o?.user || '')),
       ...txItems.flatMap((t: any) => [String(t?.buyerId || ''), String(t?.sellerId || '')]),
     ]);
 
     const withUser = (o: any) => {
       const u = userCache.get(String(o?.user || ''));
-      return { ...o, username: u?.username || String(o?.user || '').slice(0, 8) || 'Unknown', avatarUrl: u?.avatarUrl || '' };
+      // country/mu bawaan order = ATRIBUSI (milik siapa order ini) — jangan ditimpa.
+      // Negara trader disimpan terpisah di traderCountry.
+      return { ...o, username: u?.username || String(o?.user || '').slice(0, 8) || 'Unknown', avatarUrl: u?.avatarUrl || '', traderCountry: u?.country || '' };
     };
     const enrichedBuy = buyOrders.map(withUser);
     const enrichedSell = sellOrders.map(withUser);

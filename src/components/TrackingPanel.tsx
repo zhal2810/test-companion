@@ -17,6 +17,7 @@ import CurrencyIcon from './CurrencyIcon';
 import ItemIcon, { hasItemImage } from './ItemIcon';
 import DonationIcon from './DonationIcon';
 import { computeFifo, type Flip, type Position } from '../utils/fifo';
+import { resolveUserNames } from '../utils/batchUsers';
 
 const DEFAULT_COUNTRY_ID = '6813b6d546e731854c7ac829'; // Indonesia
 const TRUNCATED_ID_RE = /^[0-9a-f]{8}$/i;
@@ -535,22 +536,22 @@ export default function TrackingPanel() {
     for (const p of pnl?.recent || []) consider(p.counterpartyId, p.counterpartyName, '');
     if (ids.size === 0) return;
     ids.forEach((id) => pendingRef.current.add(id));
+    // Batch 50/chunk via api2 + cache LS (bukan N request satu-satu).
     (async () => {
-      await Promise.all(
-        Array.from(ids).map(async (id) => {
-          try {
-            const res = await fetch(`/api/players/user.getUserById?userId=${encodeURIComponent(id)}`);
-            const json = await res.json();
-            const user = json?.result?.data;
-            if (user?.username) setUsernameCache((prev) => ({ ...prev, [id]: user.username }));
-            if (user?.avatarUrl) setAvatarCache((prev) => ({ ...prev, [id]: user.avatarUrl }));
-          } catch {
-            // fallback ID pendek + inisial
-          } finally {
-            pendingRef.current.delete(id);
-          }
-        }),
-      );
+      try {
+        const merged = await resolveUserNames(Array.from(ids));
+        if (Object.keys(merged).length === 0) return;
+        const names: Record<string, string> = {};
+        const avatars: Record<string, string> = {};
+        for (const [id, v] of Object.entries(merged)) {
+          if (v.username && !TRUNCATED_ID_RE.test(v.username)) names[id] = v.username;
+          if (v.avatarUrl) avatars[id] = v.avatarUrl;
+        }
+        if (Object.keys(names).length > 0) setUsernameCache((prev) => ({ ...prev, ...names }));
+        if (Object.keys(avatars).length > 0) setAvatarCache((prev) => ({ ...prev, ...avatars }));
+      } finally {
+        ids.forEach((id) => pendingRef.current.delete(id));
+      }
     })();
   }, [donation, tax, pnl, usernameCache, avatarCache]);
 

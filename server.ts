@@ -21,16 +21,16 @@ const CACHE_TTL_MS = 60_000; // 60 detik
 const USER_LITE_TTL_MS = 5 * 60 * 1000; // 5 menit
 const USER_LITE_CONCURRENCY = 5;
 const USER_LITE_DELAY_MS = 120;
-const userLiteCache = new Map<string, { username: string; avatarUrl: string; fetchedAt: number }>();
+const userLiteCache = new Map<string, { username: string; avatarUrl: string; country: string; fetchedAt: number }>();
 
-async function fetchUserLiteThrottled(userIds: string[]): Promise<Map<string, { username: string; avatarUrl: string }>> {
-  const result = new Map<string, { username: string; avatarUrl: string }>();
+async function fetchUserLiteThrottled(userIds: string[]): Promise<Map<string, { username: string; avatarUrl: string; country: string }>> {
+  const result = new Map<string, { username: string; avatarUrl: string; country: string }>();
   // isi dari cache dulu
   const toFetch: string[] = [];
   for (const id of userIds) {
     const cached = userLiteCache.get(id);
     if (cached && Date.now() - cached.fetchedAt < USER_LITE_TTL_MS) {
-      result.set(id, { username: cached.username, avatarUrl: cached.avatarUrl });
+      result.set(id, { username: cached.username, avatarUrl: cached.avatarUrl, country: cached.country || '' });
     } else {
       toFetch.push(id);
     }
@@ -52,11 +52,12 @@ async function fetchUserLiteThrottled(userIds: string[]): Promise<Map<string, { 
         const entry = {
           username: user?.username || `${userId.slice(0, 8)}...`,
           avatarUrl: user?.avatarUrl || '',
+          country: String(user?.country || ''),
         };
         userLiteCache.set(userId, { ...entry, fetchedAt: Date.now() });
         result.set(userId, entry);
       } catch {
-        const fallback = { username: `${userId.slice(0, 8)}...`, avatarUrl: '' };
+        const fallback = { username: `${userId.slice(0, 8)}...`, avatarUrl: '', country: '' };
         result.set(userId, fallback);
       }
     }));
@@ -940,8 +941,8 @@ async function startServer() {
       const sellOrders = Array.isArray(topData?.sellOrders) ? topData.sellOrders : [];
       const txItems = Array.isArray(txJson?.result?.data?.items) ? txJson.result.data.items : [];
       const userIds = [...new Set<string>([
-        ...buyOrders.slice(0, 12).map((o: any) => String(o?.user || '')).filter(Boolean),
-        ...sellOrders.slice(0, 12).map((o: any) => String(o?.user || '')).filter(Boolean),
+        ...buyOrders.map((o: any) => String(o?.user || '')).filter(Boolean),
+        ...sellOrders.map((o: any) => String(o?.user || '')).filter(Boolean),
         ...txItems.flatMap((t: any) => [String(t?.buyerId || ''), String(t?.sellerId || '')]).filter(Boolean),
       ])];
       // Batch api2 dulu (1 request/50 user), sisa via throttle getUserLite.
@@ -949,13 +950,13 @@ async function startServer() {
         const { batchGetUsers } = await import('./functions/api/_shared/batchUsers');
         const bm = await batchGetUsers(userIds);
         for (const [id, info] of bm) {
-          userLiteCache.set(id, { username: info.username, avatarUrl: info.avatarUrl, fetchedAt: Date.now() });
+          userLiteCache.set(id, { username: info.username, avatarUrl: info.avatarUrl, country: info.country || '', fetchedAt: Date.now() });
         }
       } catch { /* fallback throttle bawah */ }
       const userMap = await fetchUserLiteThrottled(userIds);
       const withUser = (o: any) => {
         const u = userMap.get(String(o?.user || ''));
-        return { ...o, username: u?.username || String(o?.user || '').slice(0, 8) || 'Unknown', avatarUrl: u?.avatarUrl || '' };
+        return { ...o, username: u?.username || String(o?.user || '').slice(0, 8) || 'Unknown', avatarUrl: u?.avatarUrl || '', traderCountry: u?.country || '' };
       };
       const enrichedBuy = buyOrders.map(withUser);
       const enrichedSell = sellOrders.map(withUser);
@@ -1275,6 +1276,48 @@ async function startServer() {
     } catch (err: any) {
       console.error('[Account TXs] Error:', err);
       res.status(502).json({ success: false, error: 'Gagal mengambil transaksi akun' });
+    }
+  });
+
+  // 2.4.6c User Orders (dev mirror of tracker/user-orders.ts)
+  // Antrian order TERBUKA per userId (live, tanpa disimpan).
+  app.get('/api/tracker/user-orders', async (req, res) => {
+    const userId = String(req.query.userId || '').trim();
+    if (!userId) return res.status(400).json({ success: false, error: 'userId wajib diisi' });
+    try {
+      const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+      const json = await callApi2OrCommunity('tradingOrder.getPublicOrdersByOwner', { userId }, null, 8000);
+      const data = json?.result?.data;
+      if (!data) return res.status(502).json({ success: false, error: 'Community API unavailable' });
+      const mapOrder = (o: any, side: 'buy' | 'sell') => ({
+        id: String(o?._id || ''),
+        itemCode: String(o?.itemCode || ''),
+        quantity: toNum(o?.quantity),
+        price: toNum(o?.price),
+        total: toNum(o?.quantity) * toNum(o?.price),
+        side,
+        at: o?.offerAt || null,
+        // Atribusi: mu = order MU, country = order negara, kosong = pribadi.
+        mu: String(o?.mu || ''),
+        country: String(o?.country || ''),
+      });
+      const buys = (Array.isArray(data.buyOrders) ? data.buyOrders : []).map((o: any) => mapOrder(o, 'buy'));
+      const sells = (Array.isArray(data.sellOrders) ? data.sellOrders : []).map((o: any) => mapOrder(o, 'sell'));
+      const sum = (list: { total: number }[]) => list.reduce((s, x) => s + x.total, 0);
+      res.set('Cache-Control', 'public, max-age=30');
+      res.json({
+        success: true,
+        data: {
+          userId, buys, sells,
+          buyTotal: toNum(data.totalBuyMoneyInvested) || sum(buys),
+          sellTotal: toNum(data.totalSellMoneyExpected) || sum(sells),
+          count: buys.length + sells.length,
+          fetchedAt: new Date().toISOString(),
+        },
+      });
+    } catch (err: any) {
+      console.error('[User Orders] Error:', err);
+      res.status(502).json({ success: false, error: 'Gagal mengambil antrian order' });
     }
   });
 

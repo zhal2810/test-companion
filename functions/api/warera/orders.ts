@@ -7,6 +7,7 @@
 // Sumber data: API komunitas warera.realmarijn.nl (satu-satunya). api2/gateway
 // sudah TIDAK dipakai lagi.
 import { callCommunity } from '../_shared/community';
+import { batchGetUsers } from '../_shared/batchUsers';
 
 const ALLOWED_ORIGINS = [
   'https://test-companion.pages.dev',
@@ -80,8 +81,15 @@ async function enrichOrders(orders: any[]): Promise<any[]> {
     ),
   );
 
-  // Resolve in parallel so 20 orders do not wait one-by-one.
-  await Promise.all(uniqueIds.map((id) => resolveUsername(id)));
+  // Batch api2 dulu (1 request/50 user), sisa fallback per-user.
+  try {
+    const m = await batchGetUsers(uniqueIds);
+    for (const [id, info] of m) {
+      userCache.set(id, { username: info.username, avatarUrl: info.avatarUrl });
+    }
+  } catch { /* fallback bawah */ }
+  const missing = uniqueIds.filter((id) => !userCache.has(id));
+  await Promise.all(missing.map((id) => resolveUsername(id)));
 
   return orders.map((order) => {
     const userId = typeof order?.user === 'string' ? order.user : '';

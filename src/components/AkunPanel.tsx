@@ -6,6 +6,7 @@ import ItemIcon from './ItemIcon';
 import CurrencyIcon from './CurrencyIcon';
 import { computeFifo, type Flip } from '../utils/fifo';
 import { GAME_ITEMS } from '../data/gameConfig';
+import { isoForCountry, flagImgUrl } from '../utils/countryFlag';
 
 interface AkunPanelProps {
   userId: string | null;
@@ -259,6 +260,19 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
   }, [wealth, wealthPrev]);
   const [countryVol, setCountryVol] = useState<number | null>(null);
   const [countryVolLoading, setCountryVolLoading] = useState(false);
+  // Antrian order terbuka per akun (live) — section tampil hanya bila ada isinya.
+  const [userOrders, setUserOrders] = useState<{ buys: any[]; sells: any[]; buyTotal: number; sellTotal: number } | null>(null);
+  useEffect(() => {
+    if (!userId) { setUserOrders(null); return; }
+    let cancelled = false;
+    fetch(`/api/tracker/user-orders?userId=${encodeURIComponent(userId)}`)
+      .then((r) => r.json().catch(() => null))
+      .then((j) => {
+        if (!cancelled && j?.success && j?.data) setUserOrders(j.data);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [userId]);
 
   // Profil + wealth (stats.wealth) — sekali per userId.
   useEffect(() => {
@@ -605,7 +619,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
           className="flex-1 min-w-0 bg-[#08090C] border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-emerald-500"
         />
         <button
-          onClick={doSearchPlayer}
+          onClick={() => doSearchPlayer(true)}
           disabled={searching || !searchQ.trim()}
           className="text-[11px] font-bold px-3 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 cursor-pointer disabled:opacity-50 shrink-0"
         >
@@ -732,8 +746,6 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
   const countryName = profile?.countryId ? (countryMap[profile.countryId]?.name || null) : null;
   const catRows = summary ? Object.entries(summary.cats).sort((a, b) => (b[1].in + b[1].out) - (a[1].in + a[1].out)) : [];
   const itemRows = summary ? Object.values(summary.perItem).sort((a, b) => (b.buy + b.sell) - (a.buy + a.sell)).slice(0, 15) : [];
-  const dayRows = summary ? Object.entries(summary.perDay).sort().slice(-14) : [];
-  const maxDay = Math.max(1, ...dayRows.map(([, d]) => Math.max(d.buy, d.sell)));
 
   return (
     <div className="bg-[#10121A]/80 backdrop-blur-md border border-slate-800/80 rounded-xl p-3 md:p-4 text-slate-100 shadow-xl space-y-4">
@@ -1054,59 +1066,75 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
         );
       })()}
 
-      {/* TIMELINE */}
-      {dayRows.length > 1 && (
-        <section>
-          <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Timeline Harian</div>
-          <div className="border border-slate-800/70 rounded-xl p-2 bg-[#07080C]">
-            <div className="flex gap-1">
-              {/* Sumbu Y: nilai */}
-              <div className="flex flex-col justify-between text-[8px] text-slate-500 font-mono text-right h-20 py-0 w-8 shrink-0">
-                <span>{formatMoneyK(maxDay)}</span>
-                <span>{formatMoneyK(maxDay / 2)}</span>
-                <span>0</span>
-              </div>
-              {/* Bar grup per tanggal: beli & jual berdampingan */}
-              <div className="flex-1 h-20 min-w-0 relative">
-                {/* Garis grid horizontal (sejajar label sumbu Y) */}
-                <div className="absolute inset-0 flex flex-col justify-between pointer-events-none">
-                  <div className="border-t border-dashed border-slate-800" />
-                  <div className="border-t border-dashed border-slate-800" />
-                  <div className="border-t border-dashed border-slate-800" />
-                </div>
-                <div className="relative flex items-end gap-1 h-full">
-                {dayRows.map(([day, d]) => {
-                  const buyH = Math.max(d.buy > 0 ? 3 : 0, (d.buy / maxDay) * 100);
-                  const sellH = Math.max(d.sell > 0 ? 3 : 0, (d.sell / maxDay) * 100);
+      {/* ANTRIAN ORDER terbuka (hanya tampil bila ada) */}
+      {(userOrders && (userOrders.buys.length > 0 || userOrders.sells.length > 0)) && (() => {
+        const fmtID = (v: number) => Number(v || 0).toLocaleString('id-ID', { maximumFractionDigits: 2 });
+        const orderTable = (title: string, rows: { id: string; itemCode: string; price: number; quantity: number }[], color: string) => (
+          <div className="border border-slate-800/70 rounded-xl overflow-hidden bg-[#07080C]">
+            <div className="px-2.5 py-1.5 border-b border-slate-800/60 bg-slate-900/30 text-[9px] font-black uppercase tracking-wider">
+              <span className={color}>{title}</span>
+              <span className="text-slate-600 font-bold"> · {rows.length}</span>
+            </div>
+            <div className="grid grid-cols-3 px-2 py-1 border-b border-slate-800/40 text-[7.5px] uppercase tracking-wider font-bold text-slate-600">
+              <div>Item</div><div className="text-right">Harga/U</div><div className="text-right">Qty</div>
+            </div>
+            <div className="divide-y divide-slate-800/30 max-h-44 overflow-y-auto">
+                {rows.map((o) => {
+                  const nm = (GAME_ITEMS[o.itemCode] || GAME_ITEMS[o.itemCode.toLowerCase()])?.name || o.itemCode;
+                  const mu = String((o as any)?.mu || '');
+                  const attrCid = String((o as any)?.country || '');
+                  const attrInfo = attrCid ? countryMap[attrCid] : null;
                   return (
-                    <div key={day} className="flex-1 flex items-end justify-center gap-0.5 h-full min-w-0">
-                      <div title={`${day}: beli ${fmtCoins(d.buy)}`} className="flex-1 max-w-3 bg-rose-500/70 rounded-sm" style={{ height: `${buyH}%` }} />
-                      <div title={`${day}: jual ${fmtCoins(d.sell)}`} className="flex-1 max-w-3 bg-emerald-500/70 rounded-sm" style={{ height: `${sellH}%` }} />
+                    <div key={o.id} className="grid grid-cols-3 px-2 py-1 items-center hover:bg-slate-900/30">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <ItemIcon itemCode={o.itemCode} size="sm" className="w-5 h-5 object-contain shrink-0" />
+                          <span className="text-[10px] font-bold text-slate-200 truncate" title={nm}>{nm}</span>
+                        </div>
+                        {mu ? (
+                          <div className="text-[8px] font-bold text-amber-400/90 truncate pl-6" title={`MU ${mu}`}>
+                            MU {mu.slice(0, 6)}…
+                          </div>
+                        ) : attrInfo?.name ? (
+                          (() => {
+                            const iso = isoForCountry(attrInfo.code, attrInfo.name);
+                            return (
+                              <div className="text-[8px] text-slate-500 truncate pl-6 flex items-center gap-1" title={`Order negara: ${attrInfo.name}`}>
+                                {iso ? <img src={flagImgUrl(iso)} alt="" loading="lazy" className="w-3 h-2.5 object-cover rounded-[2px] shrink-0" /> : null}
+                                <span className="truncate">{attrInfo.name}</span>
+                              </div>
+                            );
+                          })()
+                        ) : null}
+                      </div>
+                      <div className="text-right text-[10px] font-mono text-slate-300">{fmtID(o.price)}</div>
+                      <div className="text-right text-[10px] font-mono text-slate-400">{fmtID(o.quantity)}</div>
                     </div>
                   );
                 })}
-                </div>
-              </div>
-            </div>
-            {/* Sumbu X: tanggal */}
-            <div className="flex gap-1 mt-1">
-              <div className="w-8 shrink-0" />
-              <div className="flex-1 flex gap-1 min-w-0">
-                {dayRows.map(([day]) => (
-                  <div key={day} className="flex-1 text-center text-[8px] text-slate-500 font-mono truncate min-w-0">
-                    {day.slice(8, 10)}/{day.slice(5, 7)}
-                  </div>
-                ))}
-              </div>
             </div>
           </div>
-          <div className="flex items-center gap-3 mt-1 text-[9px] text-slate-500">
-            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-emerald-500/70 inline-block" /> Jual</span>
-            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-rose-500/70 inline-block" /> Beli</span>
-            <span className="flex items-center gap-1"><TrendingUp className="w-2.5 h-2.5" /> hover bar untuk angka</span>
-          </div>
-        </section>
-      )}
+        );
+        return (
+          <section className="space-y-2">
+            <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Antrian Order</div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+                <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Buy Orders Total</div>
+                <div className="text-lg font-black font-mono text-sky-400 mt-0.5">{fmtID(userOrders.buyTotal)}</div>
+              </div>
+              <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+                <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Sell Orders Total</div>
+                <div className="text-lg font-black font-mono text-slate-200 mt-0.5 text-right">{fmtID(userOrders.sellTotal)}</div>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {orderTable('Buy Order', userOrders.buys, 'text-sky-400')}
+              {orderTable('Sell Order', userOrders.sells, 'text-rose-400')}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* FILTER ARAH + DETAIL LEDGER */}
       <section className="space-y-2">

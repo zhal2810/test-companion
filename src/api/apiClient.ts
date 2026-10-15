@@ -264,6 +264,9 @@ export interface MarketOrder {
   user?: string;
   username?: string;
   avatarUrl?: string;
+  country?: string;
+  mu?: string;
+  traderCountry?: string;
   itemCode: string;
   quantity: number;
   price: number;

@@ -2,6 +2,7 @@ import React from 'react';
 import type { MarketOrder } from '../api/apiClient';
 import { formatPrice } from '../utils/priceHelper';
 import CurrencyIcon from './CurrencyIcon';
+import { getCountryMap, isoForCountry, flagImgUrl, type CountryInfo } from '../utils/countryFlag';
 
 interface OrderBookProps {
   buyOrders: MarketOrder[];
@@ -41,6 +42,47 @@ function OrderTable({
 }) {
   const visibleOrders = orders.slice(0, 10);
   const isBuy = side === 'buy';
+  // Atribusi order: mu / country bawaan order = milik siapa (MU/negara) —
+  // tanpa itu = pribadi. Peta negara + nama MU di-cache (modul/LS).
+  const [infoMap, setInfoMap] = React.useState<Record<string, CountryInfo>>({});
+  const [muNames, setMuNames] = React.useState<Record<string, string>>({});
+  React.useEffect(() => {
+    getCountryMap().then(setInfoMap).catch(() => {});
+    const muIds = [...new Set(orders.map((o) => String((o as any)?.mu || '')).filter(Boolean))];
+    if (muIds.length === 0) return;
+    let aliases: Record<string, string> = {};
+    try {
+      const raw = JSON.parse(localStorage.getItem('warera_mu_alias') || '{}');
+      if (raw && typeof raw === 'object') aliases = raw;
+    } catch { /* ignore */ }
+    const known: Record<string, string> = {};
+    const missing = muIds.filter((id) => {
+      if (typeof aliases[id] === 'string' && aliases[id]) {
+        known[id] = aliases[id];
+        return false;
+      }
+      return true;
+    });
+    if (Object.keys(known).length > 0) setMuNames((p) => ({ ...p, ...known }));
+    if (missing.length === 0) return;
+    (async () => {
+      const got: Record<string, string> = {};
+      await Promise.all(missing.map(async (id) => {
+        try {
+          const r = await fetch(`/api/players/mu.getById?muId=${encodeURIComponent(id)}`);
+          const j = await r.json().catch(() => null);
+          const nm = j?.result?.data?.name || j?.result?.data?.title;
+          if (nm) got[id] = String(nm);
+        } catch { /* fallback id pendek */ }
+      }));
+      if (Object.keys(got).length > 0) {
+        setMuNames((p) => ({ ...p, ...got }));
+        try {
+          localStorage.setItem('warera_mu_alias', JSON.stringify({ ...aliases, ...got }));
+        } catch { /* ignore */ }
+      }
+    })();
+  }, [orders]);
 
   return (
     <div className="border border-slate-800/70 rounded-xl overflow-hidden bg-[#07080C]">
@@ -66,11 +108,11 @@ function OrderTable({
       </div>
 
       <div className="grid grid-cols-12 px-2 py-1.5 border-b border-slate-800/40 text-[7.5px] uppercase tracking-wider font-bold text-slate-600 gap-1">
-        <div className="col-span-3">Pemain</div>
+        <div className="col-span-4">Pemain</div>
         <div className="col-span-2 text-right">Harga</div>
         <div className="col-span-2 text-right">Jumlah</div>
         <div className="col-span-3 text-right">Total</div>
-        <div className="col-span-2 text-right">Waktu</div>
+        <div className="col-span-1 text-right">Waktu</div>
       </div>
 
       {loading && visibleOrders.length === 0 ? (
@@ -91,24 +133,47 @@ function OrderTable({
                 key={order._id || `${order.user}-${order.offerAt}-${index}`}
                 className="grid grid-cols-12 items-center px-2 py-1.5 hover:bg-slate-900/30 transition gap-1"
               >
-                <div className="col-span-3 min-w-0 flex items-center gap-1">
-                  {order.avatarUrl ? (
-                    <img
-                      src={order.avatarUrl}
-                      alt=""
-                      className="w-4 h-4 rounded-full object-cover border border-slate-800 shrink-0"
-                      loading="lazy"
-                    />
-                  ) : (
-                    <div className="w-4 h-4 rounded-full bg-slate-800 shrink-0" />
-                  )}
+                <div className="col-span-4 min-w-0">
+                  <div className="flex items-center gap-1">
+                    <span className="text-[7.5px] font-mono text-slate-600 shrink-0 w-5">#{index + 1}</span>
+                    {order.avatarUrl ? (
+                      <img
+                        src={order.avatarUrl}
+                        alt=""
+                        className="w-4 h-4 rounded-full object-cover border border-slate-800 shrink-0"
+                        loading="lazy"
+                      />
+                    ) : (
+                      <div className="w-4 h-4 rounded-full bg-slate-800 shrink-0" />
+                    )}
 
-                  <span
-                    className="text-[8.5px] font-bold text-slate-300 truncate"
-                    title={order.username || order.user || 'Unknown'}
-                  >
-                    {order.username || order.user?.slice(0, 8) || 'Unknown'}
-                  </span>
+                    <span
+                      className="text-[8.5px] font-bold text-slate-300 truncate"
+                      title={order.username || order.user || 'Unknown'}
+                    >
+                      {order.username || order.user?.slice(0, 8) || 'Unknown'}
+                    </span>
+                  </div>
+                  {(() => {
+                    const mu = String((order as any)?.mu || '');
+                    if (mu) {
+                      return (
+                        <div className="text-[7.5px] font-bold text-amber-400/90 truncate pl-5" title={`MU ${mu}`}>
+                          MU {muNames[mu] || `${mu.slice(0, 6)}…`}
+                        </div>
+                      );
+                    }
+                    const cid = String((order as any)?.country || '');
+                    const info = cid ? infoMap[cid] : null;
+                    const iso = info ? isoForCountry(info.code, info.name) : '';
+                    if (!info?.name) return null;
+                    return (
+                      <div className="text-[7.5px] text-slate-500 truncate pl-5 flex items-center gap-1" title={`Order negara: ${info.name}`}>
+                        {iso ? <img src={flagImgUrl(iso)} alt="" loading="lazy" className="w-3 h-2.5 object-cover rounded-[2px] shrink-0" /> : null}
+                        <span className="truncate">{info.name}</span>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div
@@ -128,7 +193,7 @@ function OrderTable({
                   <CurrencyIcon className="w-2.5 h-2.5 inline-block shrink-0" />
                 </div>
 
-                <div className="col-span-2 text-right text-[7.5px] font-mono text-slate-500 leading-none">
+                <div className="col-span-1 text-right text-[7.5px] font-mono text-slate-500 leading-none">
                   {formatTime(order.offerAt).slice(0,5)}
                 </div>
               </div>

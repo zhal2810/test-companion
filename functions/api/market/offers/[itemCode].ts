@@ -8,6 +8,7 @@
 // transaction.getPaginatedTransactions (filtered by itemCode + 'trading').
 // Sumber data: API komunitas warera.realmarijn.nl (satu-satunya).
 import { callCommunity } from '../../_shared/community';
+import { batchGetUsers } from '../../_shared/batchUsers';
 
 const ALLOWED_ORIGINS = [
   'https://test-companion.pages.dev',
@@ -130,7 +131,15 @@ export const onRequestGet: PagesFunction = async ({ request, params }) => {
       ),
     );
 
-    await Promise.all(userIds.map((id) => resolveUsername(id)));
+    // Batch api2 (1 request/50 user), fallback per-user bila gagal.
+    try {
+      const m = await batchGetUsers(userIds);
+      for (const [id, info] of m) {
+        userCache.set(id, { username: info.username, avatarUrl: info.avatarUrl });
+      }
+    } catch { /* fallback bawah */ }
+    const missing = userIds.filter((id) => !userCache.has(id));
+    await Promise.all(missing.map((id) => resolveUsername(id)));
 
     const trades = rawTransactions.map((tx: any) => {
       const buyerId = typeof tx?.buyerId === 'string' ? tx.buyerId : '';

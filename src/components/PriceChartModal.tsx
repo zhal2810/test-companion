@@ -10,6 +10,7 @@ import CurrencyIcon from './CurrencyIcon';
 import { DEFAULT_USERNAME, DEFAULT_USER_ID } from '../config/appDefaults';
 import { calculateProductionMargin, calculateOrderBookImbalance, computeMarketSignal, DEFAULT_AVG_WAGE_PER_PP, computeTechnicalSignal } from '../utils/signalEngine';
 import { getConsistentPrice, formatPrice, computeRollingChange } from '../utils/priceHelper';
+import { getCountryMap, isoForCountry, flagImgUrl, type CountryInfo } from '../utils/countryFlag';
 
 interface PriceChartModalProps {
   item: {
@@ -71,6 +72,56 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
     const saved = localStorage.getItem('warera_bonus_pp');
     return saved !== null ? saved : '';
   });
+  // Peta negara + nama MU + expand rincian depth (atribusi per sisi).
+  const [countryInfo, setCountryInfo] = useState<Record<string, CountryInfo>>({});
+  const [depthMuNames, setDepthMuNames] = useState<Record<string, string>>({});
+  const [depthExpand, setDepthExpand] = useState<Record<string, boolean>>({});
+  // Cari posisi antrian order (username / potongan id). Kosong = tampilkan ordermu sendiri.
+  const [depthQuery, setDepthQuery] = useState('');
+  useEffect(() => {
+    getCountryMap().then(setCountryInfo).catch(() => {});
+  }, []);
+  useEffect(() => {
+    const ids = [...new Set(
+      [...marketOrders.buyOrders, ...marketOrders.sellOrders]
+        .map((o) => String((o as any)?.mu || ''))
+        .filter(Boolean),
+    )];
+    if (ids.length === 0) return;
+    let aliases: Record<string, string> = {};
+    try {
+      const raw = JSON.parse(localStorage.getItem('warera_mu_alias') || '{}');
+      if (raw && typeof raw === 'object') aliases = raw;
+    } catch { /* ignore */ }
+    const known: Record<string, string> = {};
+    const missing = ids.filter((id) => {
+      if (typeof aliases[id] === 'string' && aliases[id]) {
+        known[id] = aliases[id];
+        return false;
+      }
+      return true;
+    });
+    if (Object.keys(known).length > 0) setDepthMuNames((p) => ({ ...p, ...known }));
+    if (missing.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      const got: Record<string, string> = {};
+      await Promise.all(missing.map(async (id) => {
+        try {
+          const r = await fetch(`/api/players/mu.getById?muId=${encodeURIComponent(id)}`);
+          const j = await r.json().catch(() => null);
+          const nm = j?.result?.data?.name || j?.result?.data?.title;
+          if (nm) got[id] = String(nm);
+        } catch { /* fallback id */ }
+      }));
+      if (cancelled || Object.keys(got).length === 0) return;
+      setDepthMuNames((p) => ({ ...p, ...got }));
+      try {
+        localStorage.setItem('warera_mu_alias', JSON.stringify({ ...aliases, ...got }));
+      } catch { /* ignore */ }
+    })();
+    return () => { cancelled = true; };
+  }, [marketOrders]);
 
   const points = Array.isArray(item.points) ? item.points : [];
   const chartData = points.map((price, index) => ({ index, price }));
@@ -664,6 +715,28 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
           const buyDepth = agg(marketOrders.buyOrders, true);
           const sellDepth = agg(marketOrders.sellOrders, false);
           if (buyDepth.length === 0 && sellDepth.length === 0) return null;
+          // Peringkat harga + pencocokan order milik sendiri / query.
+          // Dipakai bar judul (posisi) + highlight baris agregat.
+          const sortSide = (list: any[], desc: boolean) => [...list].sort((a, b) =>
+            (desc ? Number(b?.price) - Number(a?.price) : Number(a?.price) - Number(b?.price)) ||
+            (new Date(a?.offerAt || 0).getTime() - new Date(b?.offerAt || 0).getTime()));
+          const sBuyAll = sortSide(marketOrders.buyOrders, true);
+          const sSellAll = sortSide(marketOrders.sellOrders, false);
+          const qnorm = depthQuery.trim().toLowerCase();
+          const matchOrder = (o: any): boolean => {
+            const uid = String(o?.user || '');
+            const nm = String(o?.username || '').toLowerCase();
+            if (qnorm) return (nm && nm.includes(qnorm)) || (uid && (uid === qnorm || uid.toLowerCase().startsWith(qnorm)));
+            if (selfIdentity.userId && uid === selfIdentity.userId) return true;
+            return !!selfIdentity.username && !!nm && nm === selfIdentity.username;
+          };
+          const hotIds = new Set<string>();
+          [...marketOrders.buyOrders, ...marketOrders.sellOrders].forEach((o) => {
+            if (matchOrder(o)) {
+              hotIds.add(String(o?.user || ''));
+              if (o?.username) hotIds.add(String(o.username).toLowerCase());
+            }
+          });
           // Skala bar per sisi (bid vs ask dinormalisasi sendiri-sendiri,
           // kalau pakai maks global sisi yang kecil jadi garis tipis).
           const buyMax = Math.max(1, buyDepth.length ? buyDepth[buyDepth.length - 1].depth : 0);
@@ -701,9 +774,38 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
           return (
             <div className="border border-slate-800/70 rounded-xl overflow-hidden bg-[#07080C]">
               <div className="px-2.5 py-1.5 border-b border-slate-800/60 bg-slate-900/30">
-                <div className="text-[9px] font-black uppercase tracking-wider text-slate-400">
-                  Depth <span className="text-slate-600 font-bold">· {buyDepth.length + sellDepth.length} level</span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[9px] font-black uppercase tracking-wider text-slate-400">
+                    Depth <span className="text-slate-600 font-bold">· {buyDepth.length + sellDepth.length} level</span>
+                  </div>
+                  <input
+                    value={depthQuery}
+                    onChange={(e) => setDepthQuery(e.target.value)}
+                    placeholder="Cari ordermu…"
+                    title="Ketik username untuk lihat nomor antrian"
+                    className="w-28 bg-[#08090C] border border-slate-800 rounded-md px-1.5 py-0.5 text-[9px] text-slate-200 outline-none focus:border-sky-500"
+                  />
                 </div>
+                {(() => {
+                  const posOf = (sorted: any[]) => {
+                    const out: string[] = [];
+                    sorted.forEach((o, i) => {
+                      if (hotIds.has(String(o?.user || ''))) out.push(`#${i + 1} @${formatPrice(Number(o?.price))}`);
+                    });
+                    return out;
+                  };
+                  const bPos = posOf(sBuyAll);
+                  const sPos = posOf(sSellAll);
+                  if (bPos.length === 0 && sPos.length === 0) return null;
+                  return (
+                    <div className="mt-1 text-[9px] font-mono text-sky-300 bg-sky-500/5 border border-sky-500/20 rounded-md px-2 py-1 break-words">
+                      {qnorm ? `“${depthQuery.trim()}”` : 'Ordermu'}: {[
+                        bPos.length > 0 ? `BID ${bPos.join(' · ')}` : '',
+                        sPos.length > 0 ? `ASK ${sPos.join(' · ')}` : '',
+                      ].filter(Boolean).join('  |  ')}
+                    </div>
+                  );
+                })()}
                 {(() => {
                   const totBuy = buyDepth.reduce((s, r) => s + r.qty, 0);
                   const totSell = sellDepth.reduce((s, r) => s + r.qty, 0);
@@ -745,9 +847,164 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
                   <tbody>{askRows}</tbody>
                 </table>
               </div>
-              <div className="border-t border-slate-800/60 py-1.5 text-center">
-                <div className="text-sm font-mono font-black text-emerald-400">{formatPrice(displayPrice)}</div>
-                <div className="text-[8px] text-slate-600">Harga Terakhir</div>
+              <div className="border-t border-slate-800/60 px-2.5 py-1.5 grid grid-cols-2 gap-2">
+                {(() => {
+                  // Ribuan -> K biar muat (1,5K).
+                  const fmtK = (v: number) => v >= 1000
+                    ? `${parseFloat((v / 1000).toFixed(1)).toLocaleString('id-ID')}K`
+                    : Math.round(v).toLocaleString('id-ID');
+                  const isMu = (o: any) => !!String(o?.mu || '');
+                  const isCountry = (o: any) => !isMu(o) && !!String(o?.country || '');
+                  const sumQty = (list: any[], pred: (o: any) => boolean) =>
+                    list.filter(pred).reduce((s, o) => s + (Number(o?.quantity) || 0), 0);
+                  // Agregasi per entitas, URUT PRIORITAS HARGA (اناتrian depth):
+                  // bid = harga tertinggi dulu, ask = termurah dulu. Seri -> qty besar dulu.
+                  const byKey = (list: any[], keyFn: (o: any) => string, desc: boolean) => {
+                    const m = new Map<string, { qty: number; money: number; best: number; ids: string[] }>();
+                    for (const o of list) {
+                      const k = keyFn(o);
+                      if (!k) continue;
+                      const q = Number(o?.quantity) || 0;
+                      const p = Number(o?.price) || 0;
+                      const e = m.get(k) || { qty: 0, money: 0, best: desc ? 0 : Infinity, ids: [] as string[] };
+                      e.qty += q;
+                      e.money += p * q;
+                      e.best = desc ? Math.max(e.best, p) : Math.min(e.best, p);
+                      if (o?._id) e.ids.push(String(o._id));
+                      m.set(k, e);
+                    }
+                    return [...m.entries()]
+                      .map(([key, e]) => ({ key, qty: e.qty, avg: e.qty > 0 ? e.money / e.qty : 0, best: e.best, ids: e.ids }))
+                      .sort((a, b) => (desc ? b.best - a.best : a.best - b.best) || b.qty - a.qty);
+                  };
+                  const muLabel = (id: string) => depthMuNames[id] || `${id.slice(0, 6)}…`;
+                  const userNameOf = (list: any[], id: string) => {
+                    const o = list.find((x: any) => String(x?.user || '') === id);
+                    return String(o?.username || o?.user || id).slice(0, 16) || id.slice(0, 8);
+                  };
+                  const group = (
+                    side: 'bid' | 'ask',
+                    kind: 'personal' | 'mu' | 'country',
+                    title: string,
+                    total: number,
+                    countLabel: string,
+                    detail: { key: string; icon: React.ReactNode; name: string; qty: number; avg: number; hot?: boolean; rank: string }[],
+                  ) => {
+                    const gk = `${side}:${kind}`;
+                    const open = !!depthExpand[gk];
+                    return (
+                      <div>
+                        <button
+                          onClick={() => setDepthExpand((p) => ({ ...p, [gk]: !p[gk] }))}
+                          className="w-full flex items-center justify-between gap-1 cursor-pointer"
+                        >
+                          <span className="text-[8px] uppercase tracking-wider text-slate-600 font-bold">
+                            {open ? '▾' : '▸'} {title}
+                          </span>
+                          <span className="text-[8px] font-mono text-slate-500">{countLabel}</span>
+                          <span className="text-[10px] font-mono font-black text-slate-200">{fmtK(total)}</span>
+                        </button>
+                        {open && detail.length > 0 && (
+                          <div className="mt-0.5 space-y-px max-h-28 overflow-y-auto">
+                            {detail.map((d) => (
+                              <div key={d.key} className={`flex items-center gap-2 text-[9px] font-mono rounded px-0.5 ${d.hot ? 'bg-sky-500/10 outline outline-1 outline-sky-500/30' : ''}`}>
+                                <span className="text-slate-500 shrink-0 min-w-[52px]" title="Posisi di depth">{d.rank}</span>
+                                {d.icon}
+                                <span className="flex-1 truncate text-slate-300">{d.name}</span>
+                                <span className="text-slate-600 shrink-0 min-w-[64px] text-right">@{d.avg > 0 ? formatPrice(d.avg) : '—'}</span>
+                                <span className="text-slate-400 shrink-0 min-w-[44px] text-right">{fmtK(d.qty)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  };
+                  const sideBlock = (side: 'bid' | 'ask', list: any[]) => {
+                    const desc = side === 'bid';
+                    // Rank GLOBAL di depth sisi ini (prioritas harga + waktu).
+                    const ranked = [...list].sort((a, b) =>
+                      (desc ? Number(b?.price) - Number(a?.price) : Number(a?.price) - Number(b?.price)) ||
+                      (new Date(a?.offerAt || 0).getTime() - new Date(b?.offerAt || 0).getTime()));
+                    const rankById = new Map<string, number>();
+                    ranked.forEach((o, i) => {
+                      const id = String(o?._id || '');
+                      if (id && !rankById.has(id)) rankById.set(id, i + 1);
+                    });
+                    const rankOf = (ids: string[]): string => {
+                      const rs = [...new Set(
+                        ids.map((id) => rankById.get(id)).filter((n): n is number => typeof n === 'number'),
+                      )].sort((a, b) => a - b);
+                      if (rs.length === 0) return '—';
+                      if (rs.length === 1) return `#${rs[0]}`;
+                      return `#${rs[0]}–${rs[rs.length - 1]}`;
+                    };
+                    const muRows = byKey(list, (o) => String(o?.mu || '').trim(), desc).filter((r) => !!r.key);
+                    const cRows = byKey(list, (o) => (isMu(o) ? '' : String(o?.country || '').trim()), desc).filter((r) => !!r.key);
+                    const pRows = byKey(
+                      list.filter((o) => !isMu(o) && !isCountry(o)),
+                      (o) => String(o?.user || ''),
+                      desc,
+                    );
+                    // Personal di luar book (rank 1–10 sudah tampil di daftar order):
+                    // hanya entitas yang rank terbaiknya > 10.
+                    const minRankOf = (ids: string[]): number => {
+                      const rs = ids
+                        .map((id) => rankById.get(id))
+                        .filter((n): n is number => typeof n === 'number');
+                      return rs.length > 0 ? Math.min(...rs) : Infinity;
+                    };
+                    const pRowsShown = pRows.filter((r) => minRankOf(r.ids) > 10);
+                    const pTotal = pRows.reduce((s, r) => s + r.qty, 0);
+                    const muTotal = muRows.reduce((s, r) => s + r.qty, 0);
+                    const cTotal = cRows.reduce((s, r) => s + r.qty, 0);
+                    const avgCell = (avg: number) => (
+                      <span className="text-slate-600 shrink-0">@{avg > 0 ? formatPrice(avg) : '—'}</span>
+                    );
+                    return (
+                      <div className="space-y-1">
+                        <div className={`text-[8px] font-black uppercase tracking-wider mb-0.5 ${side === 'bid' ? 'text-emerald-500/80' : 'text-rose-500/80'}`}>
+                          {side === 'bid' ? 'Bid · user total' : 'Ask · user total'}
+                        </div>
+                        {group(side, 'personal', 'Personal', pTotal, `${pRowsShown.length} orang`,
+                          pRowsShown.slice(0, 8).map((r) => ({
+                            key: r.key, icon: null, name: userNameOf(list, r.key), qty: r.qty, avg: r.avg,
+                            hot: hotIds.has(r.key) || hotIds.has(userNameOf(list, r.key).toLowerCase()),
+                            rank: rankOf(r.ids),
+                          })))}
+                        {pRowsShown.length === 0 && (
+                          <div className="text-[8px] font-mono text-slate-600">semua sudah di book ↑</div>
+                        )}
+                        {group(side, 'mu', 'MU', muTotal, `${muRows.length} MU`,
+                          muRows.map((r) => ({
+                            key: r.key, icon: null, name: muLabel(r.key), qty: r.qty, avg: r.avg,
+                            hot: hotIds.has(r.key) || hotIds.has(muLabel(r.key).toLowerCase()),
+                            rank: rankOf(r.ids),
+                          })))}
+                        {group(side, 'country', 'Country', cTotal, `${cRows.length} negara`,
+                          cRows.map((r) => {
+                            const info = countryInfo[r.key];
+                            const iso = info ? isoForCountry(info.code, info.name) : '';
+                            return {
+                              key: r.key,
+                              icon: iso ? <img src={flagImgUrl(iso)} alt="" loading="lazy" className="w-3 h-2.5 object-cover rounded-[2px] shrink-0" /> : null,
+                              name: info?.name || r.key.slice(0, 8),
+                              qty: r.qty,
+                              avg: r.avg,
+                              hot: false,
+                              rank: rankOf(r.ids),
+                            };
+                          }))}
+                      </div>
+                    );
+                  };
+                  return (
+                    <>
+                      {sideBlock('bid', marketOrders.buyOrders)}
+                      {sideBlock('ask', marketOrders.sellOrders)}
+                    </>
+                  );
+                })()}
               </div>
             </div>
           );
@@ -998,7 +1255,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
 
         {/* SIMULATOR LOKAL - Buy/Sell tanpa fee */}
         <div className="border border-slate-800/80 bg-[#0E1017] rounded-xl p-2.5 sm:p-3 space-y-2">
-          <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-800/60 pb-1.5">Simulasi Lokal (Tanpa Fee)</div>
+          <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-800/60 pb-1.5">Simulasi Lokal</div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div className="bg-slate-900/40 border border-slate-800 rounded-lg p-2 overflow-hidden">
               <div className="text-[9px] uppercase text-emerald-500 font-bold mb-1">BUY</div>
@@ -1073,29 +1330,6 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
               Muat Ulang
             </button>
           </div>
-
-          {/* FILTER: saya vs username (mis. akun negara vs akun sendiri) */}
-          <div className="flex items-center gap-1.5 mb-1.5 flex-wrap">
-            <button
-              onClick={() => setLiveMineOnly((v) => !v)}
-              title="Hanya transaksi yang melibatkan akun sendiri (pembeli/penjual)"
-              className={`text-[9px] font-bold px-2 py-0.5 rounded border transition cursor-pointer ${liveMineOnly ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' : 'bg-slate-900 text-slate-500 border-slate-800'}`}
-            >
-              Saya
-            </button>
-            <input
-              value={liveUserQuery}
-              onChange={(e) => setLiveUserQuery(e.target.value)}
-              placeholder="Filter username… (mis. Dalgjux)"
-              className="bg-slate-900 border border-slate-800 rounded px-1.5 py-0.5 text-[9.5px] text-slate-200 outline-none focus:border-emerald-500/50 w-36"
-            />
-            {(liveMineOnly || liveUserQuery.trim()) && (
-              <span className="text-[8.5px] text-slate-500 font-mono">
-                {visibleTrades.length}/{liveTrades.length}
-              </span>
-            )}
-          </div>
-
           <div className="bg-[#07080C] border border-slate-800/50 rounded-lg overflow-hidden">
             <div className="grid grid-cols-12 gap-1 px-2 py-1 bg-slate-900/40 border-b border-slate-800/40 text-[7.5px] uppercase tracking-wider font-bold text-slate-500">
               <div className="col-span-2">Waktu</div>
