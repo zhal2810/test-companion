@@ -5,6 +5,68 @@ import ItemIcon from './ItemIcon';
 import { GAME_ITEMS } from '../data/gameConfig';
 import { fetchWarera, getMarketSnapshot } from '../api/apiClient';
 
+// ─── Batch username via api2 langsung (1 request / 50 user, tanpa key) ───
+// Menggantikan N x user.getUserById per user yang bikin ribuan request + 502.
+// Hasil di-cache 7 hari di localStorage (beda browser = fetch ulang sekali).
+const USER_CACHE_LS = 'warera_user_cache';
+const USER_CACHE_TTL_MS = 7 * 86400000;
+
+function readUserCacheLS(): Record<string, { username: string; avatarUrl: string; ts: number }> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(USER_CACHE_LS) || '{}');
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeUserCacheLS(patch: Record<string, { username: string; avatarUrl: string }>): void {
+  try {
+    const cur = readUserCacheLS();
+    const now = Date.now();
+    for (const [k, v] of Object.entries(patch)) cur[k] = { ...v, ts: now };
+    // Batasi 3000 entri terbaru biar storage tidak bengkak.
+    const keys = Object.keys(cur);
+    if (keys.length > 3000) {
+      const sorted = keys.sort((a, b) => (cur[a].ts || 0) - (cur[b].ts || 0));
+      for (const k of sorted.slice(0, keys.length - 3000)) delete cur[k];
+    }
+    localStorage.setItem(USER_CACHE_LS, JSON.stringify(cur));
+  } catch { /* ignore */ }
+}
+
+async function batchFetchUsers(ids: string[]): Promise<Record<string, { username: string; avatarUrl: string }>> {
+  const out: Record<string, { username: string; avatarUrl: string }> = {};
+  if (ids.length === 0) return out;
+  const procs = ids.map(() => 'user.getUserById').join(',');
+  const body: Record<string, unknown> = {};
+  ids.forEach((id, i) => {
+    body[String(i)] = { userId: id };
+  });
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    const r = await fetch(`https://api2.warera.io/trpc/${procs}?batch=1`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+    if (!r.ok) throw new Error(`batch ${r.status}`);
+    const j: any = await r.json();
+    ids.forEach((id, i) => {
+      const u = Array.isArray(j) ? j[i]?.result?.data : null;
+      out[id] = {
+        username: String(u?.username || id.slice(0, 8)),
+        avatarUrl: String(u?.avatarUrl || ''),
+      };
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+  return out;
+}
+
 function formatMoney(value: number): string {
   if (value === null || value === undefined || isNaN(value)) return "0";
 
@@ -232,8 +294,7 @@ export default function TransactionLedger({ transactions, userId, filterActive =
   const { rows, itemBreakdown, totalIncome, totalExpense, netWealth, totalBoughtMoney, totalSoldMoney } = calculateLedger(transactions, userId);
 
   // Counterpart cache untuk pure catatan transaksi (dari/ke siapa) - kayak screenshot JHONTHORZ 42×0.14 → ZXZ
-  const [userCache, setUserCache] = useState<Record<string, {username:string, avatarUrl:string}>>({});
-  const [muCache, setMuCache] = useState<Record<string, string>>(()=>{ try{ const a=JSON.parse(localStorage.getItem('warera_mu_alias')||'{}'); // bersihkan cache truncated lama MU 69929a biar refetch jadi Komando Lapis Inti
+  const [userCache, setUserCache] = useState<Record<string, {username:string, avatarUrl:string}>>({});  const [muCache, setMuCache] = useState<Record<string, string>>(()=>{ try{ const a=JSON.parse(localStorage.getItem('warera_mu_alias')||'{}'); // bersihkan cache truncated lama MU 69929a biar refetch jadi Komando Lapis Inti
     Object.keys(a).forEach(k=>{ if(typeof a[k]==='string' && a[k].startsWith('MU ') && a[k].length<=10) delete a[k]; }); return a; }catch{ return {}; } });
   const [priceMap, setPriceMap] = useState<Record<string, number>>({});
   // Equipment median dari warera.realmarijn.nl/market (30d) buat loot openCase - pulse tidak ada equipment
@@ -279,17 +340,44 @@ export default function TransactionLedger({ transactions, userId, filterActive =
     const missingUsers = userIds.filter(id=>!userCache[id]);
     const missingMu = muIds.filter(id=>!muCache[id]);
     if (missingUsers.length) {
-      Promise.all(missingUsers.map(async (uid)=>{
-        try{
-          const res = await fetchWarera('user.getUserById', {userId: uid}, null);
-          const u = res.data;
-          return [uid, {username: u?.username || uid.slice(0,8), avatarUrl: u?.avatarUrl || ''}] as const;
-        }catch{ return [uid, {username: uid.slice(0,8), avatarUrl: ''}] as const; }
-      })).then(pairs=>{
-        const m: Record<string, {username:string, avatarUrl:string}> = {};
-        pairs.forEach(([k,v])=>m[k]=v);
-        setUserCache(prev=>({...prev, ...m}));
-      });
+      // Batch 50/chunk via api2 (bukan N request), hasil simpan LS 7 hari.
+      // Progressive paint per grup biar nama muncul bertahap.
+      (async () => {
+        const ls = readUserCacheLS();
+        const now = Date.now();
+        const fromCache: Record<string, { username: string; avatarUrl: string }> = {};
+        const toFetch = missingUsers.filter((id) => {
+          const c = ls[id];
+          if (c && now - (c.ts || 0) < USER_CACHE_TTL_MS && c.username) {
+            fromCache[id] = { username: c.username, avatarUrl: c.avatarUrl || '' };
+            return false;
+          }
+          return true;
+        });
+        if (Object.keys(fromCache).length > 0) {
+          setUserCache((prev) => ({ ...prev, ...fromCache }));
+        }
+        const merged: Record<string, { username: string; avatarUrl: string }> = {};
+        for (let i = 0; i < toFetch.length; i += 200) {
+          const group = toFetch.slice(i, i + 200);
+          const chunks: string[][] = [];
+          for (let k = 0; k < group.length; k += 50) chunks.push(group.slice(k, k + 50));
+          try {
+            const settled = await Promise.all(
+              chunks.map((ch) => batchFetchUsers(ch).catch(() => {
+                const fb: Record<string, { username: string; avatarUrl: string }> = {};
+                for (const id of ch) fb[id] = { username: id.slice(0, 8), avatarUrl: '' };
+                return fb;
+              })),
+            );
+            const batch: Record<string, { username: string; avatarUrl: string }> = {};
+            for (const part of settled) Object.assign(batch, part);
+            Object.assign(merged, batch);
+            writeUserCacheLS(batch);
+            setUserCache((prev) => ({ ...prev, ...batch }));
+          } catch { /* lanjut grup berikut */ }
+        }
+      })();
     }
     if (missingMu.length) {
       Promise.all(missingMu.map(async (mid)=>{

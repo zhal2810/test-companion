@@ -727,7 +727,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
                   );
                 })()}
               </div>
-              <div className="grid grid-cols-2 max-h-64 overflow-y-auto">
+              <div className="grid grid-cols-1 sm:grid-cols-2 max-h-64 overflow-y-auto">
                 <table className="w-full table-fixed border-collapse">
                   <thead className="sticky top-0 bg-[#07080C] z-10">
                     <tr className="border-b border-slate-800/40">
@@ -736,7 +736,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
                   </thead>
                   <tbody>{bidRows}</tbody>
                 </table>
-                <table className="w-full table-fixed border-collapse border-l border-slate-800/40">
+                <table className="w-full table-fixed border-collapse border-t sm:border-t-0 sm:border-l border-slate-800/40">
                   <thead className="sticky top-0 bg-[#07080C] z-10">
                     <tr className="border-b border-slate-800/40">
                       <th className={headCls}>Total</th><th className={headCls}>Ord</th><th className={headCls}>Price</th><th className={headCls}>Size</th><th className={headCls}>Depth</th>
