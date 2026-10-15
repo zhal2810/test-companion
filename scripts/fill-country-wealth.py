@@ -9,21 +9,30 @@ Butuh dev server lokal (DEV_BASE) untuk country.getCountryById.
 import json
 import os
 import sys
+import time
 import urllib.parse
 import urllib.request
 
 DEV_BASE = os.environ.get("DEV_BASE", "http://localhost:3000")
+COMMUNITY = "https://warera.realmarijn.nl"
+# Mode direct: panggil community API langsung (untuk GitHub Actions, tanpa dev server).
+# Aktif bila WARERA_API=direct.
+DIRECT_API = os.environ.get("WARERA_API", "") == "direct"
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def load_env():
-    env = {}
-    with open(os.path.join(REPO_ROOT, ".env"), encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                k, v = line.split("=", 1)
-                env[k.strip()] = v.strip()
+    # Prioritas: environment variable (GitHub Secrets) > file .env lokal.
+    env = {k: v for k, v in os.environ.items() if k in ("SUPABASE_URL", "SUPABASE_SERVICE_KEY", "DEV_BASE", "WARERA_API")}
+    try:
+        with open(os.path.join(REPO_ROOT, ".env"), encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    env.setdefault(k.strip(), v.strip())
+    except FileNotFoundError:
+        pass
     return env
 
 
@@ -50,6 +59,14 @@ def sb_patch_country(cid, body):
 
 
 def api_country(cid):
+    if DIRECT_API:
+        req = urllib.request.Request(
+            COMMUNITY + "/api/proxy/country.getCountryById",
+            data=json.dumps({"countryId": cid}).encode(),
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+        )
+        body = json.loads(urllib.request.urlopen(req, timeout=30).read().decode())
+        return body["data"]["result"]["data"]
     q = urllib.parse.urlencode({"countryId": cid})
     req = urllib.request.Request(
         DEV_BASE + "/api/players/country.getCountryById?" + q,
@@ -95,6 +112,8 @@ def main(argv):
         try:
             w = fill(cid)
             ok += 1
+            if DIRECT_API:
+                time.sleep(0.35)  # pacer: di bawah limit community API
             if i % 30 == 0:
                 print(str(i) + "/" + str(len(ids)) + " ...", flush=True)
         except Exception as e:  # noqa: BLE001

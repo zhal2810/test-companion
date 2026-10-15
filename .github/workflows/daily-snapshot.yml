@@ -1,0 +1,42 @@
+# .github/workflows/daily-snapshot.yml
+# Refresh data negara + snapshot harian (delta tab Negara).
+# Jadwal: 00:00 WIB tiap hari (17:00 UTC). Bisa juga dijalankan manual
+# via tab Actions -> Run workflow.
+#
+# Prasyarat sekali saja: isi Secrets di Settings -> Secrets and variables
+# -> Actions: SUPABASE_URL, SUPABASE_SERVICE_KEY.
+
+name: daily-country-snapshot
+
+on:
+  schedule:
+    - cron: '0 17 * * *'
+  workflow_dispatch:
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      WARERA_API: direct
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install deps (untuk tsx)
+        run: npm ci --no-audit --no-fund
+
+      - name: Refresh country wealth (180 negara)
+        run: python3 scripts/fill-country-wealth.py
+
+      - name: Snapshot harian countries
+        run: npx tsx scripts/snapshot-countries.ts

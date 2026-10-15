@@ -10,6 +10,7 @@ import { GAME_ITEMS } from '../data/gameConfig';
 interface AkunPanelProps {
   userId: string | null;
   token: string | null;
+  onLoadingChange?: (loading: boolean) => void;
 }
 
 type PeriodKey = '1d' | '7d' | '30d' | 'all';
@@ -99,12 +100,16 @@ function categorize(tx: any, userId: string): { cat: string; label: string; dir:
 
 const PER_PAGE = 100;
 
-export default function AkunPanel({ userId, token }: AkunPanelProps) {
+export default function AkunPanel({ userId, token, onLoadingChange }: AkunPanelProps) {
   const [txs, setTxs] = useState<any[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [ingestCursor, setIngestCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(true);
   const [loading, setLoading] = useState(false);
+  // Teruskan status loading ke nav (ikon tab Akun jadi spinner).
+  useEffect(() => {
+    onLoadingChange?.(loading);
+  }, [loading, onLoadingChange]);
   const [period, setPeriod] = useState<PeriodKey>('1d');
   const [dirFilter, setDirFilter] = useState<DirFilter>('all');
   const [catFilter, setCatFilter] = useState<string | null>(null);
@@ -499,6 +504,21 @@ export default function AkunPanel({ userId, token }: AkunPanelProps) {
         </div>
       </div>
 
+      {/* STATUS LOADING di dalam konten */}
+      {loading && txs.length === 0 && (
+        <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-8 flex flex-col items-center gap-2 text-center">
+          <RefreshCw className="w-6 h-6 animate-spin text-emerald-400" />
+          <div className="text-xs font-bold text-slate-200">Memuat riwayat transaksi…</div>
+          <div className="text-[10px] text-slate-500">Menarik data dari API (akun lama bisa beberapa menit)</div>
+        </div>
+      )}
+      {loading && txs.length > 0 && (
+        <div className="flex items-center gap-2 text-[10px] text-sky-400/90 bg-sky-500/5 border border-sky-500/20 rounded-lg px-2.5 py-1.5">
+          <RefreshCw className="w-3 h-3 animate-spin shrink-0" />
+          <span>Memuat transaksi baru… angka di bawah bisa bertambah.</span>
+        </div>
+      )}
+
       {/* RINGKASAN — layout sama kayak P&L Trading negara */}
       <div className="grid grid-cols-3 gap-2.5">
         <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
@@ -808,6 +828,18 @@ export default function AkunPanel({ userId, token }: AkunPanelProps) {
           </div>
         </div>
         <TransactionLedger transactions={visibleTx} userId={userId || ''} filterActive={period !== 'all' || dirFilter !== 'all' || !!catFilter} hidePnl />
+        {loading && visibleTx.length === 0 && (
+          <div className="border border-slate-800/60 rounded-xl py-6 flex flex-col items-center gap-2 text-center">
+            <RefreshCw className="w-5 h-5 animate-spin text-emerald-400" />
+            <div className="text-[11px] font-bold text-slate-300">Memuat detail transaksi…</div>
+          </div>
+        )}
+        {loading && visibleTx.length > 0 && (
+          <div className="flex items-center justify-center gap-2 text-[10px] text-slate-500 py-1">
+            <RefreshCw className="w-3 h-3 animate-spin" />
+            <span>Memuat transaksi berikutnya…</span>
+          </div>
+        )}
         {hasMore && txs.length > 0 && (
           <div className="text-center pt-1">
             <button

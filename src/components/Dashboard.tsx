@@ -25,6 +25,8 @@ export default function Dashboard() {
   const [activeTab, setActiveTab] = useState<'transaction' | 'company' | 'market' | 'optimizer' | 'news' | 'tracking' | 'battle' | 'location' | 'bonus' | 'negara' | 'akun'>(SHOW_ONLY_MARKET ? 'market' : 'company');  const [config, setConfig] = useState<any>(null);
   const [isConfigOpen, setIsConfigOpen] = useState(false);
   const [playerWealth, setPlayerWealth] = useState<any>(null);
+  // Loading tab Akun (diangkat dari AkunPanel) — ikon tab jadi spinner.
+  const [akunLoading, setAkunLoading] = useState(false);
 
   // Fetch wealth sendiri di level Dashboard (bukan ikut CompanyAnalysis),
   // supaya tampil terlepas dari tab mana yang aktif.
@@ -397,7 +399,7 @@ export default function Dashboard() {
               active={activeTab === 'akun'} 
               onClick={() => setActiveTab('akun')}
               label="Akun"
-              icon={<User className="w-4 h-4" />}
+              icon={akunLoading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <User className="w-4 h-4" />}
             />
           </div>
         ) : (
@@ -436,7 +438,7 @@ export default function Dashboard() {
               active={activeTab === 'akun'} 
               onClick={() => setActiveTab('akun')}
               label="Akun"
-              icon={<User className="w-4 h-4" />}
+              icon={akunLoading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <User className="w-4 h-4" />}
             />
           </div>
         )}
@@ -510,19 +512,28 @@ export default function Dashboard() {
         {/* TAB VIEWS */}
         <div className="overflow-hidden">
           {SHOW_ONLY_MARKET ? (
-            activeTab === 'location' ? (
-              <PlayerLocations token={config?.token} />
-            ) : activeTab === 'bonus' ? (
-              <ProductionBonusMap token={config?.token} />
-            ) : activeTab === 'tracking' ? (
-              <TrackingPanel />
-            ) : activeTab === 'negara' ? (
-              <CountriesPanel />
-            ) : activeTab === 'akun' ? (
-              <AkunPanel userId={config?.userId || null} token={config?.token || null} />
-            ) : (
-              <MarketIntel token={config?.token} />
-            )
+            <>
+              {activeTab === 'location' && (
+                <PlayerLocations token={config?.token} />
+              )}
+              {activeTab === 'bonus' && (
+                <ProductionBonusMap token={config?.token} />
+              )}
+              {activeTab === 'tracking' && (
+                <TrackingPanel />
+              )}
+              {activeTab === 'negara' && (
+                <CountriesPanel />
+              )}
+              {activeTab === 'akun' && (
+                <AkunPanel userId={config?.userId || null} token={config?.token || null} onLoadingChange={setAkunLoading} />
+              )}
+              {/* MARKET keep-alive: tetap mounted (tidak unmount) saat pindah tab,
+                  disembunyikan via display agar tidak fetch ulang dari nol. */}
+              <div style={{ display: ['location', 'bonus', 'tracking', 'negara', 'akun'].includes(activeTab) ? 'none' : '' }}>
+                <MarketIntel token={config?.token} />
+              </div>
+            </>
           ) : (
           <AnimatePresence mode="wait">
             <motion.div
@@ -641,9 +652,7 @@ export default function Dashboard() {
                 </div>
               )}
 
-              {activeTab === 'market' && (
-                <MarketIntel token={config?.token} />
-              )}
+              {/* (MarketIntel dirender keep-alive di luar AnimatePresence) */}
 
               {activeTab === 'location' && (
                 <PlayerLocations token={config?.token} />
@@ -674,10 +683,17 @@ export default function Dashboard() {
               )}
 
               {activeTab === 'akun' && (
-                <AkunPanel userId={config?.userId || null} token={config?.token || null} />
+                <AkunPanel userId={config?.userId || null} token={config?.token || null} onLoadingChange={setAkunLoading} />
               )}
             </motion.div>
           </AnimatePresence>
+          )}
+          {/* MARKET keep-alive (mode tab penuh): di luar AnimatePresence agar tidak
+              ikut unmount/remount saat key activeTab berubah. */}
+          {!SHOW_ONLY_MARKET && (
+            <div style={{ display: activeTab === 'market' ? '' : 'none' }}>
+              <MarketIntel token={config?.token} />
+            </div>
           )}
         </div>
 

@@ -1,11 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { fetchWarera, getMarketSnapshot, getMarketStats } from '../api/apiClient';
+import { getMarketSnapshot } from '../api/apiClient';
 import { TrendingUp, TrendingDown, ArrowUpDown, RefreshCw, AlertCircle, ShoppingCart, Tag, Menu, X } from 'lucide-react';
 import ItemIcon from './ItemIcon';
 import { GAME_ITEMS } from '../data/gameConfig';
 import { computeMarketSignal, DEFAULT_AVG_WAGE_PER_PP, calculateOrderBookImbalance, extractAverageWagePerPP, type TradeSignal } from '../utils/signalEngine';
-import { getItemStats, getCandleHistory } from '../api/apiClient';
-import { getConsistentPrice, getCacheStats, formatPrice, computeRollingChange } from '../utils/priceHelper';
+import { getCacheStats, formatPrice } from '../utils/priceHelper';
 
 const PriceChartModal = React.lazy(() => import('./PriceChartModal'));
 
@@ -36,6 +35,94 @@ function formatVolume(value: number | string | null | undefined): string {
 function getNumericValue(value: any): number | null {
   const num = Number(value);
   return Number.isNaN(num) ? null : num;
+}
+
+// ─── SWR cache overview pasar (modul-level: tidak hilang saat pindah nav) ───
+let overviewMemCache: { ts: number; items: any[] } | null = null;
+const OVERVIEW_TTL_MS = 3 * 60 * 1000;
+const OVERVIEW_LS_KEY = 'warera_market_overview';
+
+function readOverviewLS(): any[] | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(OVERVIEW_LS_KEY) || 'null');
+    if (raw && Array.isArray(raw.items) && Date.now() - raw.ts < OVERVIEW_TTL_MS) return raw.items;
+  } catch { /* miss */ }
+  return null;
+}
+
+function storeOverview(items: any[]): void {
+  overviewMemCache = { ts: Date.now(), items };
+  try {
+    localStorage.setItem(OVERVIEW_LS_KEY, JSON.stringify({ ts: Date.now(), items }));
+  } catch { /* ignore */ }
+}
+
+async function fetchOverview(): Promise<any[] | null> {
+  try {
+    const r = await fetch('/api/tracker/market-overview');
+    const j = await r.json().catch(() => null);
+    if (j?.success && Array.isArray(j?.data?.items)) return j.data.items;
+  } catch { /* jatuh ke null */ }
+  return null;
+}
+
+// Bangun PriceEntry kartu list dari 1 respons market-overview (tanpa fetch per item).
+// Sinyal dihitung client-side dari spark + orderbook level (tanpa order user per item).
+function buildOverviewEntries(items: any[]): PriceEntry[] {
+  return (Array.isArray(items) ? items : []).map((it: any) => {
+    const key = String(it?.itemCode || '');
+    if (!key) return null;
+    const configItem = GAME_ITEMS[key] || GAME_ITEMS[key.toLowerCase()];
+    const price = Number(it?.price) || 0;
+    const c24 = it?.change24h === null || it?.change24h === undefined ? null : Number(it.change24h);
+    const c7 = it?.change7d === null || it?.change7d === undefined ? null : Number(it.change7d);
+    const changeValue = Number.isFinite(c24 as number) ? Number(c24) : 0;
+    const spark = Array.isArray(it?.spark)
+      ? it.spark.map(Number).filter((p: number) => Number.isFinite(p) && p > 0)
+      : [];
+    const bookBuy = Array.isArray(it?.bookBuy) ? it.bookBuy : [];
+    const bookSell = Array.isArray(it?.bookSell) ? it.bookSell : [];
+    const orders = [
+      ...bookBuy.map((l: any) => ({ type: 'buy' as const, price: Number(l?.price) || 0, quantity: Number(l?.quantity) || 0 })),
+      ...bookSell.map((l: any) => ({ type: 'sell' as const, price: Number(l?.price) || 0, quantity: Number(l?.quantity) || 0 })),
+    ].filter((o) => o.price > 0 && o.quantity > 0);
+    const book = calculateOrderBookImbalance(orders, price);
+    const bidPrices = bookBuy.map((l: any) => Number(l?.price)).filter((n: number) => Number.isFinite(n) && n > 0);
+    const askPrices = bookSell.map((l: any) => Number(l?.price)).filter((n: number) => Number.isFinite(n) && n > 0);
+    const bestBid = bidPrices.length > 0 ? Math.max(...bidPrices) : null;
+    const bestOffer = askPrices.length > 0 ? Math.min(...askPrices) : null;
+    const qtyAt = (levels: any[], p: number | null): number | null => {
+      if (p === null) return null;
+      const lv = levels.find((l: any) => Number(l?.price) === p);
+      return lv ? Number(lv.quantity) : null;
+    };
+    const sig = computeMarketSignal(spark.length > 0 ? spark : [price], price, book, bestBid, bestOffer);
+    const tbq = qtyAt(bookBuy, bestBid);
+    const tsq = qtyAt(bookSell, bestOffer);
+    return {
+      item: key,
+      name: configItem?.name || formatItemName(key),
+      price,
+      changeValue,
+      change: formatChange(changeValue),
+      changeByRange: { all: changeValue, '24h': c24, '7d': c7, '30d': null, '90d': null },
+      volumeValue: Number(it?.volume24h) || 0,
+      volume: Number(it?.volume24h) || 0,
+      points: spark.length > 0 ? spark : undefined,
+      topBuy: bestBid !== null ? `${formatPrice(bestBid)} × ${tbq !== null ? formatVolume(tbq) : '—'}` : '—',
+      topSell: bestOffer !== null ? `${formatPrice(bestOffer)} × ${tsq !== null ? formatVolume(tsq) : '—'}` : '—',
+      offerText: null,
+      signal: sig.signal,
+      signalReason: sig.reasons[0] || 'Hold position',
+      marginPercent: null,
+      fairValue: sig.fairValue?.fairValue ?? null,
+      bestBid,
+      bestOffer,
+      bidVolume: book.bidVolume,
+      offerVolume: book.askVolume,
+      imbalanceRatio: book.imbalanceRatio,
+    } as PriceEntry;
+  }).filter((e): e is PriceEntry => e !== null);
 }
 
 function buildOrderSummary(order: any, kind: 'buy' | 'sell'): { price: number | null; quantity: number | null } | null {
@@ -322,196 +409,42 @@ export default function MarketIntel({ token }: MarketIntelProps) {
   const [averageWagePerPP, setAverageWagePerPP] = useState(DEFAULT_AVG_WAGE_PER_PP);
   const [showMarketList, setShowMarketList] = useState(false);
 
-  const loadMarketData = async () => {
+  // List Market via 1 request batch (market-overview) + SWR cache modul-level.
+  // Chart/orderbook/riwayat HANYA untuk item terpilih (di PriceChartModal via item-detail).
+  const loadMarketData = async (force = false) => {
+    // Upah (1 request ringan, non-blocking) — dipakai modal buat margin produksi.
+    getMarketSnapshot()
+      .then((r) => { if (r?.success) setAverageWagePerPP(extractAverageWagePerPP(r.data)); })
+      .catch(() => {});
+    const paint = (items: any[]) => setPrices(buildOverviewEntries(items));
+    const memFresh = overviewMemCache && Date.now() - overviewMemCache.ts < OVERVIEW_TTL_MS
+      ? overviewMemCache.items
+      : null;
+    const cached = memFresh ?? readOverviewLS();
+    if (cached && cached.length > 0 && !force) {
+      paint(cached);
+      setLoading(false);
+      // Revalidasi diam-diam di background.
+      fetchOverview().then((items) => {
+        if (items && items.length > 0) {
+          storeOverview(items);
+          paint(items);
+        }
+      }).catch(() => {});
+      return;
+    }
     setLoading(true);
     try {
-      const previousSnapshot = (() => {
-        try {
-          return JSON.parse(localStorage.getItem('warera_market_previous') || '{}');
-        } catch {
-          return {};
-        }
-      })();
-
-      const [wareraRes, statsRes, snapshotRes] = await Promise.all([
-        fetchWarera('itemTrading.getPrices', {}),
-        getMarketStats().catch(() => null),
-        getMarketSnapshot().catch(() => null),
-      ]);
-
-      if (snapshotRes?.success) {
-        setAverageWagePerPP(extractAverageWagePerPP(snapshotRes.data));
+      const items = await fetchOverview();
+      if (items && items.length > 0) {
+        storeOverview(items);
+        paint(items);
+      } else if (cached && cached.length > 0) {
+        paint(cached);
+      } else {
+        setPrices([]);
       }
 
-      const statsMap: Record<string, any> = {};
-
-      // Masukkan data dari Pulse snapshot dulu (sebagai base)
-      // Snapshot structure: { prices:{item:price}, battles:{...}, events, ranking, wage... }
-      // Jangan map battles/events sebagai item; hanya prices yang relevan untuk ticker
-      if (snapshotRes?.success && snapshotRes.data && typeof snapshotRes.data === 'object') {
-        const snap: any = snapshotRes.data;
-        if (snap.prices && typeof snap.prices === 'object') {
-          Object.entries(snap.prices).forEach(([key, val]: [string, any]) => {
-            const priceNum = typeof val === 'number' ? val : Number((val as any)?.price ?? (val as any)?.avg ?? 0);
-            if (Number.isFinite(priceNum) && priceNum > 0) {
-              statsMap[key.toLowerCase()] = { price: priceNum, avg: priceNum, ...(typeof val === 'object' ? val : {}) };
-            }
-          });
-        } else {
-          // Fallback: kalau snapshot langsung map per-item (legacy)
-          Object.entries(snap).forEach(([key, val]: [string, any]) => {
-            if (val && typeof val === 'object' && !Array.isArray(val) && key !== 'battles' && key !== 'events' && key !== 'ranking' && key !== 'wage') {
-              // heuristik: hanya masukkan kalau terlihat seperti item stat (ada price/avg/points/change)
-              if ('price' in val || 'avg' in val || 'points' in val || 'change' in val) {
-                statsMap[key.toLowerCase()] = { ...val };
-              }
-            }
-          });
-        }
-      }
-
-      // Override/merge dengan data dari WarEra stats (lebih prioritas untuk price/volume)
-      if (statsRes?.success && Array.isArray(statsRes.data)) {
-        statsRes.data.forEach((item: any) => {
-          const k = (item.itemCode || '').toLowerCase();
-          statsMap[k] = { ...(statsMap[k] || {}), ...item };
-        });
-      }
-
-      const normalized = (wareraRes.success && wareraRes.data)
-        ? normalizePrices(wareraRes.data, previousSnapshot, statsMap)
-        : [];
-
-      // ✅ Ensure price consistency + hitung % dari candle biar sama dengan chart
-      // Grid sebelumnya 0% karena statsMap.points kosong & snapshot.prices tidak ada change
-      const consistentPrices = await Promise.all(
-        normalized.map(async (entry) => {
-          try {
-            const result = await getConsistentPrice(entry.item, entry.price);
-            // Hitung change 24h/7d/30d dari candle week yang sama dipakai chart
-            let candleChange24h: number | null = null;
-            let candleChange7d: number | null = null;
-            let candlePoints: number[] | null = null;
-            try {
-              const candleRes = await getCandleHistory(entry.item, 'week');
-              if (candleRes.success && candleRes.data.length > 1) {
-                const sorted = [...candleRes.data].sort((a,b)=> Number(a.time)-Number(b.time));
-                const closes = sorted.map(c=> Number(c.close)).filter(n=> Number.isFinite(n) && n>0);
-                candlePoints = closes;
-                // Rolling mundur (bukan anchor kalender): 24H = 86400 dtk, 7D = 604800 dtk.
-                // Anchor 00:00 UTC bikin +0.00% semua kalau hari berjalan baru ada 1 bucket.
-                candleChange24h = computeRollingChange(sorted, 24 * 3600);
-                candleChange7d = computeRollingChange(sorted, 7 * 24 * 3600);
-              }
-            } catch {}
-            // Merge: prioritas candle > statsMap > fallback
-            const nextChangeByRange = { ...entry.changeByRange };
-            if (candleChange24h !== null && Number.isFinite(candleChange24h)) {
-              nextChangeByRange['24h'] = candleChange24h;
-              // juga update all/7d jika masih null/0
-              if (nextChangeByRange['all'] === 0) nextChangeByRange['all'] = candleChange24h;
-            }
-            if (candleChange7d !== null && Number.isFinite(candleChange7d) && (nextChangeByRange['7d'] === null || nextChangeByRange['7d'] === 0)) {
-              nextChangeByRange['7d'] = candleChange7d;
-            }
-            const activeChange = nextChangeByRange['24h'] ?? nextChangeByRange['all'] ?? entry.changeValue;
-            return { 
-              ...entry, 
-              price: result.price, 
-              changeByRange: nextChangeByRange,
-              changeValue: Number.isFinite(activeChange as number) ? Number(activeChange) : entry.changeValue,
-              change: formatChange(Number.isFinite(activeChange as number) ? Number(activeChange) : entry.changeValue),
-              points: candlePoints ?? entry.points,
-            };
-          } catch {
-            return entry;
-          }
-        })
-      );
-
-    const enriched = await Promise.all(consistentPrices.map(async (entry) => {
-  try {
-    const orderRes = await fetchWarera('tradingOrder.getTopOrders', { itemCode: entry.item, limit: 3 }, token);
-    const payload = orderRes?.success ? orderRes.data : null;
-
-    // Fair Value + BID/OFFER + posisi harga adalah mesin utama.
-    let signal: 'buy' | 'sell' | 'hold' = 'hold';
-    let signalReason = 'Data tidak lengkap';
-    let fairValue: number | null = null;
-    let bestBid: number | null = null;
-    let bestOffer: number | null = null;
-    let bidVolume = 0;
-    let offerVolume = 0;
-    let imbalanceRatio = 1;
-
-    try {
-      let orderBook = null;
-      try {
-        const statsRes = await getItemStats(entry.item);
-        if (statsRes.success && statsRes.data?.orderbook) {
-          const buys = statsRes.data.orderbook.buy || [];
-          const sells = statsRes.data.orderbook.sell || [];
-          bestBid = buys.length ? Math.max(...buys.map((o: any) => Number(o.price)).filter((n: number) => Number.isFinite(n))) : null;
-          bestOffer = sells.length ? Math.min(...sells.map((o: any) => Number(o.price)).filter((n: number) => Number.isFinite(n))) : null;
-          const orders: Array<{ type: 'buy' | 'sell'; price: number; quantity: number }> = [];
-          buys.forEach((level: any) => orders.push({ type: 'buy', price: Number(level.price), quantity: Number(level.quantity) }));
-          sells.forEach((level: any) => orders.push({ type: 'sell', price: Number(level.price), quantity: Number(level.quantity) }));
-          orderBook = calculateOrderBookImbalance(orders, entry.price);
-          bidVolume = orderBook.bidVolume;
-          offerVolume = orderBook.askVolume;
-          imbalanceRatio = orderBook.imbalanceRatio;
-        }
-      } catch (e) {
-        // Order book optional.
-      }
-
-      const pricesForEngine = Array.isArray(entry.points) && entry.points.length > 0
-        ? entry.points
-        : [Number(entry.price)];
-      const signalResult = computeMarketSignal(
-        pricesForEngine,
-        Number(entry.price),
-        orderBook,
-        bestBid,
-        bestOffer
-      );
-      signal = signalResult.signal;
-      signalReason = signalResult.reasons[0] || 'Hold position';
-      fairValue = signalResult.fairValue?.fairValue ?? null;
-    } catch (e) {
-      console.error('Signal calc error for', entry.item, e);
-    }
-
-    return {
-      ...entry,
-      topBuy: extractTopOrder(payload, 'buy'),
-      topSell: extractTopOrder(payload, 'sell'),
-      offerText: null,
-      signal,
-      signalReason,
-      fairValue,
-      bestBid,
-      bestOffer,
-      bidVolume,
-      offerVolume,
-      imbalanceRatio,
-    };
-  } catch (e) {
-    console.error('Error enriching item:', entry.item, e);
-    return { ...entry, signal: 'hold' };
-  }
-}));
-
-      setPrices(enriched);
-
-      try {
-        const nextSnapshot = Object.fromEntries(
-          enriched.map((entry) => [entry.item, Number(entry.price)])
-        );
-        localStorage.setItem('warera_market_previous', JSON.stringify(nextSnapshot));
-      } catch {
-        // ignore
-      }
     } catch (e) {
       console.error('Failed to load market intelligence data', e);
       setPrices([]);
@@ -630,7 +563,7 @@ export default function MarketIntel({ token }: MarketIntelProps) {
 
           {/* REFRESH BUTTON */}
           <button 
-            onClick={loadMarketData} 
+            onClick={() => loadMarketData(true)} 
             disabled={loading}
             className="flex items-center gap-1 bg-[#161924] hover:bg-slate-800 border border-slate-800 text-sky-400 text-xs px-2.5 py-1 rounded-lg transition cursor-pointer disabled:opacity-50"
           >

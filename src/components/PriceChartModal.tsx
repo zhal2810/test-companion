@@ -4,7 +4,7 @@ import { X, TrendingUp, TrendingDown, RefreshCw } from 'lucide-react';
 import ItemIcon from './ItemIcon';
 import CandleChart from './CandleChart';
 import { GAME_ITEMS } from '../data/gameConfig';
-import { getCandleHistory, Candle, getItemStats, LiveTransaction, getMarketOrders, type MarketOrder } from '../api/apiClient';
+import { Candle, LiveTransaction, type MarketOrder } from '../api/apiClient';
 import OrderBook from './OrderBook';
 import CurrencyIcon from './CurrencyIcon';
 import { DEFAULT_USERNAME, DEFAULT_USER_ID } from '../config/appDefaults';
@@ -76,147 +76,86 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
   const chartData = points.map((price, index) => ({ index, price }));
 
   // WarEra Pulse hanya mendukung 'week' (7D · 1H, 168 candle) dan 'month' (30D · 12H, 61 candle) -> 24H pakai week lalu slice 24
-  const fetchTf = displayTf === 'day' ? 'week' : displayTf;
 
-  useEffect(() => {
-    let cancelled = false;
-
-    const load = async (silent = false) => {
-      if (!silent) {
-        setLoading(true);
-        setErrorMsg('');
-      }
-
-      const res = await getCandleHistory(item.item, fetchTf);
-      if (cancelled) return;
-
-      if (!res.success || res.data.length === 0) {
-        setErrorMsg('Belum ada data candle buat item ini.');
-        setCandles([]);
-        setCandleSource(null);
-        setLoading(false);
+  // Detail item via 1 request batch (item-detail): candles + topOrders +
+  // orderbook + trades. 1 poll 15 dtk menggantikan 4 interval lama (60s/15s/15s/8s).
+  const loadSeq = React.useRef(0);
+  const loadDetail = async (silent = false) => {
+    const seq = ++loadSeq.current;
+    const alive = () => loadSeq.current === seq;
+    if (!silent) {
+      setLoading(true);
+      setErrorMsg('');
+      setMarketOrdersLoading(true);
+    }
+    try {
+      const tf = displayTf === 'month' ? 'month' : 'week';
+      const res = await fetch(`/api/tracker/item-detail?itemCode=${encodeURIComponent(item.item)}&tf=${tf}`);
+      const json: any = await res.json().catch(() => null);
+      if (!alive()) return;
+      const d = json?.success ? json.data : null;
+      if (!d) {
+        if (!silent) {
+          setErrorMsg('Belum ada data buat item ini.');
+          setMarketOrders({ buyOrders: [], sellOrders: [] });
+        }
         return;
       }
-
-      setCandles(res.data);
-      setCandleSource(res.source ?? null);
-      setLoading(false);
-    };
-
-    load(false);
-
-    // Refresh periodik 60 dtk: bucket baru (cron tiap 5 mnt) masuk tanpa
-    // tutup-buka modal. Interval dibersihkan saat unmount/ganti item.
-    const candlesTimer = setInterval(() => {
-      load(true);
-    }, 60000);
-
-    return () => {
-      cancelled = true;
-      clearInterval(candlesTimer);
-    };
-  }, [item.item, fetchTf]);
-
-  // Order book (bid/ask) — dipakai buat konfirmasi sinyal margin produksi.
-  // Fetch per item setiap 15 detik (sinkron dengan marketOrders).
-  useEffect(() => {
-    let cancelled = false;
-    setOrderBookError('');
-    setOrderBookRaw(null);
-
-    const loadOrderBook = () => {
-      getItemStats(item.item).then((res) => {
-        if (cancelled) return;
-        if (res.success && res.data?.orderbook) {
-          setOrderBookRaw(res.data.orderbook);
-        } else {
-          setOrderBookError(res.error || 'Order book tidak tersedia');
-        }
-      });
-    };
-
-    loadOrderBook();
-    const interval = setInterval(loadOrderBook, 15000);
-
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
-  }, [item.item]);
-
-  // Load full market orders for the selected commodity.
-  // API mengambil sampai 100 per sisi (maks community getTopOrders); UI OrderBook menampilkan semua + scroll.
-  useEffect(() => {
-    let cancelled = false;
-
-    const loadMarketOrders = async () => {
-      setMarketOrdersLoading(true);
+      const candles = Array.isArray(d.candles) ? d.candles : [];
+      if (candles.length === 0 && !silent) setErrorMsg('Belum ada data candle buat item ini.');
+      setCandles(candles);
+      setCandleSource(candles.length > 0 ? 'own' : null);
+      const buys = Array.isArray(d.topOrders?.buyOrders) ? d.topOrders.buyOrders : [];
+      const sells = Array.isArray(d.topOrders?.sellOrders) ? d.topOrders.sellOrders : [];
+      setMarketOrders({ buyOrders: buys, sellOrders: sells });
       setMarketOrdersError('');
-
-      const res = await getMarketOrders(item.item, 100);
-
-      if (cancelled) return;
-
-      if (res.success) {
-        setMarketOrders(res.data);
-      } else {
-        setMarketOrders({
-          buyOrders: [],
-          sellOrders: [],
-        });
-        setMarketOrdersError(res.error || 'Gagal mengambil data BID/OFFER');
+      const ob = d.orderbook;
+      if (ob && Array.isArray(ob.buy) && Array.isArray(ob.sell)) {
+        setOrderBookRaw(ob);
+        setOrderBookError('');
+      } else if (!silent) {
+        setOrderBookError('Order book tidak tersedia');
       }
-
-      setMarketOrdersLoading(false);
-    };
-
-    loadMarketOrders();
-
-    const interval = setInterval(loadMarketOrders, 15000);
-
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
-  }, [item.item]);
-
-  // Load realized market trades (sudah dibeli/dijual, bukan pending) dengan user data
-  const loadLiveTrades = async () => {
-    setLiveTradesLoading(true);
-    try {
-      const response = await fetch(`/api/market/offers/${encodeURIComponent(item.item)}?limit=20`);
-      if (response.ok) {
-        const contentType = response.headers.get('content-type') || '';
-        if (!contentType.includes('application/json')) {
-          throw new Error('Non-JSON response from /api/market/offers');
-        }
-        const data = await response.json();
-        if (data.success && Array.isArray(data.data)) {
-          setLiveTrades(data.data as LiveTransaction[]);
-          setIsFilteredByItem(true);
-        } else {
-          setLiveTrades([]);
-          setIsFilteredByItem(false);
-        }
-      } else {
-        setLiveTrades([]);
-        setIsFilteredByItem(false);
+      const trades = Array.isArray(d.trades) ? (d.trades as LiveTransaction[]) : [];
+      setLiveTrades(trades);
+      setIsFilteredByItem(trades.length > 0);
+    } catch {
+      if (!silent && alive()) setErrorMsg('Gagal mengambil detail item.');
+    } finally {
+      if (alive()) {
+        setLoading(false);
+        setMarketOrdersLoading(false);
+        setLiveTradesLoading(false);
       }
-    } catch (err) {
-      console.error('Failed to load offers:', err);
-      setLiveTrades([]);
-      setIsFilteredByItem(false);
     }
-    setLiveTradesLoading(false);
   };
 
   useEffect(() => {
-    loadLiveTrades();
-    const interval = setInterval(() => {
-      loadLiveTrades();
-    }, 8000); // realtime: 8 detik (dari 15s)
-    return () => clearInterval(interval);
-  }, [item.item]);
+    setOrderBookError('');
+    setOrderBookRaw(null);
+    loadDetail(false);
+
+    // 1 poll 15 dtk untuk semuanya (chart, order book, depth, riwayat).
+    const timer = setInterval(() => {
+      loadDetail(true);
+    }, 15000);
+
+    return () => {
+      loadSeq.current++;
+      clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item.item, displayTf]);
+
+  // (order book ikut loadDetail — 1 poll 15 dtk, lihat atas)
+
+  // (market orders ikut loadDetail — 1 poll 15 dtk, lihat atas)
+
+  // Refresh manual tombol riwayat — muat ulang seluruh detail (1 request).
+  const loadLiveTrades = () => {
+    setLiveTradesLoading(true);
+    loadDetail(true).finally(() => setLiveTradesLoading(false));
+  };
 
   // Identitas sendiri (buat filter "Saya") — dari koneksi tersimpan.
   const selfIdentity = React.useMemo(() => {
@@ -761,8 +700,32 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
           const headCls = 'px-2 py-1 text-right text-[8px] uppercase tracking-wider font-bold text-slate-500 whitespace-nowrap';
           return (
             <div className="border border-slate-800/70 rounded-xl overflow-hidden bg-[#07080C]">
-              <div className="px-2.5 py-1.5 border-b border-slate-800/60 bg-slate-900/30 text-[9px] font-black uppercase tracking-wider text-slate-400">
-                Depth <span className="text-slate-600 font-bold">· {buyDepth.length + sellDepth.length} level</span>
+              <div className="px-2.5 py-1.5 border-b border-slate-800/60 bg-slate-900/30">
+                <div className="text-[9px] font-black uppercase tracking-wider text-slate-400">
+                  Depth <span className="text-slate-600 font-bold">· {buyDepth.length + sellDepth.length} level</span>
+                </div>
+                {(() => {
+                  const totBuy = buyDepth.reduce((s, r) => s + r.qty, 0);
+                  const totSell = sellDepth.reduce((s, r) => s + r.qty, 0);
+                  const tot = totBuy + totSell;
+                  const buyPct = tot > 0 ? (totBuy / tot) * 100 : 50;
+                  const fmtC = (v: number) => v >= 1000000 ? `${(v / 1000000).toFixed(1)}M` : v >= 1000 ? `${(v / 1000).toFixed(1)}K` : `${Math.round(v)}`;
+                  const segLabel = (pct: number, v: number) => {
+                    if (pct >= 25) return `${pct.toFixed(0)}% · ${fmtC(v)}`;
+                    if (pct >= 15) return `${pct.toFixed(0)}%`;
+                    return '';
+                  };
+                  return (
+                    <div className="flex h-4 rounded-full overflow-hidden mt-1.5 bg-slate-800/60" title={`Bid ${fmtQty(totBuy)} vs Ask ${fmtQty(totSell)}`}>
+                      <div className="bg-emerald-500/80 flex items-center justify-center" style={{ width: `${buyPct}%` }}>
+                        <span className="text-[8px] font-black font-mono text-white/90 whitespace-nowrap px-1">{segLabel(buyPct, totBuy)}</span>
+                      </div>
+                      <div className="bg-rose-500/80 flex items-center justify-center" style={{ width: `${100 - buyPct}%` }}>
+                        <span className="text-[8px] font-black font-mono text-white/90 whitespace-nowrap px-1">{segLabel(100 - buyPct, totSell)}</span>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
               <div className="grid grid-cols-2 max-h-64 overflow-y-auto">
                 <table className="w-full table-fixed border-collapse">

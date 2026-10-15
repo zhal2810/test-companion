@@ -819,6 +819,185 @@ async function startServer() {
     }
   });
 
+  // 2.4.4b Market Overview (dev mirror of tracker/market-overview.ts)
+  // 1 request untuk list Market: harga + change + volume + spark semua item.
+  app.get('/api/tracker/market-overview', async (req, res) => {
+    const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+    const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
+    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    try {
+      const priceJson = await callCommunity('itemTrading.getPrices', {}, 8000);
+      const priceMap: Record<string, any> = priceJson?.result?.data ?? {};
+      const codes = Object.keys(priceMap).filter(isValidItemCode).sort();
+      const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+      const rolling = (sorted: { t: number; close: number }[], win: number): number | null => {
+        if (sorted.length < 2) return null;
+        const last = sorted[sorted.length - 1];
+        if (!(last.close > 0)) return null;
+        const cutoff = last.t - win;
+        let idx = sorted.findIndex((c) => c.t >= cutoff);
+        if (idx === -1) idx = 0;
+        if (sorted[idx] && sorted[idx].t === last.t && idx > 0) idx -= 1;
+        const base = sorted[idx] ?? sorted[0];
+        if (!(base.close > 0) || base.t === last.t) return null;
+        return ((last.close - base.close) / base.close) * 100;
+      };
+      const since = new Date(Date.now() - 7 * 86400000).toISOString();
+      const aggLevels = (orders: any[]) => {
+        const map = new Map<number, number>();
+        for (const o of orders || []) {
+          const p = toNum(o?.price);
+          const q = toNum(o?.quantity);
+          if (!(p > 0) || !Number.isFinite(q)) continue;
+          map.set(p, (map.get(p) || 0) + q);
+        }
+        return [...map.entries()].map(([price, quantity]) => ({ price, quantity })).sort((a, b) => a.price - b.price);
+      };
+      const items = await Promise.all(codes.map(async (code) => {
+        const raw = priceMap[code] ?? priceMap[code.toLowerCase()];
+        const price = typeof raw === 'number' ? raw : toNum((raw as any)?.price ?? (raw as any)?.avg ?? (raw as any)?.value);
+        const empty = (extra = {}) => ({
+          itemCode: code, price, change24h: null, change7d: null, volume24h: 0,
+          spark: [] as number[], topBuy: null as null | { price: number; qty: number },
+          topSell: null as null | { price: number; qty: number },
+          bookBuy: [] as { price: number; quantity: number }[],
+          bookSell: [] as { price: number; quantity: number }[], ...extra,
+        });
+        try {
+          const [rows, topJson]: any[] = await Promise.all([
+            sbDev(sbUrl, sbKey, `bursa_candles?item_code=eq.${code}&tf=eq.1h&bucket_start=gte.${encodeURIComponent(since)}&select=bucket_start,close,volume&order=bucket_start.asc&limit=500`).catch(() => []),
+            callCommunity('tradingOrder.getTopOrders', { itemCode: code, limit: 100 }, 6000).catch(() => null),
+          ]);
+          const topData = topJson?.result?.data;
+          const bookBuy = aggLevels(Array.isArray(topData?.buyOrders) ? topData.buyOrders : []);
+          const bookSell = aggLevels(Array.isArray(topData?.sellOrders) ? topData.sellOrders : []);
+          const best = (levels: { price: number; quantity: number }[], desc: boolean) => {
+            if (levels.length === 0) return null;
+            const s = [...levels].sort((a, b) => (desc ? b.price - a.price : a.price - b.price));
+            return { price: s[0].price, qty: s[0].quantity };
+          };
+          const sorted = (Array.isArray(rows) ? rows : [])
+            .map((r: any) => ({ t: Math.floor(new Date(r.bucket_start).getTime() / 1000), close: toNum(r.close), volume: toNum(r.volume) }))
+            .filter((c: any) => c.t > 0 && c.close > 0);
+          if (sorted.length === 0) {
+            return empty({ topBuy: best(bookBuy, true), topSell: best(bookSell, false), bookBuy, bookSell });
+          }
+          const lastT = sorted[sorted.length - 1].t;
+          let volume24h = 0;
+          for (const c of sorted) if (c.t >= lastT - 24 * 3600) volume24h += c.volume;
+          return {
+            itemCode: code, price,
+            change24h: rolling(sorted, 24 * 3600),
+            change7d: rolling(sorted, 7 * 24 * 3600),
+            volume24h,
+            spark: sorted.slice(-24).map((c: any) => c.close),
+            topBuy: best(bookBuy, true),
+            topSell: best(bookSell, false),
+            bookBuy,
+            bookSell,
+          };
+        } catch {
+          return empty();
+        }
+      }));
+      res.set('Cache-Control', 'public, max-age=60');
+      res.json({ success: true, data: { count: items.length, items, fetchedAt: new Date().toISOString() } });
+    } catch (err: any) {
+      console.error('[Market Overview] Error:', err);
+      res.status(502).json({ success: false, error: 'Gagal mengambil overview pasar' });
+    }
+  });
+
+  // 2.4.4c Item Detail (dev mirror of tracker/item-detail.ts)
+  // 1 request untuk seluruh isi PriceChartModal: candles + topOrders +
+  // orderbook + trades + price + volume24h.
+  app.get('/api/tracker/item-detail', async (req, res) => {
+    const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+    const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
+    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    const itemCode = String(req.query.itemCode || '').trim();
+    if (!isValidItemCode(itemCode)) return res.status(400).json({ success: false, error: 'itemCode tidak valid' });
+    const tfMonth = String(req.query.tf || 'week').toLowerCase() === 'month';
+    const candleTf = tfMonth ? '12h' : '1h';
+    const candleDays = tfMonth ? 30 : 7;
+    try {
+      const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+      const [priceJson, topJson, txJson, candleRows] = await Promise.all([
+        callCommunity('itemTrading.getPrices', {}, 6000),
+        callCommunity('tradingOrder.getTopOrders', { itemCode, limit: 100 }, 6000),
+        callCommunity('transaction.getPaginatedTransactions', { itemCode, limit: 20, transactionType: 'trading' }, 6000),
+        sbDev(sbUrl, sbKey, `bursa_candles?item_code=eq.${itemCode}&tf=eq.${candleTf}&bucket_start=gte.${encodeURIComponent(new Date(Date.now() - candleDays * 86400000).toISOString())}&select=bucket_start,open,high,low,close,volume,tx_count&order=bucket_start.asc&limit=500`).catch(() => []),
+      ]);
+      const priceMap: Record<string, any> = priceJson?.result?.data ?? {};
+      const raw = priceMap[itemCode] ?? priceMap[itemCode.toLowerCase()];
+      const price = typeof raw === 'number' ? raw : toNum((raw as any)?.price ?? (raw as any)?.avg);
+      const topData = topJson?.result?.data;
+      const buyOrders = Array.isArray(topData?.buyOrders) ? topData.buyOrders : [];
+      const sellOrders = Array.isArray(topData?.sellOrders) ? topData.sellOrders : [];
+      const txItems = Array.isArray(txJson?.result?.data?.items) ? txJson.result.data.items : [];
+      const userIds = [...new Set<string>([
+        ...buyOrders.map((o: any) => String(o?.user || '')).filter(Boolean),
+        ...sellOrders.map((o: any) => String(o?.user || '')).filter(Boolean),
+        ...txItems.flatMap((t: any) => [String(t?.buyerId || ''), String(t?.sellerId || '')]).filter(Boolean),
+      ])];
+      const userMap = await fetchUserLiteThrottled(userIds);
+      const withUser = (o: any) => {
+        const u = userMap.get(String(o?.user || ''));
+        return { ...o, username: u?.username || String(o?.user || '').slice(0, 8) || 'Unknown', avatarUrl: u?.avatarUrl || '' };
+      };
+      const enrichedBuy = buyOrders.map(withUser);
+      const enrichedSell = sellOrders.map(withUser);
+      const trades = txItems.map((tx: any) => {
+        const buyerId = String(tx?.buyerId || '');
+        const sellerId = String(tx?.sellerId || '');
+        const money = toNum(tx?.money);
+        const quantity = toNum(tx?.quantity);
+        return {
+          _id: tx?._id || tx?.id, id: tx?._id || tx?.id, itemCode: tx?.itemCode || itemCode,
+          quantity, money, price: quantity > 0 ? money / quantity : 0,
+          createdAt: tx?.createdAt, transactionType: tx?.transactionType || 'trading', type: 'buy',
+          buyerId, sellerId,
+          username: userMap.get(buyerId)?.username || 'Unknown', avatarUrl: userMap.get(buyerId)?.avatarUrl || '',
+          usernameSeller: userMap.get(sellerId)?.username || '', avatarUrlSeller: userMap.get(sellerId)?.avatarUrl || '',
+        };
+      });
+      const candles = (Array.isArray(candleRows) ? candleRows : [])
+        .map((r: any) => ({
+          time: Math.floor(new Date(r.bucket_start).getTime() / 1000),
+          open: toNum(r.open), high: toNum(r.high), low: toNum(r.low), close: toNum(r.close), volume: toNum(r.volume),
+        }))
+        .filter((c: any) => c.time > 0 && c.close > 0);
+      let volume24h = 0;
+      if (candles.length > 0) {
+        const lastT = candles[candles.length - 1].time;
+        for (const c of candles) if (c.time >= lastT - 24 * 3600) volume24h += c.volume;
+      }
+      const aggLevels = (orders: any[]) => {
+        const map = new Map<number, number>();
+        for (const o of orders || []) {
+          const p = toNum(o?.price);
+          const q = toNum(o?.quantity);
+          if (!(p > 0) || !Number.isFinite(q)) continue;
+          map.set(p, (map.get(p) || 0) + q);
+        }
+        return [...map.entries()].map(([p, q]) => ({ price: p, quantity: q })).sort((a, b) => a.price - b.price);
+      };
+      res.set('Cache-Control', 'public, max-age=15');
+      res.json({
+        success: true,
+        data: {
+          itemCode, price, volume24h, candles,
+          topOrders: { buyOrders: enrichedBuy, sellOrders: enrichedSell },
+          orderbook: { buy: aggLevels(enrichedBuy), sell: aggLevels(enrichedSell) },
+          trades, fetchedAt: new Date().toISOString(),
+        },
+      });
+    } catch (err: any) {
+      console.error('[Item Detail] Error:', err);
+      res.status(502).json({ success: false, error: 'Gagal mengambil detail item' });
+    }
+  });
+
   // 2.4.5 Trading Ingest (dev mirror of tracker/trading-ingest.ts)
   app.get('/api/tracker/trading-ingest', async (req, res) => {
     const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
