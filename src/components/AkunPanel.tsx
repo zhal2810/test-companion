@@ -11,6 +11,9 @@ interface AkunPanelProps {
   userId: string | null;
   token: string | null;
   onLoadingChange?: (loading: boolean) => void;
+  isSearchResult?: boolean;
+  onSelectPlayer?: (userId: string) => void;
+  onClearSearch?: () => void;
 }
 
 type PeriodKey = '1d' | '7d' | '30d' | 'all';
@@ -100,7 +103,7 @@ function categorize(tx: any, userId: string): { cat: string; label: string; dir:
 
 const PER_PAGE = 100;
 
-export default function AkunPanel({ userId, token, onLoadingChange }: AkunPanelProps) {
+export default function AkunPanel({ userId, token, onLoadingChange, isSearchResult, onSelectPlayer, onClearSearch }: AkunPanelProps) {
   const [txs, setTxs] = useState<any[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [ingestCursor, setIngestCursor] = useState<string | null>(null);
@@ -121,6 +124,32 @@ export default function AkunPanel({ userId, token, onLoadingChange }: AkunPanelP
   // Snapshot wealth harian (1 row/hari, fire-and-forget) + ambil histori
   // buat badge delta vs snapshot sebelumnya.
   const [countryMap, setCountryMap] = useState<Record<string, { name: string; code: string | null }>>({});
+  // Cari player lain (hasil override akun yang tampil).
+  const [searchQ, setSearchQ] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [searchResults, setSearchResults] = useState<{ id: string; name: string; avatar: string }[]>([]);
+  const doSearchPlayer = async () => {
+    const text = searchQ.trim();
+    if (!text || searching) return;
+    setSearching(true);
+    try {
+      const r = await fetchWarera('search.searchAnything', { searchText: text }, token);
+      const ids: string[] = Array.isArray((r.data as any)?.userIds) ? (r.data as any).userIds.slice(0, 5) : [];
+      const out: { id: string; name: string; avatar: string }[] = [];
+      for (const id of ids) {
+        try {
+          const u = await fetchWarera('user.getUserById', { userId: id }, token);
+          const d = (u.data as any) || {};
+          out.push({ id, name: String(d.username || d.name || id.slice(0, 8)), avatar: String(d.avatarUrl || d.avatar || '') });
+        } catch { out.push({ id, name: id.slice(0, 8), avatar: '' }); }
+      }
+      setSearchResults(out);
+    } catch {
+      setSearchResults([]);
+    } finally {
+      setSearching(false);
+    }
+  };
   useEffect(() => {
     if (!userId || !wealth || typeof wealth !== 'object') return;
     let cancelled = false;
@@ -452,6 +481,53 @@ export default function AkunPanel({ userId, token, onLoadingChange }: AkunPanelP
 
   return (
     <div className="bg-[#10121A]/80 backdrop-blur-md border border-slate-800/80 rounded-xl p-3 md:p-4 text-slate-100 shadow-xl space-y-4">
+      {/* CARI PLAYER */}
+      <div>
+        <div className="flex items-center gap-1.5">
+          <input
+            value={searchQ}
+            onChange={(e) => setSearchQ(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') doSearchPlayer(); }}
+            placeholder="Username Player"
+            className="flex-1 min-w-0 bg-[#08090C] border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-emerald-500"
+          />
+          <button
+            onClick={doSearchPlayer}
+            disabled={searching || !searchQ.trim()}
+            className="text-[11px] font-bold px-3 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 cursor-pointer disabled:opacity-50 shrink-0"
+          >
+            {searching ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : 'Cari'}
+          </button>
+          {isSearchResult && onClearSearch && (
+            <button
+              onClick={() => { setSearchResults([]); setSearchQ(''); onClearSearch(); }}
+              className="text-[11px] font-bold px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 border border-slate-700 cursor-pointer shrink-0"
+            >
+              ✕ Akun awal
+            </button>
+          )}
+        </div>
+        {searchResults.length > 0 && (
+          <div className="mt-1.5 border border-slate-800 rounded-lg overflow-hidden divide-y divide-slate-800/40">
+            {searchResults.map((s) => (
+              <button
+                key={s.id}
+                onClick={() => { setSearchResults([]); setSearchQ(''); onSelectPlayer?.(s.id); }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 hover:bg-slate-800/40 text-left cursor-pointer"
+              >
+                {s.avatar ? (
+                  <img src={s.avatar} alt="" className="w-6 h-6 rounded-full object-cover border border-slate-700 shrink-0" />
+                ) : (
+                  <div className="w-6 h-6 rounded-full bg-slate-800 flex items-center justify-center text-[10px] font-bold text-slate-400 shrink-0">
+                    {s.name.charAt(0).toUpperCase()}
+                  </div>
+                )}
+                <span className="text-xs font-bold text-slate-200 truncate">{s.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
       {/* PROFIL + PERIODE */}
       <div className="flex items-center justify-between gap-3 flex-wrap border-b border-slate-800/80 pb-3">
         <div className="flex items-center gap-2.5">
@@ -516,6 +592,13 @@ export default function AkunPanel({ userId, token, onLoadingChange }: AkunPanelP
         <div className="flex items-center gap-2 text-[10px] text-sky-400/90 bg-sky-500/5 border border-sky-500/20 rounded-lg px-2.5 py-1.5">
           <RefreshCw className="w-3 h-3 animate-spin shrink-0" />
           <span>Memuat transaksi baru… angka di bawah bisa bertambah.</span>
+        </div>
+      )}
+      {/* Peringatan: periode Semua tapi riwayat belum lengkap (backfill pertama). */}
+      {period === 'all' && hasMore && txs.length > 0 && (
+        <div className="flex items-center gap-2 text-[10px] text-amber-400/90 bg-amber-500/5 border border-amber-500/20 rounded-lg px-2.5 py-1.5">
+          <span className="shrink-0">⚠️</span>
+          <span>Riwayat belum lengkap ({txs.length} tx termuat+) — angka masih bisa bertambah. Tekan Load More di bawah / tunggu ingest selesai.</span>
         </div>
       )}
 

@@ -7,6 +7,7 @@
 // -> { itemCode, price, volume24h, candles, topOrders:{buyOrders,sellOrders},
 //      orderbook:{buy,sell}, trades, fetchedAt }
 import { callCommunity } from '../_shared/community';
+import { callApi2OrCommunity } from '../_shared/api2';
 import { getSupabaseCreds, sbSelect } from '../_shared/supabase';
 import { isValidItemCode } from '../_shared/candles';
 import { batchGetUsers } from '../_shared/batchUsers';
@@ -204,10 +205,11 @@ export const onRequestGet: PagesFunction = async (context) => {
       }
     }
 
+    const PAGE_ENV = (context as any)?.env || {}; // owner token (transaksi ber-key)
     const [priceJson, topJson, txJson, candleRows] = await Promise.all([
-      callCommunity('itemTrading.getPrices', {}, 6000),
-      callCommunity('tradingOrder.getTopOrders', { itemCode, limit: 100 }, 6000),
-      callCommunity('transaction.getPaginatedTransactions', { itemCode, limit: 20, transactionType: 'trading' }, 6000),
+      callApi2OrCommunity('itemTrading.getPrices', {}, PAGE_ENV, 6000),
+      callApi2OrCommunity('tradingOrder.getTopOrders', { itemCode, limit: 100 }, PAGE_ENV, 6000),
+      callApi2OrCommunity('transaction.getPaginatedTransactions', { itemCode, limit: 20, transactionType: 'trading' }, PAGE_ENV, 6000),
       sbSelect(
         creds,
         'bursa_candles',

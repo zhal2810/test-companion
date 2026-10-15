@@ -6,7 +6,7 @@ import fs from 'fs/promises';
 import dotenv from 'dotenv';
 dotenv.config(); // SUPABASE_URL / SUPABASE_SERVICE_KEY lokal via .env (gitignored)
 import { handleWareraProxy, handleLiveMarketStats, callCommunity } from './src/utils/proxyHandler';
-import { callApi2, getOwnerToken } from './functions/api/_shared/api2';
+import { callApi2, callApi2OrCommunity, getOwnerToken } from './functions/api/_shared/api2';
 import { BURSA_ITEMS_FALLBACK, bucketStartMs, isValidItemCode, mergeTxIntoRow, tfSpec, type CandleRow, type CandleTF, type CandleTx } from './functions/api/_shared/candles';
 
 // ─── Simple File Cache ─────────────────────────────────────────────
@@ -304,7 +304,7 @@ async function startServer() {
         if (transactionType) input.transactionType = transactionType;
         if (cursor) input.cursor = cursor;
 
-        const json = await callCommunity('transaction.getPaginatedTransactions', input);
+        const json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, null);
         const data = json?.result?.data;
         const items = Array.isArray(data?.items) ? data.items : [];
         all.push(...items);
@@ -406,7 +406,7 @@ async function startServer() {
         const input: Record<string, any> = { countryId, transactionType: 'donation', limit: 100 };
         if (cursor) input.cursor = cursor;
         let json: any = null;
-        try { json = await callCommunity('transaction.getPaginatedTransactions', input, 8000); } catch { json = null; }
+        try { json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, null, 8000); } catch { json = null; }
         if (!json) break;
         const items = Array.isArray(json?.result?.data?.items) ? json.result.data.items : [];
         if (items.length === 0) break;
@@ -510,12 +510,12 @@ async function startServer() {
         if (cursor) input.cursor = cursor;
         let json: any = null;
         try {
-          json = await callCommunity('transaction.getPaginatedTransactions', input, 8000);
+          json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, null, 8000);
         } catch { json = null; }
         if (!json) {
           try {
             await new Promise((r) => setTimeout(r, 500));
-            json = await callCommunity('transaction.getPaginatedTransactions', input, 8000);
+            json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, null, 8000);
           } catch { json = null; }
           if (!json) break; // gagal fetch — jangan tandai done, poll berikutnya lanjutkan
         }
@@ -734,7 +734,7 @@ async function startServer() {
         const input: Record<string, any> = { itemCode, transactionType: 'trading', limit: 100 };
         if (cursor) input.cursor = cursor;
         let json: any = null;
-        try { json = await callCommunity('transaction.getPaginatedTransactions', input, 8000); } catch { json = null; }
+        try { json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, null, 8000); } catch { json = null; }
         if (!json) break;
         const items = Array.isArray(json?.result?.data?.items) ? json.result.data.items : [];
         if (items.length === 0) {
@@ -929,7 +929,7 @@ async function startServer() {
       const [priceJson, topJson, txJson, candleRows] = await Promise.all([
         callCommunity('itemTrading.getPrices', {}, 6000),
         callCommunity('tradingOrder.getTopOrders', { itemCode, limit: 100 }, 6000),
-        callCommunity('transaction.getPaginatedTransactions', { itemCode, limit: 20, transactionType: 'trading' }, 6000),
+        callApi2OrCommunity('transaction.getPaginatedTransactions', { itemCode, limit: 20, transactionType: 'trading' }, null, 6000),
         sbDev(sbUrl, sbKey, `bursa_candles?item_code=eq.${itemCode}&tf=eq.${candleTf}&bucket_start=gte.${encodeURIComponent(new Date(Date.now() - candleDays * 86400000).toISOString())}&select=bucket_start,open,high,low,close,volume,tx_count&order=bucket_start.asc&limit=500`).catch(() => []),
       ]);
       const priceMap: Record<string, any> = priceJson?.result?.data ?? {};
@@ -1040,7 +1040,7 @@ async function startServer() {
         const input: Record<string, any> = { countryId, transactionType: 'trading', limit: 100 };
         if (cursor) input.cursor = cursor;
         let json: any = null;
-        try { json = await callCommunity('transaction.getPaginatedTransactions', input, 8000); } catch { json = null; }
+        try { json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, null, 8000); } catch { json = null; }
         if (!json) break;
         const items = Array.isArray(json?.result?.data?.items) ? json.result.data.items : [];
         if (items.length === 0) {
@@ -1190,7 +1190,7 @@ async function startServer() {
         const input: Record<string, any> = { userId, limit: 100 };
         if (cursor) input.cursor = cursor;
         let json: any = null;
-        try { json = await callCommunity('transaction.getPaginatedTransactions', input, 10000); } catch { json = null; }
+        try { json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, null, 10000); } catch { json = null; }
         if (!json) break;
         const data = json?.result?.data;
         const items = Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
@@ -1774,9 +1774,10 @@ async function startServer() {
         return res.status(400).json({ error: "itemCode is required" });
       }
 
-      const data = await callCommunity(
+      const data = await callApi2OrCommunity(
         'transaction.getPaginatedTransactions',
         { itemCode, limit, transactionType: 'trading' },
+        null,
         6000,
       );
 

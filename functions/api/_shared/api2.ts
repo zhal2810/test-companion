@@ -45,3 +45,28 @@ export function getOwnerToken(env: Record<string, any> | undefined | null): stri
     (typeof process !== 'undefined' ? process.env?.OWNER_API_TOKEN : '');
   return t ? String(t) : null;
 }
+
+// Pola migrasi standar: api2 langsung dulu (pakai key bila ada),
+// gagal -> community proxy. keyOrEnv = key user (prioritas) atau
+// env CF / process.env (diambil OWNER_API_TOKEN-nya).
+import { callCommunity } from './community';
+
+export async function callApi2OrCommunity(
+  procedure: string,
+  input: unknown,
+  keyOrEnv?: Record<string, any> | string | undefined | null,
+  timeoutMs = 8000,
+): Promise<any | null> {
+  const key = typeof keyOrEnv === 'string' ? keyOrEnv : getOwnerToken(keyOrEnv);
+  try {
+    const direct = await callApi2(procedure, input, key, timeoutMs);
+    if (direct) return direct;
+  } catch {
+    // lanjut fallback
+  }
+  try {
+    return await callCommunity(procedure, input, timeoutMs);
+  } catch {
+    return null;
+  }
+}

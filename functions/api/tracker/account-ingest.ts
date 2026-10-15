@@ -8,6 +8,7 @@
 // Catatan: pemanggil harus menyertakan token user (X-API-Key) karena
 // prosedur transaction.getPaginatedTransactions {userId} butuh auth user.
 import { callCommunity } from '../_shared/community';
+import { callApi2OrCommunity } from '../_shared/api2';
 import { getSupabaseCreds, sbSelect, sbUpsertNew } from '../_shared/supabase';
 
 const ALLOWED_ORIGINS = [
@@ -51,6 +52,7 @@ export const onRequestGet: PagesFunction = async (context) => {
   }
 
   const creds = getSupabaseCreds((context as any)?.env || {});
+  const PAGE_ENV = (context as any)?.env || {}; // owner token (transaksi ber-key)
   if (!creds) {
     return Response.json(
       { success: false, error: 'Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
@@ -85,7 +87,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       if (cursor) input.cursor = cursor;
       let json: any = null;
       try {
-        json = await callCommunity('transaction.getPaginatedTransactions', input, 10000);
+        json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, PAGE_ENV, 10000);
       } catch {
         json = null;
       }

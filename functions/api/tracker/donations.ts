@@ -10,6 +10,7 @@
 // (donation.getManyPaginated hanya memberi saldo kumulatif per user —
 // dipakai untuk daftar donatur + nama, bukan untuk angka mingguan.)
 import { callCommunity } from '../_shared/community';
+import { callApi2OrCommunity } from '../_shared/api2';
 import { currentMonday, weekRangeUTC, isValidWeekStart, mondayOf } from '../_shared/week';
 
 const ALLOWED_ORIGINS = [
@@ -52,6 +53,7 @@ export const onRequestGet: PagesFunction = async (context) => {
   const weekParam = url.searchParams.get('weekStart') || '';
   const weekStart = weekParam && isValidWeekStart(weekParam) ? weekParam : currentMonday();
   const forceRefresh = url.searchParams.has('_');
+  const PAGE_ENV = (context as any)?.env || {}; // owner token (transaksi ber-key)
 
   try {
     const cache = caches.default;
@@ -82,7 +84,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       if (cursor) input.cursor = cursor;
       let json: any = null;
       try {
-        json = await callCommunity('transaction.getPaginatedTransactions', input, 8000);
+        json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, PAGE_ENV, 8000);
       } catch {
         json = null;
       }

@@ -16,6 +16,8 @@ if (!userId) {
 }
 const SB_URL = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
 const SB_KEY = process.env.SUPABASE_SERVICE_KEY || '';
+// Owner token (opsional, dari .env): untuk prosedur ber-key via api2 langsung.
+const OWNER_KEY = process.env.OWNER_API_TOKEN || '';
 if (!SB_URL || !SB_KEY) {
   console.error('SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)');
   process.exit(1);
@@ -28,6 +30,32 @@ const toNum = (v: unknown): number => {
 };
 
 async function community(input: Record<string, any>, timeoutMs = 15000): Promise<any | null> {
+  // api2 langsung dulu (pakai owner key bila ada), fallback community proxy.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
+      if (OWNER_KEY) headers['X-API-Key'] = OWNER_KEY;
+      const res = await fetch('https://api2.warera.io/trpc/transaction.getPaginatedTransactions', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(input ?? {}),
+        signal: ctrl.signal,
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const j: any = await res.json();
+        if (j && j.result) return { result: j.result };
+      }
+    } catch {
+      // lanjut fallback
+    } finally {
+      clearTimeout(timer);
+    }
+    await sleep(500);
+  }
+  // Fallback: community proxy (tanpa key).
   for (let attempt = 0; attempt < 2; attempt++) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);

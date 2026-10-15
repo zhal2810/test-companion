@@ -3,6 +3,7 @@
 // Sumber data: API komunitas warera.realmarijn.nl (satu-satunya). api2/gateway
 // sudah TIDAK dipakai lagi.
 import { callCommunity } from '../_shared/community';
+import { callApi2OrCommunity } from '../_shared/api2';
 
 const ALLOWED_ORIGINS = [
   'https://test-companion.pages.dev',
@@ -172,7 +173,7 @@ export const onRequestGet: PagesFunction = async (context) => {
         if (transactionType) input.transactionType = transactionType;
         if (cursor) input.cursor = cursor;
 
-        const json = await callCommunity('transaction.getPaginatedTransactions', input);
+        const json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, env);
         const data = json?.result?.data;
         const items = Array.isArray(data?.items) ? data.items : [];
         all.push(...items);

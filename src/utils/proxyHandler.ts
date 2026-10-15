@@ -6,15 +6,48 @@ interface ProxyRequest {
   queryParams?: Record<string, string>;
 }
 
-// Handler utama untuk rute tRPC WarEra — sumber tunggal: API komunitas
-// warera.realmarijn.nl. api2.warera.io & gateway.warerastats.io sudah TIDAK dipakai.
+// Handler utama untuk rute tRPC WarEra — api2.warera.io LANGSUNG dulu,
+// fallback ke API komunitas warera.realmarijn.nl bila gagal.
 const COMMUNITY_API_BASE = 'https://warera.realmarijn.nl';
+const API2_BASE = 'https://api2.warera.io';
+
+// Upaya api2 langsung TANPA key (prosedur publik). Gagal -> null.
+async function tryApi2Keyless(
+  procedure: string,
+  input: unknown,
+  timeoutMs = 8000,
+): Promise<any | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(`${API2_BASE}/trpc/${procedure}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(input ?? {}),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!response.ok) return null;
+    const json: any = await response.json();
+    if (json && json.result) return { result: json.result };
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export async function callCommunity(
   procedure: string,
   input: unknown,
   timeoutMs = 8000,
-): Promise<any | null> {  const controller = new AbortController();
+): Promise<any | null> {
+  // api2 langsung dulu (lebih cepat, tanpa perantara, limit 500/mnt).
+  const direct = await tryApi2Keyless(procedure, input, timeoutMs);
+  if (direct) return direct;
+  // Fallback: community proxy (cadangan bila api2 gagal / butuh key).
+  const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(`${COMMUNITY_API_BASE}/api/proxy/${procedure}`, {

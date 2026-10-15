@@ -27,6 +27,8 @@ export default function Dashboard() {
   const [playerWealth, setPlayerWealth] = useState<any>(null);
   // Loading tab Akun (diangkat dari AkunPanel) — ikon tab jadi spinner.
   const [akunLoading, setAkunLoading] = useState(false);
+  // Player yang dicari di tab Akun (override akun koneksi/owner).
+  const [akunSearchId, setAkunSearchId] = useState<string | null>(null);
 
   // Fetch wealth sendiri di level Dashboard (bukan ikut CompanyAnalysis),
   // supaya tampil terlepas dari tab mana yang aktif.
@@ -526,7 +528,7 @@ export default function Dashboard() {
                 <CountriesPanel />
               )}
               {activeTab === 'akun' && (
-                <AkunPanel userId={config?.userId || null} token={config?.token || null} onLoadingChange={setAkunLoading} />
+                <AkunPanel key={akunSearchId ?? config?.userId ?? DEFAULT_USER_ID ?? 'none'} userId={akunSearchId ?? config?.userId ?? DEFAULT_USER_ID ?? null} token={config?.token || null} onLoadingChange={setAkunLoading} isSearchResult={akunSearchId !== null} onSelectPlayer={setAkunSearchId} onClearSearch={() => setAkunSearchId(null)} />
               )}
               {/* MARKET keep-alive: tetap mounted (tidak unmount) saat pindah tab,
                   disembunyikan via display agar tidak fetch ulang dari nol. */}
@@ -683,7 +685,7 @@ export default function Dashboard() {
               )}
 
               {activeTab === 'akun' && (
-                <AkunPanel userId={config?.userId || null} token={config?.token || null} onLoadingChange={setAkunLoading} />
+                <AkunPanel key={akunSearchId ?? config?.userId ?? DEFAULT_USER_ID ?? 'none'} userId={akunSearchId ?? config?.userId ?? DEFAULT_USER_ID ?? null} token={config?.token || null} onLoadingChange={setAkunLoading} isSearchResult={akunSearchId !== null} onSelectPlayer={setAkunSearchId} onClearSearch={() => setAkunSearchId(null)} />
               )}
             </motion.div>
           </AnimatePresence>

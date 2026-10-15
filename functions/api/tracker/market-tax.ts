@@ -14,6 +14,7 @@
 // - Basi/baru -> ingest DELTA saja (dari terbaru sampai newest_seen_at),
 //   atau BACKFILL penuh bila belum done. Frontend poll nextCursor sampai done.
 import { callCommunity } from '../_shared/community';
+import { callApi2OrCommunity } from '../_shared/api2';
 import { getSupabaseCreds, sbSelect, sbUpsert, sbUpsertNew, sbUpdateReturn } from '../_shared/supabase';
 import { currentMonday, weekRangeUTC, isValidWeekStart } from '../_shared/week';
 
@@ -206,14 +207,14 @@ export const onRequestGet: PagesFunction = async (context) => {
         if (cursor) input.cursor = cursor;
         let json: any = null;
         try {
-          json = await callCommunity('transaction.getPaginatedTransactions', input, 8000);
+          json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, env, 8000);
         } catch {
           json = null;
         }
         if (!json) {
           try {
             await new Promise((r) => setTimeout(r, 500));
-            json = await callCommunity('transaction.getPaginatedTransactions', input, 8000);
+            json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, env, 8000);
           } catch {
             json = null;
           }

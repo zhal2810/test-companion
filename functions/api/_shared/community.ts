@@ -1,20 +1,47 @@
 // functions/api/_shared/community.ts
-// Satu-satunya sumber data tRPC WarEra: API komunitas warera.realmarijn.nl.
-// Semua prosedur dipanggil lewat POST /api/proxy/{procedure} dengan body
-// = objek parameter langsung (bukan dibungkus { input: ... }).
-//
-// Respons komunitas: { ok: true, data: { result: { data: ... } } }.
-// Helper ini mengembalikan `json.data` (bentuk { result: { data } }), yang
-// IDENTIK dengan respons api2/gateway dulu — sehingga seluruh kode downstream
-// yang membaca json?.result?.data tetap bekerja tanpa perubahan.
+// Sumber data tRPC WarEra: api2.warera.io LANGSUNG dulu, fallback ke API
+// komunitas warera.realmarijn.nl bila gagal.
+// - api2 single call: POST /trpc/{procedure} body = objek parameter langsung.
+// - Respons dinormalisasi ke bentuk { result: { data } } agar downstream
+//   (json?.result?.data) jalan tanpa perubahan.
+// - Tanpa key: prosedur publik lolos, yang butuh key (401) otomatis jatuh
+//   ke community. Key owner (bila ada) ditempel oleh pemanggil via api2.ts.
 
 const COMMUNITY_API_BASE = 'https://warera.realmarijn.nl';
+const API2_BASE = 'https://api2.warera.io';
+
+// Upaya api2 langsung TANPA key (prosedur publik). Gagal -> null.
+async function tryApi2Keyless(procedure: string, input: unknown, timeoutMs: number): Promise<any | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(`${API2_BASE}/trpc/${procedure}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(input ?? {}),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!response.ok) return null;
+    const json: any = await response.json();
+    if (json && json.result) return { result: json.result };
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export async function callCommunity(
   procedure: string,
   input: unknown,
   timeoutMs = 8000,
 ): Promise<any | null> {
+  // api2 langsung dulu (lebih cepat, tanpa perantara, limit 500/mnt).
+  const direct = await tryApi2Keyless(procedure, input, timeoutMs);
+  if (direct) return direct;
+  // Fallback: community proxy (cadangan bila api2 gagal / butuh key).
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {

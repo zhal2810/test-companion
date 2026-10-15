@@ -7,6 +7,7 @@
 //   paginasi newest-first, early-stop di frontier tersimpan (overlap 60 dtk,
 //   dedupe alami via merge per-bucket). Frontend/cron poll per item sampai done.
 import { callCommunity } from '../_shared/community';
+import { callApi2OrCommunity } from '../_shared/api2';
 import { getSupabaseCreds, sbSelect, sbUpsert } from '../_shared/supabase';
 import {
   BURSA_ITEMS_FALLBACK,
@@ -48,6 +49,7 @@ export const onRequestGet: PagesFunction = async (context) => {
   const pages = Math.max(1, Math.min(MAX_PAGES, Number(url.searchParams.get('pages')) || DEFAULT_PAGES));
 
   const creds = getSupabaseCreds((context as any)?.env || {});
+  const PAGE_ENV = (context as any)?.env || {}; // owner token (transaksi ber-key)
   if (!creds) {
     return Response.json(
       { success: false, error: 'Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
@@ -105,7 +107,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       if (cursor) input.cursor = cursor;
       let json: any = null;
       try {
-        json = await callCommunity('transaction.getPaginatedTransactions', input, 8000);
+        json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, PAGE_ENV, 8000);
       } catch {
         json = null;
       }
