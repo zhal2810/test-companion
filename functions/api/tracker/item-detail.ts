@@ -34,30 +34,96 @@ function toNum(v: unknown): number {
 }
 
 const userCache = new Map<string, { username: string; avatarUrl: string }>();
+const USER_CACHE_TTL_SECONDS = 60 * 60 * 24; // 24 jam
 
-async function resolveUser(userId: string): Promise<{ username: string; avatarUrl: string }> {
+function userCacheUrl(uid: string): URL {
+  const safe = uid.replace(/[^a-zA-Z0-9_-]/g, '_');
+  return new URL(`https://cache.internal/__itemdetail_user/${safe}`);
+}
+
+async function readUserCache(cache: Cache, uid: string): Promise<{ username: string; avatarUrl: string } | null> {
+  try {
+    const hit = await cache.match(userCacheUrl(uid));
+    if (hit) return (await hit.json()) as { username: string; avatarUrl: string };
+  } catch { /* miss */ }
+  return null;
+}
+
+function writeUserCache(
+  cache: Cache,
+  waitUntil: ((p: Promise<unknown>) => void) | undefined,
+  uid: string,
+  info: { username: string; avatarUrl: string },
+): void {
+  try {
+    const p = cache.put(
+      userCacheUrl(uid),
+      new Response(JSON.stringify(info), {
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${USER_CACHE_TTL_SECONDS}` },
+      }),
+    );
+    if (waitUntil) waitUntil(p);
+    else void p.catch(() => {});
+  } catch { /* abaikan */ }
+}
+
+async function fetchUserLite(uid: string, timeoutMs = 6000): Promise<{ username: string; avatarUrl: string } | null> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch('https://warera.realmarijn.nl/api/proxy/user.getUserLite', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ userId: uid }),
+        signal: ctrl.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) continue;
+      const json: any = await res.json();
+      const u = json?.ok && json?.data ? json.data.result?.data : null;
+      if (u?.username) {
+        return { username: String(u.username), avatarUrl: u?.avatarUrl ? String(u.avatarUrl) : '' };
+      }
+    } catch { /* retry sekali */ }
+    finally {
+      clearTimeout(timer);
+    }
+    await new Promise((r) => setTimeout(r, 800));
+  }
+  return null;
+}
+
+async function resolveUser(
+  cache: Cache,
+  waitUntil: ((p: Promise<unknown>) => void) | undefined,
+  userId: string,
+): Promise<{ username: string; avatarUrl: string }> {
   if (!userId) return { username: 'Unknown', avatarUrl: '' };
   const hit = userCache.get(userId);
   if (hit) return hit;
-  try {
-    const json = await callCommunity('user.getUserLite', { userId }, 4000);
-    const u = json?.result?.data;
-    const info = {
-      username: u?.username ? String(u.username) : userId.slice(0, 8),
-      avatarUrl: u?.avatarUrl ? String(u.avatarUrl) : '',
-    };
-    userCache.set(userId, info);
-    return info;
-  } catch {
-    const fb = { username: userId.slice(0, 8), avatarUrl: '' };
-    userCache.set(userId, fb);
-    return fb;
+  const persisted = await readUserCache(cache, userId);
+  if (persisted?.username) {
+    userCache.set(userId, persisted);
+    return persisted;
   }
+  const info = (await fetchUserLite(userId)) || { username: userId.slice(0, 8), avatarUrl: '' };
+  userCache.set(userId, info);
+  if (info.avatarUrl || !info.username.endsWith('...')) writeUserCache(cache, waitUntil, userId, info);
+  return info;
 }
 
-async function enrichUsers(ids: string[]): Promise<void> {
+// Resolve ber-batch (5 konkuren + jeda) agar tidak kena 429 Cloudflare.
+async function enrichUsers(
+  cache: Cache,
+  waitUntil: ((p: Promise<unknown>) => void) | undefined,
+  ids: string[],
+): Promise<void> {
   const uniq = [...new Set(ids.filter(Boolean))].filter((id) => !userCache.has(id));
-  await Promise.all(uniq.map((id) => resolveUser(id)));
+  for (let i = 0; i < uniq.length; i += 5) {
+    await Promise.all(uniq.slice(i, i + 5).map((id) => resolveUser(cache, waitUntil, id)));
+    if (i + 5 < uniq.length) await new Promise((r) => setTimeout(r, 300));
+  }
 }
 
 function aggregateLevels(orders: any[]): { price: number; quantity: number }[] {
@@ -140,7 +206,7 @@ export const onRequestGet: PagesFunction = async (context) => {
 
     const txItems = Array.isArray(txJson?.result?.data?.items) ? txJson.result.data.items : [];
 
-    await enrichUsers([
+    await enrichUsers(cache, waitUntil, [
       ...buyOrders.map((o: any) => String(o?.user || '')),
       ...sellOrders.map((o: any) => String(o?.user || '')),
       ...txItems.flatMap((t: any) => [String(t?.buyerId || ''), String(t?.sellerId || '')]),
