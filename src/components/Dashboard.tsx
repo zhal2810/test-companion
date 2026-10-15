@@ -27,8 +27,22 @@ export default function Dashboard() {
   const [playerWealth, setPlayerWealth] = useState<any>(null);
   // Loading tab Akun (diangkat dari AkunPanel) — ikon tab jadi spinner.
   const [akunLoading, setAkunLoading] = useState(false);
-  // Player yang dicari di tab Akun (override akun koneksi/owner).
-  const [akunSearchId, setAkunSearchId] = useState<string | null>(null);
+  // Player yang dicari di tab Akun. Default kosong; terakhir dilihat
+  // tersimpan per browser (localStorage) — termasuk akun sendiri.
+  const [akunSearchId, setAkunSearchId] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem('warera_akun_last') || null;
+    } catch {
+      return null;
+    }
+  });
+  const selectAkunPlayer = (id: string | null) => {
+    setAkunSearchId(id);
+    try {
+      if (id) localStorage.setItem('warera_akun_last', id);
+      else localStorage.removeItem('warera_akun_last');
+    } catch { /* ignore */ }
+  };
 
   // Fetch wealth sendiri di level Dashboard (bukan ikut CompanyAnalysis),
   // supaya tampil terlepas dari tab mana yang aktif.
@@ -528,7 +542,7 @@ export default function Dashboard() {
                 <CountriesPanel />
               )}
               {activeTab === 'akun' && (
-                <AkunPanel key={akunSearchId ?? config?.userId ?? DEFAULT_USER_ID ?? 'none'} userId={akunSearchId ?? config?.userId ?? DEFAULT_USER_ID ?? null} token={config?.token || null} onLoadingChange={setAkunLoading} isSearchResult={akunSearchId !== null} onSelectPlayer={setAkunSearchId} onClearSearch={() => setAkunSearchId(null)} />
+                <AkunPanel key={akunSearchId ?? config?.userId ?? 'none'} userId={akunSearchId ?? config?.userId ?? null} token={config?.token || null} onLoadingChange={setAkunLoading} isSearchResult={akunSearchId !== null} onSelectPlayer={selectAkunPlayer} onClearSearch={() => selectAkunPlayer(null)} />
               )}
               {/* MARKET keep-alive: tetap mounted (tidak unmount) saat pindah tab,
                   disembunyikan via display agar tidak fetch ulang dari nol. */}
@@ -685,7 +699,7 @@ export default function Dashboard() {
               )}
 
               {activeTab === 'akun' && (
-                <AkunPanel key={akunSearchId ?? config?.userId ?? DEFAULT_USER_ID ?? 'none'} userId={akunSearchId ?? config?.userId ?? DEFAULT_USER_ID ?? null} token={config?.token || null} onLoadingChange={setAkunLoading} isSearchResult={akunSearchId !== null} onSelectPlayer={setAkunSearchId} onClearSearch={() => setAkunSearchId(null)} />
+                <AkunPanel key={akunSearchId ?? config?.userId ?? 'none'} userId={akunSearchId ?? config?.userId ?? null} token={config?.token || null} onLoadingChange={setAkunLoading} isSearchResult={akunSearchId !== null} onSelectPlayer={selectAkunPlayer} onClearSearch={() => selectAkunPlayer(null)} />
               )}
             </motion.div>
           </AnimatePresence>

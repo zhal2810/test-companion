@@ -1171,6 +1171,7 @@ async function startServer() {
     const pages = Math.max(1, Math.min(40, Number(req.query.pages) || 25));
     let cursor: string | null = (req.query.cursor as string) || null;
     const forceFull = ('_' in (req.query as any));
+    const stopAtParam = Number(req.query.stopAt) || 0;
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
     if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
@@ -1184,6 +1185,7 @@ async function startServer() {
           if (lt > 0) stopMs = lt - 60000;
         } catch { /* backfill penuh */ }
       }
+      if (stopAtParam > stopMs) stopMs = stopAtParam;
       let done = false, scanned = 0;
       const raws: any[] = [];
       for (let page = 0; page < pages; page++) {
@@ -1208,7 +1210,10 @@ async function startServer() {
           scanned++;
           raws.push(tx);
         }
-        if (stopChunk) break;
+        // Menyentuh batas (delta tersimpan / stopAt periode) = selesai ke arah
+        // yang lebih tua; tandai done agar client tidak loop halaman yang sama.
+        // Maju 1 halaman agar client yang butuh lebih tua (stopAt) bisa lanjut.
+        if (stopChunk) { done = true; cursor = data?.nextCursor || null; break; }
         cursor = data?.nextCursor || null;
         if (!cursor) { done = true; break; }
       }

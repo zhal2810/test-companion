@@ -219,10 +219,10 @@ export default function TransactionLedger({ transactions, userId, filterActive =
     return (
       <div className="bg-[#12141C] border border-slate-800 rounded-xl p-6 text-center">
         <FileText className="w-10 h-10 text-slate-600 mx-auto mb-2.5" />
-        <h3 className="text-sm font-bold text-slate-300">DOMPET EKONOMI</h3>
+        <h3 className="text-sm font-bold text-slate-300">Transaksi Terakhir</h3>
         <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto">
           {filterActive
-            ? 'Tidak ada transaksi untuk periode/jenis terpilih. Coba ubah filter Periode/Jenis atau klik Load More untuk riwayat yang lebih dalam.'
+            ? 'Tidak ada transaksi'
             : 'Belum ada data transaksi. Hubungkan akun di menu Config untuk sinkronisasi.'}
         </p>
       </div>

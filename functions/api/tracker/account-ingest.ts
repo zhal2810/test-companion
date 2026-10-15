@@ -46,6 +46,9 @@ export const onRequestGet: PagesFunction = async (context) => {
   const pages = Math.max(1, Math.min(MAX_PAGES, Number(url.searchParams.get('pages')) || DEFAULT_PAGES));
   let cursor: string | null = url.searchParams.get('cursor') || null;
   const forceFull = url.searchParams.has('_');
+  // stopAt (ms epoch, opsional): setop backfill saat menyentuh tx lebih tua
+  // dari ini — dipakai tab Akun sesuai tombol periode (1/7/30 hari).
+  const stopAtParam = Number(url.searchParams.get('stopAt') || 0) || 0;
 
   if (!userId) {
     return Response.json({ success: false, error: 'userId wajib diisi' }, { status: 400, headers });
@@ -78,6 +81,8 @@ export const onRequestGet: PagesFunction = async (context) => {
         // tabel belum ada -> backfill penuh
       }
     }
+    // Batas periode (jangan mundur lebih jauh dari yang diminta).
+    if (stopAtParam > stopMs) stopMs = stopAtParam;
 
     let done = false;
     let scanned = 0;
@@ -112,7 +117,15 @@ export const onRequestGet: PagesFunction = async (context) => {
         scanned++;
         raws.push(tx);
       }
-      if (stopChunk) break;
+      // Menyentuh batas (delta tersimpan / stopAt periode) = selesai ke arah
+      // yang lebih tua; tandai done agar client tidak loop halaman yang sama.
+      if (stopChunk) {
+        done = true;
+        // Maju 1 halaman agar client yang butuh lebih tua (stopAt) bisa lanjut,
+        // bukan mengulang halaman yang sama.
+        cursor = data?.nextCursor || null;
+        break;
+      }
       cursor = data?.nextCursor || null;
       if (!cursor) {
         done = true;

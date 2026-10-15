@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, User as UserIcon, TrendingUp, Wallet, Package } from 'lucide-react';
 import { fetchWarera } from '../api/apiClient';
 import TransactionLedger from './TransactionLedger';
@@ -47,6 +47,43 @@ function fmtCompact(v: number): string {
   const abs = Math.abs(v);
   if (abs >= 1000) return (v / 1000).toLocaleString('id-ID', { maximumFractionDigits: 1 }) + 'k';
   return v.toLocaleString('id-ID', { maximumFractionDigits: 2 });
+}
+
+// Batch nama+avatar via api2 langsung (1 request, CORS *, tanpa key).
+// Menggantikan N x getUserById sequential yang gampang gantung.
+async function batchUserLite(ids: string[]): Promise<{ id: string; name: string; avatar: string }[]> {
+  if (ids.length === 0) return [];
+  const procs = ids.map(() => 'user.getUserById').join(',');
+  const body: Record<string, unknown> = {};
+  ids.forEach((id, i) => {
+    body[String(i)] = { userId: id };
+  });
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 12000);
+  try {
+    const r = await fetch(`https://api2.warera.io/trpc/${procs}?batch=1`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+    if (!r.ok) throw new Error(`batch ${r.status}`);
+    const j: any = await r.json();
+    return ids.map((id, i) => {
+      const u = Array.isArray(j) ? j[i]?.result?.data : null;
+      return {
+        id,
+        name: String(u?.username || u?.name || id.slice(0, 8)),
+        avatar: String(u?.avatarUrl || u?.avatar || ''),
+      };
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 }
 
 // Format ala Tracking negara: 90100 -> 90.1K
@@ -127,29 +164,70 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
   // Cari player lain (hasil override akun yang tampil).
   const [searchQ, setSearchQ] = useState('');
   const [searching, setSearching] = useState(false);
+  const [autoBusy, setAutoBusy] = useState(false);
+  const [noResult, setNoResult] = useState(false);
   const [searchResults, setSearchResults] = useState<{ id: string; name: string; avatar: string }[]>([]);
-  const doSearchPlayer = async () => {
-    const text = searchQ.trim();
-    if (!text || searching) return;
-    setSearching(true);
+  const doSearchPlayer = async (manual = true) => {
+    const raw = searchQ.trim();
+    if (!raw) return;
+    // API search case-sensitive: coba beberapa varian sekaligus
+    // ("aer" -> "Aer", "AER"), gabung hasilnya.
+    const variants = [...new Set([
+      raw,
+      raw.charAt(0).toUpperCase() + raw.slice(1),
+      raw.toUpperCase(),
+    ])];
+    if (manual ? searching : autoBusy) return;
+    if (manual) setSearching(true);
+    else setAutoBusy(true);
+    setNoResult(false);
     try {
-      const r = await fetchWarera('search.searchAnything', { searchText: text }, token);
-      const ids: string[] = Array.isArray((r.data as any)?.userIds) ? (r.data as any).userIds.slice(0, 5) : [];
-      const out: { id: string; name: string; avatar: string }[] = [];
-      for (const id of ids) {
-        try {
-          const u = await fetchWarera('user.getUserById', { userId: id }, token);
-          const d = (u.data as any) || {};
-          out.push({ id, name: String(d.username || d.name || id.slice(0, 8)), avatar: String(d.avatarUrl || d.avatar || '') });
-        } catch { out.push({ id, name: id.slice(0, 8), avatar: '' }); }
+      const settled = await Promise.all(variants.map((text) =>
+        withTimeout(fetchWarera('search.searchAnything', { searchText: text }, token), 15000).catch(() => null),
+      ));
+      const seen = new Set<string>();
+      const ids: string[] = [];
+      for (const r of settled) {
+        const list: string[] = Array.isArray((r?.data as any)?.userIds) ? (r.data as any).userIds : [];
+        for (const id of list) {
+          if (id && !seen.has(id)) {
+            seen.add(id);
+            ids.push(id);
+            if (ids.length >= 8) break;
+          }
+        }
+        if (ids.length >= 8) break;
+      }
+      let out: { id: string; name: string; avatar: string }[] = [];
+      try {
+        out = await batchUserLite(ids);
+      } catch {
+        out = [];
       }
       setSearchResults(out);
+      if (out.length === 0) setNoResult(true);
     } catch {
       setSearchResults([]);
+      setNoResult(true);
     } finally {
-      setSearching(false);
+      if (manual) setSearching(false);
+      else setAutoBusy(false);
     }
   };
+  // Autocomplete: ketik -> dropdown saran (debounce, diam-diam tanpa putar tombol).
+  useEffect(() => {
+    const text = searchQ.trim();
+    if (!text) {
+      setSearchResults([]);
+      setNoResult(false);
+      return;
+    }
+    const t = setTimeout(() => {
+      doSearchPlayer(false);
+    }, 450);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchQ]);
   useEffect(() => {
     if (!userId || !wealth || typeof wealth !== 'object') return;
     let cancelled = false;
@@ -202,11 +280,29 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
     }).catch(() => {});
   }, [userId, token]);
 
+  // Batas tarikan sesuai tombol periode — JANGKAR KALENDER UTC (reset game 00:00 UTC).
+  // N Hari = N hari kalender penuh terakhir: [00:00 UTC N hari lalu, 00:00 UTC hari ini].
+  // 1 Hari = kemarin 00:00 s/d hari ini 00:00 UTC. 0 = tanpa batas (Semua).
+  const periodDays = period === '1d' ? 1 : period === '7d' ? 7 : 30;
+  const todayUTC00 = Date.UTC(
+    new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate(),
+  );
+  const periodCutoff = period === 'all' ? 0 : todayUTC00 - periodDays * 86400000;
+  const periodEndUTC = period === 'all' ? 0 : todayUTC00;
+  const periodRangeLabel = period === 'all' ? null : (() => {
+    const f = (t: number) => {
+      const d = new Date(t);
+      return `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+    };
+    return `${f(periodCutoff)}–${f(periodEndUTC)} UTC`;
+  })();
+
   // Baca instan dari Supabase (tabel account_tx) — tanpa pagination API.
-  const loadFromSupabase = async (): Promise<any[] | null> => {
+  const loadFromSupabase = async (fromDate?: string): Promise<any[] | null> => {
     if (!userId) return null;
     try {
-      const r = await fetch(`/api/tracker/account-txs?userId=${encodeURIComponent(userId)}&limit=20000`);
+      const from = fromDate || '2026-10-01';
+      const r = await fetch(`/api/tracker/account-txs?userId=${encodeURIComponent(userId)}&from=${from}&limit=20000`);
       const j = await r.json().catch(() => null);
       const list = Array.isArray(j?.data?.txs) ? j.data.txs : null;
       return list;
@@ -215,43 +311,75 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
     }
   };
 
-  const loadTx = async (reset = false) => {
+  const loadTx = async (reset = false, forceBackfill = false) => {
     if (!userId) return;
     setLoading(true);
+    const cut = periodCutoff;
+    const cutDate = cut > 0 ? new Date(cut).toISOString().slice(0, 10) : undefined;
     try {
       // Jalur utama: Supabase dulu (instan), lalu delta-ingest di server.
       if (reset) {
-        const cached = await loadFromSupabase();
+        const cached = await loadFromSupabase(cutDate);
         if (cached && cached.length > 0) {
           setTxs(cached);
           setHasMore(true);
           try {
-            const ir = await fetch(`/api/tracker/account-ingest?userId=${encodeURIComponent(userId)}&pages=25`);
+            const stopQ = cut > 0 ? `&stopAt=${cut}` : '';
+            const forceQ = forceBackfill ? '&_' : '';
+            const ir = await fetch(`/api/tracker/account-ingest?userId=${encodeURIComponent(userId)}&pages=25${stopQ}${forceQ}`);
             const ij = await ir.json().catch(() => null);
             const d = ij?.data;
             if (d) {
               setIngestCursor(d.nextCursor || null);
-              setHasMore(!d.done);
+              // done + masih ada cursor + periode berbatas = lanjut ke lebih tua.
+              setHasMore(!d.done || (cut > 0 && !!d.nextCursor));
               if ((d.newRows || 0) > 0) {
-                const fresh = await loadFromSupabase();
+                const fresh = await loadFromSupabase(cutDate);
                 if (fresh && fresh.length > 0) setTxs(fresh);
               }
             }
           } catch { /* ingest opsional, data cache tetap tampil */ }
           return;
         }
-        // Tabel kosong / Supabase belum di-setup -> fallback API langsung.
+        // Tabel kosong / player baru: backfill server-side sampai batas periode
+        // (otomatis tersimpan di Supabase untuk kunjungan berikut), lalu baca.
+        // Dibatasi stopAt + maks 8 ronde x 40 halaman.
         setIngestCursor(null);
+        try {
+          let cursorParam: string | null = null;
+          let ingestDone = false;
+          for (let round = 0; round < 8; round++) {
+            const stopQ = cut > 0 ? `&stopAt=${cut}` : '';
+            const curQ = cursorParam ? `&cursor=${encodeURIComponent(cursorParam)}` : '';
+            const ir = await fetch(`/api/tracker/account-ingest?userId=${encodeURIComponent(userId)}&pages=40${stopQ}${curQ}`);
+            const ij = await ir.json().catch(() => null);
+            const d = ij?.data;
+            if (!d) break;
+            cursorParam = d.nextCursor || null;
+            setIngestCursor(cursorParam);
+            ingestDone = !!d.done;
+            const fresh = await loadFromSupabase(cutDate);
+            if (fresh && fresh.length > 0) setTxs(fresh);
+            if (ingestDone) break;
+          }
+          const finalRows = await loadFromSupabase(cutDate);
+          if (finalRows && finalRows.length > 0) {
+            setTxs(finalRows);
+            setHasMore(!ingestDone);
+            return;
+          }
+        } catch { /* jatuh ke fetch langsung di bawah */ }
       } else if (ingestCursor) {
         // Lanjutan backfill via ingest server-side (cursor komunitas).
         try {
-          const ir = await fetch(`/api/tracker/account-ingest?userId=${encodeURIComponent(userId)}&pages=10&cursor=${encodeURIComponent(ingestCursor)}`);
+          const stopQ = cut > 0 ? `&stopAt=${cut}` : '';
+          const ir = await fetch(`/api/tracker/account-ingest?userId=${encodeURIComponent(userId)}&pages=10&cursor=${encodeURIComponent(ingestCursor)}${stopQ}`);
           const ij = await ir.json().catch(() => null);
           const d = ij?.data;
           if (d) {
             setIngestCursor(d.nextCursor || null);
-            setHasMore(!d.done);
-            const fresh = await loadFromSupabase();
+            setHasMore(!d.done || (cut > 0 && !!d.nextCursor));
+            const fresh = await loadFromSupabase(cutDate);
             if (fresh && fresh.length > 0) setTxs(fresh);
             return;
           }
@@ -264,6 +392,13 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
       }, token);
       if (res.success && res.data) {
         let rows = Array.isArray(res.data) ? res.data : (Array.isArray(res.data.items) ? res.data.items : []);
+        // Batas periode dihitung dari halaman UTAMA saja (donasi-merge di bawah
+        // bisa jauh lebih tua dan tidak boleh menghentikan pagination trade).
+        let pageOldest = Infinity;
+        for (const r of rows) {
+          const t = new Date(r.createdAt || 0).getTime();
+          if (Number.isFinite(t)) pageOldest = Math.min(pageOldest, t);
+        }
         // Donasi tenggelam di ribuan trade terbaru → tarik pakai filter
         // transactionType sekalian (digabung, dedupe by _id). Filter periode
         // tetap berlaku di bawah via createdAt.
@@ -282,9 +417,22 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
           } catch { /* donasi opsional, jangan gagalkan load utama */ }
         }
         const nextCursor = res.data?.nextCursor ?? null;
-        setTxs((prev) => (reset ? rows : [...prev, ...rows]));
-        setCursor(nextCursor);
-        setHasMore(res.data?.hasMore ?? Boolean(nextCursor));
+        // Batas periode: kalau halaman utama sudah lebih tua dari cutoff, stop.
+        // (Donasi-merge dikecualikan — umurnya tidak mewakili progres paging.)
+        let more = res.data?.hasMore ?? Boolean(nextCursor);
+        let cur: string | null = nextCursor;
+        if (cut > 0 && pageOldest !== Infinity && pageOldest <= cut) {
+          more = false;
+          cur = null;
+        }
+        setTxs((prev) => {
+          if (reset) return rows;
+          // Dedupe (pengaman auto-load): jangan gandakan tx yang sudah ada.
+          const seen = new Set(prev.map((r: any) => r._id || r.id));
+          return [...prev, ...rows.filter((r: any) => !seen.has(r._id || r.id))];
+        });
+        setCursor(cur);
+        setHasMore(more);
       } else {
         if (reset) setTxs([]);
         setHasMore(false);
@@ -304,13 +452,56 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
 
-  // Filter periode.
+  // Auto load-more SEMUA periode: narik halaman berikut otomatis sampai
+  // cakupan periode terpenuhi (Semua = sampai lengkap). Berhenti bila cursor macet.
+  // Tx tertua yang sudah termuat — HANYA tipe trading/itemMarket (stream yang
+  // di-page). Donasi/tipe lain umurnya acak dan tidak boleh jadi patokan cakupan.
+  const oldestTx = useMemo(() => {
+    let m = 0;
+    for (const t of txs) {
+      const tt = String(t?.transactionType || '');
+      if (tt !== 'trading' && tt !== 'itemMarket') continue;
+      const x = new Date(t.createdAt || 0).getTime();
+      if (Number.isFinite(x) && x > 0 && (m === 0 || x < m)) m = x;
+    }
+    return m;
+  }, [txs]);
+  const covered = period === 'all' ? false : oldestTx > 0 && oldestTx <= periodCutoff;
+  const autoGuard = useRef({ cursor: null as string | null, len: -1 });
+  useEffect(() => {
+    if (!hasMore || loading) return;
+    if (period !== 'all' && covered) return;
+    const cur = (cursor ?? ingestCursor ?? null) as string | null;
+    if (txs.length === autoGuard.current.len && cur === autoGuard.current.cursor) return;
+    autoGuard.current = { cursor: cur, len: txs.length };
+    loadTx(txs.length === 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [period, hasMore, txs.length, loading, cursor, ingestCursor, covered]);
+
+  // Periode dilebarkan / jangkar digeser tapi data yang ada belum mencakup:
+  // reset + backfill paksa (abaikan delta-stop) sampai batas baru.
+  useEffect(() => {
+    if (!userId || txs.length === 0 || period === 'all') return;
+    if (oldestTx > 0 && oldestTx > periodCutoff) {
+      setCursor(null); setIngestCursor(null); setHasMore(true);
+      loadTx(true, true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [period]);
+
+  // Filter periode (blok kalender UTC penuh, hari berjalan tidak ikut).
   const periodTx = useMemo(() => {
     if (period === 'all') return txs;
-    const days = period === '1d' ? 1 : period === '7d' ? 7 : 30;
-    const cut = Date.now() - days * 86400000;
-    return txs.filter((t) => new Date(t.createdAt).getTime() >= cut);
-  }, [txs, period]);
+    const cut = periodCutoff;
+    const end = periodEndUTC;
+    return txs.filter((t) => {
+      const x = new Date(t.createdAt).getTime();
+      if (!Number.isFinite(x)) return false;
+      if (x < cut) return false;
+      if (end > 0 && x >= end) return false;
+      return true;
+    });
+  }, [txs, period, periodCutoff, periodEndUTC]);
 
   // Tab Akun = transaksi PRIBADI saja (tanpa penanda negara).
   // Trade atas nama negara masuk tab Tracking.
@@ -359,8 +550,10 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
   useEffect(() => {
     const cid = profile?.countryId;
     if (!cid || !summary) { setCountryVol(null); return; }
-    const days = period === '1d' ? 1 : period === '7d' ? 7 : 30;
-    const from = new Date(Date.now() - (period === 'all' ? 90 : days) * 86400000).toISOString().slice(0, 10);
+    const days = period === 'all' ? 90 : periodDays;
+    const from = periodCutoff > 0
+      ? new Date(periodCutoff).toISOString().slice(0, 10)
+      : new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
     setCountryVolLoading(true);
     fetch(`/api/tracker/trading-txs?countryId=${encodeURIComponent(cid)}&from=${from}`)
       .then((r) => r.json())
@@ -400,14 +593,77 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
     });
   }, [scopedTx, dirFilter, catFilter, userId]);
 
+  // Search player — dipakai di cabang kosong maupun isi.
+  const renderSearch = () => (
+    <div className="relative">
+      <div className="flex items-center gap-1.5">
+        <input
+          value={searchQ}
+          onChange={(e) => setSearchQ(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') doSearchPlayer(); if (e.key === 'Escape') setSearchResults([]); }}
+          placeholder="Username Player"
+          className="flex-1 min-w-0 bg-[#08090C] border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-emerald-500"
+        />
+        <button
+          onClick={doSearchPlayer}
+          disabled={searching || !searchQ.trim()}
+          className="text-[11px] font-bold px-3 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 cursor-pointer disabled:opacity-50 shrink-0"
+        >
+          {searching ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : 'Cari'}
+        </button>
+        {isSearchResult && onClearSearch && (
+          <button
+              onClick={() => { setSearchResults([]); setSearchQ(''); setNoResult(false); onClearSearch(); }}
+            className="text-[11px] font-bold px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 border border-slate-700 cursor-pointer shrink-0"
+          >
+            ✕ Tutup
+          </button>
+        )}
+      </div>
+      {searchResults.length > 0 && (
+        <div className="absolute top-full left-0 right-0 z-20 mt-1 border border-slate-700 rounded-lg overflow-hidden divide-y divide-slate-800/40 bg-[#0C0D13] shadow-2xl max-h-64 overflow-y-auto">
+          {searchResults.map((s) => (
+            <button
+              key={s.id}
+                onClick={() => { setSearchResults([]); setSearchQ(''); setNoResult(false); onSelectPlayer?.(s.id); }}
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 hover:bg-slate-800/40 text-left cursor-pointer"
+            >
+              {s.avatar ? (
+                <img src={s.avatar} alt="" className="w-6 h-6 rounded-full object-cover border border-slate-700 shrink-0" />
+              ) : (
+                <div className="w-6 h-6 rounded-full bg-slate-800 flex items-center justify-center text-[10px] font-bold text-slate-400 shrink-0">
+                  {s.name.charAt(0).toUpperCase()}
+                </div>
+              )}
+              <span className="text-xs font-bold text-slate-200 truncate">{s.name}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {autoBusy && searchResults.length === 0 && searchQ.trim() && (
+        <div className="absolute top-full left-0 right-0 z-20 mt-1 border border-slate-800 rounded-lg bg-[#0C0D13] px-2.5 py-2 text-[11px] text-slate-500">
+          Mencari…
+        </div>
+      )}
+      {!autoBusy && !searching && noResult && searchResults.length === 0 && searchQ.trim() && (
+        <div className="absolute top-full left-0 right-0 z-20 mt-1 border border-slate-800 rounded-lg bg-[#0C0D13] px-2.5 py-2 text-[11px] text-slate-500">
+          Tidak ada player cocok “{searchQ.trim()}”. Coba kata kunci lain (min. 3 huruf).
+        </div>
+      )}
+    </div>
+  );
+
   if (!userId) {
     return (
-      <div className="bg-[#12141C] border border-dashed border-slate-800 rounded-xl p-8 text-center">
-        <UserIcon className="w-10 h-10 text-slate-600 mx-auto mb-2.5" />
-        <h3 className="text-sm font-bold text-slate-300">Tab Akun butuh koneksi player</h3>
-        <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-          Hubungkan akun WarEra untuk melihat ringkasan trade, arus kas, dan riwayat transaksi akun.
-        </p>
+      <div className="bg-[#10121A]/80 backdrop-blur-md border border-slate-800/80 rounded-xl p-3 md:p-4 text-slate-100 shadow-xl space-y-4">
+        {renderSearch()}
+        <div className="border border-dashed border-slate-800 rounded-xl p-8 text-center">
+          <UserIcon className="w-10 h-10 text-slate-600 mx-auto mb-2.5" />
+          <h3 className="text-sm font-bold text-slate-300">Cari player untuk melihat akunnya</h3>
+          <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+            Ringkasan trade, arus kas, dan riwayat transaksi per akun. Player yang baru pertama dibuka butuh backfill dulu.
+          </p>
+        </div>
       </div>
     );
   }
@@ -481,53 +737,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
 
   return (
     <div className="bg-[#10121A]/80 backdrop-blur-md border border-slate-800/80 rounded-xl p-3 md:p-4 text-slate-100 shadow-xl space-y-4">
-      {/* CARI PLAYER */}
-      <div>
-        <div className="flex items-center gap-1.5">
-          <input
-            value={searchQ}
-            onChange={(e) => setSearchQ(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') doSearchPlayer(); }}
-            placeholder="Username Player"
-            className="flex-1 min-w-0 bg-[#08090C] border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-emerald-500"
-          />
-          <button
-            onClick={doSearchPlayer}
-            disabled={searching || !searchQ.trim()}
-            className="text-[11px] font-bold px-3 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 cursor-pointer disabled:opacity-50 shrink-0"
-          >
-            {searching ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : 'Cari'}
-          </button>
-          {isSearchResult && onClearSearch && (
-            <button
-              onClick={() => { setSearchResults([]); setSearchQ(''); onClearSearch(); }}
-              className="text-[11px] font-bold px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 border border-slate-700 cursor-pointer shrink-0"
-            >
-              ✕ Akun awal
-            </button>
-          )}
-        </div>
-        {searchResults.length > 0 && (
-          <div className="mt-1.5 border border-slate-800 rounded-lg overflow-hidden divide-y divide-slate-800/40">
-            {searchResults.map((s) => (
-              <button
-                key={s.id}
-                onClick={() => { setSearchResults([]); setSearchQ(''); onSelectPlayer?.(s.id); }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 hover:bg-slate-800/40 text-left cursor-pointer"
-              >
-                {s.avatar ? (
-                  <img src={s.avatar} alt="" className="w-6 h-6 rounded-full object-cover border border-slate-700 shrink-0" />
-                ) : (
-                  <div className="w-6 h-6 rounded-full bg-slate-800 flex items-center justify-center text-[10px] font-bold text-slate-400 shrink-0">
-                    {s.name.charAt(0).toUpperCase()}
-                  </div>
-                )}
-                <span className="text-xs font-bold text-slate-200 truncate">{s.name}</span>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+      {renderSearch()}
       {/* PROFIL + PERIODE */}
       <div className="flex items-center justify-between gap-3 flex-wrap border-b border-slate-800/80 pb-3">
         <div className="flex items-center gap-2.5">
@@ -574,6 +784,11 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
               {p === '1d' ? '1 Hari' : p === '7d' ? '7 Hari' : p === '30d' ? '30 Hari' : 'Semua'}
             </button>
           ))}
+          {periodRangeLabel && (
+            <span className="text-[10px] font-mono text-slate-500 whitespace-nowrap" title="Rentang kalender UTC (hari penuh)">
+              {periodRangeLabel}
+            </span>
+          )}
           <button onClick={() => loadTx(true)} disabled={loading} className="flex items-center gap-1 text-slate-400 hover:text-white text-xs px-2 py-1 cursor-pointer disabled:opacity-50">
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           </button>
@@ -598,7 +813,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
       {period === 'all' && hasMore && txs.length > 0 && (
         <div className="flex items-center gap-2 text-[10px] text-amber-400/90 bg-amber-500/5 border border-amber-500/20 rounded-lg px-2.5 py-1.5">
           <span className="shrink-0">⚠️</span>
-          <span>Riwayat belum lengkap ({txs.length} tx termuat+) — angka masih bisa bertambah. Tekan Load More di bawah / tunggu ingest selesai.</span>
+          <span>Riwayat belum lengkap ({txs.length} tx termuat+) Sabar.</span>
         </div>
       )}
 
