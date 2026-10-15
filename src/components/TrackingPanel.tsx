@@ -1616,10 +1616,11 @@ export default function TrackingPanel() {
             <div className="grid sm:grid-cols-2 gap-2.5">
               <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
                 <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-2">Harga order (paper)</div>
-                <div className="grid grid-cols-[1fr_auto_auto] gap-x-3 gap-y-1 items-center text-[11px]">
+                <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-3 gap-y-1 items-center text-[11px]">
                   <span />
                   <span className="text-[9px] text-slate-500 uppercase font-bold text-right">Normal</span>
                   <span className="text-[9px] text-slate-500 uppercase font-bold text-right">Vs enemy</span>
+                  <span className="text-[9px] text-slate-500 uppercase font-bold text-right">Pact</span>
                   {[
                     { label: 'Low', value: costs.calculator.orders.low },
                     { label: 'Medium', value: costs.calculator.orders.medium },
@@ -1629,6 +1630,7 @@ export default function TrackingPanel() {
                       <span className="text-slate-400">{o.label}</span>
                       <span className="font-mono text-amber-300 text-right">{formatFullMoney(o.value)}</span>
                       <span className="font-mono text-emerald-300 text-right">{formatFullMoney(o.value * costs.calculator.orders.vsEnemyFactor)}</span>
+                      <span className="font-mono text-sky-300 text-right">{formatFullMoney(o.value * costs.calculator.orders.vsEnemyFactor)}</span>
                     </React.Fragment>
                   ))}
                 </div>

@@ -430,6 +430,15 @@ export default function AkunPanel({ userId, token }: AkunPanelProps) {
     }
     return { win, loss, winCount, lossCount };
   }, [fifoNet]);
+  // Profit FIFO bersih per item (untuk kolom Profit di tabel Per Item).
+  const fifoProfitByItem = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const f of fifoNet) {
+      const k = String(f.itemCode || '').toLowerCase();
+      m.set(k, (m.get(k) || 0) + f.net);
+    }
+    return m;
+  }, [fifoNet]);
   const countryName = profile?.countryId ? (countryMap[profile.countryId]?.name || null) : null;
   const catRows = summary ? Object.entries(summary.cats).sort((a, b) => (b[1].in + b[1].out) - (a[1].in + a[1].out)) : [];
   const itemRows = summary ? Object.values(summary.perItem).sort((a, b) => (b.buy + b.sell) - (a.buy + a.sell)).slice(0, 15) : [];
@@ -688,12 +697,14 @@ export default function AkunPanel({ userId, token }: AkunPanelProps) {
                     <th className="px-2 py-1.5 font-bold text-right">Beli</th>
                     <th className="px-2 py-1.5 font-bold text-right">Jual</th>
                     <th className="px-2 py-1.5 font-bold text-right">Net</th>
+                    <th className="px-2 py-1.5 font-bold text-right">Profit</th>
                     <th className="px-2 py-1.5 font-bold text-right">Tx</th>
                   </tr>
                 </thead>
                 <tbody>
                   {itemRows.map((it) => {
                     const net = it.sell - it.buy;
+                    const profit = fifoProfitByItem.get(String(it.code || '').toLowerCase());
                     const nm = (GAME_ITEMS[it.code] || GAME_ITEMS[it.code.toLowerCase()])?.name || it.code;
                     return (
                       <tr key={it.code} className="border-b border-slate-800/40 hover:bg-slate-800/20">
@@ -701,6 +712,9 @@ export default function AkunPanel({ userId, token }: AkunPanelProps) {
                         <td className="px-2 py-1.5 text-right font-mono text-rose-400 whitespace-nowrap">{fmtCompact(it.buy)}</td>
                         <td className="px-2 py-1.5 text-right font-mono text-emerald-400 whitespace-nowrap">{fmtCompact(it.sell)}</td>
                         <td className={`px-2 py-1.5 text-right font-mono font-bold whitespace-nowrap ${net >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{fmtCompact(net)}</td>
+                        <td className={`px-2 py-1.5 text-right font-mono font-bold whitespace-nowrap ${profit === undefined ? 'text-slate-600' : profit >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                          {profit === undefined ? '—' : `${profit >= 0 ? '+' : ''}${fmtCompact(profit)}`}
+                        </td>
                         <td className="px-2 py-1.5 text-right font-mono text-slate-500 whitespace-nowrap">{it.n}</td>
                       </tr>
                     );
@@ -712,6 +726,7 @@ export default function AkunPanel({ userId, token }: AkunPanelProps) {
                     <td className="px-2 py-1.5 text-right font-mono font-bold text-rose-400 whitespace-nowrap">{fmtCompact(tBuy)}</td>
                     <td className="px-2 py-1.5 text-right font-mono font-bold text-emerald-400 whitespace-nowrap">{fmtCompact(tSell)}</td>
                     <td className={`px-2 py-1.5 text-right font-mono font-black whitespace-nowrap ${tSell - tBuy >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{fmtCompact(tSell - tBuy)}</td>
+                    <td className={`px-2 py-1.5 text-right font-mono font-black whitespace-nowrap ${fifoRealizedNet >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>{fifoRealizedNet >= 0 ? '+' : ''}{fmtCompact(fifoRealizedNet)}</td>
                     <td className="px-2 py-1.5 text-right font-mono text-slate-500 whitespace-nowrap">{itemRows.reduce((s, it) => s + it.n, 0)}</td>
                   </tr>
                 </tfoot>

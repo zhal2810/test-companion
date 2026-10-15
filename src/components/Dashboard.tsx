@@ -348,7 +348,7 @@ export default function Dashboard() {
             <TabButton 
               active={activeTab === 'market'} 
               onClick={() => setActiveTab('market')}
-              label="Bursa Pasar"
+              label="MARKET"
               icon={<TrendingUp className="w-4 h-4" />}
             />
             <TabButton 
@@ -405,7 +405,7 @@ export default function Dashboard() {
             <TabButton 
               active={activeTab === 'market'} 
               onClick={() => setActiveTab('market')}
-              label="Bursa Pasar"
+              label="MARKET"
               icon={<TrendingUp className="w-4 h-4" />}
             />
             <TabButton 

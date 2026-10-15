@@ -145,7 +145,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
   }, [item.item]);
 
   // Load full market orders for the selected commodity.
-  // API mengambil sampai 30 per sisi; UI OrderBook hanya menampilkan 10 per sisi.
+  // API mengambil sampai 100 per sisi (maks community getTopOrders); UI OrderBook menampilkan semua + scroll.
   useEffect(() => {
     let cancelled = false;
 
@@ -153,7 +153,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
       setMarketOrdersLoading(true);
       setMarketOrdersError('');
 
-      const res = await getMarketOrders(item.item, 30);
+      const res = await getMarketOrders(item.item, 100);
 
       if (cancelled) return;
 
@@ -332,6 +332,17 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
     ? Math.min(...filteredCandles.map(c => c.low)) 
     : (points.length ? Math.min(...points) : item.price);
 
+  // Volume dari candle sendiri (jumlah money per bucket, window sama kayak High/Low).
+  // Sumber lama (Pulse/gateway) sudah mati dan tidak pernah kirim volume.
+  const displayVolume = React.useMemo(() => {
+    if (hasCandles) {
+      const v = filteredCandles.reduce((s, c) => s + (Number((c as any).volume) || 0), 0);
+      if (v > 0) return v;
+    }
+    const iv = Number((item as any).volume);
+    return Number.isFinite(iv) && iv > 0 ? iv : null;
+  }, [filteredCandles, hasCandles, (item as any).volume]);
+
   const isUp = displayChange >= 0;
 
   const usingFallback = !hasCandles && !loading;
@@ -473,7 +484,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
   const areaHasTime = filteredCandles.length > 1;
 
   const content = (
-    <div className={`bg-[#0C0D13] border border-slate-800 rounded-2xl w-full shadow-2xl overflow-hidden ${isInline ? '' : 'max-w-2xl max-h-[92vh] overflow-y-auto'}`}>
+    <div className={`bg-[#0C0D13] border border-slate-800 rounded-2xl w-full shadow-2xl overflow-hidden ${isInline ? '' : 'max-w-4xl max-h-[92vh] overflow-y-auto'}`}>
       {/* HEADER */}
       <div className="flex items-center justify-between p-3 sm:p-4 border-b border-slate-800 bg-[#10121A]">
         <div className="flex items-center gap-2.5">
@@ -678,7 +689,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
           <div>
             <div className="text-[9px] uppercase tracking-wider text-slate-500 font-bold mb-0.5">Volume & Top Order</div>
             <div className="text-xs font-mono font-bold text-slate-300">
-              {formatVolume(item.volume)} <span className="text-[10px] text-slate-500 font-normal">(Vol)</span>
+              {displayVolume !== null ? formatVolume(displayVolume) : '—'} <span className="text-[10px] text-slate-500 font-normal">(Vol)</span>
             </div>
           </div>
         </div>
@@ -694,6 +705,87 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
             <span className="text-xs font-mono font-extrabold text-rose-400">{item.topSell || '—'}</span>
           </div>
         </div>
+
+        {/* DEPTH mirrored: kumulatif + bar, bid kiri / ask kanan */}
+        {(() => {
+          const agg = (orders: { price: number; quantity: number }[], desc: boolean) => {
+            const m = new Map<number, { qty: number; n: number }>();
+            for (const o of orders) {
+              const p = Number((o as any)?.price);
+              const q = Number((o as any)?.quantity) || 0;
+              if (!Number.isFinite(p) || p <= 0) continue;
+              const e = m.get(p) || { qty: 0, n: 0 };
+              e.qty += q; e.n += 1; m.set(p, e);
+            }
+            const rows = [...m.entries()].map(([price, e]) => ({ price, ...e }));
+            rows.sort((a, b) => (desc ? b.price - a.price : a.price - b.price));
+            let cum = 0;
+            return rows.map((r) => ({ ...r, depth: (cum += r.qty) }));
+          };
+          const buyDepth = agg(marketOrders.buyOrders, true);
+          const sellDepth = agg(marketOrders.sellOrders, false);
+          if (buyDepth.length === 0 && sellDepth.length === 0) return null;
+          // Skala bar per sisi (bid vs ask dinormalisasi sendiri-sendiri,
+          // kalau pakai maks global sisi yang kecil jadi garis tipis).
+          const buyMax = Math.max(1, buyDepth.length ? buyDepth[buyDepth.length - 1].depth : 0);
+          const sellMax = Math.max(1, sellDepth.length ? sellDepth[sellDepth.length - 1].depth : 0);
+          const fmtQty = (v: number) => Math.round(v).toLocaleString('id-ID');
+          const rowCount = Math.max(buyDepth.length, sellDepth.length);
+          const cellCls = 'relative truncate text-right text-[8px] font-mono tabular-nums';
+          const bidCell = (r: { price: number; qty: number; n: number; depth: number } | undefined) => (
+            <div className="grid grid-cols-5 items-center px-2 py-[3px] relative overflow-hidden">
+              {r && <div className="absolute inset-y-0 left-0 bg-emerald-500/15" style={{ width: `${(r.depth / buyMax) * 100}%` }} />}
+              <div className={`${cellCls} text-slate-500`}>{r ? fmtQty(r.depth) : ''}</div>
+              <div className={`${cellCls} text-slate-300`}>{r ? fmtQty(r.qty) : ''}</div>
+              <div className={`${cellCls} font-black text-emerald-400`}>{r ? formatPrice(r.price) : ''}</div>
+              <div className={`${cellCls} text-slate-400`}>{r ? r.n : ''}</div>
+              <div className={`${cellCls} text-slate-200`}>{r ? fmtQty(r.price * r.qty) : ''}</div>
+            </div>
+          );
+          const askCell = (r: { price: number; qty: number; n: number; depth: number } | undefined) => (
+            <div className="grid grid-cols-5 items-center px-2 py-[3px] relative overflow-hidden">
+              {r && <div className="absolute inset-y-0 right-0 bg-rose-500/15" style={{ width: `${(r.depth / sellMax) * 100}%` }} />}
+              <div className={`${cellCls} text-slate-200`}>{r ? fmtQty(r.price * r.qty) : ''}</div>
+              <div className={`${cellCls} text-slate-400`}>{r ? r.n : ''}</div>
+              <div className={`${cellCls} font-black text-rose-400`}>{r ? formatPrice(r.price) : ''}</div>
+              <div className={`${cellCls} text-slate-300`}>{r ? fmtQty(r.qty) : ''}</div>
+              <div className={`${cellCls} text-slate-500`}>{r ? fmtQty(r.depth) : ''}</div>
+            </div>
+          );
+          return (
+            <div className="border border-slate-800/70 rounded-xl overflow-hidden bg-[#07080C]">
+              <div className="px-2.5 py-1.5 border-b border-slate-800/60 bg-slate-900/30 text-[9px] font-black uppercase tracking-wider text-slate-400">
+                Depth <span className="text-slate-600 font-bold">· {buyDepth.length + sellDepth.length} level</span>
+              </div>
+              <div className="max-h-64 overflow-y-auto">
+                <div className="grid grid-cols-2 text-[8px] uppercase tracking-wider font-bold text-slate-500 border-b border-slate-800/40 sticky top-0 bg-[#07080C] z-10">
+                  <div className="grid grid-cols-5 px-2 py-1">
+                    <div className="text-right truncate">Depth</div><div className="text-right truncate">Size</div><div className="text-right truncate">Price</div><div className="text-right truncate">Ord</div><div className="text-right truncate">Total</div>
+                  </div>
+                  <div className="grid grid-cols-5 px-2 py-1 border-l border-slate-800/40">
+                    <div className="text-right truncate">Total</div><div className="text-right truncate">Ord</div><div className="text-right truncate">Price</div><div className="text-right truncate">Size</div><div className="text-right truncate">Depth</div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 divide-x divide-slate-800/40">
+                  <div className="divide-y divide-slate-800/30">
+                    {Array.from({ length: rowCount }).map((_, i) => (
+                      <div key={i}>{bidCell(buyDepth[i])}</div>
+                    ))}
+                  </div>
+                  <div className="divide-y divide-slate-800/30">
+                    {Array.from({ length: rowCount }).map((_, i) => (
+                      <div key={i}>{askCell(sellDepth[i])}</div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              <div className="border-t border-slate-800/60 py-1.5 text-center">
+                <div className="text-sm font-mono font-black text-emerald-400">{formatPrice(displayPrice)}</div>
+                <div className="text-[8px] text-slate-600">Harga Terakhir</div>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* BURSA PASAR — BID / OFFER */}
         <OrderBook
@@ -1117,7 +1209,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={onClose}
     >
-      <div onClick={(e) => e.stopPropagation()} className="w-full max-w-2xl">
+      <div onClick={(e) => e.stopPropagation()} className="w-full max-w-4xl">
         {content}
       </div>
     </div>

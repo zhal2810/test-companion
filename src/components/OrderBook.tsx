@@ -167,7 +167,7 @@ export default function OrderBook({
             Bursa Pasar · Bid & Offer
           </div>
           <div className="text-[9px] text-slate-600 mt-0.5">
-            10 order taratas ditampilkan dari data order book.
+            10 order teratas ditampilkan dari data order book.
           </div>
         </div>
 
