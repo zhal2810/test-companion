@@ -831,7 +831,8 @@ async function startServer() {
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
     if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
     try {
-      // 2 batch request ala game client: [prices] lalu [topOrders semua item].
+      // [prices] via batch 1-call, lalu topOrders PARALEL per item
+      // (batch serial 31-call terbukti lambat >30 dtk di production).
       const batchKey = getOwnerToken(null);
       let priceJson = (await batchApi2([{ procedure: 'itemTrading.getPrices', input: {} }], batchKey, 10000))[0];
       if (!priceJson) {
@@ -843,10 +844,10 @@ async function startServer() {
       }
       const priceMap: Record<string, any> = priceJson?.result?.data ?? {};
       const codes = Object.keys(priceMap).filter(isValidItemCode).sort();
-      const tops = await batchApi2(
-        codes.map((code) => ({ procedure: 'tradingOrder.getTopOrders', input: { itemCode: code, limit: 100 } })),
-        batchKey,
-        25000,
+      const tops: any[] = await Promise.all(
+        codes.map((code) =>
+          callApi2OrCommunity('tradingOrder.getTopOrders', { itemCode: code, limit: 100 }, batchKey, 8000).catch(() => null),
+        ),
       );
       const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
       const rolling = (sorted: { t: number; close: number }[], win: number): number | null => {

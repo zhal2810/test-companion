@@ -6,7 +6,7 @@
 // -> { items: [{ itemCode, price, change24h, change7d, volume24h, spark }], fetchedAt }
 // price dari itemTrading.getPrices; change/volume/spark dari bursa_candles (1H).
 import { callCommunity } from '../_shared/community';
-import { batchApi2, getOwnerToken } from '../_shared/api2';
+import { batchApi2, callApi2OrCommunity, getOwnerToken } from '../_shared/api2';
 import { getSupabaseCreds, sbSelect } from '../_shared/supabase';
 import { isValidItemCode } from '../_shared/candles';
 
@@ -111,10 +111,12 @@ export const onRequestGet: PagesFunction = async (context) => {
       const v = priceMap[code] ?? priceMap[code.toLowerCase()];
       return typeof v === 'number' ? v : toNum((v as any)?.price ?? (v as any)?.avg ?? (v as any)?.value);
     };
-    const tops = await batchApi2(
-      codes.map((code) => ({ procedure: 'tradingOrder.getTopOrders', input: { itemCode: code, limit: 100 } })),
-      batchKey,
-      25000,
+    // topOrders paralel per item (batch serial 31-call terbukti lambat >30 dtk).
+    // Browser tetap 1 request; fan-out hanya di dalam server (cepat, paralel).
+    const tops: any[] = await Promise.all(
+      codes.map((code) =>
+        callApi2OrCommunity('tradingOrder.getTopOrders', { itemCode: code, limit: 100 }, batchKey, 8000).catch(() => null),
+      ),
     );
 
     // 1 query Supabase/item (paralel, di-cache 120 dtk). topOrders dari batch di atas.
