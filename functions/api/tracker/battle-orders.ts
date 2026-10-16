@@ -61,7 +61,7 @@ async function countryName(cache: Cache, waitUntil: any, cid: string): Promise<s
       const p = cache.put(
         key,
         new Response(JSON.stringify({ name }), {
-          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=86400' },
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=86400, s-maxage=86400' },
         }),
       );
       if (waitUntil) waitUntil(p);

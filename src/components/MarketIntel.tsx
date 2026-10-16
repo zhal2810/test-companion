@@ -7,6 +7,7 @@ import { computeMarketSignal, DEFAULT_AVG_WAGE_PER_PP, calculateOrderBookImbalan
 import { getCacheStats, formatPrice } from '../utils/priceHelper';
 
 const PriceChartModal = React.lazy(() => import('./PriceChartModal'));
+import { prefetchItemDetail } from './PriceChartModal';
 
 function formatItemName(key: string): string {
   return key
@@ -39,6 +40,7 @@ function getNumericValue(value: any): number | null {
 
 // ─── SWR cache overview pasar (modul-level: tidak hilang saat pindah nav) ───
 let overviewMemCache: { ts: number; items: any[] } | null = null;
+let overviewInflight: Promise<any[] | null> | null = null;
 const OVERVIEW_TTL_MS = 3 * 60 * 1000;
 const OVERVIEW_LS_KEY = 'warera_market_overview';
 
@@ -58,12 +60,21 @@ function storeOverview(items: any[]): void {
 }
 
 async function fetchOverview(): Promise<any[] | null> {
+  // Dedupe: StrictMode double-mount / 2 pemanggil bersamaan = 1 request.
+  if (overviewInflight) return overviewInflight;
+  overviewInflight = (async () => {
+    try {
+      const r = await fetch('/api/tracker/market-overview');
+      const j = await r.json().catch(() => null);
+      if (j?.success && Array.isArray(j?.data?.items)) return j.data.items;
+    } catch { /* jatuh ke null */ }
+    return null;
+  })();
   try {
-    const r = await fetch('/api/tracker/market-overview');
-    const j = await r.json().catch(() => null);
-    if (j?.success && Array.isArray(j?.data?.items)) return j.data.items;
-  } catch { /* jatuh ke null */ }
-  return null;
+    return await overviewInflight;
+  } finally {
+    overviewInflight = null;
+  }
 }
 
 // Bangun PriceEntry kartu list dari 1 respons market-overview (tanpa fetch per item).
@@ -508,6 +519,16 @@ export default function MarketIntel({ token, paused = false }: MarketIntelProps)
     }
   }, [sortedEntries, selectedItem]);
 
+  // Prefetch 3 teratas (HP tanpa hover + desktop sebelum hover sempat).
+  const prefetchedRef = React.useRef<string>('');
+  useEffect(() => {
+    if (sortedEntries.length === 0) return;
+    const key = sortedEntries.slice(0, 3).map((e) => e.item).join(',');
+    if (prefetchedRef.current === key) return;
+    prefetchedRef.current = key;
+    sortedEntries.slice(0, 3).forEach((e) => prefetchItemDetail(e.item));
+  }, [sortedEntries]);
+
   return (
     <div className="bg-[#10121A]/80 backdrop-blur-md border border-slate-800/80 rounded-xl p-3 md:p-4 text-slate-100 shadow-xl space-y-3">
       
@@ -615,6 +636,7 @@ export default function MarketIntel({ token, paused = false }: MarketIntelProps)
                     <button
                       key={entry.item}
                       onClick={()=>{ setSelectedItem(entry); setShowMarketList(false); }}
+                      onMouseEnter={() => prefetchItemDetail(entry.item)}
                       className={`w-full flex items-center justify-between px-3 py-2 border-b border-slate-800/40 last:border-0 text-left transition ${isSelected ? 'bg-sky-950/30' : 'bg-[#0B0D14] hover:bg-[#0F121D]'}`}
                     >
                       <span className="flex items-center gap-2 min-w-0">
@@ -674,6 +696,7 @@ export default function MarketIntel({ token, paused = false }: MarketIntelProps)
                   <div
                     key={entry.item}
                     onClick={() => setSelectedItem(entry)}
+                    onMouseEnter={() => prefetchItemDetail(entry.item)}
                     className={`cursor-pointer rounded-xl overflow-hidden border transition-all duration-150 select-none flex flex-col justify-between ${
                       isSelected
                         ? 'ring-2 ring-sky-400 border-sky-400 bg-sky-950/30 shadow-lg shadow-sky-500/15 scale-[1.02] z-10'

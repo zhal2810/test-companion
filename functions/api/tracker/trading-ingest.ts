@@ -169,7 +169,7 @@ export const onRequestGet: PagesFunction = async (context) => {
             new Response(JSON.stringify({ username: entry.username, avatarUrl: u?.avatarUrl || '' }), {
               headers: {
                 'Content-Type': 'application/json',
-                'Cache-Control': `public, max-age=${USER_CACHE_TTL_SECONDS}`,
+                'Cache-Control': `public, max-age=${USER_CACHE_TTL_SECONDS}, s-maxage=${USER_CACHE_TTL_SECONDS}`,
               },
             }),
           );

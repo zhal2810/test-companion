@@ -61,7 +61,7 @@ function writeUserCache(
     const p = cache.put(
       userCacheUrl(uid),
       new Response(JSON.stringify(info), {
-        headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${USER_CACHE_TTL_SECONDS}` },
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${USER_CACHE_TTL_SECONDS}, s-maxage=${USER_CACHE_TTL_SECONDS}` },
       }),
     );
     if (waitUntil) waitUntil(p);
@@ -336,7 +336,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       const p = cache.put(
         cacheKey,
         new Response(JSON.stringify(payload), {
-          headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}` },
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}, s-maxage=${CACHE_TTL_SECONDS}` },
         }),
       );
       if (waitUntil) waitUntil(p);

@@ -3,26 +3,38 @@
 Pemakaian:
   python3 scripts/sweep-alliances.py
 
-Butuh dev server lokal (DEV_BASE, default http://localhost:3000) untuk
-alliance.getById, dan SUPABASE_URL + SUPABASE_SERVICE_KEY di .env repo.
+Butuh: pip install warera-client (API langsung, tanpa dev server),
+SUPABASE_URL + SUPABASE_SERVICE_KEY (env / .env repo / GitHub Secrets).
+Fallback tanpa warera-client: dev server lokal (DEV_BASE).
 """
 import json
 import os
 import urllib.parse
 import urllib.request
 
+try:
+    from warera.sync import WareraClient
+
+    HAS_WARERA_CLIENT = True
+except ImportError:
+    HAS_WARERA_CLIENT = False
+
 DEV_BASE = os.environ.get("DEV_BASE", "http://localhost:3000")
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def load_env():
-    env = {}
-    with open(os.path.join(REPO_ROOT, ".env"), encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                k, v = line.split("=", 1)
-                env[k.strip()] = v.strip()
+    # Prioritas: environment variable (GitHub Secrets) > file .env lokal.
+    env = {k: v for k, v in os.environ.items() if k in ("SUPABASE_URL", "SUPABASE_SERVICE_KEY", "DEV_BASE", "WARERA_API_KEY")}
+    try:
+        with open(os.path.join(REPO_ROOT, ".env"), encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    env.setdefault(k.strip(), v.strip())
+    except FileNotFoundError:
+        pass
     return env
 
 
@@ -34,6 +46,15 @@ SB_H = {
     "Content-Type": "application/json",
     "Prefer": "resolution=merge-duplicates",
 }
+
+_WARERA_CLIENT = None
+
+
+def warera_client():
+    global _WARERA_CLIENT
+    if _WARERA_CLIENT is None:
+        _WARERA_CLIENT = WareraClient(api_key=os.environ.get("WARERA_API_KEY") or None)
+    return _WARERA_CLIENT
 
 
 def sb_get(path):
@@ -52,6 +73,26 @@ def sb_upsert(row):
 
 
 def api_alliance(aid):
+    if HAS_WARERA_CLIENT:
+        a = warera_client().alliance.get(aid)
+        rk = a.rankings
+        return {
+            "_id": getattr(a, "id", None) or aid,
+            "name": a.name,
+            "scheme": a.scheme,
+            "avatarUrl": a.avatar_url,
+            "leader": a.leader_id,
+            "memberCountries": [m.country_id for m in (a.member_countries or []) if m and m.country_id],
+            "currentDevelopment": a.current_development,
+            "coreDevelopment": a.core_development,
+            "averageDevelopment": a.average_development,
+            "rankings": {
+                "alliancePopulation": val_rank(rk.alliance_population) if rk else None,
+                "allianceDevelopment": val_rank(rk.alliance_development) if rk else None,
+                "allianceWeeklyDamages": val_rank(rk.alliance_weekly_damages) if rk else None,
+                "allianceDamages": val_rank(rk.alliance_damages) if rk else None,
+            },
+        }
     q = urllib.parse.urlencode({"allianceId": aid})
     req = urllib.request.Request(
         DEV_BASE + "/api/players/alliance.getById?" + q,
@@ -59,6 +100,12 @@ def api_alliance(aid):
     )
     body = json.loads(urllib.request.urlopen(req, timeout=30).read().decode())
     return body["result"]["data"]
+
+
+def val_rank(node):
+    if node is None:
+        return None
+    return {"value": node.value, "rank": node.rank, "tier": node.tier}
 
 
 def N(v):

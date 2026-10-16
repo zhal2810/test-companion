@@ -73,7 +73,7 @@ async function setCachedUsername(cache: Cache, uid: string, username: string): P
     const res = new Response(JSON.stringify({ username }), {
       headers: {
         'Content-Type': 'application/json',
-        'Cache-Control': `public, max-age=${USER_CACHE_TTL_SECONDS}`,
+        'Cache-Control': `public, max-age=${USER_CACHE_TTL_SECONDS}, s-maxage=${USER_CACHE_TTL_SECONDS}`,
       },
     });
     await cache.put(userCacheUrl(uid), res);
@@ -104,7 +104,7 @@ function cachePutJSON(
   const res = new Response(JSON.stringify(value), {
     headers: {
       'Content-Type': 'application/json',
-      'Cache-Control': `public, max-age=${maxAgeSeconds}`,
+      'Cache-Control': `public, max-age=${maxAgeSeconds}, s-maxage=${maxAgeSeconds}`,
     },
   });
   try {

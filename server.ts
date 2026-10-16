@@ -1305,6 +1305,408 @@ async function startServer() {
     }
   });
 
+  // 2.4.6d Mercenary Ingest (dev mirror of tracker/mercenary-ingest.ts)
+  app.get('/api/tracker/mercenary-ingest', async (req, res) => {
+    const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
+    const pages = Math.max(1, Math.min(40, Number(req.query.pages) || 10));
+    let cursor: string | null = (req.query.cursor as string) || null;
+    const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+    const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
+    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    try {
+      const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+      const monday = (iso: string): string => {
+        const d = new Date(iso);
+        const diff = (d.getUTCDay() + 6) % 7;
+        return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - diff)).toISOString().slice(0, 10);
+      };
+      const nowIso = new Date().toISOString();
+      let done = false, scanned = 0;
+      const rows: Record<string, any>[] = [];
+      for (let page = 0; page < pages; page++) {
+        const input: Record<string, any> = { status: 'won', forCountry: countryId, limit: 100 };
+        if (cursor) input.cursor = cursor;
+        let json: any = null;
+        try { json = await callApi2OrCommunity('mercenaryContractAuction.getPaginatedAuctions', input, null, 10000); } catch { json = null; }
+        if (!json) break;
+        const data = json?.result?.data;
+        const items = Array.isArray(data?.items) ? data.items : [];
+        if (items.length === 0) {
+          if (!data?.nextCursor) done = true;
+          else cursor = data.nextCursor;
+          if (done) break;
+          continue;
+        }
+        for (const a of items) {
+          const id = String(a?._id || '');
+          if (!id) continue;
+          scanned++;
+          const when = String(a?.expiredAt || a?.createdAt || '');
+          const t = new Date(when).getTime();
+          rows.push({
+            auction_id: id,
+            for_country: String(a?.forCountry || countryId),
+            for_side: String(a?.forCountrySide || ''),
+            battle_id: String(a?.battle || ''),
+            budget: toNum(a?.budget),
+            payout: toNum(a?.currentPayout ?? a?.payout),
+            per_k: toNum(a?.currentPerK ?? a?.perK),
+            winner_mu: String(a?.bids?.[0]?.mu || ''),
+            winner_user: String(a?.bids?.[0]?.user || a?.createdBy || ''),
+            status: String(a?.status || 'won'),
+            created_at: Number.isFinite(t) ? new Date(t).toISOString() : nowIso,
+            expired_at: a?.expiredAt ? new Date(a.expiredAt).toISOString() : null,
+            inserted_at: nowIso,
+          });
+        }
+        cursor = data?.nextCursor || null;
+        if (!cursor) { done = true; break; }
+      }
+      const inserted: any[] = await sbDevUpsert(sbUrl, sbKey, 'mercenary_contracts', rows, 'auction_id', false).catch(() => []) || [];
+      // Agregat mingguan inkremental.
+      const byKey = new Map<string, { country_id: string; week_start: string; total: number; tx_count: number }>();
+      for (const r of inserted) {
+        const k = `${r.for_country}|${monday(r.expired_at || r.created_at)}|mercenary`;
+        const e = byKey.get(k) || { country_id: String(r.for_country || countryId), week_start: monday(r.expired_at || r.created_at), total: 0, tx_count: 0 };
+        e.total += Number(r.payout) || 0;
+        e.tx_count += 1;
+        byKey.set(k, e);
+      }
+      for (const b of byKey.values()) {
+        try {
+          const cur: any[] = await sbDev(sbUrl, sbKey, `weekly_country_flow?country_id=eq.${encodeURIComponent(b.country_id)}&week_start=eq.${b.week_start}&kind=eq.mercenary&select=total,tx_count&limit=1`);
+          const c0 = cur[0] || { total: 0, tx_count: 0 };
+          await sbDevUpsert(sbUrl, sbKey, 'weekly_country_flow', [{
+            country_id: b.country_id, week_start: b.week_start, kind: 'mercenary',
+            total: Number(c0.total || 0) + b.total, tx_count: Number(c0.tx_count || 0) + b.tx_count,
+            updated_at: nowIso,
+          }], 'country_id,week_start,kind', true).catch(() => null);
+        } catch { /* lanjut */ }
+      }
+      res.json({ success: true, data: { countryId, done, nextCursor: done ? null : cursor, scanned, newRows: inserted.length, fetchedAt: nowIso } });
+    } catch (err: any) {
+      console.error('[Mercenary Ingest] Error:', err);
+      res.status(502).json({ success: false, error: 'Gagal ingest mercenary' });
+    }
+  });
+
+  // 2.4.6e Bounty Ingest (dev mirror of tracker/bounty-ingest.ts)
+  app.get('/api/tracker/bounty-ingest', async (req, res) => {
+    const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
+    const pages = Math.max(1, Math.min(10, Number(req.query.pages) || 4));
+    const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+    const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
+    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    try {
+      const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+      const monday = (iso: string): string => {
+        const d = new Date(iso);
+        const diff = (d.getUTCDay() + 6) % 7;
+        return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - diff)).toISOString().slice(0, 10);
+      };
+      const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      const nowIso = new Date().toISOString();
+      let known = new Set<string>();
+      try {
+        const ex: any[] = await sbDev(sbUrl, sbKey, 'battle_bounty?select=battle_id&limit=5000');
+        known = new Set((Array.isArray(ex) ? ex : []).map((r: any) => String(r.battle_id)));
+      } catch { known = new Set(); }
+      let cursor: string | null = null;
+      const candidates: { id: string; side: 'attacker' | 'defender' }[] = [];
+      const seen = new Set<string>();
+      for (let page = 0; page < pages; page++) {
+        const input: Record<string, any> = { limit: 50 };
+        if (cursor) input.cursor = cursor;
+        let json: any = null;
+        try { json = await callApi2OrCommunity('battle.getBattles', input, null, 10000); } catch { json = null; }
+        if (!json) break;
+        const items = Array.isArray(json?.result?.data?.items) ? json.result.data.items : [];
+        if (items.length === 0) break;
+        for (const b of items) {
+          const id = String(b?._id || '');
+          if (!id || seen.has(id) || known.has(id)) continue;
+          if (b?.isActive) continue;
+          const aC = String(b?.attacker?.country || '');
+          const dC = String(b?.defender?.country || '');
+          if (aC === countryId) { seen.add(id); candidates.push({ id, side: 'attacker' }); }
+          else if (dC === countryId) { seen.add(id); candidates.push({ id, side: 'defender' }); }
+        }
+        cursor = json?.result?.data?.nextCursor || null;
+        if (!cursor) break;
+      }
+      const rows: Record<string, any>[] = [];
+      let detailed = 0;
+      for (const c of candidates.slice(0, 30)) {
+        try {
+          const json = await callApi2OrCommunity('battle.getById', { battleId: c.id }, null, 10000);
+          await sleep(350);
+          const b = json?.result?.data;
+          if (!b) continue;
+          detailed++;
+          const side = c.side === 'attacker' ? b?.attacker : b?.defender;
+          const damages = toNum(side?.damages);
+          const rate = toNum(side?.moneyPer1kDamages);
+          const endedAt = String(b?.endedAt || b?.updatedAt || '');
+          rows.push({
+            battle_id: c.id, side: c.side, country_id: countryId,
+            damages, rate, bounty: (damages / 1000) * rate,
+            ended_at: endedAt ? new Date(endedAt).toISOString() : null,
+            inserted_at: nowIso,
+          });
+        } catch { /* lanjut */ }
+      }
+      const inserted: any[] = await sbDevUpsert(sbUrl, sbKey, 'battle_bounty', rows, 'battle_id,side', false).catch(() => []) || [];
+      const byKey = new Map<string, { country_id: string; week_start: string; total: number; tx_count: number }>();
+      for (const r of inserted) {
+        const w = monday(String(r.ended_at || r.inserted_at));
+        const k = `${r.country_id}|${w}|bounty`;
+        const e = byKey.get(k) || { country_id: String(r.country_id || countryId), week_start: w, total: 0, tx_count: 0 };
+        e.total += Number(r.bounty) || 0;
+        e.tx_count += 1;
+        byKey.set(k, e);
+      }
+      for (const b of byKey.values()) {
+        try {
+          const cur: any[] = await sbDev(sbUrl, sbKey, `weekly_country_flow?country_id=eq.${encodeURIComponent(b.country_id)}&week_start=eq.${b.week_start}&kind=eq.bounty&select=total,tx_count&limit=1`);
+          const c0 = cur[0] || { total: 0, tx_count: 0 };
+          await sbDevUpsert(sbUrl, sbKey, 'weekly_country_flow', [{
+            country_id: b.country_id, week_start: b.week_start, kind: 'bounty',
+            total: Number(c0.total || 0) + b.total, tx_count: Number(c0.tx_count || 0) + b.tx_count,
+            updated_at: nowIso,
+          }], 'country_id,week_start,kind', true).catch(() => null);
+        } catch { /* lanjut */ }
+      }
+      res.json({ success: true, data: { countryId, scanned: candidates.length, detailed, newRows: inserted.length, fetchedAt: nowIso } });
+    } catch (err: any) {
+      console.error('[Bounty Ingest] Error:', err);
+      res.status(502).json({ success: false, error: 'Gagal ingest bounty' });
+    }
+  });
+
+  // 2.4.6f Wage Ingest (dev mirror of tracker/wage-ingest.ts)
+  app.get('/api/tracker/wage-ingest', async (req, res) => {
+    const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
+    const pages = Math.max(1, Math.min(40, Number(req.query.pages) || 25));
+    let cursor: string | null = (req.query.cursor as string) || null;
+    const forceFull = ('_' in (req.query as any));
+    const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+    const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
+    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    try {
+      const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+      const monday = (iso: string): string => {
+        const d = new Date(iso);
+        const diff = (d.getUTCDay() + 6) % 7;
+        return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - diff)).toISOString().slice(0, 10);
+      };
+      const nowIso = new Date().toISOString();
+      let stopMs = 0;
+      if (!forceFull) {
+        try {
+          const latest: any[] = await sbDev(sbUrl, sbKey, `wage_tx?country_id=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`);
+          const lt = latest[0]?.created_at ? new Date(latest[0].created_at).getTime() : 0;
+          if (lt > 0) stopMs = lt - 60000;
+        } catch { /* backfill penuh */ }
+      }
+      let done = false, scanned = 0;
+      const raws: { tx: any; t: number; money: number }[] = [];
+      const seenIds = new Set<string>();
+      for (let page = 0; page < pages; page++) {
+        const input: Record<string, any> = { transactionType: 'wage', limit: 100 };
+        if (cursor) input.cursor = cursor;
+        let json: any = null;
+        try { json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, null, 8000); } catch { json = null; }
+        if (!json) break;
+        const data = json?.result?.data;
+        const items = Array.isArray(data?.items) ? data.items : [];
+        if (items.length === 0) {
+          if (!data?.nextCursor) done = true;
+          else cursor = data.nextCursor;
+          if (done) break;
+          continue;
+        }
+        let stopChunk = false;
+        for (const tx of items) {
+          const t = new Date(tx?.createdAt || 0).getTime();
+          if (!Number.isFinite(t)) continue;
+          if (stopMs && t <= stopMs) { done = true; stopChunk = true; break; }
+          scanned++;
+          const money = toNum(tx?.money);
+          if (!(money > 0)) continue;
+          const buyer = String(tx?.buyerId || '');
+          const seller = String(tx?.sellerId || '');
+          if (buyer) seenIds.add(buyer);
+          if (seller) seenIds.add(seller);
+          raws.push({ tx, t, money });
+        }
+        if (stopChunk) { cursor = data?.nextCursor || null; break; }
+        cursor = data?.nextCursor || null;
+        if (!cursor) { done = true; break; }
+      }
+      const mapRows: any[] = await sbDev(sbUrl, sbKey, 'seller_country?select=seller_id,country_id,username').catch(() => []);
+      const countryOf = new Map<string, string>();
+      for (const r of mapRows) countryOf.set(String(r.seller_id), String(r.country_id));
+      const unknown = [...seenIds].filter((id) => !countryOf.has(id));
+      if (unknown.length > 0) {
+        try {
+          const { batchGetUsers } = await import('./functions/api/_shared/batchUsers');
+          const m = await batchGetUsers(unknown.slice(0, 100));
+          const ups: Record<string, any>[] = [];
+          for (const [sid, info] of m) {
+            if (!info.country) continue;
+            countryOf.set(sid, info.country);
+            ups.push({ seller_id: sid, country_id: info.country, username: info.username, source: 'api', verified_at: nowIso, updated_at: nowIso });
+          }
+          if (ups.length > 0) await sbDevUpsert(sbUrl, sbKey, 'seller_country', ups, 'seller_id', true).catch(() => null);
+        } catch { /* lewati */ }
+      }
+      const rows: Record<string, any>[] = [];
+      for (const r of raws) {
+        const buyer = String(r.tx?.buyerId || '');
+        const seller = String(r.tx?.sellerId || '');
+        if (countryOf.get(buyer) !== countryId && countryOf.get(seller) !== countryId) continue;
+        rows.push({
+          tx_id: String(r.tx?._id || ''), country_id: countryId,
+          payer_id: buyer, payee_id: seller, money: r.money,
+          created_at: new Date(r.t).toISOString(), inserted_at: nowIso,
+        });
+      }
+      const inserted: any[] = await sbDevUpsert(sbUrl, sbKey, 'wage_tx', rows, 'tx_id', false).catch(() => []) || [];
+      const byKey = new Map<string, { country_id: string; week_start: string; kind: string; total: number; tx_count: number }>();
+      for (const x of inserted) {
+        const out = String(x.payer_id) && countryOf.get(String(x.payer_id)) === countryId;
+        const w = monday(String(x.created_at));
+        const k = `${countryId}|${w}|${out ? 'wage_out' : 'wage_in'}`;
+        const e = byKey.get(k) || { country_id: countryId, week_start: w, kind: out ? 'wage_out' : 'wage_in', total: 0, tx_count: 0 };
+        e.total += Number(x.money) || 0;
+        e.tx_count += 1;
+        byKey.set(k, e);
+      }
+      for (const b of byKey.values()) {
+        try {
+          const cur: any[] = await sbDev(sbUrl, sbKey, `weekly_country_flow?country_id=eq.${encodeURIComponent(b.country_id)}&week_start=eq.${b.week_start}&kind=eq.${b.kind}&select=total,tx_count&limit=1`);
+          const c0 = cur[0] || { total: 0, tx_count: 0 };
+          await sbDevUpsert(sbUrl, sbKey, 'weekly_country_flow', [{
+            country_id: b.country_id, week_start: b.week_start, kind: b.kind,
+            total: Number(c0.total || 0) + b.total, tx_count: Number(c0.tx_count || 0) + b.tx_count,
+            updated_at: nowIso,
+          }], 'country_id,week_start,kind', true).catch(() => null);
+        } catch { /* lanjut */ }
+      }
+      res.json({ success: true, data: { countryId, done, nextCursor: done ? null : cursor, scanned, newRows: inserted.length, fetchedAt: nowIso } });
+    } catch (err: any) {
+      console.error('[Wage Ingest] Error:', err);
+      res.status(502).json({ success: false, error: 'Gagal ingest wage' });
+    }
+  });
+
+  // 2.4.6g Transfers Ingest (dev mirror of tracker/transfers-ingest.ts)
+  app.get('/api/tracker/transfers-ingest', async (req, res) => {
+    const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
+    const pages = Math.max(1, Math.min(40, Number(req.query.pages) || 25));
+    let cursor: string | null = (req.query.cursor as string) || null;
+    const forceFull = ('_' in (req.query as any));
+    const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+    const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
+    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    try {
+      const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+      const monday = (iso: string): string => {
+        const d = new Date(iso);
+        const diff = (d.getUTCDay() + 6) % 7;
+        return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - diff)).toISOString().slice(0, 10);
+      };
+      const nowIso = new Date().toISOString();
+      let stopMs = 0;
+      if (!forceFull) {
+        try {
+          const [a, b]: any[][] = await Promise.all([
+            sbDev(sbUrl, sbKey, `money_transfers?from_country=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`).catch(() => []),
+            sbDev(sbUrl, sbKey, `money_transfers?to_country=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`).catch(() => []),
+          ]);
+          const lt = Math.max(
+            a[0]?.created_at ? new Date(a[0].created_at).getTime() : 0,
+            b[0]?.created_at ? new Date(b[0].created_at).getTime() : 0,
+          );
+          if (lt > 0) stopMs = lt - 60000;
+        } catch { /* backfill penuh */ }
+      }
+      let done = false, scanned = 0;
+      const rows: Record<string, any>[] = [];
+      for (let page = 0; page < pages; page++) {
+        const input: Record<string, any> = { countryId, transactionType: 'countryMoneyTransfer', limit: 100 };
+        if (cursor) input.cursor = cursor;
+        let json: any = null;
+        try { json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, null, 8000); } catch { json = null; }
+        if (!json) break;
+        const data = json?.result?.data;
+        const items = Array.isArray(data?.items) ? data.items : [];
+        if (items.length === 0) {
+          if (!data?.nextCursor) done = true;
+          else cursor = data.nextCursor;
+          if (done) break;
+          continue;
+        }
+        let stopChunk = false;
+        for (const tx of items) {
+          const t = new Date(tx?.createdAt || 0).getTime();
+          if (!Number.isFinite(t)) continue;
+          if (stopMs && t <= stopMs) { done = true; stopChunk = true; break; }
+          scanned++;
+          const money = toNum(tx?.money);
+          if (!(money > 0)) continue;
+          const txId = String(tx?._id || '');
+          if (!txId) continue;
+          rows.push({
+            tx_id: txId,
+            from_country: String(tx?.sellerCountryId || ''),
+            to_country: String(tx?.buyerCountryId || ''),
+            money,
+            created_at: new Date(t).toISOString(),
+            inserted_at: nowIso,
+          });
+        }
+        if (stopChunk) { cursor = data?.nextCursor || null; break; }
+        cursor = data?.nextCursor || null;
+        if (!cursor) { done = true; break; }
+      }
+      const inserted: any[] = await sbDevUpsert(sbUrl, sbKey, 'money_transfers', rows, 'tx_id', false).catch(() => []) || [];
+      const byKey = new Map<string, { country_id: string; week_start: string; kind: string; total: number; tx_count: number }>();
+      for (const r of inserted) {
+        const w = monday(String(r.created_at));
+        if (String(r.from_country) === countryId) {
+          const k = `${countryId}|${w}|transfer_out`;
+          const e = byKey.get(k) || { country_id: countryId, week_start: w, kind: 'transfer_out', total: 0, tx_count: 0 };
+          e.total += Number(r.money) || 0;
+          e.tx_count += 1;
+          byKey.set(k, e);
+        }
+        if (String(r.to_country) === countryId) {
+          const k = `${countryId}|${w}|transfer_in`;
+          const e = byKey.get(k) || { country_id: countryId, week_start: w, kind: 'transfer_in', total: 0, tx_count: 0 };
+          e.total += Number(r.money) || 0;
+          e.tx_count += 1;
+          byKey.set(k, e);
+        }
+      }
+      for (const b of byKey.values()) {
+        try {
+          const cur: any[] = await sbDev(sbUrl, sbKey, `weekly_country_flow?country_id=eq.${encodeURIComponent(b.country_id)}&week_start=eq.${b.week_start}&kind=eq.${b.kind}&select=total,tx_count&limit=1`);
+          const c0 = cur[0] || { total: 0, tx_count: 0 };
+          await sbDevUpsert(sbUrl, sbKey, 'weekly_country_flow', [{
+            country_id: b.country_id, week_start: b.week_start, kind: b.kind,
+            total: Number(c0.total || 0) + b.total, tx_count: Number(c0.tx_count || 0) + b.tx_count,
+            updated_at: nowIso,
+          }], 'country_id,week_start,kind', true).catch(() => null);
+        } catch { /* lanjut */ }
+      }
+      res.json({ success: true, data: { countryId, done, nextCursor: done ? null : cursor, scanned, newRows: inserted.length, fetchedAt: nowIso } });
+    } catch (err: any) {
+      console.error('[Transfers Ingest] Error:', err);
+      res.status(502).json({ success: false, error: 'Gagal ingest transfer' });
+    }
+  });
+
   // 2.4.6c User Orders (dev mirror of tracker/user-orders.ts)
   // Antrian order TERBUKA per userId (live, tanpa disimpan).
   app.get('/api/tracker/user-orders', async (req, res) => {

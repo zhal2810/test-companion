@@ -65,7 +65,7 @@ export const onRequestGet: PagesFunction = async (context) => {
 
     return Response.json(payload, {
       headers: {
-        'Cache-Control': 'public, max-age=30',
+        'Cache-Control': 'public, max-age=30, s-maxage=30',
         ...getCorsHeaders(request),
       },
     });

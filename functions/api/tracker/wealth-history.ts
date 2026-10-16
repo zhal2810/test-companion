@@ -48,7 +48,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     ).catch(() => []);
     return Response.json(
       { success: true, data: { userId, snapshots: rows } },
-      { headers: { 'Content-Type': 'application/json', ...headers, 'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}` } },
+      { headers: { 'Content-Type': 'application/json', ...headers, 'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}, s-maxage=${CACHE_TTL_SECONDS}` } },
     );
   } catch (err: any) {
     console.error('[CF Tracker Wealth History Error]', err);

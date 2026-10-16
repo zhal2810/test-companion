@@ -64,7 +64,7 @@ async function resolveSellersCF(
             new Response(JSON.stringify({ username, avatarUrl: user?.avatarUrl || '' }), {
               headers: {
                 'Content-Type': 'application/json',
-                'Cache-Control': `public, max-age=${USER_CACHE_TTL_SECONDS}`,
+                'Cache-Control': `public, max-age=${USER_CACHE_TTL_SECONDS}, s-maxage=${USER_CACHE_TTL_SECONDS}`,
               },
             }),
           );
@@ -173,7 +173,7 @@ export const onRequestGet: PagesFunction = async (context) => {
         const p = cache.put(
           rateKey,
           new Response(JSON.stringify({ rate }), {
-            headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${RATE_TTL_SECONDS}` },
+            headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${RATE_TTL_SECONDS}, s-maxage=${RATE_TTL_SECONDS}` },
           }),
         );
         if (waitUntil) waitUntil(p);
@@ -583,7 +583,7 @@ export const onRequestGet: PagesFunction = async (context) => {
               new Response(JSON.stringify(entry), {
                 headers: {
                   'Content-Type': 'application/json',
-                  'Cache-Control': `public, max-age=${USER_CACHE_TTL_SECONDS}`,
+                  'Cache-Control': `public, max-age=${USER_CACHE_TTL_SECONDS}, s-maxage=${USER_CACHE_TTL_SECONDS}`,
                 },
               }),
             );

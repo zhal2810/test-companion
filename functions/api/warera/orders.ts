@@ -25,7 +25,7 @@ function cors(request: Request): Headers {
     'Access-Control-Allow-Origin': allowed,
     'Access-Control-Allow-Methods': 'GET, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-API-Key',
-    'Cache-Control': 'public, max-age=5',
+    'Cache-Control': 'public, max-age=5, s-maxage=5',
     'Content-Type': 'application/json; charset=utf-8',
   });
 }

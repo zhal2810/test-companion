@@ -94,7 +94,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       const p = cache.put(
         cacheKey,
         new Response(JSON.stringify(payload), {
-          headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}` },
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}, s-maxage=${CACHE_TTL_SECONDS}` },
         }),
       );
       if (waitUntil) waitUntil(p);

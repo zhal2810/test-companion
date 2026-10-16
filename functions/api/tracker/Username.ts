@@ -86,7 +86,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       const res = new Response(JSON.stringify({ username }), {
         headers: {
           'Content-Type': 'application/json',
-          'Cache-Control': `public, max-age=${USER_CACHE_TTL_SECONDS}`,
+          'Cache-Control': `public, max-age=${USER_CACHE_TTL_SECONDS}, s-maxage=${USER_CACHE_TTL_SECONDS}`,
         },
       });
       const ctx = context as any;

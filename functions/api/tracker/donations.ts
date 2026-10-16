@@ -188,7 +188,7 @@ export const onRequestGet: PagesFunction = async (context) => {
               new Response(JSON.stringify(entry), {
                 headers: {
                   'Content-Type': 'application/json',
-                  'Cache-Control': `public, max-age=${USER_CACHE_TTL_SECONDS}`,
+                  'Cache-Control': `public, max-age=${USER_CACHE_TTL_SECONDS}, s-maxage=${USER_CACHE_TTL_SECONDS}`,
                 },
               }),
             );
@@ -251,7 +251,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       const p = cache.put(
         aggKey,
         new Response(JSON.stringify(payload), {
-          headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${AGG_TTL_SECONDS}` },
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${AGG_TTL_SECONDS}, s-maxage=${AGG_TTL_SECONDS}` },
         }),
       );
       if (waitUntil) waitUntil(p);

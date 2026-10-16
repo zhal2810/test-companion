@@ -123,7 +123,7 @@ export const onRequestGet: PagesFunction = async (context) => {
 
     return Response.json(
       { success: true, data: { countries: out, prevDay: days[1] || null, fetchedAt: new Date().toISOString() } },
-      { headers: { 'Content-Type': 'application/json', ...headers, 'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}` } },
+      { headers: { 'Content-Type': 'application/json', ...headers, 'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}, s-maxage=${CACHE_TTL_SECONDS}` } },
     );
   } catch (err: any) {
     console.error('[CF Tracker Countries Error]', err);

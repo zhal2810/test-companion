@@ -43,7 +43,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     const data = await response.json();
     return Response.json(data, {
       headers: {
-        'Cache-Control': 'public, max-age=60',
+        'Cache-Control': 'public, max-age=60, s-maxage=60',
         ...getCorsHeaders(request),
       },
     });

@@ -44,6 +44,45 @@ function formatVolume(value: any): string {
   return Math.round(num).toLocaleString('id-ID');
 }
 
+// ─── Cache detail per item+tf (modul-level, semua instance + prefetch) ───
+// SWR: tampil instan dari cache, revalidasi di background. TTL 60 dtk.
+const DETAIL_TTL_MS = 60 * 1000;
+const detailCache = new Map<string, { ts: number; data: any }>();
+const detailInflight = new Map<string, Promise<any | null>>();
+
+export async function fetchItemDetail(
+  itemCode: string,
+  tf: 'week' | 'month' = 'week',
+): Promise<any | null> {
+  try {
+    const r = await fetch(`/api/tracker/item-detail?itemCode=${encodeURIComponent(itemCode)}&tf=${tf}`);
+    const j: any = await r.json().catch(() => null);
+    return j?.success ? j.data : null;
+  } catch {
+    return null;
+  }
+}
+
+// Prefetch: hover (desktop) / 3 teratas (HP, tanpa hover). Idempoten.
+export function prefetchItemDetail(itemCode: string, tf: 'week' | 'month' = 'week'): void {
+  if (!itemCode) return;
+  const key = `${itemCode}:${tf}`;
+  const hit = detailCache.get(key);
+  if (hit && Date.now() - hit.ts < DETAIL_TTL_MS) return;
+  if (detailInflight.has(key)) return;
+  const p = fetchItemDetail(itemCode, tf)
+    .then((d) => {
+      if (d) detailCache.set(key, { ts: Date.now(), data: d });
+      detailInflight.delete(key);
+      return d;
+    })
+    .catch(() => {
+      detailInflight.delete(key);
+      return null;
+    });
+  detailInflight.set(key, p);
+}
+
 export default function PriceChartModal({ item, onClose, priceMap = {}, avgWagePerPP, isInline = false, paused = false }: PriceChartModalProps) {
   // Line default, candle balik tersedia via toggle.
   const [chartView, setChartView] = React.useState<'line' | 'candle'>('line');
@@ -133,26 +172,66 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
   // Detail item via 1 request batch (item-detail): candles + topOrders +
   // orderbook + trades. 1 poll 15 dtk menggantikan 4 interval lama (60s/15s/15s/8s).
   const loadSeq = React.useRef(0);
-  const abortRef = React.useRef<AbortController | null>(null);
   const busyRef = React.useRef(false);
+  // Cache per item+tf (modul-level, berbagi semua instance modal).
+  // SWR: tampil instan dari cache, revalidasi di background.
   const loadDetail = async (silent = false) => {
     if (busyRef.current) return;
     busyRef.current = true;
     const seq = ++loadSeq.current;
     const alive = () => loadSeq.current === seq;
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
+    const tf = displayTf === 'month' ? 'month' : 'week';
+    const cacheKey = `${item.item}:${tf}`;
+    const paintDetail = (d: any): boolean => {
+      if (!d) return false;
+      const candles = Array.isArray(d.candles) ? d.candles : [];
+      if (candles.length === 0) return false;
+      setCandles(candles);
+      setCandleSource('own');
+      const buys = Array.isArray(d.topOrders?.buyOrders) ? d.topOrders.buyOrders : [];
+      const sells = Array.isArray(d.topOrders?.sellOrders) ? d.topOrders.sellOrders : [];
+      setMarketOrders({ buyOrders: buys, sellOrders: sells });
+      setMarketOrdersError('');
+      const ob = d.orderbook;
+      if (ob && Array.isArray(ob.buy) && Array.isArray(ob.sell)) {
+        setOrderBookRaw(ob);
+        setOrderBookError('');
+      }
+      const trades = Array.isArray(d.trades) ? (d.trades as LiveTransaction[]) : [];
+      setLiveTrades(trades);
+      setIsFilteredByItem(trades.length > 0);
+      return true;
+    };
     if (!silent) {
-      setLoading(true);
-      setErrorMsg('');
-      setMarketOrdersLoading(true);
+      // SWR + keepPreviousData: cache dulu (tanpa skeleton bila kena),
+      // data lama tetap tampil bila belum ada cache.
+      const hit = detailCache.get(cacheKey);
+      if (hit && Date.now() - hit.ts < DETAIL_TTL_MS && paintDetail(hit.data)) {
+        setLoading(false);
+        setMarketOrdersLoading(false);
+        setLiveTradesLoading(false);
+      } else {
+        setLoading(true);
+        setErrorMsg('');
+        setMarketOrdersLoading(true);
+      }
     }
     try {
-      const tf = displayTf === 'month' ? 'month' : 'week';
-      const res = await fetch(`/api/tracker/item-detail?itemCode=${encodeURIComponent(item.item)}&tf=${tf}`, { signal: ctrl.signal });
-      const json: any = await res.json().catch(() => null);
+      // Dedupe inflight antar instance/poll; simpan ke cache bila sukses.
+      let p = detailInflight.get(cacheKey);
+      if (!p) {
+        p = fetchItemDetail(item.item, tf).then((dd) => {
+          if (dd) detailCache.set(cacheKey, { ts: Date.now(), data: dd });
+          detailInflight.delete(cacheKey);
+          return dd;
+        }).catch(() => {
+          detailInflight.delete(cacheKey);
+          return null;
+        });
+        detailInflight.set(cacheKey, p);
+      }
+      const d = await p;
       if (!alive()) return;
-      const d = json?.success ? json.data : null;
       if (!d) {
         if (!silent) {
           setErrorMsg('Belum ada data buat item ini.');
@@ -271,7 +350,6 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
 
     return () => {
       loadSeq.current++;
-      try { abortRef.current?.abort(); } catch { /* ignore */ }
       busyRef.current = false;
       clearInterval(timer);
     };

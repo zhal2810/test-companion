@@ -207,7 +207,7 @@ export const onRequestGet: PagesFunction = async (context) => {
             const cj = await callCommunity('country.getCountryById', { countryId: p.partner }, 5000);
             nm = String(cj?.result?.data?.name || p.partner.slice(0, 6));
             await cache.put(key, new Response(JSON.stringify({ name: nm }), {
-              headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=86400' },
+              headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=86400, s-maxage=86400' },
             })).catch(() => null);
           } catch { nm = p.partner.slice(0, 6); }
         }

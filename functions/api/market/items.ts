@@ -39,7 +39,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     const cacheResponse = new Response(JSON.stringify(enriched), {
       headers: {
         'Content-Type': 'application/json',
-        'Cache-Control': 'public, max-age=60',
+        'Cache-Control': 'public, max-age=60, s-maxage=60',
       },
     });
     context.waitUntil(cache.put(cacheKey, cacheResponse.clone()));

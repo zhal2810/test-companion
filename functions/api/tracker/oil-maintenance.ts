@@ -55,7 +55,7 @@ async function cacheGetJSON(cache: Cache, key: URL): Promise<any | null> {
 
 function cachePutJSON(cache: Cache, key: URL, value: any, maxAgeSeconds: number, waitUntil?: any): void {
   const res = new Response(JSON.stringify(value), {
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${maxAgeSeconds}` },
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${maxAgeSeconds}, s-maxage=${maxAgeSeconds}` },
   });
   try {
     const p = cache.put(key, res);

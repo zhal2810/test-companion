@@ -4,7 +4,8 @@ Pemakaian:
   python3 scripts/fill-country-wealth.py              # semua (180 negara)
   python3 scripts/fill-country-wealth.py <id> ...     # id tertentu saja
 
-Butuh dev server lokal (DEV_BASE) untuk country.getCountryById.
+Butuh: pip install warera-client (fallback: dev server lokal via DEV_BASE).
+Kredensial Supabase: env (.env lokal / GitHub Secrets), bukan file wajib.
 """
 import json
 import os
@@ -13,12 +14,29 @@ import time
 import urllib.parse
 import urllib.request
 
+try:
+    from warera.sync import WareraClient
+
+    HAS_WARERA_CLIENT = True
+except ImportError:
+    HAS_WARERA_CLIENT = False
+
 DEV_BASE = os.environ.get("DEV_BASE", "http://localhost:3000")
 COMMUNITY = "https://warera.realmarijn.nl"
 # Mode direct: panggil community API langsung (untuk GitHub Actions, tanpa dev server).
 # Aktif bila WARERA_API=direct.
 DIRECT_API = os.environ.get("WARERA_API", "") == "direct"
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+_WARERA_CLIENT = None
+
+
+def warera_client():
+    """Singleton sync client (retry/backoff bawaan, tanpa key untuk read publik)."""
+    global _WARERA_CLIENT
+    if _WARERA_CLIENT is None:
+        _WARERA_CLIENT = WareraClient(api_key=os.environ.get("WARERA_API_KEY") or None)
+    return _WARERA_CLIENT
 
 
 def load_env():
@@ -59,6 +77,22 @@ def sb_patch_country(cid, body):
 
 
 def api_country(cid):
+    if HAS_WARERA_CLIENT and (DIRECT_API or not DEV_BASE):
+        c = warera_client().country.get(cid)
+        rk = (c.rankings.country_wealth if c.rankings else None)
+        ap = (c.rankings.country_active_population if c.rankings else None)
+        return {
+            "rankings": {
+                "countryWealth": {
+                    "value": rk.value if rk else None,
+                    "rank": rk.rank if rk else None,
+                },
+                "countryActivePopulation": {
+                    "value": ap.value if ap else None,
+                },
+            },
+            "currentPopulation": getattr(c, "current_population", None),
+        }
     if DIRECT_API:
         # api2 langsung (community proxy 403 dari IP datacenter/GitHub).
         # WAJIB User-Agent browser — urllib default diblokir 403.
@@ -114,12 +148,14 @@ def main(argv):
         rows = sb_get("/countries?select=country_id&limit=200")
         ids = [r["country_id"] for r in rows]
     ok, fail = 0, []
+    use_client = HAS_WARERA_CLIENT and (DIRECT_API or not DEV_BASE)
     for i, cid in enumerate(ids, 1):
         try:
             w = fill(cid)
             ok += 1
-            if DIRECT_API:
-                time.sleep(0.35)  # pacer: di bawah limit community API
+            if not use_client:
+                # legacy path tanpa backoff bawaan — pacer manual
+                time.sleep(0.35)
             if i % 30 == 0:
                 print(str(i) + "/" + str(len(ids)) + " ...", flush=True)
         except Exception as e:  # noqa: BLE001
