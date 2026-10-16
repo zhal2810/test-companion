@@ -179,7 +179,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
       setLiveTrades(trades);
       setIsFilteredByItem(trades.length > 0);
       // Lengkapi username yang masih ID via browser (IP rumah lolos blokir
-      // CF; hasil cache LS 7 hari). Terutama order di luar 15 teratas.
+      // CF; hasil cache LS 7 hari). Terutama order di luar 15 teratas + feed live.
       const isFallbackName = (o: any) => {
         const nm = String(o?.username || '');
         const id = String(o?.user || '');
@@ -190,23 +190,58 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
           .filter((o) => o?.user && isFallbackName(o))
           .map((o) => String(o.user)),
       )];
-      if (needIds.length > 0) {
-        resolveUserNames(needIds).then((m) => {
+      const needTradeIds = [...new Set(
+        trades.flatMap((t: any) => {
+          const out: string[] = [];
+          const b = String(t?.buyerId || '');
+          const s = String(t?.sellerId || '');
+          const bn = String(t?.username || '');
+          const sn = String(t?.usernameSeller || '');
+          if (b && (!bn || bn === 'Unknown' || bn === b.slice(0, 8))) out.push(b);
+          if (s && (!sn || sn === b.slice(0, 8) || sn === s.slice(0, 8))) out.push(s);
+          return out;
+        }),
+      )];
+      const allNeed = [...new Set([...needIds, ...needTradeIds])];
+      if (allNeed.length > 0) {
+        resolveUserNames(allNeed).then((m) => {
           if (!alive()) return;
-          const ids = Object.keys(m).filter((id) => {
+          const realName = (id: string): string | null => {
             const e = m[id];
-            return e.username && e.username !== id.slice(0, 8);
-          });
-          if (ids.length === 0) return;
+            if (!e || !e.username || e.username === id.slice(0, 8)) return null;
+            return e.username;
+          };
           const patchOrder = (o: any) => {
+            const nm = realName(String(o?.user || ''));
+            if (!nm) return o;
             const e = m[String(o?.user || '')];
-            if (!e || !e.username || e.username === String(o?.user || '').slice(0, 8)) return o;
-            return { ...o, username: e.username, avatarUrl: e.avatarUrl || o?.avatarUrl };
+            return { ...o, username: nm, avatarUrl: e.avatarUrl || o?.avatarUrl };
           };
           setMarketOrders((prev) => {
             const nb = prev.buyOrders.map(patchOrder);
             const ns = prev.sellOrders.map(patchOrder);
             return { buyOrders: nb, sellOrders: ns };
+          });
+          setLiveTrades((prev) => {
+            let changed = false;
+            const next = (prev as LiveTransaction[]).map((t: any) => {
+              const b = String(t?.buyerId || '');
+              const s = String(t?.sellerId || '');
+              const bn = realName(b);
+              const sn = realName(s);
+              if (!bn && !sn) return t;
+              changed = true;
+              const be = b ? m[b] : null;
+              const se = s ? m[s] : null;
+              return {
+                ...t,
+                username: bn || t?.username,
+                avatarUrl: (be && be.avatarUrl) || t?.avatarUrl,
+                usernameSeller: sn || t?.usernameSeller,
+                avatarUrlSeller: (se && se.avatarUrl) || t?.avatarUrlSeller,
+              };
+            });
+            return changed ? (next as LiveTransaction[]) : prev;
           });
         }).catch(() => {});
       }
