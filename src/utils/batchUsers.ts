@@ -36,6 +36,27 @@ function writeLS(patch: Record<string, BatchUserInfo>): void {
   } catch { /* ignore */ }
 }
 
+const CHUNK_SIZE = 25;
+const GAP_MS = 600;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function retryDelayMs(res: Response | null, attempt: number): number {
+  try {
+    const ra = res?.headers.get('retry-after');
+    if (ra) {
+      const s = Number(ra);
+      if (Number.isFinite(s) && s > 0) return Math.min(s * 1000, 30000);
+    }
+    const reset = res?.headers.get('ratelimit-reset');
+    if (reset) {
+      const s = Number(reset);
+      if (Number.isFinite(s) && s > 0) return Math.min(s * 1000, 30000);
+    }
+  } catch { /* abaikan */ }
+  return Math.min(2000 * 2 ** attempt, 15000);
+}
+
 async function batchFetch(ids: string[]): Promise<Record<string, BatchUserInfo>> {
   const out: Record<string, BatchUserInfo> = {};
   if (ids.length === 0) return out;
@@ -44,85 +65,120 @@ async function batchFetch(ids: string[]): Promise<Record<string, BatchUserInfo>>
   ids.forEach((id, i) => {
     body[String(i)] = { userId: id };
   });
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 15000);
-  try {
-    // api2 dulu, api4 cadangan (host game client langsung).
-    for (const base of ['https://api2.warera.io', 'https://api4.warera.io']) {
+  // api2 dulu, api4 cadangan (host game client langsung).
+  const bases = ['https://api2.warera.io', 'https://api4.warera.io'];
+  for (let attempt = 0; attempt < 3; attempt++) {
+    for (const base of bases) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 15000);
+      let res: Response | null = null;
       try {
-        const r = await fetch(`${base}/trpc/${procs}?batch=1`, {
+        res = await fetch(`${base}/trpc/${procs}?batch=1`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
           signal: ctrl.signal,
         });
-        if (!r.ok) continue;
-        const j: any = await r.json();
+      } catch {
+        res = null;
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!res) continue;
+      if (res.status === 429) {
+        await sleep(retryDelayMs(res, attempt));
+        continue;
+      }
+      if (!res.ok) continue;
+      try {
+        const j: any = await res.json();
         if (!Array.isArray(j)) continue;
         j.forEach((entry: any, i: number) => {
           const u = entry?.result?.data;
-          if (u) {
+          if (u && u.username) {
             out[ids[i]] = {
-              username: String(u.username || ids[i].slice(0, 8)),
+              username: String(u.username),
               avatarUrl: String(u.avatarUrl || ''),
               country: String(u.country || ''),
             };
           }
         });
-        break;
+        return out;
       } catch {
-        // coba base berikut
+        // respons rusak — coba base berikut
       }
     }
-    // Fallback ID untuk yang tidak ketemu.
-    for (const id of ids) {
-      if (!out[id]) out[id] = { username: id.slice(0, 8), avatarUrl: '', country: '' };
-    }
-  } finally {
-    clearTimeout(timer);
+    await sleep(retryDelayMs(null, attempt));
   }
   return out;
 }
 
-function fallback(ids: string[]): Record<string, BatchUserInfo> {
-  const out: Record<string, BatchUserInfo> = {};
-  for (const id of ids) out[id] = { username: id.slice(0, 8), avatarUrl: '', country: '' };
-  return out;
+// Resolve banyak user: cache LS dulu, sisanya batch SEQUENTIAL (bukan paralel
+// sekaligus — itu yang bikin 429 + freeze). Gagal tidak di-cache (bisa retry).
+// Cooldown 5 menit untuk id yang gagal agar effect tidak refetch tanpa henti.
+const failCooldown = new Map<string, number>();
+const FAIL_COOLDOWN_MS = 5 * 60 * 1000;
+let lastBatchAt = 0;
+let inflight: Promise<Record<string, BatchUserInfo>> | null = null;
+
+function isTruncatedName(name: string, id: string): boolean {
+  return !name || name === id.slice(0, 8);
 }
 
-// Resolve banyak user: cache LS dulu, sisanya batch 50 (progressive via onBatch).
 export async function resolveUserNames(
   ids: string[],
   onBatch?: (batch: Record<string, BatchUserInfo>) => void,
 ): Promise<Record<string, BatchUserInfo>> {
   const uniq = [...new Set((ids || []).filter(Boolean))];
   if (uniq.length === 0) return {};
-  const ls = readLS();
-  const now = Date.now();
-  const merged: Record<string, BatchUserInfo> = {};
-  const toFetch = uniq.filter((id) => {
-    const c = ls[id];
-    if (c && now - (c.ts || 0) < TTL_MS && c.username) {
-      merged[id] = { username: c.username, avatarUrl: c.avatarUrl || '', country: (c as any).country || '' };
-      return false;
-    }
-    return true;
-  });
-  if (onBatch && Object.keys(merged).length > 0) onBatch({ ...merged });
-  for (let i = 0; i < toFetch.length; i += 200) {
-    const group = toFetch.slice(i, i + 200);
-    const chunks: string[][] = [];
-    for (let k = 0; k < group.length; k += 50) chunks.push(group.slice(k, k + 50));
+  if (inflight) {
     try {
-      const settled = await Promise.all(
-        chunks.map((ch) => batchFetch(ch).catch(() => fallback(ch))),
-      );
-      const batch: Record<string, BatchUserInfo> = {};
-      for (const part of settled) Object.assign(batch, part);
-      Object.assign(merged, batch);
-      writeLS(batch);
-      if (onBatch) onBatch({ ...batch });
-    } catch { /* lanjut grup berikut */ }
+      await inflight;
+    } catch { /* lanjut */ }
   }
-  return merged;
+  const p = (async (): Promise<Record<string, BatchUserInfo>> => {
+    const ls = readLS();
+    const now = Date.now();
+    const merged: Record<string, BatchUserInfo> = {};
+    const toFetch = uniq.filter((id) => {
+      const c = ls[id];
+      // Entri cache basi / truncated-ID tidak dipakai (sembuhkan cache keracunan).
+      if (c && now - (c.ts || 0) < TTL_MS && c.username && !isTruncatedName(c.username, id)) {
+        merged[id] = { username: c.username, avatarUrl: c.avatarUrl || '', country: (c as any).country || '' };
+        return false;
+      }
+      const f = failCooldown.get(id) || 0;
+      if (now - f < FAIL_COOLDOWN_MS) return false;
+      return true;
+    });
+    if (onBatch && Object.keys(merged).length > 0) onBatch({ ...merged });
+    for (let i = 0; i < toFetch.length; i += CHUNK_SIZE) {
+      const chunk = toFetch.slice(i, i + CHUNK_SIZE);
+      // Jeda antar chunk (hormati rate limit).
+      const wait = GAP_MS - (Date.now() - lastBatchAt);
+      if (wait > 0) await sleep(wait);
+      lastBatchAt = Date.now();
+      try {
+        const part = await batchFetch(chunk);
+        Object.assign(merged, part);
+        writeLS(part);
+        if (onBatch && Object.keys(part).length > 0) onBatch({ ...part });
+        for (const id of chunk) {
+          if (!part[id]) failCooldown.set(id, Date.now());
+          else failCooldown.delete(id);
+        }
+      } catch {
+        for (const id of chunk) failCooldown.set(id, Date.now());
+      }
+    }
+    // Fallback ID slice HANYA buat tampilan (tidak ditulis ke cache).
+    for (const id of uniq) {
+      if (!merged[id]) merged[id] = { username: id.slice(0, 8), avatarUrl: '', country: '' };
+    }
+    return merged;
+  })();
+  inflight = p.finally(() => {
+    if (inflight === p) inflight = null;
+  });
+  return inflight;
 }

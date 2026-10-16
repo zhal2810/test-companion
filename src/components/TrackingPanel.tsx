@@ -14,6 +14,7 @@ import {
   HandCoins,
 } from 'lucide-react';
 import CurrencyIcon from './CurrencyIcon';
+import ErrorBoundary from './ErrorBoundary';
 import ItemIcon, { hasItemImage } from './ItemIcon';
 import DonationIcon from './DonationIcon';
 import { computeFifo, type Flip, type Position } from '../utils/fifo';
@@ -62,17 +63,19 @@ function compactWeekLabel(weekStart: string): string {
 }
 
 function formatMoney(value: number): string {
-  if (value === null || value === undefined || isNaN(value)) return '0';
-  const absValue = Math.abs(value);
+  const n = Number(value);
+  if (value === null || value === undefined || isNaN(n)) return '0';
+  const absValue = Math.abs(n);
   if (absValue >= 1000) {
-    return (value / 1000).toFixed(1).replace(/\.0$/, '') + 'K';
+    return (n / 1000).toFixed(1).replace(/\.0$/, '') + 'K';
   }
-  return parseFloat(value.toFixed(2)).toString();
+  return parseFloat(n.toFixed(2)).toString();
 }
 
 function formatFullMoney(value: number): string {
-  if (value === null || value === undefined || isNaN(value)) return '0';
-  return value.toLocaleString('id-ID', { maximumFractionDigits: 2 });
+  const n = Number(value);
+  if (value === null || value === undefined || isNaN(n)) return '0';
+  return n.toLocaleString('id-ID', { maximumFractionDigits: 2 });
 }
 
 // Harga satuan: presisi penuh (0.085 tetap 0,085, bukan 0,09).
@@ -518,13 +521,17 @@ export default function TrackingPanel() {
   const [usernameCache, setUsernameCache] = useState<Record<string, string>>({});
   const [avatarCache, setAvatarCache] = useState<Record<string, string>>({});
   const pendingRef = useRef<Set<string>>(new Set());
+  // Id yang SUDAH pernah di-resolve tapi memang tidak punya avatar — jangan
+  // diusahakan lagi. Tanpa ini effect balik-fetch → setState nama "baru" (objek
+  // baru) → effect jalan lagi → infinite render loop (UI macet, kursor nyangkut).
+  const noAvatarRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     const ids = new Set<string>();
     const consider = (id: string, name: string, avatar: string) => {
       if (!id) return;
       const needName = !name || TRUNCATED_ID_RE.test(name);
-      const needAvatar = !avatar;
+      const needAvatar = !avatar && !noAvatarRef.current.has(id);
       if ((!needName || usernameCache[id]) && (!needAvatar || avatarCache[id])) return;
       if (needName && !usernameCache[id] && pendingRef.current.has(id)) return;
       if (!needName && needAvatar && !avatarCache[id] && pendingRef.current.has(id)) return;
@@ -545,11 +552,18 @@ export default function TrackingPanel() {
         const names: Record<string, string> = {};
         const avatars: Record<string, string> = {};
         for (const [id, v] of Object.entries(merged)) {
-          if (v.username && !TRUNCATED_ID_RE.test(v.username)) names[id] = v.username;
+          if (v.username && !TRUNCATED_ID_RE.test(v.username)) {
+            names[id] = v.username;
+            if (!v.avatarUrl) noAvatarRef.current.add(id); // sudah dicoba, tanpa avatar
+          }
           if (v.avatarUrl) avatars[id] = v.avatarUrl;
         }
-        if (Object.keys(names).length > 0) setUsernameCache((prev) => ({ ...prev, ...names }));
-        if (Object.keys(avatars).length > 0) setAvatarCache((prev) => ({ ...prev, ...avatars }));
+        // setState HANYA bila ada nilai benar-benar baru; objek baru walau isi
+        // sama akan mengubah dep effect → jalan lagi → loop tak berujung.
+        const newNames = Object.fromEntries(Object.entries(names).filter(([id, v]) => usernameCache[id] !== v));
+        const newAvatars = Object.fromEntries(Object.entries(avatars).filter(([id, v]) => avatarCache[id] !== v));
+        if (Object.keys(newNames).length > 0) setUsernameCache((prev) => ({ ...prev, ...newNames }));
+        if (Object.keys(newAvatars).length > 0) setAvatarCache((prev) => ({ ...prev, ...newAvatars }));
       } finally {
         ids.forEach((id) => pendingRef.current.delete(id));
       }
@@ -584,6 +598,7 @@ export default function TrackingPanel() {
   const costsPollRef = useRef(0);
   const [battleOrders, setBattleOrders] = useState<BattleOrder[]>([]);
   const [openDay, setOpenDay] = useState<string | null>(null);
+  const [openWeek, setOpenWeek] = useState<string | null>(null);
   const [oilOpen, setOilOpen] = useState(false);
 
   useEffect(() => {
@@ -1342,7 +1357,7 @@ export default function TrackingPanel() {
                       </table>
                     </div>
                     );
-                  })}
+                    })}
                 </div>
               </div>
             )}
@@ -1655,12 +1670,55 @@ export default function TrackingPanel() {
             </div>
 
             {spendDays.length > 0 && (
+              <ErrorBoundary label="Paper keluar">
               <div>
                 <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
-                  Paper keluar sejak 1 Okt 
+                  Paper keluar sejak 1 Okt
                 </div>
                 <div className="space-y-1.5">
-                  {spendDays.map((g) => {
+                  {(() => {
+                    // Kelompokkan harian per minggu (Senin 00:00 UTC).
+                    const mondayOf = (day: string): string => {
+                      const d = new Date(`${day}T00:00:00.000Z`);
+                      const diff = (d.getUTCDay() + 6) % 7;
+                      return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - diff)).toISOString().slice(0, 10);
+                    };
+                    const weekLabel = (ws: string): string => {
+                      const s = new Date(`${ws}T00:00:00.000Z`);
+                      const e = new Date(s.getTime() + 6 * 86400000);
+                      const f = (d: Date) => `${d.getUTCDate()} ${MONTH_ID[d.getUTCMonth()]}`;
+                      return `${f(s)}–${f(e)}`;
+                    };
+                    const byWeek = new Map<string, typeof spendDays>();
+                    for (const g of spendDays) {
+                      const w = mondayOf(g.day);
+                      const arr = byWeek.get(w);
+                      if (arr) arr.push(g);
+                      else byWeek.set(w, [g]);
+                    }
+                    const weeks = [...byWeek.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1));
+                    return weeks.map(([ws, days]) => {
+                      const wOpen = openWeek === ws || (openWeek === null && ws === mondayOf(new Date().toISOString().slice(0, 10)));
+                      const wTotal = days.reduce((s, g) => s + g.paper, 0);
+                      const wCount = days.reduce((s, g) => s + g.rows.length, 0);
+                      return (
+                        <div key={ws} className="rounded-xl border border-slate-800/60 overflow-hidden">
+                          <button
+                            onClick={() => setOpenWeek(wOpen && openWeek === ws ? null : ws)}
+                            className="w-full flex items-center justify-between gap-2 px-3 py-2 bg-[#0E1017] hover:bg-slate-800/30 transition cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <ChevronRight className={`w-3.5 h-3.5 text-slate-500 transition-transform ${wOpen ? 'rotate-90' : ''}`} />
+                              <span className="text-xs font-black text-slate-100">{weekLabel(ws)}</span>
+                              <span className="text-[10px] text-slate-500">{wCount} aktifitas</span>
+                            </span>
+                            <span className="text-xs font-black font-mono text-amber-300 shrink-0">
+                              {formatMoney(wTotal)}
+                            </span>
+                          </button>
+                          {wOpen && (
+                            <div className="space-y-1 p-1.5 border-t border-slate-800/40">
+                              {days.map((g) => {
                     const open = openDay === g.day;
                     return (
                       <div key={g.day} className="rounded-xl border border-slate-800/60 overflow-hidden">
@@ -1724,10 +1782,17 @@ export default function TrackingPanel() {
                         )}
                       </div>
                     );
-                  })}
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    });
+                  })()}
                 </div>
               </div>
-            )}
+            </ErrorBoundary>
+          )}
           </div>
         )}
       </div>

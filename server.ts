@@ -391,9 +391,18 @@ async function startServer() {
   }
 
   // 2.4.2 Tracker Donations (dev mirror: EVENT-based, transactionType=donation)
+  // Cache 4 menit (tanpa ini selalu paling lambat: scan 80 halaman).
+  // Nama/avatar TIDAK di-resolve di sini (client batch-resolve via browser).
+  const donationsCache = new Map<string, { ts: number; payload: any }>();
+  const DONATIONS_TTL_MS = 4 * 60 * 1000;
   app.get('/api/tracker/donations', async (req, res) => {
     const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
     const weekStart = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.weekStart || '')) ? String(req.query.weekStart) : mondayDev(new Date());
+    const cacheKey = `${countryId}|${weekStart}`;
+    const hit = donationsCache.get(cacheKey);
+    if (hit && Date.now() - hit.ts < DONATIONS_TTL_MS) {
+      return res.json(hit.payload);
+    }
     try {
       const ws = new Date(`${weekStart}T00:00:00.000Z`).getTime();
       const we = ws + 7 * 86400000;
@@ -442,18 +451,19 @@ async function startServer() {
         }
       }
       const ranked = [...donorMap.entries()].sort((a, b) => b[1].total - a[1].total).slice(0, 50);
-      const nameMap = await fetchUserLiteThrottled(ranked.slice(0, 30).map(([uid]) => uid));
-      res.json({
+      const payload = {
         success: true,
         data: {
           countryId, weekStart, fetchedAt: new Date().toISOString(), pagesUsed,
           week: { total: weekTotal, count: weekCount, donors: donorMap.size, daily },
           month: { month: `${wDate.getUTCFullYear()}-${String(wDate.getUTCMonth() + 1).padStart(2, '0')}`, total: monthTotal, count: monthCount },
-          topDonors: ranked.map(([userId, e]) => ({ userId, username: nameMap.get(userId)?.username || '', avatarUrl: nameMap.get(userId)?.avatarUrl || '', total: e.total, count: e.count, lastAt: new Date(e.lastAt).toISOString() })),
+          topDonors: ranked.map(([userId, e]) => ({ userId, username: '', avatarUrl: '', total: e.total, count: e.count, lastAt: new Date(e.lastAt).toISOString() })),
           recent: events.filter((e) => e.time >= ws && e.time < we).sort((a, b) => b.time - a.time).slice(0, 30)
-            .map((e) => ({ donorId: e.donorId, donorName: nameMap.get(e.donorId)?.username || '', donorAvatar: nameMap.get(e.donorId)?.avatarUrl || '', money: e.money, at: new Date(e.time).toISOString() })),
+            .map((e) => ({ donorId: e.donorId, donorName: '', donorAvatar: '', money: e.money, at: new Date(e.time).toISOString() })),
         },
-      });
+      };
+      donationsCache.set(cacheKey, { ts: Date.now(), payload });
+      res.json(payload);
     } catch (err: any) {
       console.error('[Tracker Donations] Error:', err);
       res.status(502).json({ success: false, error: 'Gagal mengambil data donasi' });

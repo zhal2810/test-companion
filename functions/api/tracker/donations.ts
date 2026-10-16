@@ -24,7 +24,6 @@ const MAX_PAGES = 80; // ≈ 3 bulan ke belakang (5 halaman/minggu)
 const AGG_TTL_SECONDS = 300; // L1 5 menit
 const USER_CACHE_TTL_SECONDS = 60 * 60 * 24; // 24 jam
 const MAX_NEW_RESOLUTIONS = 30;
-const CONCURRENCY = 6;
 
 function getCorsHeaders(request: Request): Record<string, string> {
   const origin = request.headers.get('origin') || '';
@@ -151,7 +150,8 @@ export const onRequestGet: PagesFunction = async (context) => {
       }
     }
 
-    // Resolve username top donatur minggu ini (budget; sisanya on-demand).
+    // Username HANYA dari cache (tanpa fetch live — client batch-resolve via
+    // browser). Ini yang bikin endpoint ini selalu paling lambat sebelumnya.
     const ranked = [...donorMap.entries()]
       .sort((a, b) => b[1].total - a[1].total)
       .slice(0, 50);
@@ -168,39 +168,6 @@ export const onRequestGet: PagesFunction = async (context) => {
         // miss
       }
     }
-    const missing = toResolve.filter((uid) => {
-      const e = infos.get(uid);
-      return !e?.username || !e.avatarUrl;
-    });
-    let idx = 0;
-    async function worker() {
-      while (idx < missing.length) {
-        const uid = missing[idx++];
-        try {
-          const json = await callCommunity('user.getUserLite', { userId: uid }, 5000);
-          const user = json?.result?.data;
-          const name = user?.username;
-          if (name) {
-            const entry = { username: name, avatarUrl: user?.avatarUrl || '' };
-            infos.set(uid, entry);
-            const p = cache.put(
-              userCacheUrl(uid),
-              new Response(JSON.stringify(entry), {
-                headers: {
-                  'Content-Type': 'application/json',
-                  'Cache-Control': `public, max-age=${USER_CACHE_TTL_SECONDS}, s-maxage=${USER_CACHE_TTL_SECONDS}`,
-                },
-              }),
-            );
-            if (waitUntil) waitUntil(p);
-            else await p;
-          }
-        } catch {
-          // fallback di render
-        }
-      }
-    }
-    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, missing.length) }, worker));
 
     const nowIso = new Date().toISOString();
     const payload = {
