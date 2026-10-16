@@ -29,10 +29,14 @@ export async function batchGetUsers(userIds: string[], timeoutMs = 10000): Promi
         const bases = ['https://api2.warera.io', 'https://api4.warera.io'];
         let done = false;
         for (const base of bases) {
-          try {
-            const res = await fetch(`${base}/trpc/${proc}?batch=1`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      try {
+        const res = await fetch(`${base}/trpc/${proc}?batch=1`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          },
               body: JSON.stringify(body),
               signal: ctrl.signal,
             });

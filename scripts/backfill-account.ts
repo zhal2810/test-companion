@@ -31,11 +31,13 @@ const toNum = (v: unknown): number => {
 
 async function community(input: Record<string, any>, timeoutMs = 15000): Promise<any | null> {
   // api2/api4 langsung dulu (pakai owner key bila ada), fallback community proxy.
+  // UA browser wajib — tanpa itu 403.
+  const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
   for (let attempt = 0; attempt < 2; attempt++) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
+      const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': UA };
       if (OWNER_KEY) headers['X-API-Key'] = OWNER_KEY;
       let ok = false;
       for (const base of ['https://api2.warera.io', 'https://api4.warera.io']) {

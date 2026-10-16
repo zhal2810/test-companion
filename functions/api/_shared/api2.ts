@@ -11,6 +11,8 @@ const API2 = 'https://api2.warera.io';
 // untuk prosedur publik, transaksi tetap butuh key). Dipakai berlapis.
 const API4 = 'https://api4.warera.io';
 const API_BASES = [API2, API4];
+// UA browser: fetch server-side tanpa UA diblokir 403 dari sebagian IP.
+export const GAME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
 export async function callApi2(
   procedure: string,
@@ -21,7 +23,7 @@ export async function callApi2(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': GAME_UA };
     if (key) headers['X-API-Key'] = key;
     for (const base of API_BASES) {
       try {
@@ -85,7 +87,7 @@ export async function batchApi2(
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), timeoutMs);
       try {
-        const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
+        const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': GAME_UA };
         if (key) headers['X-API-Key'] = key;
         const res = await fetch(`${base}/trpc/${proc}?batch=1`, {
           method: 'POST',
