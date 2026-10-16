@@ -729,8 +729,8 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
                 onClick={() => { setSearchResults([]); setSearchQ(''); setNoResult(false); onSelectPlayer?.(s.id); }}
               className="w-full flex items-center gap-2 px-2.5 py-1.5 hover:bg-slate-800/40 text-left cursor-pointer"
             >
-              {s.avatar ? (
-                <img src={s.avatar} alt="" className="w-6 h-6 rounded-full object-cover border border-slate-700 shrink-0" />
+                {s.avatar ? (
+                  <img src={s.avatar} alt="" loading="lazy" decoding="async" className="w-6 h-6 rounded-full object-cover border border-slate-700 shrink-0" />
               ) : (
                 <div className="w-6 h-6 rounded-full bg-slate-800 flex items-center justify-center text-[10px] font-bold text-slate-400 shrink-0">
                   {s.name.charAt(0).toUpperCase()}
@@ -843,7 +843,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
       <div className="flex items-center justify-between gap-3 flex-wrap border-b border-slate-800/80 pb-3">
         <div className="flex items-center gap-2.5">
           {profile?.avatarUrl ? (
-            <img src={profile.avatarUrl} alt="" className="w-9 h-9 rounded-full border border-emerald-500/20 object-cover" />
+            <img src={profile.avatarUrl} alt="" loading="lazy" decoding="async" className="w-9 h-9 rounded-full border border-emerald-500/20 object-cover" />
           ) : (
             <div className="w-9 h-9 rounded-full bg-emerald-500/20 flex items-center justify-center text-emerald-400 font-bold">
               {(profile?.username || '?').charAt(0).toUpperCase()}

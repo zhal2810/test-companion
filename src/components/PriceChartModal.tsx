@@ -923,7 +923,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
           const bidRows = buyDepth.map((r) => (
             <tr
               key={r.price}
-              className="border-b border-slate-800/30"
+              className="border-b border-slate-800/30 [content-visibility:auto] [contain-intrinsic-size:auto_24px]"
               style={{ background: `linear-gradient(to right, rgb(16 185 129 / 0.15) ${(r.depth / buyMax) * 100}%, transparent ${(r.depth / buyMax) * 100}%)` }}
             >
               <td className="px-2 py-[3px] text-left text-[8px] font-mono tabular-nums whitespace-nowrap overflow-hidden text-ellipsis text-slate-500">{fmtQty(r.depth)}</td>
@@ -936,7 +936,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
           const askRows = sellDepth.map((r) => (
             <tr
               key={r.price}
-              className="border-b border-slate-800/30"
+              className="border-b border-slate-800/30 [content-visibility:auto] [contain-intrinsic-size:auto_24px]"
               style={{ background: `linear-gradient(to left, rgb(244 63 94 / 0.15) ${(r.depth / sellMax) * 100}%, transparent ${(r.depth / sellMax) * 100}%)` }}
             >
               <td className={`${numCls} text-slate-200`}>{fmtQty(r.price * r.qty)}</td>
@@ -1083,7 +1083,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
                         {open && detail.length > 0 && (
                           <div className="mt-0.5 space-y-px max-h-28 overflow-y-auto">
                             {detail.map((d) => (
-                              <div key={d.key} className={`flex items-center gap-2 text-[9px] font-mono rounded px-0.5 ${d.hot ? 'bg-sky-500/10 outline outline-1 outline-sky-500/30' : ''}`}>
+                              <div key={d.key} className={`flex items-center gap-2 text-[9px] font-mono rounded px-0.5 [content-visibility:auto] [contain-intrinsic-size:auto_20px] ${d.hot ? 'bg-sky-500/10 outline outline-1 outline-sky-500/30' : ''}`}>
                                 <span className="text-slate-500 shrink-0 min-w-[52px]" title="Posisi di depth">{d.rank}</span>
                                 {d.icon}
                                 <span className="flex-1 truncate min-w-0 text-slate-300">{d.name}</span>
@@ -1556,6 +1556,8 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
                           <img 
                             src={offer.avatarUrl} 
                             alt={offer.username} 
+                            loading="lazy"
+                            decoding="async"
                             className="w-3.5 h-3.5 rounded-full shrink-0 bg-slate-800"
                           />
                         )}
@@ -1566,6 +1568,8 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
                           <img 
                             src={offer.avatarUrlSeller} 
                             alt={offer.usernameSeller} 
+                            loading="lazy"
+                            decoding="async"
                             className="w-3.5 h-3.5 rounded-full shrink-0 bg-slate-800"
                           />
                         )}

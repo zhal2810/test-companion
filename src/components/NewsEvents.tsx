@@ -175,6 +175,8 @@ function CountryFlag({ countryIdOrCode, className = "w-4.5 h-3.5 object-cover ro
     <img
       src={url}
       alt={countryIdOrCode || 'flag'}
+      loading="lazy"
+      decoding="async"
       className={className}
       onError={() => setError(true)}
       referrerPolicy="no-referrer"

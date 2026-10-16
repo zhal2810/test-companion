@@ -111,17 +111,57 @@ export const onRequestGet: PagesFunction = async (context) => {
       const v = priceMap[code] ?? priceMap[code.toLowerCase()];
       return typeof v === 'number' ? v : toNum((v as any)?.price ?? (v as any)?.avg ?? (v as any)?.value);
     };
-    // topOrders paralel per item (batch serial 31-call terbukti lambat >30 dtk).
-    // Browser tetap 1 request; fan-out hanya di dalam server (cepat, paralel).
-    const tops: any[] = await Promise.all(
-      codes.map((code) =>
-        callApi2OrCommunity('tradingOrder.getTopOrders', { itemCode: code, limit: 100 }, batchKey, 8000).catch(() => null),
-      ),
+    // Pool concurrency: timer timeout jalan saat request benar-benar dieksekusi.
+    // (Bukan 31 paralel sekaligus — hemat subrequest & koneksi CF.)
+    async function pool<T, R>(arr: T[], size: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+      const out = new Array<R>(arr.length);
+      let i = 0;
+      const workers = Array.from(
+        { length: Math.max(1, Math.min(size, arr.length)) },
+        async () => {
+          while (i < arr.length) {
+            const k = i++;
+            try {
+              out[k] = await fn(arr[k]);
+            } catch {
+              out[k] = undefined as unknown as R;
+            }
+          }
+        },
+      );
+      await Promise.all(workers);
+      return out;
+    }
+    // topOrders paralel terbatas (limit 50 cukup buat kartu; book penuh di item-detail).
+    const tops: any[] = await pool(codes, 6, (code) =>
+      callApi2OrCommunity('tradingOrder.getTopOrders', { itemCode: code, limit: 50 }, batchKey, 8000).catch(() => null),
     );
+    const failedTops = tops.filter((t) => !t).length;
+    if (failedTops > 0) console.error(`[market-overview] topOrders gagal ${failedTops}/${codes.length}`);
 
-    // 1 query Supabase/item (paralel, di-cache 120 dtk). topOrders dari batch di atas.
+    // 1 query candles SEMUA item (in.(...)), kelompokkan di server.
+    // (30 query -> 1: hemat subrequest CF, obat utama pending.)
     const since = new Date(Date.now() - 7 * 86400000).toISOString();
-    const items = await Promise.all(codes.map(async (code, idx) => {
+    let candleRows: any[] = [];
+    try {
+      candleRows = await sbSelect(
+        creds,
+        'bursa_candles',
+        `item_code=in.(${codes.join(',')})&tf=eq.1h&bucket_start=gte.${encodeURIComponent(since)}&select=item_code,bucket_start,close,volume&order=bucket_start.asc&limit=6000`,
+      ).catch(() => []);
+    } catch (e: any) {
+      console.error('[market-overview] candles gagal:', e?.message || e);
+      candleRows = [];
+    }
+    const candlesByItem = new Map<string, any[]>();
+    for (const r of Array.isArray(candleRows) ? candleRows : []) {
+      const k = String((r as any)?.item_code || '');
+      if (!k) continue;
+      const arr = candlesByItem.get(k);
+      if (arr) arr.push(r);
+      else candlesByItem.set(k, [r]);
+    }
+    const items = codes.map((code, idx) => {
       const price = priceOf(code);
       const topJson = tops[idx] || null;
       const empty = (extra = {}) => ({
@@ -131,13 +171,8 @@ export const onRequestGet: PagesFunction = async (context) => {
         bookBuy: [] as { price: number; quantity: number }[],
         bookSell: [] as { price: number; quantity: number }[], ...extra,
       });
-      try {
-        const rows: any[] = await sbSelect(
-          creds,
-          'bursa_candles',
-          `item_code=eq.${code}&tf=eq.1h&bucket_start=gte.${encodeURIComponent(since)}&select=bucket_start,close,volume&order=bucket_start.asc&limit=500`,
-        ).catch(() => []);
-        const topData = topJson?.result?.data;
+      const rows = candlesByItem.get(code) || candlesByItem.get(code.toLowerCase()) || [];
+      const topData = topJson?.result?.data;
         const bookBuy = aggregateLevels(Array.isArray(topData?.buyOrders) ? topData.buyOrders : []);
         const bookSell = aggregateLevels(Array.isArray(topData?.sellOrders) ? topData.sellOrders : []);
         const best = (levels: { price: number; quantity: number }[], desc: boolean) => {
@@ -170,17 +205,16 @@ export const onRequestGet: PagesFunction = async (context) => {
           bookBuy,
           bookSell,
         };
-      } catch {
-        return empty();
-      }
-    }));
+    });
 
+    // Jangan cache hasil yang banyak gagal: TTL pendek bila >3 topOrders null.
+    const cacheTtl = failedTops > 3 ? 10 : CACHE_TTL_SECONDS;
     const payload = { success: true, data: { count: items.length, items, fetchedAt: new Date().toISOString() } };
     try {
       const p = cache.put(
         cacheKey,
         new Response(JSON.stringify(payload), {
-          headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}, s-maxage=${CACHE_TTL_SECONDS}` },
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}, s-maxage=${cacheTtl}` },
         }),
       );
       if (waitUntil) waitUntil(p);

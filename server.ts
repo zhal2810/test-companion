@@ -844,11 +844,11 @@ async function startServer() {
       }
       const priceMap: Record<string, any> = priceJson?.result?.data ?? {};
       const codes = Object.keys(priceMap).filter(isValidItemCode).sort();
-      const tops: any[] = await Promise.all(
-        codes.map((code) =>
-          callApi2OrCommunity('tradingOrder.getTopOrders', { itemCode: code, limit: 100 }, batchKey, 8000).catch(() => null),
-        ),
+      const tops: any[] = await pool(codes, 6, (code) =>
+        callApi2OrCommunity('tradingOrder.getTopOrders', { itemCode: code, limit: 50 }, batchKey, 8000).catch(() => null),
       );
+      const failedTops = tops.filter((t) => !t).length;
+      if (failedTops > 0) console.error(`[Market Overview] topOrders gagal ${failedTops}/${codes.length}`);
       const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
       const rolling = (sorted: { t: number; close: number }[], win: number): number | null => {
         if (sorted.length < 2) return null;
@@ -873,7 +873,39 @@ async function startServer() {
         }
         return [...map.entries()].map(([price, quantity]) => ({ price, quantity })).sort((a, b) => a.price - b.price);
       };
-      const items = await Promise.all(codes.map(async (code, idx) => {
+      // Pool concurrency + 1 query candles semua item (hemat subrequest/koneksi).
+      async function pool<T, R>(arr: T[], size: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+        const out = new Array<R>(arr.length);
+        let i = 0;
+        const workers = Array.from({ length: Math.max(1, Math.min(size, arr.length)) }, async () => {
+          while (i < arr.length) {
+            const k = i++;
+            try {
+              out[k] = await fn(arr[k]);
+            } catch {
+              out[k] = undefined as unknown as R;
+            }
+          }
+        });
+        await Promise.all(workers);
+        return out;
+      }
+      let allRows: any[] = [];
+      try {
+        allRows = await sbDev(sbUrl, sbKey, `bursa_candles?item_code=in.(${codes.join(',')})&tf=eq.1h&bucket_start=gte.${encodeURIComponent(since)}&select=item_code,bucket_start,close,volume&order=bucket_start.asc&limit=6000`).catch(() => []);
+      } catch (e: any) {
+        console.error('[Market Overview] candles gagal:', e?.message || e);
+        allRows = [];
+      }
+      const candlesByItem = new Map<string, any[]>();
+      for (const r of Array.isArray(allRows) ? allRows : []) {
+        const k = String((r as any)?.item_code || '');
+        if (!k) continue;
+        const arr = candlesByItem.get(k);
+        if (arr) arr.push(r);
+        else candlesByItem.set(k, [r]);
+      }
+      const items = codes.map((code, idx) => {
         const raw = priceMap[code] ?? priceMap[code.toLowerCase()];
         const price = typeof raw === 'number' ? raw : toNum((raw as any)?.price ?? (raw as any)?.avg ?? (raw as any)?.value);
         const topJson = tops[idx] || null;
@@ -884,8 +916,7 @@ async function startServer() {
           bookBuy: [] as { price: number; quantity: number }[],
           bookSell: [] as { price: number; quantity: number }[], ...extra,
         });
-        try {
-          const rows: any[] = await sbDev(sbUrl, sbKey, `bursa_candles?item_code=eq.${code}&tf=eq.1h&bucket_start=gte.${encodeURIComponent(since)}&select=bucket_start,close,volume&order=bucket_start.asc&limit=500`).catch(() => []);
+          const rows: any[] = candlesByItem.get(code) || candlesByItem.get(code.toLowerCase()) || [];
           const topData = topJson?.result?.data;
           const bookBuy = aggLevels(Array.isArray(topData?.buyOrders) ? topData.buyOrders : []);
           const bookSell = aggLevels(Array.isArray(topData?.sellOrders) ? topData.sellOrders : []);
@@ -909,15 +940,12 @@ async function startServer() {
             change7d: rolling(sorted, 7 * 24 * 3600),
             volume24h,
             spark: sorted.slice(-24).map((c: any) => c.close),
-            topBuy: best(bookBuy, true),
-            topSell: best(bookSell, false),
-            bookBuy,
-            bookSell,
-          };
-        } catch {
-          return empty();
-        }
-      }));
+          topBuy: best(bookBuy, true),
+          topSell: best(bookSell, false),
+          bookBuy,
+          bookSell,
+        };
+      });
       res.set('Cache-Control', 'public, max-age=60');
       res.json({ success: true, data: { count: items.length, items, fetchedAt: new Date().toISOString() } });
     } catch (err: any) {

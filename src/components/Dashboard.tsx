@@ -292,7 +292,7 @@ export default function Dashboard() {
                 className="bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 rounded-lg py-1.5 px-2.5 flex items-center gap-2 text-xs transition duration-200 cursor-pointer max-w-[150px] sm:max-w-none"
               >
                 {config.user?.avatarUrl ? (
-                  <img src={config.user.avatarUrl} alt="" className="w-4 h-4 rounded-full border border-emerald-500/20 object-cover shrink-0" />
+                  <img src={config.user.avatarUrl} alt="" loading="lazy" decoding="async" className="w-4 h-4 rounded-full border border-emerald-500/20 object-cover shrink-0" />
                 ) : (
                   <div className="w-4 h-4 rounded-full bg-emerald-500/20 flex items-center justify-center text-emerald-400 text-[9px] font-bold shrink-0">
                     {config.username.charAt(0).toUpperCase()}

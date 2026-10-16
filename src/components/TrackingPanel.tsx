@@ -263,6 +263,7 @@ function Avatar({ url, name }: { url?: string; name: string }) {
         src={url}
         alt={name}
         loading="lazy"
+        decoding="async"
         onError={() => setErr(true)}
         className="w-5 h-5 rounded-full object-cover shrink-0 bg-slate-800"
       />

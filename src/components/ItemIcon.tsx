@@ -57,6 +57,8 @@ export default function ItemIcon({ itemCode, className = '', size = 'md' }: Item
       <img
         src={`/assets/items/${baseName}.png`}
         alt={itemCode}
+        loading="lazy"
+        decoding="async"
         className={`${sizeClasses[size]} object-contain select-none ${className}`}
         onError={() => setImgError(true)}
         referrerPolicy="no-referrer"

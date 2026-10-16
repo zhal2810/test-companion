@@ -190,7 +190,7 @@ export default function ApiConfigModal({ isOpen, onClose }: ApiConfigModalProps)
                   onClick={()=>handlePickUser(u)}
                   className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-slate-800/60 text-left transition"
                 >
-                  {u.avatarUrl ? <img src={u.avatarUrl} alt="" className="w-6 h-6 rounded-full border border-slate-700 object-cover" /> : <div className="w-6 h-6 rounded-full bg-slate-800 flex items-center justify-center text-[10px] text-slate-400">{u.username?.[0]}</div>}
+                  {u.avatarUrl ? <img src={u.avatarUrl} alt="" loading="lazy" decoding="async" className="w-6 h-6 rounded-full border border-slate-700 object-cover" /> : <div className="w-6 h-6 rounded-full bg-slate-800 flex items-center justify-center text-[10px] text-slate-400">{u.username?.[0]}</div>}
                   <div className="flex-1 min-w-0">
                     <div className="text-xs font-bold text-slate-200 truncate">{u.username}</div>
                     <div className="text-[10px] text-slate-500 truncate">ID: {u._id?.slice(0,8)}...</div>
@@ -226,7 +226,7 @@ export default function ApiConfigModal({ isOpen, onClose }: ApiConfigModalProps)
         {foundUser && status === 'success' && (
           <div className="mb-5 p-3.5 bg-emerald-950/20 border border-emerald-500/20 rounded-lg flex items-center gap-3 animate-fade-in">
             {foundUser.avatarUrl ? (
-              <img src={foundUser.avatarUrl} alt="" className="w-9 h-9 rounded-full border border-emerald-500/20 object-cover" />
+              <img src={foundUser.avatarUrl} alt="" loading="lazy" decoding="async" className="w-9 h-9 rounded-full border border-emerald-500/20 object-cover" />
             ) : (
               <div className="w-9 h-9 rounded-full bg-emerald-500/10 flex items-center justify-center text-emerald-400 font-bold text-sm">
                 {foundUser.username?.charAt(0).toUpperCase()}

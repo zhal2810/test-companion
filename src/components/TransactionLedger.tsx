@@ -580,10 +580,10 @@ export default function TransactionLedger({ transactions, userId, filterActive =
               const displayCounterpart = isDonation ? counterpartLabel : (cp ? cp.username : null);
               const showTrunc = !isDonation && counterpartId && !isSelf && !cp;
               return (
-                <div
-                  key={tx._id}
-                  className="grid grid-cols-3 text-xs py-2 px-2.5 border border-transparent hover:border-slate-800 hover:bg-slate-900/10 rounded-lg transition duration-150 items-center"
-                >
+              <div
+                key={tx._id}
+                className="grid grid-cols-3 text-xs py-2 px-2.5 border border-transparent hover:border-slate-800 hover:bg-slate-900/10 rounded-lg transition duration-150 items-center [content-visibility:auto] [contain-intrinsic-size:auto_40px]"
+              >
                   <span className="text-slate-500 text-[10.5px] font-mono flex items-center gap-1">
                     <Calendar className="w-3 h-3 text-slate-600" />
                     {formatDate(tx.createdAt)}
@@ -592,7 +592,7 @@ export default function TransactionLedger({ transactions, userId, filterActive =
                     <span className={`font-medium truncate flex items-center gap-1.5 ${isOut ? 'text-amber-500/95' : 'text-sky-400/95'}`}>
                     {(tx as any).itemCode ? <ItemIcon itemCode={(tx as any).itemCode} size="sm" className="w-5 h-5 object-contain shrink-0" /> : null}
                     <span className="truncate">{tx.displayLabel} {tx.quantity ? <span className="text-slate-600 font-mono">({tx.quantity}u)</span> : ''}{lootExtra}</span>
-                    {displayCounterpart && <span className="hidden lg:inline-flex items-center gap-1 text-[10px] text-slate-500 shrink-0">→ {cp?.avatarUrl && <img src={cp.avatarUrl} alt="" className="w-3.5 h-3.5 rounded-full" />}{cpIso(counterpartId) ? <img src={flagImgUrl(cpIso(counterpartId))} alt="" loading="lazy" className="w-3 h-2.5 object-cover rounded-[2px]" /> : null}{displayCounterpart}</span>}
+                    {displayCounterpart && <span className="hidden lg:inline-flex items-center gap-1 text-[10px] text-slate-500 shrink-0">→ {cp?.avatarUrl && <img src={cp.avatarUrl} alt="" loading="lazy" decoding="async" className="w-3.5 h-3.5 rounded-full" />}{cpIso(counterpartId) ? <img src={flagImgUrl(cpIso(counterpartId))} alt="" loading="lazy" className="w-3 h-2.5 object-cover rounded-[2px]" /> : null}{displayCounterpart}</span>}
                     {showTrunc && <span className="hidden lg:inline text-[10px] text-slate-600">→ {counterpartId!.slice(0,6)}...</span>}
                   </span>
 
@@ -628,7 +628,7 @@ export default function TransactionLedger({ transactions, userId, filterActive =
             return (
               <div
                 key={tx._id}
-                className="bg-slate-900/10 hover:bg-slate-900/20 border border-slate-800/40 hover:border-slate-700/40 p-3 rounded-lg transition duration-150 flex justify-between items-center text-xs"
+                className="bg-slate-900/10 hover:bg-slate-900/20 border border-slate-800/40 hover:border-slate-700/40 p-3 rounded-lg transition duration-150 flex justify-between items-center text-xs [content-visibility:auto] [contain-intrinsic-size:auto_64px]"
               >
                 <div className="space-y-1 min-w-0 flex-1">
                   <span className={`font-bold block truncate ${isOut ? 'text-amber-500/95' : 'text-sky-400/95'}`}>
@@ -641,7 +641,7 @@ export default function TransactionLedger({ transactions, userId, filterActive =
                     <Calendar className="w-3 h-3 text-slate-600 shrink-0" />
                     {formatDate(tx.createdAt)}
                   </span>
-                  {counterpartLabel && <span className="flex items-center gap-1 text-[10px] text-slate-500">→ {cp?.avatarUrl && <img src={cp.avatarUrl} alt="" className="w-3 h-3 rounded-full" />}{cpIso(counterpartId) ? <img src={flagImgUrl(cpIso(counterpartId))} alt="" loading="lazy" className="w-3 h-2.5 object-cover rounded-[2px]" /> : null}{counterpartLabel}</span>}
+                  {counterpartLabel && <span className="flex items-center gap-1 text-[10px] text-slate-500">→ {cp?.avatarUrl && <img src={cp.avatarUrl} alt="" loading="lazy" decoding="async" className="w-3 h-3 rounded-full" />}{cpIso(counterpartId) ? <img src={flagImgUrl(cpIso(counterpartId))} alt="" loading="lazy" className="w-3 h-2.5 object-cover rounded-[2px]" /> : null}{counterpartLabel}</span>}
                   {!counterpartLabel && counterpartId && isSelf && <span className="text-[10px] text-slate-600">→ (diri sendiri)</span>}
                 </div>
                 

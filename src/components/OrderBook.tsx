@@ -141,7 +141,7 @@ function OrderTable({
             return (
               <div
                 key={order._id || `${order.user}-${order.offerAt}-${index}`}
-                className="grid grid-cols-12 items-center px-2 py-1.5 hover:bg-slate-900/30 transition gap-1"
+                className="grid grid-cols-12 items-center px-2 py-1.5 hover:bg-slate-900/30 transition gap-1 [content-visibility:auto] [contain-intrinsic-size:auto_28px]"
               >
                 <div className="col-span-4 min-w-0">
                   <div className="flex items-center gap-1">
@@ -152,6 +152,7 @@ function OrderTable({
                         alt=""
                         className="w-4 h-4 rounded-full object-cover border border-slate-800 shrink-0"
                         loading="lazy"
+                        decoding="async"
                       />
                     ) : (
                       <div className="w-4 h-4 rounded-full bg-slate-800 shrink-0" />

@@ -98,6 +98,7 @@ function Flag({ code, name }: { code: string | null | undefined; name?: string }
       alt={name || iso}
       title={name || ''}
       loading="lazy"
+      decoding="async"
       onError={() => setErr(true)}
       className="w-4.5 h-3.5 object-cover rounded shadow-sm border border-slate-800/40 inline-block align-middle shrink-0"
     />
@@ -332,7 +333,7 @@ export default function CountriesPanel() {
             ) : filtered.length === 0 ? (
               <tr><td colSpan={12} className="py-8 text-center text-xs text-slate-600">Tidak ketemu.</td></tr>
             ) : filtered.map((e) => (
-              <tr key={e.id} className="hover:bg-slate-900/40 transition cursor-pointer" onClick={() => setDrawerId(e.id)}>
+              <tr key={e.id} className="hover:bg-slate-900/40 transition cursor-pointer [content-visibility:auto] [contain-intrinsic-size:auto_32px]" onClick={() => setDrawerId(e.id)}>
                 <td className="px-2 py-1.5" onClick={(ev) => ev.stopPropagation()}>
                   <input
                     type="checkbox"
