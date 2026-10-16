@@ -383,6 +383,7 @@ function normalizePrices(data: any, previousPrices: Record<string, number> = {},
 
 interface MarketIntelProps {
   token: string | null;
+  paused?: boolean;
 }
 
 function SignalBadge({ signal }: { signal: TradeSignal }) {
@@ -399,7 +400,7 @@ function SignalBadge({ signal }: { signal: TradeSignal }) {
   );
 }
 
-export default function MarketIntel({ token }: MarketIntelProps) {
+export default function MarketIntel({ token, paused = false }: MarketIntelProps) {
   const [prices, setPrices] = useState<PriceEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [sortBy, setSortBy] = useState<'volume' | 'price' | 'change' | 'name'>('change');
@@ -511,7 +512,7 @@ export default function MarketIntel({ token }: MarketIntelProps) {
     <div className="bg-[#10121A]/80 backdrop-blur-md border border-slate-800/80 rounded-xl p-3 md:p-4 text-slate-100 shadow-xl space-y-3">
       
       {/* HEADER TITLE & CONTROLS BAR */}
-      <div className="flex items-center justify-between gap-3 flex-wrap border-b border-slate-800/80 pb-3">
+      <div className="flex items-center justify-between gap-3 border-b border-slate-800/80 pb-3">
         <div>
           <div className="flex items-center gap-2 mb-0.5">
             <TrendingUp className="w-4 h-4 text-sky-400" />
@@ -522,6 +523,9 @@ export default function MarketIntel({ token }: MarketIntelProps) {
         </div>
         
         <div className="flex items-center gap-2 flex-wrap">
+          {/* INTERVAL + URUTAN disembunyikan dulu (default: 24 Jam, Fluktuasi Terendah) */}
+          {false && (
+          <>
           {/* INTERVAL TREN SELECTOR */}
           <div className="flex items-center gap-1.5 bg-[#08090C] border border-slate-800 px-2 py-1 rounded-lg">
             <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Interval:</span>
@@ -560,6 +564,8 @@ export default function MarketIntel({ token }: MarketIntelProps) {
               <option value="asc">↑ Terendah</option>
             </select>
           </div>
+          </>
+          )}
 
           {/* REFRESH BUTTON */}
           <button 
@@ -730,7 +736,7 @@ export default function MarketIntel({ token }: MarketIntelProps) {
             </div>
           </div>
           {/* mobile hint when list hidden */}
-          <div className="sm:hidden text-[9px] text-slate-600 text-center -mt-1 mb-1">Pilih MARKETS → CHANGE untuk ganti item, tidak perlu scroll jauh</div>
+          <div className="sm:hidden text-[9px] text-slate-600 text-center -mt-1 mb-1">Pilih MARKETS → CHANGE untuk ganti item</div>
 
           {/* MAIN CENTER CANDLE CHART & DETAILS PANEL */}
           {selectedItem && (
@@ -747,6 +753,7 @@ export default function MarketIntel({ token }: MarketIntelProps) {
                   priceMap={priceMap}
                   avgWagePerPP={averageWagePerPP}
                   isInline={true}
+                  paused={paused}
                 />
               </React.Suspense>
             </div>

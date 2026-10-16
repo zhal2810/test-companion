@@ -6,7 +6,7 @@ import fs from 'fs/promises';
 import dotenv from 'dotenv';
 dotenv.config(); // SUPABASE_URL / SUPABASE_SERVICE_KEY lokal via .env (gitignored)
 import { handleWareraProxy, handleLiveMarketStats, callCommunity } from './src/utils/proxyHandler';
-import { callApi2, callApi2OrCommunity, getOwnerToken } from './functions/api/_shared/api2';
+import { callApi2, batchApi2, callApi2OrCommunity, getOwnerToken } from './functions/api/_shared/api2';
 import { BURSA_ITEMS_FALLBACK, bucketStartMs, isValidItemCode, mergeTxIntoRow, tfSpec, type CandleRow, type CandleTF, type CandleTx } from './functions/api/_shared/candles';
 
 // ─── Simple File Cache ─────────────────────────────────────────────
@@ -831,9 +831,23 @@ async function startServer() {
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
     if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
     try {
-      const priceJson = await callCommunity('itemTrading.getPrices', {}, 8000);
+      // 2 batch request ala game client: [prices] lalu [topOrders semua item].
+      const batchKey = getOwnerToken(null);
+      let priceJson = (await batchApi2([{ procedure: 'itemTrading.getPrices', input: {} }], batchKey, 10000))[0];
+      if (!priceJson) {
+        try {
+          priceJson = await callCommunity('itemTrading.getPrices', {}, 8000);
+        } catch {
+          priceJson = null;
+        }
+      }
       const priceMap: Record<string, any> = priceJson?.result?.data ?? {};
       const codes = Object.keys(priceMap).filter(isValidItemCode).sort();
+      const tops = await batchApi2(
+        codes.map((code) => ({ procedure: 'tradingOrder.getTopOrders', input: { itemCode: code, limit: 100 } })),
+        batchKey,
+        25000,
+      );
       const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
       const rolling = (sorted: { t: number; close: number }[], win: number): number | null => {
         if (sorted.length < 2) return null;
@@ -858,9 +872,10 @@ async function startServer() {
         }
         return [...map.entries()].map(([price, quantity]) => ({ price, quantity })).sort((a, b) => a.price - b.price);
       };
-      const items = await Promise.all(codes.map(async (code) => {
+      const items = await Promise.all(codes.map(async (code, idx) => {
         const raw = priceMap[code] ?? priceMap[code.toLowerCase()];
         const price = typeof raw === 'number' ? raw : toNum((raw as any)?.price ?? (raw as any)?.avg ?? (raw as any)?.value);
+        const topJson = tops[idx] || null;
         const empty = (extra = {}) => ({
           itemCode: code, price, change24h: null, change7d: null, volume24h: 0,
           spark: [] as number[], topBuy: null as null | { price: number; qty: number },
@@ -869,10 +884,7 @@ async function startServer() {
           bookSell: [] as { price: number; quantity: number }[], ...extra,
         });
         try {
-          const [rows, topJson]: any[] = await Promise.all([
-            sbDev(sbUrl, sbKey, `bursa_candles?item_code=eq.${code}&tf=eq.1h&bucket_start=gte.${encodeURIComponent(since)}&select=bucket_start,close,volume&order=bucket_start.asc&limit=500`).catch(() => []),
-            callCommunity('tradingOrder.getTopOrders', { itemCode: code, limit: 100 }, 6000).catch(() => null),
-          ]);
+          const rows: any[] = await sbDev(sbUrl, sbKey, `bursa_candles?item_code=eq.${code}&tf=eq.1h&bucket_start=gte.${encodeURIComponent(since)}&select=bucket_start,close,volume&order=bucket_start.asc&limit=500`).catch(() => []);
           const topData = topJson?.result?.data;
           const bookBuy = aggLevels(Array.isArray(topData?.buyOrders) ? topData.buyOrders : []);
           const bookSell = aggLevels(Array.isArray(topData?.sellOrders) ? topData.sellOrders : []);
@@ -927,12 +939,26 @@ async function startServer() {
     const candleDays = tfMonth ? 30 : 7;
     try {
       const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
-      const [priceJson, topJson, txJson, candleRows] = await Promise.all([
-        callCommunity('itemTrading.getPrices', {}, 6000),
-        callCommunity('tradingOrder.getTopOrders', { itemCode, limit: 100 }, 6000),
-        callApi2OrCommunity('transaction.getPaginatedTransactions', { itemCode, limit: 20, transactionType: 'trading' }, null, 6000),
+      // 1 batch request utk 3 prosedur (ala game client), fallback per-call.
+      const batchKey = getOwnerToken(null);
+      const [batchRes, candleRows] = await Promise.all([
+        batchApi2(
+          [
+            { procedure: 'itemTrading.getPrices', input: {} },
+            { procedure: 'tradingOrder.getTopOrders', input: { itemCode, limit: 100 } },
+            { procedure: 'transaction.getPaginatedTransactions', input: { itemCode, limit: 20, transactionType: 'trading' } },
+          ],
+          batchKey,
+          15000,
+        ),
         sbDev(sbUrl, sbKey, `bursa_candles?item_code=eq.${itemCode}&tf=eq.${candleTf}&bucket_start=gte.${encodeURIComponent(new Date(Date.now() - candleDays * 86400000).toISOString())}&select=bucket_start,open,high,low,close,volume,tx_count&order=bucket_start.asc&limit=500`).catch(() => []),
       ]);
+      let [priceJson, topJson, txJson] = batchRes as any[];
+      if (!priceJson) priceJson = await callCommunity('itemTrading.getPrices', {}, 6000);
+      if (!topJson) topJson = await callCommunity('tradingOrder.getTopOrders', { itemCode, limit: 100 }, 6000);
+      if (!txJson) {
+        txJson = await callApi2OrCommunity('transaction.getPaginatedTransactions', { itemCode, limit: 20, transactionType: 'trading' }, null, 6000);
+      }
       const priceMap: Record<string, any> = priceJson?.result?.data ?? {};
       const raw = priceMap[itemCode] ?? priceMap[itemCode.toLowerCase()];
       const price = typeof raw === 'number' ? raw : toNum((raw as any)?.price ?? (raw as any)?.avg);

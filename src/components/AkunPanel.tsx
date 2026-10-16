@@ -61,23 +61,37 @@ async function batchUserLite(ids: string[]): Promise<{ id: string; name: string;
   });
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 12000);
+  const out: Record<string, { id: string; name: string; avatar: string }> = {};
   try {
-    const r = await fetch(`https://api2.warera.io/trpc/${procs}?batch=1`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: ctrl.signal,
-    });
-    if (!r.ok) throw new Error(`batch ${r.status}`);
-    const j: any = await r.json();
-    return ids.map((id, i) => {
-      const u = Array.isArray(j) ? j[i]?.result?.data : null;
-      return {
-        id,
-        name: String(u?.username || u?.name || id.slice(0, 8)),
-        avatar: String(u?.avatarUrl || u?.avatar || ''),
-      };
-    });
+    // api2 dulu, api4 cadangan (host game client langsung).
+    for (const base of ['https://api2.warera.io', 'https://api4.warera.io']) {
+      try {
+        const r = await fetch(`${base}/trpc/${procs}?batch=1`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: ctrl.signal,
+        });
+        if (!r.ok) continue;
+        const j: any = await r.json();
+        if (!Array.isArray(j)) continue;
+        j.forEach((entry: any, i: number) => {
+          const u = entry?.result?.data;
+          out[ids[i]] = {
+            id: ids[i],
+            name: String(u?.username || u?.name || ids[i].slice(0, 8)),
+            avatar: String(u?.avatarUrl || u?.avatar || ''),
+          };
+        });
+        break;
+      } catch {
+        // coba base berikut
+      }
+    }
+    for (const id of ids) {
+      if (!out[id]) out[id] = { id, name: id.slice(0, 8), avatar: '' };
+    }
+    return ids.map((id) => out[id]);
   } finally {
     clearTimeout(timer);
   }
@@ -95,8 +109,9 @@ function formatMoneyK(value: number): string {
   return parseFloat(value.toFixed(2)).toString();
 }
 
-// Estimasi pajak market 1% dari nilai jual (fix, contoh jet 438 -> 4,38).
-const MARKET_TAX_RATE = 0.01;
+// Pajak market default 1% bila negara tidak ketemu. Rate asli diambil dari
+// negara player (country.getCountryById -> taxes.market) — misal Iceland 0% = bebas.
+const MARKET_TAX_RATE_DEFAULT = 0.01;
 
 // GEAR = item bertipe weapon/equipment (knife/gun/rifle/sniper/tank/jet +
 // helmet/chest/boots/gloves/pants 1-6). Hanya gear yang kena pajak market;
@@ -274,6 +289,29 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
     return () => { cancelled = true; };
   }, [userId]);
 
+  // Pajak market negara player (otomatis). Fallback 1% bila tidak ketemu.
+  const [marketTaxRate, setMarketTaxRate] = useState(MARKET_TAX_RATE_DEFAULT);
+  useEffect(() => {
+    const cid = profile?.countryId;
+    if (!cid) {
+      setMarketTaxRate(MARKET_TAX_RATE_DEFAULT);
+      return;
+    }
+    let cancelled = false;
+    fetchWarera('country.getCountryById', { countryId: cid }, token)
+      .then((res) => {
+        if (cancelled) return;
+        const t = Number(res?.data?.taxes?.market);
+        setMarketTaxRate(Number.isFinite(t) && t >= 0 ? t / 100 : MARKET_TAX_RATE_DEFAULT);
+      })
+      .catch(() => {
+        if (!cancelled) setMarketTaxRate(MARKET_TAX_RATE_DEFAULT);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [profile?.countryId, token]);
+
   // Profil + wealth (stats.wealth) — sekali per userId.
   useEffect(() => {
     if (!userId) { setProfile(null); setWealth(null); return; }
@@ -295,14 +333,21 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
   }, [userId, token]);
 
   // Batas tarikan sesuai tombol periode — JANGKAR KALENDER UTC (reset game 00:00 UTC).
-  // MULAI = 00:00 UTC N hari lalu. AKHIR = sekarang (live, termasuk hari berjalan).
-  // 1 Hari = [kemarin 00:00 UTC, sekarang]. Berjalan = [hari ini 00:00 UTC, sekarang].
+  // MULAI = 00:00 UTC N hari lalu. AKHIR = tick (diupdate 60 dtk, bukan tiap
+  // render — biar memo 30rb baris tidak recompute terus-menerus di HP kentang).
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (!document.hidden) setNowTick(Date.now());
+    }, 60000);
+    return () => clearInterval(t);
+  }, []);
   const periodDays = period === '1d' ? 1 : period === '7d' ? 7 : period === 'today' ? 0 : 30;
   const todayUTC00 = Date.UTC(
     new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate(),
   );
   const periodCutoff = todayUTC00 - periodDays * 86400000;
-  const periodEndUTC = Date.now();
+  const periodEndUTC = nowTick;
   const periodRangeLabel = (() => {
     const f = (t: number) => {
       const d = new Date(t);
@@ -625,6 +670,13 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
     if (!userId) return scopedTx;
     return scopedTx.filter((tx) => {
       const { cat, dir } = categorize(tx, userId);
+      // Filter khusus: hanya jual GEAR yang kena pajak market.
+      if (catFilter === 'gear-tax') {
+        const t = String(tx?.transactionType || '');
+        if (t !== 'trading' && t !== 'itemMarket') return false;
+        if (tx?.sellerId !== userId) return false;
+        return isGearItem(tx?.itemCode);
+      }
       if (catFilter && cat !== catFilter) return false;
       if (dirFilter === 'buy') {
         const t = String(tx?.transactionType || '');
@@ -755,9 +807,9 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
   // Komoditas (oil/fish/…) tidak kena pajak. Hanya flip yang beli & jualnya
   // sama-sama dalam jendela (tanpa lookback lot lama).
   const fifoNet = useMemo(() => fifo.flips.map((f) => {
-    const taxable = isGearItem(f.itemCode) ? f.sellUnitPrice * f.sellQty * MARKET_TAX_RATE : 0;
+    const taxable = isGearItem(f.itemCode) ? f.sellUnitPrice * f.sellQty * marketTaxRate : 0;
     return { ...f, tax: taxable, net: f.profit - taxable };
-  }), [fifo.flips]);
+  }), [fifo.flips, marketTaxRate]);
   const fifoTaxTotal = useMemo(() => fifoNet.reduce((s, f) => s + f.tax, 0), [fifoNet]);
   const fifoRealizedNet = useMemo(() => fifoNet.reduce((s, f) => s + f.net, 0), [fifoNet]);
   const fifoWinRate = fifoNet.length === 0
@@ -1004,22 +1056,23 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
               <div className="text-[11px] text-slate-600">Belum ada data pada periode ini.</div>
             )}
             {summary && summary.gearSell > 0 && (
-              <div
-                className="w-full text-left border border-amber-500/20 bg-amber-500/5 rounded-lg px-2.5 py-1.5"
-                title="Estimasi fix 1% dari jual GEAR periode (weapon/equipment saja, contoh jet 438 → 4,38 ke kas negara)"
+              <button
+                onClick={() => setCatFilter((f) => (f === 'gear-tax' ? null : 'gear-tax'))}
+                className={`w-full text-left border rounded-lg px-2.5 py-1.5 transition cursor-pointer ${catFilter === 'gear-tax' ? 'border-amber-500/50 bg-amber-500/5' : 'border-amber-500/20 bg-amber-500/5 hover:border-amber-500/40'}`}
+                title="Estimasi fix 1% dari jual GEAR periode (weapon/equipment saja, contoh jet 438 → 4,38 ke kas negara). Klik untuk filter ledger ke transaksi gear yang kena pajak."
               >
                 <div className="flex items-center justify-between text-[11px] mb-1">
-                  <span className="font-bold text-slate-200">Pajak market gear (est 1%)</span>
+                  <span className="font-bold text-slate-200">Pajak market gear (est {parseFloat((marketTaxRate * 100).toFixed(2))}%)</span>
                   <span className="font-mono text-[10px]">
                     <span className="text-slate-600">+0</span>
                     <span className="text-slate-600"> / </span>
-                    <span className="text-rose-400">−{fmtCompact(summary.gearSell * MARKET_TAX_RATE)}</span>
+                    <span className="text-rose-400">−{fmtCompact(summary.gearSell * marketTaxRate)}</span>
                   </span>
                 </div>
                 <div className="h-1.5 rounded-full overflow-hidden flex bg-[#0A0C10]">
                   <div className="bg-rose-500/80" style={{ width: '100%' }} />
                 </div>
-              </div>
+              </button>
             )}
             {catRows.map(([cat, c]) => {
               const tot = c.in + c.out;

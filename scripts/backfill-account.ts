@@ -30,24 +30,34 @@ const toNum = (v: unknown): number => {
 };
 
 async function community(input: Record<string, any>, timeoutMs = 15000): Promise<any | null> {
-  // api2 langsung dulu (pakai owner key bila ada), fallback community proxy.
+  // api2/api4 langsung dulu (pakai owner key bila ada), fallback community proxy.
   for (let attempt = 0; attempt < 2; attempt++) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
       if (OWNER_KEY) headers['X-API-Key'] = OWNER_KEY;
-      const res = await fetch('https://api2.warera.io/trpc/transaction.getPaginatedTransactions', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(input ?? {}),
-        signal: ctrl.signal,
-      });
-      clearTimeout(timer);
-      if (res.ok) {
-        const j: any = await res.json();
-        if (j && j.result) return { result: j.result };
+      let ok = false;
+      for (const base of ['https://api2.warera.io', 'https://api4.warera.io']) {
+        try {
+          const res = await fetch(`${base}/trpc/transaction.getPaginatedTransactions`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(input ?? {}),
+            signal: ctrl.signal,
+          });
+          if (!res.ok) continue;
+          const j: any = await res.json();
+          if (j && j.result) {
+            clearTimeout(timer);
+            return { result: j.result };
+          }
+        } catch {
+          // coba base berikut
+        }
       }
+      clearTimeout(timer);
+      void ok;
     } catch {
       // lanjut fallback
     } finally {

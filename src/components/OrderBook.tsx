@@ -17,6 +17,16 @@ function formatNumber(value: number, maximumFractionDigits = 0) {
   });
 }
 
+// Ribuan -> K (41.826 jadi 41,8K). Buat kolom Jumlah & Total.
+function formatCompactID(value: number): string {
+  const n = Number(value || 0);
+  const abs = Math.abs(n);
+  if (abs >= 1000) {
+    return `${parseFloat((n / 1000).toFixed(1)).toLocaleString('id-ID')}K`;
+  }
+  return n.toLocaleString('id-ID', { maximumFractionDigits: 0 });
+}
+
 function formatTime(value: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '—';
@@ -184,12 +194,12 @@ function OrderTable({
                   {formatPrice(order.price)}
                 </div>
 
-                <div className="col-span-2 text-right text-[8px] font-mono text-slate-300 leading-none">
-                  {formatNumber(order.quantity)}
+                <div className="col-span-2 text-right text-[8px] font-mono text-slate-300 leading-none" title={formatNumber(order.quantity)}>
+                  {formatCompactID(order.quantity)}
                 </div>
 
                 <div className="col-span-3 text-right text-[8px] font-mono text-slate-400 flex items-center justify-end gap-0.5 leading-none">
-                  <span className="truncate">{formatNumber(total, 2)}</span>
+                  <span className="truncate" title={formatNumber(total, 2)}>{formatCompactID(total)}</span>
                   <CurrencyIcon className="w-2.5 h-2.5 inline-block shrink-0" />
                 </div>
 

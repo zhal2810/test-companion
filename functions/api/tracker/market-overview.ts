@@ -6,6 +6,7 @@
 // -> { items: [{ itemCode, price, change24h, change7d, volume24h, spark }], fetchedAt }
 // price dari itemTrading.getPrices; change/volume/spark dari bursa_candles (1H).
 import { callCommunity } from '../_shared/community';
+import { batchApi2, getOwnerToken } from '../_shared/api2';
 import { getSupabaseCreds, sbSelect } from '../_shared/supabase';
 import { isValidItemCode } from '../_shared/candles';
 
@@ -93,18 +94,34 @@ export const onRequestGet: PagesFunction = async (context) => {
       }
     }
 
-    const priceJson = await callCommunity('itemTrading.getPrices', {}, 8000);
+    // 2 batch request ala game client: [prices] lalu [topOrders semua item].
+    // Fallback per-call bila batch gagal total.
+    const batchKey = getOwnerToken((context as any)?.env || {});
+    let priceJson = (await batchApi2([{ procedure: 'itemTrading.getPrices', input: {} }], batchKey, 10000))[0];
+    if (!priceJson) {
+      try {
+        priceJson = await callCommunity('itemTrading.getPrices', {}, 8000);
+      } catch {
+        priceJson = null;
+      }
+    }
     const priceMap: Record<string, any> = priceJson?.result?.data ?? {};
     const codes = Object.keys(priceMap).filter(isValidItemCode).sort();
     const priceOf = (code: string): number => {
       const v = priceMap[code] ?? priceMap[code.toLowerCase()];
       return typeof v === 'number' ? v : toNum((v as any)?.price ?? (v as any)?.avg ?? (v as any)?.value);
     };
+    const tops = await batchApi2(
+      codes.map((code) => ({ procedure: 'tradingOrder.getTopOrders', input: { itemCode: code, limit: 100 } })),
+      batchKey,
+      25000,
+    );
 
-    // 1 query Supabase + 1 call topOrders/item (paralel, di-cache 120 dtk).
+    // 1 query Supabase/item (paralel, di-cache 120 dtk). topOrders dari batch di atas.
     const since = new Date(Date.now() - 7 * 86400000).toISOString();
-    const items = await Promise.all(codes.map(async (code) => {
+    const items = await Promise.all(codes.map(async (code, idx) => {
       const price = priceOf(code);
+      const topJson = tops[idx] || null;
       const empty = (extra = {}) => ({
         itemCode: code, price, change24h: null, change7d: null, volume24h: 0,
         spark: [] as number[], topBuy: null as null | { price: number; qty: number },
@@ -113,14 +130,11 @@ export const onRequestGet: PagesFunction = async (context) => {
         bookSell: [] as { price: number; quantity: number }[], ...extra,
       });
       try {
-        const [rows, topJson]: any[] = await Promise.all([
-          sbSelect(
-            creds,
-            'bursa_candles',
-            `item_code=eq.${code}&tf=eq.1h&bucket_start=gte.${encodeURIComponent(since)}&select=bucket_start,close,volume&order=bucket_start.asc&limit=500`,
-          ).catch(() => []),
-          callCommunity('tradingOrder.getTopOrders', { itemCode: code, limit: 100 }, 6000).catch(() => null),
-        ]);
+        const rows: any[] = await sbSelect(
+          creds,
+          'bursa_candles',
+          `item_code=eq.${code}&tf=eq.1h&bucket_start=gte.${encodeURIComponent(since)}&select=bucket_start,close,volume&order=bucket_start.asc&limit=500`,
+        ).catch(() => []);
         const topData = topJson?.result?.data;
         const bookBuy = aggregateLevels(Array.isArray(topData?.buyOrders) ? topData.buyOrders : []);
         const bookSell = aggregateLevels(Array.isArray(topData?.sellOrders) ? topData.sellOrders : []);

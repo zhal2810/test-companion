@@ -4,7 +4,7 @@ import { X, TrendingUp, TrendingDown, RefreshCw } from 'lucide-react';
 import ItemIcon from './ItemIcon';
 import CandleChart from './CandleChart';
 import { GAME_ITEMS } from '../data/gameConfig';
-import { Candle, LiveTransaction, type MarketOrder } from '../api/apiClient';
+import { Candle, LiveTransaction, fetchWarera, type MarketOrder } from '../api/apiClient';
 import OrderBook from './OrderBook';
 import CurrencyIcon from './CurrencyIcon';
 import { DEFAULT_USERNAME, DEFAULT_USER_ID } from '../config/appDefaults';
@@ -34,6 +34,7 @@ interface PriceChartModalProps {
   priceMap?: Record<string, number>;
   avgWagePerPP?: number;
   isInline?: boolean;
+  paused?: boolean;
 }
 
 function formatVolume(value: any): string {
@@ -42,7 +43,7 @@ function formatVolume(value: any): string {
   return Math.round(num).toLocaleString('id-ID');
 }
 
-export default function PriceChartModal({ item, onClose, priceMap = {}, avgWagePerPP, isInline = false }: PriceChartModalProps) {
+export default function PriceChartModal({ item, onClose, priceMap = {}, avgWagePerPP, isInline = false, paused = false }: PriceChartModalProps) {
   // Line default, candle balik tersedia via toggle.
   const [chartView, setChartView] = React.useState<'line' | 'candle'>('line');
   const [displayTf, setDisplayTf] = useState('day'); // 'day' 24H default (sama kayak Interval Bursa), 'week' 7D, 'month' 30D
@@ -131,9 +132,16 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
   // Detail item via 1 request batch (item-detail): candles + topOrders +
   // orderbook + trades. 1 poll 15 dtk menggantikan 4 interval lama (60s/15s/15s/8s).
   const loadSeq = React.useRef(0);
+  const abortRef = React.useRef<AbortController | null>(null);
   const loadDetail = async (silent = false) => {
     const seq = ++loadSeq.current;
     const alive = () => loadSeq.current === seq;
+    // Batalkan request sebelumnya yang belum selesai (hindari double-fetch).
+    if (abortRef.current) {
+      try { abortRef.current.abort(); } catch { /* ignore */ }
+    }
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
     if (!silent) {
       setLoading(true);
       setErrorMsg('');
@@ -141,7 +149,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
     }
     try {
       const tf = displayTf === 'month' ? 'month' : 'week';
-      const res = await fetch(`/api/tracker/item-detail?itemCode=${encodeURIComponent(item.item)}&tf=${tf}`);
+      const res = await fetch(`/api/tracker/item-detail?itemCode=${encodeURIComponent(item.item)}&tf=${tf}`, { signal: ctrl.signal });
       const json: any = await res.json().catch(() => null);
       if (!alive()) return;
       const d = json?.success ? json.data : null;
@@ -184,10 +192,12 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
   useEffect(() => {
     setOrderBookError('');
     setOrderBookRaw(null);
-    loadDetail(false);
+    if (!paused) loadDetail(false);
 
     // 1 poll 15 dtk untuk semuanya (chart, order book, depth, riwayat).
+    // Jeda saat HP/browser tidak aktif atau tab app lain dibuka (hemat RAM/kuota).
     const timer = setInterval(() => {
+      if (paused || document.hidden) return;
       loadDetail(true);
     }, 15000);
 
@@ -196,7 +206,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
       clearInterval(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [item.item, displayTf]);
+  }, [item.item, displayTf, paused]);
 
   // (order book ikut loadDetail — 1 poll 15 dtk, lihat atas)
 
@@ -345,11 +355,30 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
   }, [manualWagePerPP, avgWagePerPP]);
 
   // Bonus PP manual % (misal 20 = PP efektif 10/(1+0.2)=8.33, labor turun)
+  // Otomatis dari tab Bonus (region tertinggi item ini) bila kosong.
+  const [autoBonusPP, setAutoBonusPP] = useState<number | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setAutoBonusPP(null);
+    fetchWarera('company.getRecommendedRegionIdsByItemCode', { itemCode: item.item }, null)
+      .then((res) => {
+        if (cancelled) return;
+        const list = Array.isArray(res?.data) ? res.data : [];
+        let max = 0;
+        for (const r of list) {
+          const b = Number(r?.bonus) || 0;
+          if (b > max) max = b;
+        }
+        if (max > 0) setAutoBonusPP(max);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [item.item]);
   const effectiveBonusPP = React.useMemo(() => {
-    if (manualBonusPP.trim() === '') return 0;
+    if (manualBonusPP.trim() === '') return autoBonusPP ?? 0;
     const n = Number(manualBonusPP);
-    return Number.isFinite(n) && n >= 0 ? n : 0;
-  }, [manualBonusPP]);
+    return Number.isFinite(n) && n >= 0 ? n : (autoBonusPP ?? 0);
+  }, [manualBonusPP, autoBonusPP]);
 
   const marginResult = React.useMemo(
     () => calculateProductionMargin(item.item, priceMap, effectiveWagePerPP, effectiveBonusPP),
@@ -482,12 +511,8 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
             <ItemIcon itemCode={item.item} size="md" />
           </div>
           <div>
-            <div className="text-[9px] font-bold text-slate-500 uppercase tracking-widest">
-              {(GAME_ITEMS[item.item] || GAME_ITEMS[item.item.toLowerCase()])?.type === 'raw' ? 'Bahan Mentah (Raw)' : 'Barang Jadi (Product)'}
-            </div>
             <div className="text-sm font-bold text-white flex items-center gap-1.5">
               {item.name}
-              <span className="text-xs font-mono text-slate-400 font-normal">({item.item})</span>
             </div>
           </div>
         </div>
@@ -847,7 +872,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
                   <tbody>{askRows}</tbody>
                 </table>
               </div>
-              <div className="border-t border-slate-800/60 px-2.5 py-1.5 grid grid-cols-2 gap-2">
+              <div className="border-t border-slate-800/60 px-2.5 py-1.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {(() => {
                   // Ribuan -> K biar muat (1,5K).
                   const fmtK = (v: number) => v >= 1000
@@ -910,7 +935,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
                               <div key={d.key} className={`flex items-center gap-2 text-[9px] font-mono rounded px-0.5 ${d.hot ? 'bg-sky-500/10 outline outline-1 outline-sky-500/30' : ''}`}>
                                 <span className="text-slate-500 shrink-0 min-w-[52px]" title="Posisi di depth">{d.rank}</span>
                                 {d.icon}
-                                <span className="flex-1 truncate text-slate-300">{d.name}</span>
+                                <span className="flex-1 truncate min-w-0 text-slate-300">{d.name}</span>
                                 <span className="text-slate-600 shrink-0 min-w-[64px] text-right">@{d.avg > 0 ? formatPrice(d.avg) : '—'}</span>
                                 <span className="text-slate-400 shrink-0 min-w-[44px] text-right">{fmtK(d.qty)}</span>
                               </div>
@@ -1033,8 +1058,8 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
                 </span>
               </div>
 
-              <div className="flex items-center gap-1.5 mb-2 flex-wrap">
-                <span className="text-[8.5px] uppercase text-slate-500 font-bold">Upah/PP</span>
+              <div className="flex items-center gap-1 mb-2 flex-nowrap overflow-x-auto">
+                <span className="text-[8.5px] uppercase text-slate-500 font-bold whitespace-nowrap">Upah</span>
                 <input
                   type="number"
                   min={0}
@@ -1046,7 +1071,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
                   }}
                   placeholder={Number(avgWagePerPP ?? DEFAULT_AVG_WAGE_PER_PP).toFixed(3)}
                   title="Upah per PP untuk hitung biaya produksi. Kosongkan = otomatis (snapshot). Isi 0 = tanpa pekerja."
-                  className="w-16 bg-slate-900 border border-slate-800 rounded px-1.5 py-0.5 text-[10px] font-mono text-white text-center outline-none focus:border-indigo-500"
+                  className="w-14 shrink-0 bg-slate-900 border border-slate-800 rounded px-1.5 py-0.5 text-[10px] font-mono text-white text-center outline-none focus:border-indigo-500"
                 />
                 {manualWagePerPP.trim() !== '' ? (
                   <button
@@ -1054,14 +1079,14 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
                       setManualWagePerPP('');
                       localStorage.removeItem('warera_wage_per_pp');
                     }}
-                    className="text-[8.5px] text-amber-400 hover:text-amber-300 font-bold cursor-pointer"
+                    className="text-[8.5px] text-amber-400 hover:text-amber-300 font-bold cursor-pointer shrink-0"
                   >
                     reset
                   </button>
                 ) : (
-                  <span className="text-[8.5px] text-slate-600">auto</span>
+                  <span className="text-[8.5px] text-slate-600 shrink-0">auto</span>
                 )}
-                <span className="text-[8.5px] uppercase text-slate-500 font-bold ml-1">Bonus PP%</span>
+                <span className="text-[8.5px] uppercase text-slate-500 font-bold ml-1 whitespace-nowrap">Bonus%</span>
                 <input
                   type="number"
                   min={0}
@@ -1073,7 +1098,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
                   }}
                   placeholder="0"
                   title="Bonus produksi % - mengurangi PP efektif. Misal 20% = PP 10 jadi 8.33, Upah turun."
-                  className="w-14 bg-slate-900 border border-slate-800 rounded px-1.5 py-0.5 text-[10px] font-mono text-white text-center outline-none focus:border-indigo-500"
+                  className="w-12 shrink-0 bg-slate-900 border border-slate-800 rounded px-1.5 py-0.5 text-[10px] font-mono text-white text-center outline-none focus:border-indigo-500"
                 />
                 {manualBonusPP.trim() !== '' && (
                   <button
@@ -1081,10 +1106,13 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
                       setManualBonusPP('');
                       localStorage.removeItem('warera_bonus_pp');
                     }}
-                    className="text-[8.5px] text-amber-400 hover:text-amber-300 font-bold cursor-pointer"
+                    className="text-[8.5px] text-amber-400 hover:text-amber-300 font-bold cursor-pointer shrink-0"
                   >
                     reset
                   </button>
+                )}
+                {manualBonusPP.trim() === '' && autoBonusPP !== null && (
+                  <span className="text-[8.5px] text-slate-600 shrink-0" title="Bonus tertinggi region (tab Bonus)">auto {autoBonusPP}%</span>
                 )}
               </div>
               
@@ -1131,6 +1159,8 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
                 </div>
               )}
 
+              {/* Alasan analisis disembunyikan dulu biar rapi */}
+              {false && (
               <ul className="space-y-0.5 mt-1">
                 {marginResult && (
                   <li className="text-[9.5px] text-slate-500 flex gap-1 leading-snug">
@@ -1190,6 +1220,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
                   </li>
                 ) : null}
               </ul>
+              )}
             </div>
 
             {/* COLUMN 2: FAIR VALUE ANCHOR (ganti Teknikal) */}
@@ -1207,11 +1238,14 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
                     <div><div className="text-[8.5px] uppercase text-slate-500 font-bold">Rich Sell</div><div className="font-mono font-bold text-rose-400">{formatPrice(signalResult.bestBid ?? signalResult.fairValue.orderBookMid ?? signalResult.fairValue.fairValue)}</div></div>
                     <div className="col-span-2"><div className="text-[8.5px] uppercase text-slate-500 font-bold">Deviation</div><div className={`font-mono font-bold ${signalResult.fairValue.deviationPercent>=0?'text-rose-400':'text-emerald-400'}`}>{signalResult.fairValue.deviationPercent>=0?'+':''}{signalResult.fairValue.deviationPercent.toFixed(2)}% vs Fair</div></div>
                   </div>
-                  <ul className="space-y-0.5 mt-1">
+              {/* Alasan analisis disembunyikan dulu biar rapi */}
+              {false && (
+              <ul className="space-y-0.5 mt-1">
                     {signalResult.reasons.slice(0,4).map((r,i)=>(
                       <li key={i} className="text-[9.5px] text-slate-500 flex gap-1 leading-snug"><span>•</span><span>{r}</span></li>
                     ))}
                   </ul>
+                )}
                 </>
               ) : (
                 <div className="text-[9.5px] text-slate-500">Fair Value tidak tersedia</div>
@@ -1220,7 +1254,8 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
 
           </div>
 
-          {/* OVERALL CROSS-CONFIRMATION ACTIONABLE RECOMMENDATION */}
+          {/* OVERALL CROSS-CONFIRMATION disembunyikan dulu biar rapi */}
+          {false && (
           <div className="p-2.5 bg-slate-950/40 border border-slate-800/40 rounded-lg flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
             <div className="w-full">
               <div className="text-[8.5px] uppercase tracking-wider text-slate-500 font-black">
@@ -1247,9 +1282,10 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
               </div>
             </div>
           </div>
+          )}
 
           <div className="text-[8.5px] text-slate-600">
-            ⚠️ Bukan saran finansial — biaya produksi memakai upah {effectiveWagePerPP.toFixed(3)} cc/PP {manualWagePerPP.trim() !== '' ? '(manual)' : ''}.
+            ⚠️ biaya produksi memakai Wage {effectiveWagePerPP.toFixed(3)} cc/PP {manualWagePerPP.trim() !== '' ? '(manual)' : ''}.
           </div>
         </div>
 

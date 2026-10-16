@@ -7,7 +7,7 @@
 // -> { itemCode, price, volume24h, candles, topOrders:{buyOrders,sellOrders},
 //      orderbook:{buy,sell}, trades, fetchedAt }
 import { callCommunity } from '../_shared/community';
-import { callApi2OrCommunity } from '../_shared/api2';
+import { batchApi2, callApi2OrCommunity, getOwnerToken } from '../_shared/api2';
 import { getSupabaseCreds, sbSelect } from '../_shared/supabase';
 import { isValidItemCode } from '../_shared/candles';
 import { batchGetUsers } from '../_shared/batchUsers';
@@ -74,21 +74,36 @@ async function fetchUserLite(uid: string, timeoutMs = 6000): Promise<{ username:
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
-      const res = await fetch('https://warera.realmarijn.nl/api/proxy/user.getUserLite', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ userId: uid }),
-        signal: ctrl.signal,
-      });
-      clearTimeout(timer);
-      if (!res.ok) continue;
-      const json: any = await res.json();
-      const u = json?.ok && json?.data ? json.data.result?.data : null;
-      if (u?.username) {
-        return { username: String(u.username), avatarUrl: u?.avatarUrl ? String(u.avatarUrl) : '', country: String(u?.country || '') };
+      // api2 dulu, api4 cadangan (host game client langsung).
+      for (const base of ['https://warera.realmarijn.nl', 'https://api2.warera.io', 'https://api4.warera.io']) {
+        try {
+          const isCommunity = base.includes('realmarijn');
+          const res = await fetch(
+            isCommunity ? `${base}/api/proxy/user.getUserLite` : `${base}/trpc/user.getUserLite`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              body: JSON.stringify({ userId: uid }),
+              signal: ctrl.signal,
+            },
+          );
+          if (!res.ok) continue;
+          const json: any = await res.json();
+          const u = isCommunity
+            ? json?.ok && json?.data ? json.data.result?.data : null
+            : json?.result?.data;
+          if (u?.username) {
+            clearTimeout(timer);
+            return { username: String(u.username), avatarUrl: u?.avatarUrl ? String(u.avatarUrl) : '', country: String(u?.country || '') };
+          }
+        } catch {
+          // coba base berikut
+        }
       }
-    } catch { /* retry sekali */ }
-    finally {
+      clearTimeout(timer);
+    } catch {
+      // retry sekali
+    } finally {
       clearTimeout(timer);
     }
     await new Promise((r) => setTimeout(r, 800));
@@ -206,16 +221,30 @@ export const onRequestGet: PagesFunction = async (context) => {
     }
 
     const PAGE_ENV = (context as any)?.env || {}; // owner token (transaksi ber-key)
-    const [priceJson, topJson, txJson, candleRows] = await Promise.all([
-      callApi2OrCommunity('itemTrading.getPrices', {}, PAGE_ENV, 6000),
-      callApi2OrCommunity('tradingOrder.getTopOrders', { itemCode, limit: 100 }, PAGE_ENV, 6000),
-      callApi2OrCommunity('transaction.getPaginatedTransactions', { itemCode, limit: 20, transactionType: 'trading' }, PAGE_ENV, 6000),
+    // 1 batch request utk 3 prosedur (ala game client), fallback per-call.
+    const batchKey = getOwnerToken(PAGE_ENV);
+    const [batchRes, candleRows] = await Promise.all([
+      batchApi2(
+        [
+          { procedure: 'itemTrading.getPrices', input: {} },
+          { procedure: 'tradingOrder.getTopOrders', input: { itemCode, limit: 100 } },
+          { procedure: 'transaction.getPaginatedTransactions', input: { itemCode, limit: 20, transactionType: 'trading' } },
+        ],
+        batchKey,
+        15000,
+      ),
       sbSelect(
         creds,
         'bursa_candles',
         `item_code=eq.${itemCode}&tf=eq.${candleTf}&bucket_start=gte.${encodeURIComponent(new Date(Date.now() - candleDays * 86400000).toISOString())}&select=bucket_start,open,high,low,close,volume,tx_count&order=bucket_start.asc&limit=500`,
       ).catch(() => []),
     ]);
+    let [priceJson, topJson, txJson] = batchRes as any[];
+    if (!priceJson) priceJson = await callCommunity('itemTrading.getPrices', {}, 6000);
+    if (!topJson) topJson = await callCommunity('tradingOrder.getTopOrders', { itemCode, limit: 100 }, 6000);
+    if (!txJson) {
+      txJson = await callApi2OrCommunity('transaction.getPaginatedTransactions', { itemCode, limit: 20, transactionType: 'trading' }, PAGE_ENV, 6000);
+    }
 
     const priceMap: Record<string, any> = priceJson?.result?.data ?? {};
     const rawPrice = priceMap[itemCode] ?? priceMap[itemCode.toLowerCase()];

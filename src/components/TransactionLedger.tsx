@@ -236,6 +236,33 @@ export default function TransactionLedger({ transactions, userId, filterActive =
   // Counterpart cache untuk pure catatan transaksi (dari/ke siapa) - kayak screenshot JHONTHORZ 42×0.14 → ZXZ
   // + country (id negara) buat bendera. BUKTI kewarganegaraan, BUKAN bukti uang negara.
   const [userCache, setUserCache] = useState<Record<string, { username: string; avatarUrl: string; country?: string }>>({});
+  // Batasi render 100 baris (HP RAM kecil) + tombol tambah. Reset saat akun/filter berubah.
+  const [visibleLimit, setVisibleLimit] = useState(100);
+  useEffect(() => {
+    setVisibleLimit(100);
+  }, [userId, transactions]);
+  const shownRows = rows.slice(0, visibleLimit);
+  const remainingRows = rows.length - shownRows.length;
+  const showMoreBtn = remainingRows > 0 ? (
+    <div className="text-center pt-1 hidden sm:block">
+      <button
+        onClick={() => setVisibleLimit((v) => v + 100)}
+        className="text-[11px] font-bold text-sky-400 hover:text-sky-300 border border-slate-800 hover:border-slate-700 rounded-lg px-4 py-1.5 cursor-pointer"
+      >
+        Tampilkan 100 berikutnya (sisa {remainingRows.toLocaleString('id-ID')})
+      </button>
+    </div>
+  ) : null;
+  const showMoreBtnMobile = remainingRows > 0 ? (
+    <div className="text-center pt-1 sm:hidden">
+      <button
+        onClick={() => setVisibleLimit((v) => v + 100)}
+        className="text-[11px] font-bold text-sky-400 hover:text-sky-300 border border-slate-800 hover:border-slate-700 rounded-lg px-4 py-1.5 cursor-pointer"
+      >
+        Tampilkan 100 berikutnya (sisa {remainingRows.toLocaleString('id-ID')})
+      </button>
+    </div>
+  ) : null;
   const [infoMap, setInfoMap] = useState<Record<string, CountryInfo>>({});
   useEffect(() => {
     getCountryMap().then(setInfoMap).catch(() => {});
@@ -292,24 +319,77 @@ export default function TransactionLedger({ transactions, userId, filterActive =
       }).catch(() => {});
     }
     if (missingMu.length) {
-      Promise.all(missingMu.map(async (mid)=>{
-        // cek alias manual dulu
-        try{ const aliases = JSON.parse(localStorage.getItem('warera_mu_alias')||'{}'); if(aliases[mid]) return [mid, aliases[mid]] as const; }catch{}
-        try{
-          // coba MU dulu, fallback country - mu.getById yang benar (bukan militaryUnit)
-          let res = await fetchWarera('mu.getById', {muId: mid}, null);
-          let name = (res as any)?.data?.name || (res as any)?.data?.title;
-          if (!name) {
-            res = await fetchWarera('country.getCountryById', {countryId: mid}, null);
-            name = (res as any)?.data?.name;
+      // 1 batch request utk semua MU (bukan N request). Alias manual dulu.
+      (async () => {
+        let aliases: Record<string, string> = {};
+        try {
+          const raw = JSON.parse(localStorage.getItem('warera_mu_alias') || '{}');
+          if (raw && typeof raw === 'object') aliases = raw;
+        } catch { /* ignore */ }
+        const known: Record<string, string> = {};
+        const missing = missingMu.filter((mid) => {
+          if (typeof aliases[mid] === 'string' && aliases[mid]) {
+            known[mid] = aliases[mid];
+            return false;
           }
-          return [mid, name || `MU ${mid.slice(0,6)}`] as const;
-        }catch{ return [mid, `MU ${mid.slice(0,6)}`] as const; }
-      })).then(pairs=>{
-        const m: Record<string,string> = {};
-        pairs.forEach(([k,v])=>m[k]=v);
-        setMuCache(prev=>{ const next={...prev, ...m}; localStorage.setItem('warera_mu_alias', JSON.stringify(next)); return next; });
-      });
+          return true;
+        });
+        if (Object.keys(known).length > 0) {
+          setMuCache((prev) => {
+            const next = { ...prev, ...known };
+            return next;
+          });
+        }
+        if (missing.length === 0) return;
+        const got: Record<string, string> = {};
+        try {
+          const proc = missing.map(() => 'mu.getById').join(',');
+          const body: Record<string, unknown> = {};
+          missing.forEach((mid, i) => {
+            body[String(i)] = { muId: mid };
+          });
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 15000);
+          try {
+            const r = await fetch(`https://api2.warera.io/trpc/${proc}?batch=1`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(body),
+              signal: ctrl.signal,
+            });
+            if (r.ok) {
+              const j: any = await r.json();
+              missing.forEach((mid, i) => {
+                const d = Array.isArray(j) ? j[i]?.result?.data : null;
+                const nm = d?.name || d?.title;
+                if (nm) got[mid] = String(nm);
+              });
+            }
+          } finally {
+            clearTimeout(timer);
+          }
+        } catch { /* fallback bawah */ }
+        // Fallback country + alias untuk yang belum ketemu.
+        const rest = missing.filter((mid) => !got[mid]);
+        if (rest.length > 0) {
+          await Promise.all(rest.map(async (mid) => {
+            try {
+              const res = await fetchWarera('country.getCountryById', { countryId: mid }, null);
+              const nm = (res as any)?.data?.name;
+              if (nm) got[mid] = nm;
+            } catch { /* abaikan */ }
+          }));
+        }
+        const m: Record<string, string> = { ...known };
+        for (const mid of missing) m[mid] = got[mid] || `MU ${mid.slice(0, 6)}`;
+        setMuCache((prev) => {
+          const next = { ...prev, ...m };
+          try {
+            localStorage.setItem('warera_mu_alias', JSON.stringify({ ...aliases, ...got }));
+          } catch { /* ignore */ }
+          return next;
+        });
+      })();
     }
   }, [rows, userId]);
 
@@ -479,7 +559,7 @@ export default function TransactionLedger({ transactions, userId, filterActive =
           </div>
 
           <div className="max-h-[300px] overflow-y-auto space-y-1 pr-1.5 custom-scrollbar">
-            {rows.map((tx) => {
+            {shownRows.map((tx) => {
               const isOut = tx.direction === 'buy' || tx.direction === 'expense';
               const isDonation = tx.transactionType === 'donation';
               let counterpartId: string | null = null;
@@ -523,11 +603,12 @@ export default function TransactionLedger({ transactions, userId, filterActive =
               );
             })}
           </div>
+          {showMoreBtn}
         </div>
 
         {/* Mobile View Stacked List */}
         <div className="sm:hidden space-y-2 max-h-[300px] overflow-y-auto pr-1 custom-scrollbar">
-          {rows.map((tx) => {
+          {shownRows.map((tx) => {
             const isOut = tx.direction === 'buy' || tx.direction === 'expense';
             const isDonation = tx.transactionType === 'donation';
             let counterpartId: string | null = null;
@@ -574,6 +655,7 @@ export default function TransactionLedger({ transactions, userId, filterActive =
             );
           })}
         </div>
+        {showMoreBtnMobile}
       </div>
 
     </div>

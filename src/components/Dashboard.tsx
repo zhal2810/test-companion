@@ -547,7 +547,7 @@ export default function Dashboard() {
               {/* MARKET keep-alive: tetap mounted (tidak unmount) saat pindah tab,
                   disembunyikan via display agar tidak fetch ulang dari nol. */}
               <div style={{ display: ['location', 'bonus', 'tracking', 'negara', 'akun'].includes(activeTab) ? 'none' : '' }}>
-                <MarketIntel token={config?.token} />
+                <MarketIntel token={config?.token} paused={['location', 'bonus', 'tracking', 'negara', 'akun'].includes(activeTab)} />
               </div>
             </>
           ) : (
@@ -708,7 +708,7 @@ export default function Dashboard() {
               ikut unmount/remount saat key activeTab berubah. */}
           {!SHOW_ONLY_MARKET && (
             <div style={{ display: activeTab === 'market' ? '' : 'none' }}>
-              <MarketIntel token={config?.token} />
+              <MarketIntel token={config?.token} paused={activeTab !== 'market'} />
             </div>
           )}
         </div>

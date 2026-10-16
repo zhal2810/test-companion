@@ -7,6 +7,10 @@
 // Gagal -> null (pemanggil fallback ke community proxy).
 
 const API2 = 'https://api2.warera.io';
+// api4 = host yang dipakai game client langsung (ilder community: tanpa key
+// untuk prosedur publik, transaksi tetap butuh key). Dipakai berlapis.
+const API4 = 'https://api4.warera.io';
+const API_BASES = [API2, API4];
 
 export async function callApi2(
   procedure: string,
@@ -19,16 +23,25 @@ export async function callApi2(
   try {
     const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
     if (key) headers['X-API-Key'] = key;
-    const response = await fetch(`${API2}/trpc/${procedure}`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(input ?? {}),
-      signal: controller.signal,
-    });
+    for (const base of API_BASES) {
+      try {
+        const response = await fetch(`${base}/trpc/${procedure}`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(input ?? {}),
+          signal: controller.signal,
+        });
+        if (!response.ok) continue;
+        const json: any = await response.json();
+        if (json && json.result) {
+          clearTimeout(timer);
+          return { result: json.result };
+        }
+      } catch {
+        // coba base berikut
+      }
+    }
     clearTimeout(timer);
-    if (!response.ok) return null;
-    const json: any = await response.json();
-    if (json && json.result) return { result: json.result };
     return null;
   } catch {
     return null;
@@ -46,6 +59,58 @@ export function getOwnerToken(env: Record<string, any> | undefined | null): stri
   return t ? String(t) : null;
 }
 
+// Batch campuran (prosedur BERBEDA dalam 1 HTTP request, ala game client):
+// [{procedure, input}, ...] -> [{ result } | null, ...] (sejajar index).
+// 1 request per 50 sub-call. Gagal -> null per sub-call (pemanggil fallback).
+export interface BatchCall {
+  procedure: string;
+  input: unknown;
+}
+
+export async function batchApi2(
+  calls: BatchCall[],
+  key?: string | null,
+  timeoutMs = 15000,
+): Promise<any[]> {
+  const out: any[] = calls.map(() => null);
+  if (calls.length === 0) return out;
+  for (let i = 0; i < calls.length; i += 50) {
+    const chunk = calls.slice(i, i + 50);
+    const proc = chunk.map((c) => c.procedure).join(',');
+    const body: Record<string, unknown> = {};
+    chunk.forEach((c, k) => {
+      body[String(k)] = c.input ?? {};
+    });
+    for (const base of API_BASES) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
+        if (key) headers['X-API-Key'] = key;
+        const res = await fetch(`${base}/trpc/${proc}?batch=1`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
+          signal: ctrl.signal,
+        });
+        clearTimeout(timer);
+        if (!res.ok) continue;
+        const json: any = await res.json();
+        if (Array.isArray(json)) {
+          json.forEach((entry: any, k: number) => {
+            if (entry && entry.result) out[i + k] = { result: entry.result };
+          });
+          break;
+        }
+      } catch {
+        // coba base berikut
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  }
+  return out;
+}
 // Pola migrasi standar: api2 langsung dulu (pakai key bila ada),
 // gagal -> community proxy. keyOrEnv = key user (prioritas) atau
 // env CF / process.env (diambil OWNER_API_TOKEN-nya).

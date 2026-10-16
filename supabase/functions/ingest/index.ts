@@ -32,22 +32,30 @@ const BURSA_ITEMS = [
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function community(procedure: string, input: unknown, timeoutMs = 8000): Promise<any | null> {
-  // api2 langsung dulu (tanpa key, prosedur publik), fallback community.
+  // api2/api4 langsung dulu (tanpa key, prosedur publik), fallback community.
   try {
     const ctrl2 = new AbortController();
     const timer2 = setTimeout(() => ctrl2.abort(), timeoutMs);
     try {
-      const res2 = await fetch(`https://api2.warera.io/trpc/${procedure}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify(input ?? {}),
-        signal: ctrl2.signal,
-      });
-      clearTimeout(timer2);
-      if (res2.ok) {
-        const j2: any = await res2.json();
-        if (j2 && j2.result) return { result: j2.result };
+      for (const base of ['https://api2.warera.io', 'https://api4.warera.io']) {
+        try {
+          const res2 = await fetch(`${base}/trpc/${procedure}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify(input ?? {}),
+            signal: ctrl2.signal,
+          });
+          if (!res2.ok) continue;
+          const j2: any = await res2.json();
+          if (j2 && j2.result) {
+            clearTimeout(timer2);
+            return { result: j2.result };
+          }
+        } catch {
+          // coba base berikut
+        }
       }
+      clearTimeout(timer2);
     } finally {
       clearTimeout(timer2);
     }

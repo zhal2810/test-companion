@@ -47,22 +47,37 @@ async function batchFetch(ids: string[]): Promise<Record<string, BatchUserInfo>>
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 15000);
   try {
-    const r = await fetch(`https://api2.warera.io/trpc/${procs}?batch=1`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: ctrl.signal,
-    });
-    if (!r.ok) throw new Error(`batch ${r.status}`);
-    const j: any = await r.json();
-    ids.forEach((id, i) => {
-      const u = Array.isArray(j) ? j[i]?.result?.data : null;
-      out[id] = {
-        username: String(u?.username || id.slice(0, 8)),
-        avatarUrl: String(u?.avatarUrl || ''),
-        country: String(u?.country || ''),
-      };
-    });
+    // api2 dulu, api4 cadangan (host game client langsung).
+    for (const base of ['https://api2.warera.io', 'https://api4.warera.io']) {
+      try {
+        const r = await fetch(`${base}/trpc/${procs}?batch=1`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: ctrl.signal,
+        });
+        if (!r.ok) continue;
+        const j: any = await r.json();
+        if (!Array.isArray(j)) continue;
+        j.forEach((entry: any, i: number) => {
+          const u = entry?.result?.data;
+          if (u) {
+            out[ids[i]] = {
+              username: String(u.username || ids[i].slice(0, 8)),
+              avatarUrl: String(u.avatarUrl || ''),
+              country: String(u.country || ''),
+            };
+          }
+        });
+        break;
+      } catch {
+        // coba base berikut
+      }
+    }
+    // Fallback ID untuk yang tidak ketemu.
+    for (const id of ids) {
+      if (!out[id]) out[id] = { username: id.slice(0, 8), avatarUrl: '', country: '' };
+    }
   } finally {
     clearTimeout(timer);
   }

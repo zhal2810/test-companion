@@ -60,13 +60,19 @@ def sb_patch_country(cid, body):
 
 def api_country(cid):
     if DIRECT_API:
+        # api2 langsung (community proxy 403 dari IP datacenter/GitHub).
+        # WAJIB User-Agent browser — urllib default diblokir 403.
         req = urllib.request.Request(
-            COMMUNITY + "/api/proxy/country.getCountryById",
+            "https://api2.warera.io/trpc/country.getCountryById",
             data=json.dumps({"countryId": cid}).encode(),
-            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+            },
         )
         body = json.loads(urllib.request.urlopen(req, timeout=30).read().decode())
-        return body["data"]["result"]["data"]
+        return body["result"]["data"]
     q = urllib.parse.urlencode({"countryId": cid})
     req = urllib.request.Request(
         DEV_BASE + "/api/players/country.getCountryById?" + q,

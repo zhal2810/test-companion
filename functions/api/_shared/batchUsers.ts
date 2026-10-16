@@ -1,11 +1,9 @@
 // functions/api/_shared/batchUsers.ts
-// Resolve banyak user dalam 1 request via api2 tRPC batch:
+// Resolve banyak user dalam 1 request via tRPC batch (api2, cadangan api4):
 // POST https://api2.warera.io/trpc/user.getUserById,...?batch=1
 // body {"0":{"userId":"..."},"1":...} -> [{result:{data:{username,avatarUrl,country}}}, ...]
 // 1 request per 50 user (limit komunitas ~500/mnt — jauh di bawah).
 // Fallback: null (pemanggil lanjut ke getUserLite per user).
-
-const API2 = 'https://api2.warera.io';
 
 export interface BatchUser {
   username: string;
@@ -27,28 +25,39 @@ export async function batchGetUsers(userIds: string[], timeoutMs = 10000): Promi
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), timeoutMs);
       try {
-        const res = await fetch(`${API2}/trpc/${proc}?batch=1`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify(body),
-          signal: ctrl.signal,
-        });
-        clearTimeout(timer);
-        if (!res.ok) continue;
-        const json: any = await res.json();
-        if (Array.isArray(json)) {
-          json.forEach((entry: any, k: number) => {
-            const u = entry?.result?.data;
-            if (u && (u.username || u._id)) {
-              out.set(chunk[k], {
-                username: String(u.username || chunk[k].slice(0, 8)),
-                avatarUrl: u.avatarUrl ? String(u.avatarUrl) : '',
-                country: String(u.country || ''),
+        // api2 dulu, api4 cadangan (host game client langsung).
+        const bases = ['https://api2.warera.io', 'https://api4.warera.io'];
+        let done = false;
+        for (const base of bases) {
+          try {
+            const res = await fetch(`${base}/trpc/${proc}?batch=1`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              body: JSON.stringify(body),
+              signal: ctrl.signal,
+            });
+            if (!res.ok) continue;
+            const json: any = await res.json();
+            if (Array.isArray(json)) {
+              json.forEach((entry: any, k: number) => {
+                const u = entry?.result?.data;
+                if (u && (u.username || u._id)) {
+                  out.set(chunk[k], {
+                    username: String(u.username || chunk[k].slice(0, 8)),
+                    avatarUrl: u.avatarUrl ? String(u.avatarUrl) : '',
+                    country: String(u.country || ''),
+                  });
+                }
               });
+              done = true;
+              break;
             }
-          });
-          break; // chunk selesai — pindah chunk berikut
+          } catch {
+            // coba base berikut
+          }
         }
+        clearTimeout(timer);
+        if (done) break;
       } catch {
         // retry sekali
       } finally {

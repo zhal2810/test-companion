@@ -9,9 +9,9 @@ interface ProxyRequest {
 // Handler utama untuk rute tRPC WarEra — api2.warera.io LANGSUNG dulu,
 // fallback ke API komunitas warera.realmarijn.nl bila gagal.
 const COMMUNITY_API_BASE = 'https://warera.realmarijn.nl';
-const API2_BASE = 'https://api2.warera.io';
+const API_BASES = ['https://api2.warera.io', 'https://api4.warera.io'];
 
-// Upaya api2 langsung TANPA key (prosedur publik). Gagal -> null.
+// Upaya api2/api4 langsung TANPA key (prosedur publik). Gagal -> null.
 async function tryApi2Keyless(
   procedure: string,
   input: unknown,
@@ -20,16 +20,25 @@ async function tryApi2Keyless(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(`${API2_BASE}/trpc/${procedure}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(input ?? {}),
-      signal: controller.signal,
-    });
+    for (const base of API_BASES) {
+      try {
+        const response = await fetch(`${base}/trpc/${procedure}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify(input ?? {}),
+          signal: controller.signal,
+        });
+        if (!response.ok) continue;
+        const json: any = await response.json();
+        if (json && json.result) {
+          clearTimeout(timer);
+          return { result: json.result };
+        }
+      } catch {
+        // coba base berikut
+      }
+    }
     clearTimeout(timer);
-    if (!response.ok) return null;
-    const json: any = await response.json();
-    if (json && json.result) return { result: json.result };
     return null;
   } catch {
     return null;
