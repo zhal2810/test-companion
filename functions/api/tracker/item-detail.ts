@@ -158,10 +158,12 @@ async function enrichUsers(
       writeUserCache(cache, waitUntil, id, entry);
     }
   } catch { /* lanjut fallback bawah */ }
+  // CATATAN: tanpa fallback per-user (lambat bila batch gagal) — client
+  // melengkapi username via browser (IP rumah lolos, cache LS).
   const rest = uncached.filter((id) => !userCache.has(id));
-  for (let i = 0; i < rest.length; i += 5) {
-    await Promise.all(rest.slice(i, i + 5).map((id) => resolveUser(cache, waitUntil, id)));
-    if (i + 5 < rest.length) await new Promise((r) => setTimeout(r, 300));
+  if (rest.length > 0) {
+    const fb = (id: string) => ({ username: id.slice(0, 8), avatarUrl: '', country: '' });
+    for (const id of rest) userCache.set(id, fb(id));
   }
 }
 

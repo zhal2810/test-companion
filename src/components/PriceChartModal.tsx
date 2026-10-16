@@ -172,16 +172,19 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
   // Detail item via 1 request batch (item-detail): candles + topOrders +
   // orderbook + trades. 1 poll 15 dtk menggantikan 4 interval lama (60s/15s/15s/8s).
   const loadSeq = React.useRef(0);
-  const busyRef = React.useRef(false);
+  // Key (item+tf) yang sedang di-fetch. Sama -> lewati (anti double-fetch).
+  // Beda -> supersede: klik cepat pindah item tidak macet menunggu.
+  const busyRef = React.useRef<string | null>(null);
   // Cache per item+tf (modul-level, berbagi semua instance modal).
   // SWR: tampil instan dari cache, revalidasi di background.
   const loadDetail = async (silent = false) => {
-    if (busyRef.current) return;
-    busyRef.current = true;
-    const seq = ++loadSeq.current;
-    const alive = () => loadSeq.current === seq;
     const tf = displayTf === 'month' ? 'month' : 'week';
     const cacheKey = `${item.item}:${tf}`;
+    if (busyRef.current === cacheKey) return;
+    if (busyRef.current) loadSeq.current++;
+    busyRef.current = cacheKey;
+    const seq = ++loadSeq.current;
+    const alive = () => loadSeq.current === seq;
     const paintDetail = (d: any): boolean => {
       if (!d) return false;
       const candles = Array.isArray(d.candles) ? d.candles : [];
@@ -327,7 +330,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
     } catch {
       if (!silent && alive()) setErrorMsg('Gagal mengambil detail item.');
     } finally {
-      busyRef.current = false;
+      if (busyRef.current === cacheKey) busyRef.current = null;
       if (alive()) {
         setLoading(false);
         setMarketOrdersLoading(false);
@@ -350,7 +353,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
 
     return () => {
       loadSeq.current++;
-      busyRef.current = false;
+      busyRef.current = null;
       clearInterval(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

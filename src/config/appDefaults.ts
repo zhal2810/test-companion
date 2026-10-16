@@ -6,8 +6,10 @@
 // - Production: secret OWNER_API_TOKEN di Cloudflare Pages.
 // Server menempelkannya otomatis untuk pengunjung tanpa token.
 export const DEFAULT_TOKEN = "";
-export const DEFAULT_USERNAME = "zxz";
-export const DEFAULT_USER_ID = "69b6e417eb350ea7e6ec9bc6";
+// Default user dikosongkan — tiap browser cari/pilih akun sendiri,
+// terakhir dilihat tersimpan di localStorage masing-masing.
+export const DEFAULT_USERNAME = "";
+export const DEFAULT_USER_ID = "";
 
 // Jika DEFAULT_TOKEN diisi, akan dipakai otomatis jika localStorage kosong.
 // Prioritas: localStorage > DEFAULT_TOKEN > import.meta.env.VITE_WARERA_TOKEN
