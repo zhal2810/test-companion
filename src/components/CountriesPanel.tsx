@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { RefreshCw, X, ArrowUpDown, GitCompareArrows } from 'lucide-react';
 import ItemIcon from './ItemIcon';
 
@@ -382,8 +383,8 @@ export default function CountriesPanel() {
         </table>
       </div>
 
-      {/* DRAWER */}
-      {drawer && (
+      {/* DRAWER (portal: lepas dari ancestor transform/backdrop agar fixed = viewport) */}
+      {drawer && createPortal(
         <div className="fixed inset-0 z-50">
           <div className="absolute inset-0 bg-black/60" onClick={() => setDrawerId(null)} />
           <div className="absolute inset-y-0 right-0 w-full max-w-md bg-[#0C0D13] border-l border-slate-800 overflow-y-auto p-4 space-y-4">
@@ -519,7 +520,8 @@ export default function CountriesPanel() {
               )}
             </section>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
