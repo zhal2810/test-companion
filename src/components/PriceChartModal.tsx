@@ -11,6 +11,7 @@ import { DEFAULT_USERNAME, DEFAULT_USER_ID } from '../config/appDefaults';
 import { calculateProductionMargin, calculateOrderBookImbalance, computeMarketSignal, DEFAULT_AVG_WAGE_PER_PP, computeTechnicalSignal } from '../utils/signalEngine';
 import { getConsistentPrice, formatPrice, computeRollingChange } from '../utils/priceHelper';
 import { getCountryMap, isoForCountry, flagImgUrl, type CountryInfo } from '../utils/countryFlag';
+import { resolveUserNames } from '../utils/batchUsers';
 
 interface PriceChartModalProps {
   item: {
@@ -133,13 +134,12 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
   // orderbook + trades. 1 poll 15 dtk menggantikan 4 interval lama (60s/15s/15s/8s).
   const loadSeq = React.useRef(0);
   const abortRef = React.useRef<AbortController | null>(null);
+  const busyRef = React.useRef(false);
   const loadDetail = async (silent = false) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     const seq = ++loadSeq.current;
     const alive = () => loadSeq.current === seq;
-    // Batalkan request sebelumnya yang belum selesai (hindari double-fetch).
-    if (abortRef.current) {
-      try { abortRef.current.abort(); } catch { /* ignore */ }
-    }
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     if (!silent) {
@@ -178,9 +178,42 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
       const trades = Array.isArray(d.trades) ? (d.trades as LiveTransaction[]) : [];
       setLiveTrades(trades);
       setIsFilteredByItem(trades.length > 0);
+      // Lengkapi username yang masih ID via browser (IP rumah lolos blokir
+      // CF; hasil cache LS 7 hari). Terutama order di luar 15 teratas.
+      const isFallbackName = (o: any) => {
+        const nm = String(o?.username || '');
+        const id = String(o?.user || '');
+        return !nm || nm === 'Unknown' || (id && nm === id.slice(0, 8));
+      };
+      const needIds = [...new Set(
+        [...buys, ...sells]
+          .filter((o) => o?.user && isFallbackName(o))
+          .map((o) => String(o.user)),
+      )];
+      if (needIds.length > 0) {
+        resolveUserNames(needIds).then((m) => {
+          if (!alive()) return;
+          const ids = Object.keys(m).filter((id) => {
+            const e = m[id];
+            return e.username && e.username !== id.slice(0, 8);
+          });
+          if (ids.length === 0) return;
+          const patchOrder = (o: any) => {
+            const e = m[String(o?.user || '')];
+            if (!e || !e.username || e.username === String(o?.user || '').slice(0, 8)) return o;
+            return { ...o, username: e.username, avatarUrl: e.avatarUrl || o?.avatarUrl };
+          };
+          setMarketOrders((prev) => {
+            const nb = prev.buyOrders.map(patchOrder);
+            const ns = prev.sellOrders.map(patchOrder);
+            return { buyOrders: nb, sellOrders: ns };
+          });
+        }).catch(() => {});
+      }
     } catch {
       if (!silent && alive()) setErrorMsg('Gagal mengambil detail item.');
     } finally {
+      busyRef.current = false;
       if (alive()) {
         setLoading(false);
         setMarketOrdersLoading(false);
@@ -194,15 +227,17 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
     setOrderBookRaw(null);
     if (!paused) loadDetail(false);
 
-    // 1 poll 15 dtk untuk semuanya (chart, order book, depth, riwayat).
-    // Jeda saat HP/browser tidak aktif atau tab app lain dibuka (hemat RAM/kuota).
+    // Poll 30 dtk untuk semuanya; lewati bila request sebelumnya masih jalan
+    // (endpoint lambat), tab disembunyikan, atau tab app lain yang dibuka.
     const timer = setInterval(() => {
-      if (paused || document.hidden) return;
+      if (paused || document.hidden || busyRef.current) return;
       loadDetail(true);
-    }, 15000);
+    }, 30000);
 
     return () => {
       loadSeq.current++;
+      try { abortRef.current?.abort(); } catch { /* ignore */ }
+      busyRef.current = false;
       clearInterval(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

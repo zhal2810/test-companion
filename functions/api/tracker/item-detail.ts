@@ -261,10 +261,10 @@ export const onRequestGet: PagesFunction = async (context) => {
     const txItems = Array.isArray(txJson?.result?.data?.items) ? txJson.result.data.items : [];
 
     await enrichUsers(cache, waitUntil, [
-      // Semua user di-enrich (batch api2 1 req/50 user, murah) agar tidak
-      // ada lagi ID mentah di depth/order book.
-      ...buyOrders.map((o: any) => String(o?.user || '')),
-      ...sellOrders.map((o: any) => String(o?.user || '')),
+      // Hanya yang tampil + depth awal yang di-resolve server-side (cepat).
+      // Sisanya dilengkapi client-side via browser (IP rumah lolos blokir).
+      ...buyOrders.slice(0, 15).map((o: any) => String(o?.user || '')),
+      ...sellOrders.slice(0, 15).map((o: any) => String(o?.user || '')),
       ...txItems.flatMap((t: any) => [String(t?.buyerId || ''), String(t?.sellerId || '')]),
     ]);
 
