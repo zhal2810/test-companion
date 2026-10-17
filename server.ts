@@ -1363,7 +1363,7 @@ async function startServer() {
       let done = false, scanned = 0;
       const rows: Record<string, any>[] = [];
       for (let page = 0; page < pages; page++) {
-        const input: Record<string, any> = { status: 'won', forCountry: countryId, limit: 100 };
+        const input: Record<string, any> = { status: 'won', countryId, limit: 50 };
         if (cursor) input.cursor = cursor;
         let json: any = null;
         try { json = await callApi2OrCommunity('mercenaryContractAuction.getPaginatedAuctions', input, null, 10000); } catch { json = null; }
@@ -1789,7 +1789,39 @@ async function startServer() {
   });
 
   // 2.4.7 State Costs (dev mirror of tracker/state-costs.ts)
-  app.get('/api/tracker/state-costs', async (req, res) => {
+interface WarEvent { at: string; region: string; bounty: number; contract: number; total: number; }
+function warWeeksFromEvents(events: WarEvent[]) {
+  const days = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+  const mons = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const monday = (iso: string): string => { const d = new Date(iso); const diff = (d.getUTCDay() + 6) % 7; return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - diff)).toISOString().slice(0, 10); };
+  const byKey = new Map<string, any>();
+  let totalBounty = 0, totalContract = 0, totalCount = 0;
+  for (const e of events) {
+    const t = new Date(e.at);
+    if (isNaN(t.getTime())) continue;
+    const d = t.getUTCDate(), m = t.getUTCMonth() + 1, y = t.getUTCFullYear();
+    const mon = monday(e.at);
+    let wk = byKey.get(mon); if (!wk) { wk = { weekStart: mon, total: 0, count: 0, daysMap: new Map() }; byKey.set(mon, wk); }
+    const dk = y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+    let day = wk.daysMap.get(dk); if (!day) { day = { date: dk, total: 0, count: 0, items: [] }; wk.daysMap.set(dk, day); }
+    const hb = t.getUTCHours(), mb = t.getUTCMinutes();
+    day.items.push({ region: e.region, bounty: Math.round(e.bounty * 100) / 100, contract: Math.round(e.contract * 100) / 100, total: Math.round((e.bounty + e.contract) * 100) / 100, at: e.at, timeLabel: String(hb).padStart(2, '0') + '.' + String(mb).padStart(2, '0') });
+    day.total += e.bounty + e.contract; day.count++; wk.total += e.bounty + e.contract; wk.count++; totalBounty += e.bounty; totalContract += e.contract; totalCount++;
+  }
+  const weeks = Array.from(byKey.values()).sort((a: any, b: any) => b.weekStart.localeCompare(a.weekStart)).map((w: any) => {
+    const daysArr = Array.from(w.daysMap.values() as Iterable<any>).sort((a: any, b: any) => b.date.localeCompare(a.date)).map((d: any) => {
+      const dt = new Date(d.date + 'T12:00:00Z');
+      return { label: days[dt.getUTCDay()] + ', ' + dt.getUTCDate() + ' ' + mons[dt.getUTCMonth()], total: Math.round(d.total * 100) / 100, count: d.count, items: (d.items as any[]).slice().sort((x: any, y: any) => y.at.localeCompare(x.at)) };
+    });
+    const ws = new Date(w.weekStart + 'T12:00:00Z');
+    const we = new Date(ws.getTime() + 6 * 86400000);
+    const wlabel = ws.getUTCDate() + ' ' + mons[ws.getUTCMonth()] + '\u2013' + we.getUTCDate() + ' ' + mons[we.getUTCMonth()];
+    return { label: wlabel, total: Math.round(w.total * 100) / 100, count: w.count, days: daysArr };
+  });
+  return { total: Math.round((totalBounty + totalContract) * 100) / 100, bounty: Math.round(totalBounty * 100) / 100, contract: Math.round(totalContract * 100) / 100, count: totalCount, weeks };
+}
+
+app.get('/api/tracker/state-costs', async (req, res) => {
     const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
     const fromParam = String(req.query.from || '2026-10-01');
     const fromMs = /^\d{4}-\d{2}-\d{2}$/.test(fromParam) ? new Date(`${fromParam}T00:00:00.000Z`).getTime() : new Date('2026-10-01T00:00:00.000Z').getTime();
@@ -1803,12 +1835,14 @@ async function startServer() {
     const LAW_KINDS = new Set(['defensivePactFormed', 'warDeclared', 'countryMoneyTransfer', 'newPresident']);
     try {
       const nowIso = new Date().toISOString();
-      const [countryJson, regionsJson, gameJson, pricesJson, diploJson] = await Promise.all([
+      const [countryJson, regionsJson, gameJson, pricesJson, diploJson, govJson, battlesJson] = await Promise.all([
         callCommunity('country.getCountryById', { countryId }, 8000),
         callCommunity('region.getRegionsObject', {}, 15000),
         callCommunity('gameConfig.getGameConfig', {}, 8000).catch(() => null),
         callCommunity('itemTrading.getPrices', {}, 6000).catch(() => null),
         callCommunity('countryDiplomacy.getByCountry', { countryId }, 8000).catch(() => null),
+        callCommunity('government.getByCountryId', { countryId }, 8000).catch(() => null),
+        callCommunity('battle.getBattles', { limit: 100, isActive: false, countryId }, 8000).catch(() => null),
       ]);
       const country = countryJson?.result?.data;
       if (!country) return res.status(502).json({ success: false, error: 'Country tidak ditemukan' });
@@ -1972,6 +2006,57 @@ async function startServer() {
           ordersPaper = Math.round(ordersPaper * 100) / 100;
         } catch { /* abaikan */ }
       }
+      // Pengeluaran perang sejak `from` = bounty (battle_bounty) + kontrak
+      // mercenary (mercenary_contracts). Kita bangun list event per-aktivitas
+      // (at + region + bounty + contract) lalu group ke minggu (Senin).
+      const battleRegion = new Map<string, string>();
+      for (const bt of (battlesJson?.result?.data?.items || [])) {
+        const rid = String(bt?.defender?.region || bt?.attacker?.region || '');
+        if (!rid) continue;
+        battleRegion.set(String(bt?._id || ''), String(regionsObj[rid]?.name || regionsObj[rid]?.code || ''));
+      }
+      const resolveBattleRegion = (battleId: string): string => {
+        const cached = battleRegion.get(battleId);
+        return cached === undefined ? '' : cached;
+      };
+      const warEvents: Array<{ at: string; region: string; bounty: number; contract: number; total: number }> = [];
+      if (sbUrl && sbKey) {
+        // a) Bounty
+        try {
+          const wrows: any[] = await sbDev(sbUrl, sbKey, `battle_bounty?country_id=eq.${countryId}&ended_at=gte.${fromParam}T00:00:00.000Z&select=battle_id,bounty,ended_at&order=ended_at.desc&limit=500`).catch(() => []);
+          for (const r of wrows) {
+            const b = Number(r.bounty) || 0;
+            const at = String(r.ended_at || '');
+            const reg = resolveBattleRegion(String(r.battle_id || '')) || 'Region tak diketahui';
+            if (b > 0 || at) warEvents.push({ at, region: reg, bounty: b, contract: 0, total: b });
+          }
+        } catch { /* abaikan */ }
+        // b) Contract
+        try {
+          const crows: any[] = await sbDev(sbUrl, sbKey, `mercenary_contracts?for_country=eq.${countryId}&created_at=gte.${fromParam}T00:00:00.000Z&select=battle_id,payout,created_at&limit=1000`).catch(() => []);
+          const missing = new Set<string>();
+          for (const r of crows) {
+            const bid = String(r.battle_id || '');
+            if (bid && !battleRegion.has(bid)) missing.add(bid);
+          }
+          const missIds = Array.from(missing).slice(0, 80);
+          const resolved = await Promise.all(
+            missIds.map((id) => callCommunity('battle.getById', { battleId: id }, 6000).catch(() => null)),
+          );
+          missIds.forEach((id, i) => {
+            const d = resolved[i]?.result?.data;
+            const rid = String(d?.defender?.region || d?.attacker?.region || '');
+            battleRegion.set(id, rid ? String(regionsObj[rid]?.name || regionsObj[rid]?.code || '') : '');
+          });
+          for (const r of crows) {
+            const p = Number(r.payout) || 0;
+            const at = String(r.created_at || '');
+            const reg = resolveBattleRegion(String(r.battle_id || '')) || 'Region tak diketahui';
+            if (p > 0 || at) warEvents.push({ at, region: reg, bounty: 0, contract: p, total: p });
+          }
+        } catch { /* abaikan */ }
+      }
+      const war = warWeeksFromEvents(warEvents);
       const pactNames = new Map<string, string>();
       for (const p of diploPacts) {
         if (!p.partner) continue;
@@ -1989,6 +2074,41 @@ async function startServer() {
           pactNames.set(p.partner, p.partner.slice(0, 6));
         }
       }
+      // 6) Gaji pemerintahan (government.getByCountryId + gameConfig).
+      // Upah harian dibayar dari kas negara, basis = CORE development.
+      // Presiden = presidentWagePercent (3%), anggota lain = memberWagePercent (1%).
+      const gov = (govJson as any)?.result?.data;
+      const govCfg = (gameJson as any)?.result?.data?.government || {};
+      const presidentPct = num(govCfg.presidentWagePercent) || 3;
+      const memberPct = num(govCfg.memberWagePercent) || 1;
+      const coreDev = num(country.coreDevelopment);
+      const govDefs: { role: string; userId: string; percent: number }[] = [
+        { role: 'PRESIDENT', userId: String(gov?.president || ''), percent: presidentPct },
+        { role: 'VICE_PRESIDENT', userId: String(gov?.vicePresident || ''), percent: memberPct },
+        { role: 'MIN_OF_DEFENSE', userId: String(gov?.minOfDefense || ''), percent: memberPct },
+        { role: 'MIN_OF_ECONOMY', userId: String(gov?.minOfEconomy || ''), percent: memberPct },
+        { role: 'MIN_OF_FOREIGN_AFFAIRS', userId: String(gov?.minOfForeignAffairs || ''), percent: memberPct },
+      ];
+      const govNames = new Map<string, string>();
+      const govIds = govDefs.map((r) => r.userId).filter(Boolean);
+      if (govIds.length > 0) {
+        try {
+          const m = await fetchUserLiteThrottled(govIds);
+          for (const [id, info] of m) govNames.set(id, info.username);
+        } catch { /* tanpa nama */ }
+      }
+      let govTotal = 0;
+      const govRoles = govDefs.map((r) => {
+        const wage = r.userId ? r2((coreDev * r.percent) / 100) : 0;
+        govTotal += wage;
+        return {
+          role: r.role,
+          userId: r.userId,
+          username: r.userId ? govNames.get(r.userId) || r.userId.slice(0, 8) : '',
+          percent: r.percent,
+          wage,
+        };
+      });
       res.json({
         success: true,
         data: {
@@ -2017,7 +2137,15 @@ async function startServer() {
               { key: 'transfer_fee', label: 'Transfer Money fee', base: null, cost: null, note: '50% ally / 100% eksternal (paper)' },
             ],
           },
+          government: {
+            presidentWagePercent: presidentPct,
+            memberWagePercent: memberPct,
+            coreDevelopment: r2(coreDev),
+            total: r2(govTotal),
+            roles: govRoles,
+          },
           spend: { paper: r2(spendPaper), coins: r2(spendCoins), byKind: spendByKind, ordersPaper, ordersCount, events: spendRows.slice(0, 60).map((r: any) => ({ kind: r.kind, paper: r.paper, coins: r.coins, at: r.created_at, detail: r.detail })) },
+          war,
           ingest: { done, nextCursor: done ? null : cursor, scanned, newRows },
         },
       });

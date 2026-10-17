@@ -606,7 +606,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
           : 'bg-rose-500/15 text-rose-400 border-rose-500/30'
       }
     : {
-        label: 'DATA PRODUKSI TIDAK LENGKAP',
+        label: 'SKIP tidak ada Produksi',
         className: 'bg-slate-500/15 text-slate-400 border-slate-500/30'
       };
 

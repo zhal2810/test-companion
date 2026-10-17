@@ -100,6 +100,15 @@ function getItemName(itemCode: string): string {
   return itemCode || '—';
 }
 
+// Label jabatan pemerintahan untuk kartu "Gaji pemerintahan".
+const GOV_ROLE_LABEL: Record<string, string> = {
+  PRESIDENT: 'Presiden',
+  VICE_PRESIDENT: 'Wakil Presiden',
+  MIN_OF_DEFENSE: 'Menteri Pertahanan',
+  MIN_OF_ECONOMY: 'Menteri Ekonomi',
+  MIN_OF_FOREIGN_AFFAIRS: 'Menteri Luar Negeri',
+};
+
 // ─── Tipe data ───
 interface DonationDay {
   date: string;
@@ -215,6 +224,13 @@ interface StateCosts {
     orders: { low: number; medium: number; high: number; vsEnemyFactor: number };
     laws: { key: string; label: string; base: number | null; cost: number | null; estimatedBase?: boolean; unknownBase?: boolean; unit?: string; note?: string }[];
   };
+  government: {
+    presidentWagePercent: number;
+    memberWagePercent: number;
+    coreDevelopment: number;
+    total: number;
+    roles: { role: string; userId: string; username: string; percent: number; wage: number }[];
+  };
   spend: {
     paper: number;
     coins: number;
@@ -222,6 +238,32 @@ interface StateCosts {
     ordersPaper: number;
     ordersCount: number;
     events: { kind: string; paper: number | null; coins: number | null; at: string; detail: any }[];
+  };
+  // Pengeluaran perang (bounty = damages/1000 * moneyPer1kDamages + kontrak
+  // mercenary), dari battle_bounty + mercenary_contracts, dikelompokkan per minggu.
+  war?: {
+    total: number;
+    bounty: number;
+    contract: number;
+    count: number;
+    weeks: {
+      label: string;
+      total: number;
+      count: number;
+      days: {
+        label: string;
+        total: number;
+        count: number;
+        items: {
+          region: string;
+          bounty: number;
+          contract: number;
+          total: number;
+          at: string;
+          timeLabel: string;
+        }[];
+      }[];
+    }[];
   };
   ingest: { done: boolean; nextCursor: string | null };
   fetchedAt: string;
@@ -395,6 +437,11 @@ export default function TrackingPanel() {
     }
     return { win, loss, winCount, lossCount };
   }, [fifoFlips]);
+  // 30 flip terbaru untuk tabel/card "Flip selesai (FIFO)".
+  const fifoRecent = useMemo(
+    () => [...fifoFlips].sort((a, b) => b.sellTime - a.sellTime).slice(0, 30),
+    [fifoFlips],
+  );
   const [pnl, setPnl] = useState<PnlData | null>(null);
   const [pnlLoading, setPnlLoading] = useState(true);
   const [pnlError, setPnlError] = useState<string | null>(null);
@@ -599,25 +646,9 @@ export default function TrackingPanel() {
   const [battleOrders, setBattleOrders] = useState<BattleOrder[]>([]);
   const [openDay, setOpenDay] = useState<string | null>(null);
   const [openWeek, setOpenWeek] = useState<string | null>(null);
+  const [warOpenWeek, setWarOpenWeek] = useState<string | null>(null);
+  const [warOpenDay, setWarOpenDay] = useState<string | null>(null);
   const [oilOpen, setOilOpen] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(`/api/tracker/battle-orders?countryId=${countryId}`);
-        const json = await res.json();
-        if (!cancelled && json.success && Array.isArray(json.data?.orders)) {
-          setBattleOrders(json.data.orders);
-        }
-      } catch {
-        // abaikan — section order kosong
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [countryId]);
 
   // Gabung law events + battle orders per tanggal (terbaru dulu).
   const spendDays = useMemo(() => {
@@ -749,6 +780,41 @@ export default function TrackingPanel() {
       costsPollRef.current += 1;
     };
   }, [startCostsPoll]);
+
+  // Order kertas per battle + pengeluaran perang (bounty + kontrak).
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`/api/tracker/battle-orders?countryId=${countryId}`);
+        const json = await res.json();
+        if (!cancelled && json.success && Array.isArray(json.data?.orders)) {
+          setBattleOrders(json.data.orders);
+        }
+      } catch {
+        // abaikan — section order kosong
+      }
+      // Pengeluaran perang: isi bounty + mercenary dulu, lalu refresh costs.
+      try {
+        const bRes = await fetch(`/api/tracker/bounty-ingest?countryId=${countryId}`);
+        const bJson = await bRes.json();
+      } catch {
+        // abaikan
+      }
+      try {
+        const mRes = await fetch(`/api/tracker/mercenary-ingest?countryId=${countryId}&pages=8`);
+        const mJson = await mRes.json();
+      } catch {
+        // abaikan
+      }
+      if (!cancelled) {
+        startCostsPoll(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [countryId, startCostsPoll]);
 
   const refreshAll = () => {
     loadDonations(true);
@@ -934,38 +1000,51 @@ export default function TrackingPanel() {
                 Belum ada donasi minggu ini.
               </div>
             ) : (
-              <div className="overflow-x-auto max-h-80 overflow-y-auto rounded-xl border border-slate-800/60">
-                <table className="w-full text-left text-xs min-w-[520px]">
-                  <thead className="sticky top-0 bg-[#12141C]">
-                    <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
-                      <th className="px-3 py-2 font-bold">Top Donatur</th>
-                      <th className="px-3 py-2 font-bold text-right">Total</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredTopDonors.map((d) => (
-                      <tr key={d.userId} className="border-b border-slate-800/40 hover:bg-slate-800/20">
-                        <td className="px-3 py-2 font-semibold text-slate-200">
-                          <div className="flex items-center gap-2">
-                            <Avatar url={avatarFor(d.userId, d.avatarUrl)} name={donorName(d.userId, d.username)} />
-                            <span>{donorName(d.userId, d.username)}</span>
-                          </div>
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono text-amber-300">
-                          {formatFullMoney(d.total)}
-                        </td>
+              <>
+                <div className="hidden sm:block overflow-x-auto max-h-80 overflow-y-auto rounded-xl border border-slate-800/60">
+                  <table className="w-full text-left text-xs min-w-[520px]">
+                    <thead className="sticky top-0 bg-[#12141C]">
+                      <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
+                        <th className="px-3 py-2 font-bold">Top Donatur</th>
+                        <th className="px-3 py-2 font-bold text-right">Total</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {filteredTopDonors.map((d) => (
+                        <tr key={d.userId} className="border-b border-slate-800/40 hover:bg-slate-800/20">
+                          <td className="px-3 py-2 font-semibold text-slate-200">
+                            <div className="flex items-center gap-2">
+                              <Avatar url={avatarFor(d.userId, d.avatarUrl)} name={donorName(d.userId, d.username)} />
+                              <span>{donorName(d.userId, d.username)}</span>
+                            </div>
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono text-amber-300">
+                            {formatFullMoney(d.total)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="sm:hidden max-h-80 overflow-y-auto space-y-1.5">
+                  {filteredTopDonors.map((d) => (
+                    <div key={d.userId} className="flex items-center gap-2.5 bg-[#12141C] border border-slate-800/60 rounded-xl px-2.5 py-2">
+                      <Avatar url={avatarFor(d.userId, d.avatarUrl)} name={donorName(d.userId, d.username)} />
+                      <span className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-200">
+                        {donorName(d.userId, d.username)}
+                      </span>
+                      <span className="shrink-0 font-mono text-xs text-amber-300">{formatFullMoney(d.total)}</span>
+                    </div>
+                  ))}
+                </div>
+              </>
             )}
             {(donation?.recent?.length || 0) > 0 && (
               <div>
                 <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
                   Donasi yang masuk
                 </div>
-                <div className="overflow-x-auto max-h-64 overflow-y-auto rounded-xl border border-slate-800/60">
+                <div className="hidden sm:block overflow-x-auto max-h-64 overflow-y-auto rounded-xl border border-slate-800/60">
                   <table className="w-full text-left text-xs min-w-[420px]">
                     <thead className="sticky top-0 bg-[#12141C]">
                       <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
@@ -989,6 +1068,18 @@ export default function TrackingPanel() {
                       ))}
                     </tbody>
                   </table>
+                </div>
+                <div className="sm:hidden max-h-64 overflow-y-auto space-y-1.5">
+                  {donation!.recent.map((e, i) => (
+                    <div key={`${e.at}-${i}`} className="flex items-center gap-2.5 bg-[#12141C] border border-slate-800/60 rounded-xl px-2.5 py-2">
+                      <Avatar url={avatarFor(e.donorId, e.donorAvatar)} name={donorName(e.donorId, e.donorName)} />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-semibold text-slate-200">{donorName(e.donorId, e.donorName)}</div>
+                        <div className="font-mono text-[10px] text-slate-500">{formatDate(e.at)}</div>
+                      </div>
+                      <span className="shrink-0 font-mono text-xs text-amber-300">+{formatFullMoney(e.money)}</span>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
@@ -1081,33 +1172,50 @@ export default function TrackingPanel() {
             </div>
 
             {tax.topSellers.length > 0 && (
-              <div className="overflow-x-auto max-h-72 overflow-y-auto rounded-xl border border-slate-800/60">
-                <table className="w-full text-left text-xs min-w-[480px]">
-                  <thead className="sticky top-0 bg-[#12141C]">
-                    <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
-                      <th className="px-3 py-2 font-bold">Top Seller</th>
-                      <th className="px-3 py-2 font-bold text-right">Penjualan</th>
-                      <th className="px-3 py-2 font-bold text-right">Pajak</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {tax.topSellers.map((s) => (
-                      <tr key={s.sellerId} className="border-b border-slate-800/40 hover:bg-slate-800/20">
-                        <td className="px-3 py-2 font-semibold text-slate-200">
-                          <div className="flex items-center gap-2">
-                            <Avatar url={avatarFor(s.sellerId, s.avatarUrl)} name={s.name} />
-                            <span>{s.name}</span>
-                          </div>
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono text-slate-300">{formatFullMoney(s.volume)}</td>
-                        <td className="px-3 py-2 text-right font-mono font-bold text-emerald-400">
-                          +{formatFullMoney(s.tax)}
-                        </td>
+              <>
+                <div className="hidden sm:block overflow-x-auto max-h-72 overflow-y-auto rounded-xl border border-slate-800/60">
+                  <table className="w-full text-left text-xs min-w-[480px]">
+                    <thead className="sticky top-0 bg-[#12141C]">
+                      <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
+                        <th className="px-3 py-2 font-bold">Top Seller</th>
+                        <th className="px-3 py-2 font-bold text-right">Penjualan</th>
+                        <th className="px-3 py-2 font-bold text-right">Pajak</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {tax.topSellers.map((s) => (
+                        <tr key={s.sellerId} className="border-b border-slate-800/40 hover:bg-slate-800/20">
+                          <td className="px-3 py-2 font-semibold text-slate-200">
+                            <div className="flex items-center gap-2">
+                              <Avatar url={avatarFor(s.sellerId, s.avatarUrl)} name={s.name} />
+                              <span>{s.name}</span>
+                            </div>
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono text-slate-300">{formatFullMoney(s.volume)}</td>
+                          <td className="px-3 py-2 text-right font-mono font-bold text-emerald-400">
+                            +{formatFullMoney(s.tax)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="sm:hidden max-h-72 overflow-y-auto space-y-1.5">
+                  {tax.topSellers.map((s) => (
+                    <div key={s.sellerId} className="flex items-center gap-2.5 bg-[#12141C] border border-slate-800/60 rounded-xl px-2.5 py-2">
+                      <Avatar url={avatarFor(s.sellerId, s.avatarUrl)} name={s.name} />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-semibold text-slate-200" title={s.name}>{s.name}</div>
+                        <div className="font-mono text-[10px] text-slate-500">jual {formatFullMoney(s.volume)}</div>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <div className="font-mono text-xs font-bold text-emerald-400">+{formatFullMoney(s.tax)}</div>
+                        <div className="text-[9px] uppercase text-slate-600">pajak</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
             )}
 
             {tax.recent.length > 0 && (
@@ -1115,7 +1223,7 @@ export default function TrackingPanel() {
                 <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1.5 flex items-center gap-1">
                   <History className="w-3 h-3" /> Penjualan kena pajak terbaru
                 </div>
-                <div className="overflow-x-auto max-h-72 overflow-y-auto rounded-xl border border-slate-800/60">
+                <div className="hidden sm:block overflow-x-auto max-h-72 overflow-y-auto rounded-xl border border-slate-800/60">
                   <table className="w-full text-left text-xs min-w-[560px]">
                     <thead className="sticky top-0 bg-[#12141C]">
                       <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
@@ -1152,6 +1260,27 @@ export default function TrackingPanel() {
                       ))}
                     </tbody>
                   </table>
+                </div>
+                <div className="sm:hidden max-h-72 overflow-y-auto space-y-1.5">
+                  {tax.recent.map((t) => (
+                    <div key={t.txId} className="flex items-center gap-2.5 bg-[#12141C] border border-slate-800/60 rounded-xl px-2.5 py-2">
+                      <div className="w-6 h-6 shrink-0 flex items-center justify-center">
+                        <ItemIcon itemCode={t.itemCode} size="sm" className="w-full h-full object-contain" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-semibold text-slate-200" title={getItemName(t.itemCode)}>{getItemName(t.itemCode)}</div>
+                        <div className="flex items-center gap-1.5 text-[10px] text-slate-500 min-w-0">
+                          <Avatar url={avatarFor(t.sellerId, t.sellerAvatar)} name={t.sellerName} />
+                          <span className="truncate">{t.sellerName}</span>
+                          <span className="text-slate-600 shrink-0">· {formatDate(t.soldAt)}</span>
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <div className="font-mono text-xs font-bold text-emerald-400">+{formatFullMoney(t.tax)}</div>
+                        <div className="font-mono text-[9px] text-slate-500">laku {formatFullMoney(t.money)}</div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
@@ -1242,14 +1371,14 @@ export default function TrackingPanel() {
             </div>
 
             {/* FIFO REALIZED — hanya yang sudah laku (stok awal = 0) */}
-            <div className="bg-[#12141C] border border-emerald-500/25 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="bg-[#12141C] border border-emerald-500/25 rounded-2xl p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div>
-                <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Realized FIFO (yang sudah laku)</div>
+                <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Realized FIFO</div>
                 <div className={`text-xl font-black font-mono mt-0.5 ${fifoRealized >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                   {fifoLoading ? '…' : `${fifoRealized >= 0 ? '+' : ''}${formatMoney(fifoRealized)}`}
                 </div>
               </div>
-              <div className="text-right text-[11px] font-mono space-y-0.5">
+              <div className="text-left sm:text-right text-[11px] font-mono space-y-0.5">
                 <div className="text-slate-400">{fifoFlips.length} flip · win {fifoWinRate.toFixed(0)}%</div>
                 <div className="text-slate-500">
                   <span className="text-emerald-400/80">+{formatMoney(fifoGross.win)} ({fifoGross.winCount})</span>
@@ -1264,7 +1393,7 @@ export default function TrackingPanel() {
                 <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
                   Flip selesai (FIFO)
                 </div>
-                <div className="overflow-x-auto max-h-30 overflow-y-auto rounded-xl border border-slate-800/60">
+                <div className="hidden sm:block overflow-x-auto max-h-30 overflow-y-auto rounded-xl border border-slate-800/60">
                   <table className="w-full text-left text-[11px] min-w-0">
                     <thead className="sticky top-0 bg-[#12141C]">
                       <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
@@ -1277,7 +1406,7 @@ export default function TrackingPanel() {
                       </tr>
                     </thead>
                     <tbody>
-                      {[...fifoFlips].sort((a, b) => b.sellTime - a.sellTime).slice(0, 30).map((f, i) => (
+                      {fifoRecent.map((f, i) => (
                         <tr key={i} className="border-b border-slate-800/40 hover:bg-slate-800/20">
                           <td className="px-2 py-1.5">
                             <div className="flex items-center gap-1.5">
@@ -1298,6 +1427,25 @@ export default function TrackingPanel() {
                       ))}
                     </tbody>
                   </table>
+                </div>
+                <div className="sm:hidden max-h-72 overflow-y-auto space-y-1.5">
+                  {fifoRecent.map((f, i) => (
+                    <div key={i} className="flex items-center gap-2.5 bg-[#12141C] border border-slate-800/60 rounded-xl px-2.5 py-2">
+                      <div className="w-6 h-6 shrink-0 flex items-center justify-center">
+                        <ItemIcon itemCode={f.itemCode} size="sm" className="w-full h-full object-contain" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-semibold text-slate-200" title={getItemName(f.itemCode)}>{getItemName(f.itemCode)}</div>
+                        <div className="font-mono text-[10px] text-slate-500 truncate">
+                          {f.buyQty.toLocaleString('id-ID')}u · <span className="text-amber-300">{formatUnitPrice(f.buyUnitPrice)}</span> → <span className="text-sky-300">{formatUnitPrice(f.sellUnitPrice)}</span>
+                        </div>
+                        <div className="font-mono text-[9px] text-slate-600">{formatDate(new Date(f.sellTime).toISOString())}</div>
+                      </div>
+                      <div className={`shrink-0 text-right font-mono text-xs font-bold ${f.profit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {f.profit >= 0 ? '+' : ''}{formatFullMoney(f.profit)}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
@@ -1363,38 +1511,58 @@ export default function TrackingPanel() {
             )}
 
             {pnl.items.length > 0 && (
-              <div className="overflow-x-auto max-h-30 overflow-y-auto rounded-xl border border-slate-800/60">
-                <table className="w-full text-left text-xs min-w-[520px]">
-                  <thead className="sticky top-0 bg-[#12141C]">
-                    <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
-                      <th className="px-3 py-2 font-bold">Item</th>
-                      <th className="px-3 py-2 font-bold text-right">Beli</th>
-                      <th className="px-3 py-2 font-bold text-right">Jual</th>
-                      <th className="px-3 py-2 font-bold text-right">Net</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pnl.items.map((it) => (
-                      <tr key={it.itemCode} className="border-b border-slate-800/40 hover:bg-slate-800/20">
-                        <td className="px-3 py-2">
-                          <div className="flex items-center gap-2">
-                            <div className="w-5 h-5 shrink-0 flex items-center justify-center">
-                              <ItemIcon itemCode={it.itemCode} size="sm" className="w-full h-full object-contain" />
-                            </div>
-                            <span className="font-semibold text-slate-200">{getItemName(it.itemCode)}</span>
-                            <span className="text-[10px] text-slate-500 font-mono">{it.tx}×</span>
-                          </div>
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono text-rose-300">{formatFullMoney(it.buy)}</td>
-                        <td className="px-3 py-2 text-right font-mono text-emerald-300">{formatFullMoney(it.sell)}</td>
-                        <td className={`px-3 py-2 text-right font-mono font-bold ${it.net >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                          {it.net >= 0 ? '+' : ''}{formatFullMoney(it.net)}
-                        </td>
+              <>
+                <div className="hidden sm:block overflow-x-auto max-h-30 overflow-y-auto rounded-xl border border-slate-800/60">
+                  <table className="w-full text-left text-xs min-w-[520px]">
+                    <thead className="sticky top-0 bg-[#12141C]">
+                      <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
+                        <th className="px-3 py-2 font-bold">Item</th>
+                        <th className="px-3 py-2 font-bold text-right">Beli</th>
+                        <th className="px-3 py-2 font-bold text-right">Jual</th>
+                        <th className="px-3 py-2 font-bold text-right">Net</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {pnl.items.map((it) => (
+                        <tr key={it.itemCode} className="border-b border-slate-800/40 hover:bg-slate-800/20">
+                          <td className="px-3 py-2">
+                            <div className="flex items-center gap-2">
+                              <div className="w-5 h-5 shrink-0 flex items-center justify-center">
+                                <ItemIcon itemCode={it.itemCode} size="sm" className="w-full h-full object-contain" />
+                              </div>
+                              <span className="font-semibold text-slate-200">{getItemName(it.itemCode)}</span>
+                              <span className="text-[10px] text-slate-500 font-mono">{it.tx}×</span>
+                            </div>
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono text-rose-300">{formatFullMoney(it.buy)}</td>
+                          <td className="px-3 py-2 text-right font-mono text-emerald-300">{formatFullMoney(it.sell)}</td>
+                          <td className={`px-3 py-2 text-right font-mono font-bold ${it.net >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            {it.net >= 0 ? '+' : ''}{formatFullMoney(it.net)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="sm:hidden max-h-72 overflow-y-auto space-y-1.5">
+                  {pnl.items.map((it) => (
+                    <div key={it.itemCode} className="flex items-center gap-2.5 bg-[#12141C] border border-slate-800/60 rounded-xl px-2.5 py-2">
+                      <div className="w-6 h-6 shrink-0 flex items-center justify-center">
+                        <ItemIcon itemCode={it.itemCode} size="sm" className="w-full h-full object-contain" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-semibold text-slate-200" title={getItemName(it.itemCode)}>{getItemName(it.itemCode)}</div>
+                        <div className="font-mono text-[10px] text-slate-500">
+                          {it.tx}× · beli <span className="text-rose-300">{formatFullMoney(it.buy)}</span> · jual <span className="text-emerald-300">{formatFullMoney(it.sell)}</span>
+                        </div>
+                      </div>
+                      <div className={`shrink-0 text-right font-mono text-xs font-bold ${it.net >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {it.net >= 0 ? '+' : ''}{formatFullMoney(it.net)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
             )}
 
             {(pnl.recent?.length || 0) > 0 && (
@@ -1402,7 +1570,7 @@ export default function TrackingPanel() {
                 <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
                   Riwayat transaksi
                 </div>
-                <div className="overflow-x-auto max-h-30 overflow-y-auto rounded-xl border border-slate-800/60">
+                <div className="hidden sm:block overflow-x-auto max-h-30 overflow-y-auto rounded-xl border border-slate-800/60">
                   <table className="w-full text-left text-[11px] min-w-0">
                     <thead className="sticky top-0 bg-[#12141C]">
                       <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
@@ -1444,6 +1612,30 @@ export default function TrackingPanel() {
                       ))}
                     </tbody>
                   </table>
+                </div>
+                <div className="sm:hidden max-h-72 overflow-y-auto space-y-1.5">
+                  {pnl.recent.map((t, i) => (
+                    <div key={`${t.at}-${i}`} className="flex items-center gap-2.5 bg-[#12141C] border border-slate-800/60 rounded-xl px-2.5 py-2">
+                      <div className="w-6 h-6 shrink-0 flex items-center justify-center">
+                        <ItemIcon itemCode={t.itemCode} size="sm" className="w-full h-full object-contain" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="truncate text-xs font-semibold text-slate-200" title={getItemName(t.itemCode)}>{getItemName(t.itemCode)}</span>
+                          {t.side === 'both' ? (
+                            <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-slate-700 text-slate-200 shrink-0">B+J</span>
+                          ) : t.side === 'sell' ? (
+                            <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-rose-500/15 text-rose-400 shrink-0">JUAL</span>
+                          ) : (
+                            <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-emerald-500/15 text-emerald-400 shrink-0">BELI</span>
+                          )}
+                        </div>
+                        <div className="truncate text-[10px] text-slate-500" title={donorName(t.counterpartyId, t.counterpartyName)}>{donorName(t.counterpartyId, t.counterpartyName)} · {formatDate(t.at)}</div>
+                        <div className="font-mono text-[9px] text-slate-600">{t.quantity.toLocaleString('id-ID')} × {formatUnitPrice(t.unitPrice)}</div>
+                      </div>
+                      <span className="shrink-0 font-mono text-xs text-slate-200">{formatFullMoney(t.money)}</span>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
@@ -1555,6 +1747,35 @@ export default function TrackingPanel() {
               </div>
             </div>
 
+            {costs.government && (
+              <div className="bg-[#12141C] border border-amber-500/25 rounded-2xl p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Gaji pemerintahan</div>
+                  <div className="flex items-baseline gap-1">
+                    <span className="text-lg font-black font-mono text-amber-300">{formatMoney(costs.government.total)}</span>
+                    <span className="text-[10px] text-slate-500">/hari</span>
+                  </div>
+                </div>
+                <div className="text-[9px] text-slate-600 mt-0.5">
+                  core dev {formatMoney(costs.government.coreDevelopment)}
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mt-2.5">
+                  {costs.government.roles.map((r) => (
+                    <div key={r.role} className="bg-[#0C0D13] border border-slate-800 rounded-xl p-2 min-w-0">
+                      <div className="text-[9px] text-slate-500 uppercase font-bold truncate">{GOV_ROLE_LABEL[r.role] || r.role}</div>
+                      <div className="text-[11px] font-semibold text-slate-200 truncate mt-0.5" title={r.username || '—'}>
+                        {r.userId ? r.username || r.userId.slice(0, 8) : 'kosong'}
+                      </div>
+                      <div className={`text-[11px] font-mono mt-0.5 ${r.userId ? 'text-amber-300' : 'text-slate-600'}`}>
+                        {r.userId ? formatMoney(r.wage) : '—'}
+                      </div>
+                      <div className="text-[9px] text-slate-600 font-mono">{r.percent}% dev</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-3 gap-2.5 text-center">
               <div className="bg-[#12141C] border border-slate-800 rounded-xl p-2">
                 <div className="text-[9px] text-slate-500 uppercase font-bold">Aliansi</div>
@@ -1587,7 +1808,7 @@ export default function TrackingPanel() {
                   </span>
                 </button>
                 {oilOpen && (
-              <div className="overflow-x-auto max-h-72 overflow-y-auto">
+              <div className="hidden sm:block overflow-x-auto max-h-72 overflow-y-auto">
                 <table className="w-full text-left text-xs min-w-[520px]">
                   <thead className="sticky top-0 bg-[#12141C]">
                     <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
@@ -1626,7 +1847,38 @@ export default function TrackingPanel() {
                   </tbody>
                 </table>
                 </div>
-              )}
+                )}
+                {oilOpen && (
+                <div className="sm:hidden max-h-72 overflow-y-auto space-y-1.5 p-2">
+                  {costs.oil.regions.map((r) => {
+                    const cell = (u: { level: number; runLevel: number; status: string; running: boolean; oilPerHour: number } | null | undefined) => {
+                      if (!u || (!u.level && !u.runLevel)) return <span className="text-slate-600">—</span>;
+                      const on = !!u.running;
+                      const lv = on ? u.runLevel : u.level;
+                      return (
+                        <span className="inline-flex items-center gap-1" title={on ? 'Upkeep jalan' : `Terbangun Lv${u.level}, upkeep mati (${u.status})`}>
+                          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${on ? 'bg-emerald-400' : 'bg-slate-600'}`} />
+                          Lv{lv} · {formatFullMoney(u.oilPerHour)}
+                        </span>
+                      );
+                    };
+                    return (
+                      <div key={r.regionId} className="bg-[#12141C] border border-slate-800/60 rounded-xl px-2.5 py-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="min-w-0 truncate text-xs font-semibold text-slate-200">{r.name}</span>
+                          <span className="shrink-0 font-mono text-xs font-bold text-orange-300">{formatFullMoney(r.oilPerHour)}/jam</span>
+                        </div>
+                        <div className="mt-0.5 font-mono text-[10px] text-slate-500">Dev <span className="text-slate-400">{formatFullMoney(r.development)}</span></div>
+                        <div className="mt-1 grid grid-cols-3 gap-1 text-[10px] font-mono text-slate-300">
+                          <div><div className="text-[9px] uppercase text-slate-600">Bunker</div>{cell(r.upgrades.bunker)}</div>
+                          <div><div className="text-[9px] uppercase text-slate-600">Base</div>{cell(r.upgrades.base)}</div>
+                          <div><div className="text-[9px] uppercase text-slate-600">PC</div>{cell(r.upgrades.pacificationCenter)}</div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                )}
               </div>
             )}
 
@@ -1669,7 +1921,9 @@ export default function TrackingPanel() {
               </div>
             </div>
 
-            {spendDays.length > 0 && (
+            <div className="grid lg:grid-cols-2 gap-3 items-start">
+              <div>
+              {spendDays.length > 0 && (
               <ErrorBoundary label="Paper keluar">
               <div>
                 <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
@@ -1791,8 +2045,96 @@ export default function TrackingPanel() {
                   })()}
                 </div>
               </div>
-            </ErrorBoundary>
-          )}
+              </ErrorBoundary>
+              )}
+              </div>
+              <div>
+                <div className="rounded-xl border border-slate-800/60 overflow-hidden bg-[#12141C]">
+            <div className="px-3 py-2 border-b border-slate-800/60 flex items-center justify-between gap-2">
+              <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Pengeluaran Perang sejak 1 Okt</span>
+              <span className="text-[10px] text-slate-500 shrink-0">{costs?.war?.count || 0} aktifitas</span>
+            </div>
+            <div className="px-3 py-2.5">
+              <div className={`text-xl font-black font-mono ${(costs?.war?.total || 0) > 0 ? 'text-rose-400' : 'text-slate-600'}`}>
+                {formatMoney(costs?.war?.total || 0)}
+              </div>
+              <div className="text-[9px] mt-0.5 flex items-center gap-2 flex-wrap">
+                <span className="text-rose-500">bounty {formatMoney(costs?.war?.bounty || 0)}</span>
+                <span className="text-slate-600">+</span>
+                <span className="text-blue-400">contract {formatMoney(costs?.war?.contract || 0)}</span>
+              </div>
+            </div>
+            {(costs?.war?.weeks?.length || 0) > 0 && (
+              <div className="border-t border-slate-800/40 space-y-1 p-1.5">
+                {costs!.war!.weeks.map((w, wi) => {
+                  const wOpen = warOpenWeek === null ? wi === 0 : warOpenWeek === w.label;
+                  return (
+                    <div key={w.label} className="rounded-xl border border-slate-800/60 overflow-hidden">
+                      <button
+                        onClick={() => setWarOpenWeek(wOpen ? '__none__' : w.label)}
+                        className="w-full flex items-center justify-between gap-2 px-3 py-2 bg-[#12141C] hover:bg-slate-800/30 transition cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <ChevronRight className={`w-3.5 h-3.5 text-slate-500 transition-transform ${wOpen ? 'rotate-90' : ''}`} />
+                          <span className="text-xs font-black text-slate-100">{w.label}</span>
+                          <span className="text-[10px] text-slate-500">{w.count} aktifitas</span>
+                        </span>
+                        <span className="text-xs font-black font-mono text-rose-400 shrink-0">
+                          {formatMoney(w.total)}
+                        </span>
+                      </button>
+                      {wOpen && (
+                        <div className="space-y-1 p-1.5 border-t border-slate-800/40">
+                          {w.days.map((d) => {
+                            const dOpen = warOpenDay === `${w.label}|${d.label}`;
+                            return (
+                              <div key={d.label} className="rounded-xl border border-slate-800/60 overflow-hidden">
+                                <button
+                                  onClick={() => setWarOpenDay(dOpen ? null : `${w.label}|${d.label}`)}
+                                  className="w-full flex items-center justify-between gap-2 px-3 py-2 bg-[#12141C] hover:bg-slate-800/30 transition cursor-pointer"
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <ChevronRight className={`w-3.5 h-3.5 text-slate-500 transition-transform ${dOpen ? 'rotate-90' : ''}`} />
+                                    <span className="text-xs font-bold text-slate-200 truncate">{d.label}</span>
+                                    <span className="text-[10px] text-slate-500">{d.count} aktifitas</span>
+                                  </span>
+                                  <span className="text-xs font-black font-mono text-rose-400 shrink-0">
+                                    {formatMoney(d.total)}
+                                  </span>
+                                </button>
+                                {dOpen && (
+                                  <div className="divide-y divide-slate-800/40">
+                                    {d.items.map((it, i) => (
+                                      <div key={i} className="flex items-center justify-between gap-2 px-3 py-2 hover:bg-slate-800/20">
+                                        <div className="min-w-0">
+                                          <div className="text-xs font-semibold text-slate-200 truncate">{it.region || 'Region tak diketahui'}</div>
+                                          <div className="text-[10px] text-slate-500 font-mono flex items-center gap-1.5 flex-wrap">
+                                            <span className="text-rose-400">bounty {formatMoney(it.bounty)}</span>
+                                            <span className="text-slate-600">·</span>
+                                            <span className="text-blue-400">contract {formatMoney(it.contract)}</span>
+                                            <span className="text-slate-600">· {formatDate(it.at)}</span>
+                                          </div>
+                                        </div>
+                                        <div className={`font-mono text-[11px] font-bold shrink-0 ${(it.total || 0) > 0 ? 'text-rose-400' : 'text-slate-600'}`}>
+                                          {formatMoney(it.total)}
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+                </div>
+              </div>
+            </div>
           </div>
         )}
       </div>

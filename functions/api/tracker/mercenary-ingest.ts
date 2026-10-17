@@ -57,7 +57,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     let scanned = 0;
     const rows: Record<string, any>[] = [];
     for (let page = 0; page < pages; page++) {
-      const input: Record<string, any> = { status: 'won', forCountry: countryId, limit: 100 };
+      const input: Record<string, any> = { status: 'won', countryId, limit: 50 };
       if (cursor) input.cursor = cursor;
       const json = await callApi2OrCommunity('mercenaryContractAuction.getPaginatedAuctions', input, env, 10000);
       if (!json) break;
