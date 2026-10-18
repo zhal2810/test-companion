@@ -167,7 +167,8 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
   const points = Array.isArray(item.points) ? item.points : [];
   const chartData = points.map((price, index) => ({ index, price }));
 
-  // WarEra Pulse hanya mendukung 'week' (7D · 1H, 168 candle) dan 'month' (30D · 12H, 61 candle) -> 24H pakai week lalu slice 24
+  // Range server: 'week' (7D · 1H) dan 'month' (30D · 1H) — semua candle 1 jam.
+  // 24H pakai week lalu slice rolling 24 jam di filteredCandles.
 
   // Detail item via 1 request batch (item-detail): candles + topOrders +
   // orderbook + trades. 1 poll 15 dtk menggantikan 4 interval lama (60s/15s/15s/8s).
@@ -422,7 +423,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
       // biar chart tetap bisa digambar.
       return win.length >= 2 ? win : sortedCandles.slice(-24);
     }
-    // 'week' (7D · 1H) dan 'month' (30D · 12H) menampilkan semua candle yang ditarik
+    // 'week' (7D · 1H) dan 'month' (30D · 1H) menampilkan semua candle yang ditarik
     return sortedCandles;
   }, [sortedCandles, displayTf]);
 

@@ -538,7 +538,7 @@ export default function MarketIntel({ token, paused = false }: MarketIntelProps)
           <div className="flex items-center gap-2 mb-0.5">
             <TrendingUp className="w-4 h-4 text-sky-400" />
             <h3 className="text-sm font-bold tracking-tight text-white uppercase">
-              Bursa Komoditas Real-time
+              Item-Market
             </h3>
           </div>
         </div>

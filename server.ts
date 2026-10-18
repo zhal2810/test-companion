@@ -736,8 +736,11 @@ async function startServer() {
       const stopAt = frontier?.newest_seen_at ? new Date(frontier.newest_seen_at).getTime() : 0;
       // Cursor eksplisit = lanjutan backfill mundur: abaikan frontier.
       // Tanpa cursor = mode delta: berhenti saat menyentuh zona tersimpan.
+      // stopBefore (ISO) = lantai waktu fold untuk backfill (dev-only):
+      // cegah cursor-mode mengumpulkan tx di bawah jendela backfill yang dihapus.
       const txs: CandleTx[] = [];
       const resumeCursor: string | null = (req.query.cursor as string) || null;
+      const stopBeforeMs = Number(new Date(String(req.query.stopBefore || '')).getTime());
       let cursor: string | null = resumeCursor;
       let done = false, scanned = 0;
       let oldestSeen: string | null = null;
@@ -760,6 +763,7 @@ async function startServer() {
           if (!Number.isFinite(t)) continue;
           oldestSeen = oldestSeen && new Date(oldestSeen).getTime() < t ? oldestSeen : new Date(t).toISOString();
           if (!resumeCursor && stopAt && t <= stopAt) { stopChunk = true; break; }
+          if (Number.isFinite(stopBeforeMs) && t < stopBeforeMs) { stopChunk = true; break; }
           scanned++;
           const money = Number(tx?.money) || 0;
           const qty = Number(tx?.quantity) || 0;
@@ -819,15 +823,16 @@ async function startServer() {
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
     if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
     const itemCode = String(req.query.itemCode || '').trim();
-    const { tf, days } = tfSpec(String(req.query.tf || 'week'));
+    const range = String(req.query.tf || 'week').toLowerCase() === 'month' ? 'month' : 'week';
+    const { tf, days } = tfSpec(range);
     if (!isValidItemCode(itemCode)) return res.status(400).json({ success: false, error: 'itemCode tidak valid' });
     try {
       const since = new Date(Date.now() - days * 86400000).toISOString();
-      const rows: any[] = await sbDev(sbUrl, sbKey, `bursa_candles?item_code=eq.${itemCode}&tf=eq.${tf}&bucket_start=gte.${encodeURIComponent(since)}&select=bucket_start,open,high,low,close,volume,tx_count&order=bucket_start.asc&limit=500`).catch(() => []);
+      const rows: any[] = await sbDev(sbUrl, sbKey, `bursa_candles?item_code=eq.${itemCode}&tf=eq.${tf}&bucket_start=gte.${encodeURIComponent(since)}&select=bucket_start,open,high,low,close,volume,tx_count&order=bucket_start.asc&limit=1000`).catch(() => []);
       const candles = rows
         .map((r: any) => ({ time: Math.floor(new Date(r.bucket_start).getTime() / 1000), open: Number(r.open) || 0, high: Number(r.high) || 0, low: Number(r.low) || 0, close: Number(r.close) || 0, volume: Number(r.volume) || 0 }))
         .filter((c) => c.time > 0 && c.close > 0);
-      res.json({ success: candles.length > 0, data: { itemCode, tf: tf === '1h' ? 'week' : 'month', count: candles.length, candles } });
+      res.json({ success: candles.length > 0, data: { itemCode, tf: range, count: candles.length, candles } });
     } catch (err: any) {
       console.error('[Tracker Candles] Error:', err);
       res.status(502).json({ success: false, error: 'Gagal mengambil candle' });
@@ -974,7 +979,7 @@ async function startServer() {
     const itemCode = String(req.query.itemCode || '').trim();
     if (!isValidItemCode(itemCode)) return res.status(400).json({ success: false, error: 'itemCode tidak valid' });
     const tfMonth = String(req.query.tf || 'week').toLowerCase() === 'month';
-    const candleTf = tfMonth ? '12h' : '1h';
+    const candleTf = '1h';
     const candleDays = tfMonth ? 30 : 7;
     try {
       const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -990,7 +995,7 @@ async function startServer() {
           batchKey,
           15000,
         ),
-        sbDev(sbUrl, sbKey, `bursa_candles?item_code=eq.${itemCode}&tf=eq.${candleTf}&bucket_start=gte.${encodeURIComponent(new Date(Date.now() - candleDays * 86400000).toISOString())}&select=bucket_start,open,high,low,close,volume,tx_count&order=bucket_start.asc&limit=500`).catch(() => []),
+        sbDev(sbUrl, sbKey, `bursa_candles?item_code=eq.${itemCode}&tf=eq.${candleTf}&bucket_start=gte.${encodeURIComponent(new Date(Date.now() - candleDays * 86400000).toISOString())}&select=bucket_start,open,high,low,close,volume,tx_count&order=bucket_start.asc&limit=1000`).catch(() => []),
       ]);
       let [priceJson, topJson, txJson] = batchRes as any[];
       if (!priceJson) priceJson = await callCommunity('itemTrading.getPrices', {}, 6000);

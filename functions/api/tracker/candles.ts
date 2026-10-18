@@ -2,7 +2,7 @@
 // Cloudflare Pages Function: candle Bursa buatan sendiri (pengganti Pulse).
 //
 // GET /api/tracker/candles?itemCode=fish&tf=week  -> 1H x 7 hari (168)
-// GET /api/tracker/candles?itemCode=fish&tf=month -> 12H x 30 hari (61)
+// GET /api/tracker/candles?itemCode=fish&tf=month -> 1H x 30 hari (720)
 // Respons { candles: [{time, open, high, low, close, volume}] } — IDENTIK
 // format Pulse sehingga chart existing jalan tanpa diubah.
 import { getSupabaseCreds, sbSelect } from '../_shared/supabase';
@@ -35,7 +35,10 @@ export const onRequestGet: PagesFunction = async (context) => {
   const headers = getCorsHeaders(request);
   const url = new URL(request.url);
   const itemCode = (url.searchParams.get('itemCode') || '').trim();
-  const { tf, days } = tfSpec(url.searchParams.get('tf') || 'week');
+  // Range request (week|month) dipakai untuk cache key & echo payload — tf DB
+  // selalu '1h' sekarang, jadi slug cache harus berbasis range, bukan tf.
+  const range = (url.searchParams.get('tf') || 'week').toLowerCase() === 'month' ? 'month' : 'week';
+  const { tf, days } = tfSpec(range);
 
   if (!isValidItemCode(itemCode)) {
     return Response.json({ success: false, error: 'itemCode tidak valid' }, { status: 400, headers });
@@ -53,7 +56,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     const cache = caches.default;
     const base = new URL(request.url);
     base.search = '';
-    const slug = `candles:${itemCode}:${tf}`.replace(/[^a-zA-Z0-9:_-]/g, '_');
+    const slug = `candles:${itemCode}:${range}`.replace(/[^a-zA-Z0-9:_-]/g, '_');
     const cacheKey = new URL(base);
     cacheKey.pathname = `/__tracker_candles/${slug}`;
     if (!url.searchParams.has('_')) {
@@ -73,7 +76,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     const rows: any[] = await sbSelect(
       creds,
       'bursa_candles',
-      `item_code=eq.${itemCode}&tf=eq.${tf}&bucket_start=gte.${encodeURIComponent(since)}&select=bucket_start,open,high,low,close,volume,tx_count&order=bucket_start.asc&limit=500`,
+      `item_code=eq.${itemCode}&tf=eq.${tf}&bucket_start=gte.${encodeURIComponent(since)}&select=bucket_start,open,high,low,close,volume,tx_count&order=bucket_start.asc&limit=1000`,
     ).catch(() => []);
 
     const candles = rows
@@ -89,7 +92,7 @@ export const onRequestGet: PagesFunction = async (context) => {
 
     const payload = {
       success: candles.length > 0,
-      data: { itemCode, tf: tf === '1h' ? 'week' : 'month', count: candles.length, candles },
+      data: { itemCode, tf: range, count: candles.length, candles },
     };
 
     try {

@@ -189,9 +189,10 @@ export const onRequestGet: PagesFunction = async (context) => {
   const headers = getCorsHeaders(request);
   const url = new URL(request.url);
   const itemCode = (url.searchParams.get('itemCode') || '').trim();
-  // tf week -> 1H x 7 hari (dipakai view day+week); month -> 12H x 30 hari.
+  // tf week -> 1H x 7 hari (dipakai view day+week); month -> 1H x 30 hari.
+  // Semua view kini memakai candle 1h; hanya rentang yang berbeda.
   const tfMonth = (url.searchParams.get('tf') || 'week').toLowerCase() === 'month';
-  const candleTf = tfMonth ? '12h' : '1h';
+  const candleTf = '1h' as const;
   const candleDays = tfMonth ? 30 : 7;
 
   if (!isValidItemCode(itemCode)) {
@@ -210,7 +211,10 @@ export const onRequestGet: PagesFunction = async (context) => {
     const cache = caches.default;
     const base = new URL(request.url);
     base.search = '';
-    const slug = `itemdetail:${itemCode}`.replace(/[^a-zA-Z0-9:_-]/g, '_');
+    // Slug memuat range (week/month) — keduanya kini memakai tf 1h, tanpa
+    // range di cache key, cache week & month saling tabrakan.
+    const rangeLabel = tfMonth ? 'month' : 'week';
+    const slug = `itemdetail:${itemCode}:${rangeLabel}`.replace(/[^a-zA-Z0-9:_-]/g, '_');
     const cacheKey = new URL(base);
     cacheKey.pathname = `/__tracker_itemdetail/${slug}`;
     if (!url.searchParams.has('_')) {
@@ -242,7 +246,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       sbSelect(
         creds,
         'bursa_candles',
-        `item_code=eq.${itemCode}&tf=eq.${candleTf}&bucket_start=gte.${encodeURIComponent(new Date(Date.now() - candleDays * 86400000).toISOString())}&select=bucket_start,open,high,low,close,volume,tx_count&order=bucket_start.asc&limit=500`,
+        `item_code=eq.${itemCode}&tf=eq.${candleTf}&bucket_start=gte.${encodeURIComponent(new Date(Date.now() - candleDays * 86400000).toISOString())}&select=bucket_start,open,high,low,close,volume,tx_count&order=bucket_start.asc&limit=1000`,
       ).catch(() => []),
     ]);
     let [priceJson, topJson, txJson] = batchRes as any[];

@@ -89,5 +89,6 @@ export function isValidItemCode(v: string): boolean {
 }
 
 export function tfSpec(tf: string): { tf: CandleTF; days: number } {
-  return tf === 'month' ? { tf: '12h', days: 30 } : { tf: '1h', days: 7 };
+  // month & week sama-sama candle 1h; month hanya rentang lebih panjang (30 hari).
+  return tf === 'month' ? { tf: '1h', days: 30 } : { tf: '1h', days: 7 };
 }
