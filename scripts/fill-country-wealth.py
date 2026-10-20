@@ -1,4 +1,10 @@
-"""Isi country_wealth (+rank) & active_population dari API live per negara (PATCH).
+"""Refresh baris tabel countries dari API live per negara (PATCH).
+
+Selain country_wealth (+rank), active_population, pajak & item spesialis,
+juga me-refresh baris penuh bila API mengembalikannya: average_development,
+current_development, core_development, current_population, money, enemy,
+alliance_id, defensive_pacts, ruling_party + captured_at = now — supaya
+label "DE · snapshot <tanggal>" di tab Negara tidak basi (bug 14 Okt).
 
 Pemakaian:
   python3 scripts/fill-country-wealth.py              # semua (180 negara)
@@ -8,11 +14,13 @@ Butuh: pip install warera-client (fallback: dev server lokal via DEV_BASE).
 Kredensial Supabase: env (.env lokal / GitHub Secrets), bukan file wajib.
 """
 import json
+import math
 import os
 import sys
 import time
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 
 try:
     from warera.sync import WareraClient
@@ -76,12 +84,51 @@ def sb_patch_country(cid, body):
     urllib.request.urlopen(req, timeout=30).read()
 
 
+API2_URL = "https://api2.warera.io/trpc/country.getCountryById"
+# WAJIB User-Agent browser — urllib default diblokir 403 oleh api2.
+API2_HEADERS = {
+    "Content-Type": "application/json",
+    "Accept": "application/json",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+}
+
+# Field model warera-client (snake_case) -> kunci respons api2 (camelCase).
+WARERA_EXTRA_FIELDS = {
+    "averageDevelopment": "average_development",
+    "currentDevelopment": "current_development",
+    "coreDevelopment": "core_development",
+    "money": "money",
+    "enemy": "enemy",
+    "allianceId": "alliance_id",
+    "rulingParty": "ruling_party",
+    "defensivePacts": "defensive_pacts",
+}
+
+
+def direct_country(cid, attempts=3):
+    """api2 langsung -> objek penuh (dev/pop/kas/relasi) utk refresh baris countries."""
+    data = json.dumps({"countryId": cid}).encode()
+    last = ""
+    for i in range(attempts):
+        try:
+            req = urllib.request.Request(API2_URL, data=data, method="POST", headers=API2_HEADERS)
+            body = json.loads(urllib.request.urlopen(req, timeout=20).read().decode())
+            node = (body.get("result") or {}).get("data")
+            if node:
+                return node
+            last = "data kosong"
+        except Exception as e:  # noqa: BLE001
+            last = str(e)[:120]
+        time.sleep(1.0 * (i + 1))
+    raise RuntimeError("api2: " + last)
+
+
 def api_country(cid):
     if HAS_WARERA_CLIENT and (DIRECT_API or not DEV_BASE):
         c = warera_client().country.get(cid)
         rk = (c.rankings.country_wealth if c.rankings else None)
         ap = (c.rankings.country_active_population if c.rankings else None)
-        return {
+        data = {
             "rankings": {
                 "countryWealth": {
                     "value": rk.value if rk else None,
@@ -93,20 +140,22 @@ def api_country(cid):
             },
             "currentPopulation": getattr(c, "current_population", None),
         }
+        # Model warera-client kadang ikut membawa dev/pop/kas/relasi (snake_case).
+        for camel, snake in WARERA_EXTRA_FIELDS.items():
+            v = getattr(c, snake, None)
+            if v is not None:
+                data[camel] = v
+        # Dev/pop belum ada -> tarik objek penuh dari api2 (utk captured_at).
+        # Gagal pun tidak masalah: wealth/pop tetap terpakai, captured_at tidak di-update.
+        if data.get("averageDevelopment") is None and DIRECT_API:
+            time.sleep(0.35)  # pacer: 180 panggilan api2 tambahan jangan ngebut
+            try:
+                return direct_country(cid)
+            except Exception:  # noqa: BLE001
+                pass
+        return data
     if DIRECT_API:
-        # api2 langsung (community proxy 403 dari IP datacenter/GitHub).
-        # WAJIB User-Agent browser — urllib default diblokir 403.
-        req = urllib.request.Request(
-            "https://api2.warera.io/trpc/country.getCountryById",
-            data=json.dumps({"countryId": cid}).encode(),
-            headers={
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
-            },
-        )
-        body = json.loads(urllib.request.urlopen(req, timeout=30).read().decode())
-        return body["result"]["data"]
+        return direct_country(cid)
     q = urllib.parse.urlencode({"countryId": cid})
     req = urllib.request.Request(
         DEV_BASE + "/api/players/country.getCountryById?" + q,
@@ -114,6 +163,47 @@ def api_country(cid):
     )
     body = json.loads(urllib.request.urlopen(req, timeout=30).read().decode())
     return body["result"]["data"]
+
+
+STATS = {"full": 0}
+
+
+def _pick(d, *keys):
+    """Nilai dari key pertama yang ikut dalam respons (None bila tak ada satupun)."""
+    for k in keys:
+        if k in d:
+            return d.get(k)
+    return None
+
+
+def _norm_num(v):
+    """Angka valid -> int bila bulat (kolom integer menolak '939.0'), else float."""
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(n):
+        return None
+    return int(n) if n.is_integer() else n
+
+
+def _set_num(body, col, d, *keys):
+    """PATCH kolom numerik hanya bila key ikut respons & nilainya angka valid."""
+    for k in keys:
+        if k not in d:
+            continue
+        n = _norm_num(d.get(k))
+        if n is not None:
+            body[col] = n
+        return
+
+
+def _set_raw(body, col, d, *keys):
+    """PATCH kolom bebas hanya bila key ikut respons (boleh None -> clear)."""
+    for k in keys:
+        if k in d:
+            body[col] = d.get(k)
+            return
 
 
 def fill(cid):
@@ -134,8 +224,9 @@ def fill(cid):
         body["country_wealth"] = wealth
     if wealth_rank is not None:
         body["country_wealth_rank"] = wealth_rank
-    if active is not None:
-        body["active_population"] = active
+    an = _norm_num(active)
+    if an is not None:
+        body["active_population"] = an
     # Item spesialis + bonus produksi
     si = d.get("specializedItem") or d.get("specialized_item")
     if si is not None:
@@ -153,6 +244,27 @@ def fill(cid):
         body["tax_selfwork"] = taxes.get("selfwork")
     if taxes.get("selfWork") is not None and body.get("tax_selfwork") is None:
         body["tax_selfwork"] = taxes.get("selfWork")
+    # Baris penuh: dev/pop/kas/relasi — hanya bila ikut dikembalikan API,
+    # supaya respons ringan (tanpa field ini) tidak menimpa jadi null.
+    _set_num(body, "average_development", d, "averageDevelopment", "average_development")
+    _set_num(body, "current_development", d, "currentDevelopment", "current_development")
+    _set_num(body, "core_development", d, "coreDevelopment", "core_development")
+    _set_num(body, "current_population", d, "currentPopulation", "current_population")
+    _set_num(body, "money", d, "money")
+    _set_raw(body, "enemy", d, "enemy", "enemy_id")
+    _set_raw(body, "alliance_id", d, "allianceId", "alliance_id")
+    _set_raw(body, "ruling_party", d, "rulingParty", "ruling_party")
+    pacts = _pick(d, "defensivePacts", "defensive_pacts")
+    if isinstance(pacts, list):
+        body["defensive_pacts"] = pacts
+
+    # captured_at = stempel "baris penuh terakhir diambil", dipakai label drawer
+    # tab Negara ("DE · snapshot 14 Okt"). Hanya di-update bila dev + pop benar-benar
+    # ikut di-refresh, biar label tidak pernah mengaku lebih baru dari isinya.
+    if "average_development" in body and "current_population" in body:
+        body["captured_at"] = datetime.now(timezone.utc).isoformat()
+        STATS["full"] += 1
+
     if body:
         sb_patch_country(cid, body)
     return wealth
@@ -177,7 +289,7 @@ def main(argv):
                 print(str(i) + "/" + str(len(ids)) + " ...", flush=True)
         except Exception as e:  # noqa: BLE001
             fail.append(cid[:8] + ":" + str(e)[:100])
-    print("done ok=" + str(ok) + " fail=" + str(len(fail)), flush=True)
+    print("done ok=" + str(ok) + " fail=" + str(len(fail)) + " full-refresh=" + str(STATS["full"]), flush=True)
     for f in fail[:10]:
         print("FAIL", f, flush=True)
 
