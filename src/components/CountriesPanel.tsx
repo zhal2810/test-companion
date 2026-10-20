@@ -346,8 +346,8 @@ export default function CountriesPanel() {
                 <td className="px-2 py-1.5 font-bold text-white whitespace-nowrap">
                   <span className="inline-flex items-center gap-1.5"><Flag code={e.code} name={e.name} />{e.name}</span>
                 </td>
-                <td className="px-2 py-1.5 text-right font-mono text-slate-300">{e.taxIncome ?? '—'}</td>
-                <td className="px-2 py-1.5 text-right font-mono text-slate-300">{e.taxMarket ?? '—'}</td>
+                <td className="px-2 py-1.5 text-right font-mono text-slate-300">{e.taxIncome != null ? `${e.taxIncome}%` : '—'}</td>
+                <td className="px-2 py-1.5 text-right font-mono text-slate-300">{e.taxMarket != null ? `${e.taxMarket}%` : '—'}</td>
                 <td className="px-2 py-1.5">
                   {e.item ? (
                     <span className="inline-flex items-center gap-1 text-slate-300">
@@ -355,7 +355,7 @@ export default function CountriesPanel() {
                     </span>
                   ) : <span className="text-slate-600">—</span>}
                 </td>
-                <td className="px-2 py-1.5 text-right font-mono text-slate-300">{e.bonus ?? '—'}</td>
+                <td className="px-2 py-1.5 text-right font-mono text-slate-300">{e.bonus != null ? `${e.bonus}%` : '—'}</td>
                 <td className="px-2 py-1.5 text-right font-mono text-slate-300 whitespace-nowrap">
                   {fmtNum(e.dev)}<DeltaBadge pct={e.change?.dev} />
                 </td>

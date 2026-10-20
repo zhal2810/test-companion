@@ -136,6 +136,23 @@ def fill(cid):
         body["country_wealth_rank"] = wealth_rank
     if active is not None:
         body["active_population"] = active
+    # Item spesialis + bonus produksi
+    si = d.get("specializedItem") or d.get("specialized_item")
+    if si is not None:
+        body["specialized_item"] = si
+    pb = d.get("productionBonus") or d.get("production_bonus")
+    if pb is not None:
+        body["production_bonus"] = pb
+    # Pajak
+    taxes = d.get("taxes") or {}
+    if taxes.get("income") is not None:
+        body["tax_income"] = taxes.get("income")
+    if taxes.get("market") is not None:
+        body["tax_market"] = taxes.get("market")
+    if taxes.get("selfwork") is not None:
+        body["tax_selfwork"] = taxes.get("selfwork")
+    if taxes.get("selfWork") is not None and body.get("tax_selfwork") is None:
+        body["tax_selfwork"] = taxes.get("selfWork")
     if body:
         sb_patch_country(cid, body)
     return wealth
