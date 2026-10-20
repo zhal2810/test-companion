@@ -19,6 +19,7 @@ import ItemIcon, { hasItemImage } from './ItemIcon';
 import DonationIcon from './DonationIcon';
 import { computeFifo, type Flip, type Position } from '../utils/fifo';
 import { resolveUserNames } from '../utils/batchUsers';
+import { fetchWarera } from '../api/apiClient';
 
 const DEFAULT_COUNTRY_ID = '6813b6d546e731854c7ac829'; // Indonesia
 const TRUNCATED_ID_RE = /^[0-9a-f]{8}$/i;
@@ -35,6 +36,77 @@ function mondayOf(input: string | Date): string {
 function shiftWeek(weekStart: string, delta: number): string {
   const d = new Date(`${weekStart}T00:00:00.000Z`).getTime() + delta * 7 * 86400000;
   return new Date(d).toISOString().slice(0, 10);
+}
+
+// Minggu game format ISO "2026-43" (Senin 00:00 UTC = awal minggu).
+function isoWeekKey(monday: string): string {
+  const d = new Date(`${monday}T00:00:00.000Z`);
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum); // Kamis di minggu yang sama
+  const year = d.getUTCFullYear();
+  const yearStart = new Date(Date.UTC(year, 0, 1));
+  const week = Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  return `${year}-${String(week).padStart(2, '0')}`;
+}
+
+// Label baris income/spending — istilah persis panel game (fallback: camelCase → kata).
+const KAS_INCOME_LABEL: Record<string, string> = {
+  regionsDevelopment: 'Regions Development',
+  hijackedRegionsDevelopment: 'Hijacked Regions Dev.',
+  foreignCitizenWork: 'Foreign Citizen Work',
+  incomeTaxes: 'Income Taxes',
+  imperialismBonusTaxes: 'Imperialism Bonus Taxes',
+  hijackedIncomeTaxes: 'Hijacked Income Taxes',
+  donation: 'Donation',
+  marketTaxes: 'Market Taxes',
+  tradingMarket: 'Trading Market',
+  transferToCountry: 'Transfer to Country',
+  battleBounty: 'Battle Bounty',
+  battleMercenaryPool: 'Battle Mercenary Pool',
+  mercenaryContractAuction: 'Mercenary Contract Auction',
+  mercenaryContractProposal: 'Mercenary Contract Proposal',
+  regionBuy: 'Region Buy',
+  admin: 'Admin',
+};
+const KAS_SPEND_LABEL: Record<string, string> = {
+  governmentWage: 'Government Wage',
+  tradingMarket: 'Trading Market',
+  alliances: 'Alliances',
+  enemy: 'Enemy',
+  battleOrder: 'Battle Orders',
+  battleBounty: 'Battle Bounty',
+  battleMercenaryPool: 'Battle Mercenary Pool',
+  mercenaryContractAuction: 'Mercenary Contract Auction',
+  mercenaryContractCancellationPenalty: 'Merc. Contract Cancellation',
+  lawEnacting: 'Law Enacting',
+  transferToCountry: 'Transfer to Country',
+  upgradeMaintenance: 'Upgrade Maintenance',
+  construction: 'Construction',
+  setOrders: 'Set Orders',
+  regionBuy: 'Region Buy',
+  startResistanceBattle: 'Start Resistance Battle',
+  admin: 'Admin',
+};
+
+function kasLabel(map: Record<string, string>, key: string): string {
+  return map[key] || key.replace(/([A-Z])/g, ' $1').replace(/^./, (c) => c.toUpperCase());
+}
+
+interface KasWeek {
+  yearWeek: string;
+  incomes?: Record<string, number>;
+  spending?: Record<string, number>;
+  total?: number;
+  balance?: number;
+  updatedAt?: string;
+}
+
+interface KasBreakdown {
+  sumDev: number;
+  partyBonus: number;
+  partyLabel: string;
+  resourcePercent: number;
+  estimatePerDay: number;
 }
 
 const MONTH_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
@@ -816,7 +888,117 @@ export default function TrackingPanel() {
     };
   }, [countryId, startCostsPoll]);
 
+  // ─── KAS NEGARA: income & spending mingguan (inventoryAccount.getInventoryAccounts) ───
+  const [kasWeeks, setKasWeeks] = useState<KasWeek[]>([]);
+  const [kasLoading, setKasLoading] = useState(true);
+  const [kasError, setKasError] = useState<string | null>(null);
+  const [kasBreakdown, setKasBreakdown] = useState<KasBreakdown | null>(null);
+  const kasRunRef = useRef(0);
+
+  const loadKas = useCallback(async () => {
+    const runId = ++kasRunRef.current;
+    setKasLoading(true);
+    setKasError(null);
+    try {
+      const res = await fetchWarera('inventoryAccount.getInventoryAccounts', { ownerId: countryId });
+      if (kasRunRef.current !== runId) return;
+      if (!res.success || !Array.isArray(res.data)) {
+        throw new Error('Data kas negara tidak tersedia — pastikan API token aktif (OWNER_API_TOKEN / pengaturan aplikasi).');
+      }
+      setKasWeeks(res.data as KasWeek[]);
+    } catch (err: any) {
+      if (kasRunRef.current === runId) setKasError(err.message || 'Gagal memuat kas negara');
+    } finally {
+      if (kasRunRef.current === runId) setKasLoading(false);
+    }
+  }, [countryId]);
+
+  // Rincian formula Regions Development (opsional — disembunyikan bila gagal).
+  useEffect(() => {
+    let cancelled = false;
+    setKasBreakdown(null);
+    (async () => {
+      try {
+        const cRes = await fetchWarera('country.getCountryById', { countryId });
+        if (cancelled || !cRes.success || !cRes.data) return;
+        const c = cRes.data;
+        const sumDev = Number(c.currentDevelopment) || 0;
+        const resourcePercent = Number(c.strategicResources?.bonuses?.developmentPercent) || 0;
+        let partyBonus = 0;
+        let partyLabel = 'tanpa bonus development';
+        if (c.rulingParty) {
+          const pRes = await fetchWarera('party.getById', { partyId: c.rulingParty });
+          const imp = Number(pRes.data?.ethics?.imperialism);
+          if (imp === -1) {
+            partyBonus = 0.5;
+            partyLabel = 'Republican +50%';
+          } else if (imp === -2) {
+            partyBonus = 1.5;
+            partyLabel = 'Fanatic Republican +150% (core only)';
+          }
+        }
+        if (cancelled) return;
+        setKasBreakdown({
+          sumDev,
+          partyBonus,
+          partyLabel,
+          resourcePercent,
+          estimatePerDay: sumDev * (1 + partyBonus) * (1 + resourcePercent / 100),
+        });
+      } catch {
+        // eksplinasi opsional — biarkan kosong
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [countryId]);
+
+  useEffect(() => {
+    loadKas();
+  }, [loadKas]);
+
+  const kasWeek = useMemo(
+    () => kasWeeks.find((w) => w.yearWeek === isoWeekKey(weekStart)) || null,
+    [kasWeeks, weekStart],
+  );
+  const kasPrevWeek = useMemo(
+    () => kasWeeks.find((w) => w.yearWeek === isoWeekKey(shiftWeek(weekStart, -7))) || null,
+    [kasWeeks, weekStart],
+  );
+  const kasIncomeTotal = useMemo(
+    () => (kasWeek?.incomes ? Object.values(kasWeek.incomes).reduce((a, b) => a + (Number(b) || 0), 0) : 0),
+    [kasWeek],
+  );
+  const kasSpendTotal = useMemo(
+    () => (kasWeek?.spending ? Object.values(kasWeek.spending).reduce((a, b) => a + (Number(b) || 0), 0) : 0),
+    [kasWeek],
+  );
+  const kasIncomeRows = useMemo(
+    () =>
+      Object.entries(kasWeek?.incomes || {})
+        .filter(([, v]) => Math.abs(Number(v) || 0) > 0.0009)
+        .sort((a, b) => Math.abs(Number(b[1])) - Math.abs(Number(a[1]))),
+    [kasWeek],
+  );
+  const kasSpendRows = useMemo(
+    () =>
+      Object.entries(kasWeek?.spending || {})
+        .filter(([, v]) => Math.abs(Number(v) || 0) > 0.0009)
+        .sort((a, b) => Math.abs(Number(b[1])) - Math.abs(Number(a[1]))),
+    [kasWeek],
+  );
+  // Kredit harian game masuk tiap 00:00 UTC sejak awal minggu.
+  const kasCredits = useMemo(() => {
+    const start = new Date(`${weekStart}T00:00:00.000Z`).getTime();
+    const end = start + 7 * 86400000;
+    const now = Date.now();
+    return Math.max(1, Math.min(7, Math.floor((Math.min(now, end) - start) / 86400000) + 1));
+  }, [weekStart]);
+  const kasDevPerDay = kasWeek ? (Number(kasWeek.incomes?.regionsDevelopment) || 0) / kasCredits : 0;
+
   const refreshAll = () => {
+    loadKas();
     loadDonations(true);
     loadPnl(true);
     startCostsPoll(true);
@@ -2134,6 +2316,135 @@ export default function TrackingPanel() {
             )}
                 </div>
               </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ══════════ SECTION: KAS NEGARA (income & spending mingguan) ══════════ */}
+      <div className="bg-[#0C0D13] border border-slate-800 rounded-2xl overflow-hidden min-w-0 lg:col-span-2">
+        <div className="px-3 py-2.5 border-b border-slate-800 flex items-center justify-between">
+          <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+            <Wallet className="w-3.5 h-3.5 text-emerald-400" /> Kas Negara — Income &amp; Spendings
+          </h3>
+          <span className="text-[10px] text-slate-500">
+            {kasWeek
+              ? `minggu ${kasWeek.yearWeek} · saldo ${formatFullMoney(Number(kasWeek.balance) || 0)}`
+              : kasLoading
+                ? '…'
+                : ''}
+          </span>
+        </div>
+
+        {kasLoading && (
+          <div className="p-8 flex flex-col items-center justify-center gap-2">
+            <RefreshCw className="w-5 h-5 animate-spin text-sky-500" />
+            <span className="text-xs text-slate-400">Memuat kas negara…</span>
+          </div>
+        )}
+        {kasError && (
+          <div className="m-3 bg-rose-950/20 border border-rose-500/30 rounded-xl p-4 flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+            <div>
+              <h4 className="text-sm font-bold text-rose-400">Gagal memuat kas negara</h4>
+              <p className="text-xs text-rose-300/70 mt-1">{kasError}</p>
+            </div>
+          </div>
+        )}
+        {!kasLoading && !kasError && !kasWeek && (
+          <div className="p-8 text-center text-xs text-slate-500">
+            Belum ada data untuk minggu ini — riwayat kas tersedia sejak 2025-01, atau minggu ini belum tercatat.
+          </div>
+        )}
+
+        {!kasLoading && !kasError && kasWeek && (
+          <div className="p-3 space-y-3">
+            {/* KPI */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+                <div className="text-[10px] text-slate-500 uppercase tracking-wider">Total Income</div>
+                <div className="text-sm font-bold text-emerald-400 font-mono mt-0.5">{formatFullMoney(kasIncomeTotal)}</div>
+              </div>
+              <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+                <div className="text-[10px] text-slate-500 uppercase tracking-wider">Total Spendings</div>
+                <div className="text-sm font-bold text-rose-400 font-mono mt-0.5">-{formatFullMoney(kasSpendTotal)}</div>
+              </div>
+              <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+                <div className="text-[10px] text-slate-500 uppercase tracking-wider">Saldo Minggu Ini</div>
+                <div className={`text-sm font-bold font-mono mt-0.5 ${(Number(kasWeek.balance) || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {formatFullMoney(Number(kasWeek.balance) || 0)}
+                </div>
+              </div>
+              <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+                <div className="text-[10px] text-slate-500 uppercase tracking-wider">Total</div>
+                <div className="text-sm font-bold text-slate-200 font-mono mt-0.5">{formatFullMoney(Number(kasWeek.total) || 0)}</div>
+                {kasPrevWeek && (
+                  <div className="text-[10px] text-slate-600 mt-0.5">
+                    Δ saldo: {formatFullMoney((Number(kasWeek.balance) || 0) - (Number(kasPrevWeek.balance) || 0))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Rincian formula Regions Development */}
+            {kasBreakdown && (
+              <div className="bg-[#12141C] border border-slate-800 rounded-xl px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-500">
+                <span className="font-bold text-slate-400 uppercase tracking-wider">Rincian Regions Development</span>
+                <span>
+                  Σ dev <b className="text-slate-300 font-mono">{formatFullMoney(kasBreakdown.sumDev)}</b>
+                </span>
+                <span>· {kasBreakdown.partyLabel}</span>
+                <span>· Rare Earths +{kasBreakdown.resourcePercent}%</span>
+                <span>
+                  · estimasi{' '}
+                  <b className="text-slate-300 font-mono">{formatFullMoney(kasBreakdown.estimatePerDay)}</b>/hari
+                </span>
+                <span>
+                  · aktual{' '}
+                  <b className="text-sky-300 font-mono">{formatFullMoney(kasDevPerDay)}</b>/hari ({kasCredits} kredit 00:00 UTC)
+                </span>
+              </div>
+            )}
+
+            {/* Tabel income + spending (desktop 2 kolom, mobile menumpuk) */}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="bg-[#12141C] border border-slate-800 rounded-2xl overflow-hidden">
+                <div className="px-3 py-2 border-b border-slate-800 text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                  Income · {formatFullMoney(kasIncomeTotal)}
+                </div>
+                {kasIncomeRows.length === 0 && (
+                  <div className="px-3 py-4 text-xs text-slate-600">Belum ada pemasukan minggu ini.</div>
+                )}
+                {kasIncomeRows.map(([k, v]) => (
+                  <div key={k} className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-slate-800/40 last:border-0">
+                    <span className="text-xs text-slate-300 truncate">{kasLabel(KAS_INCOME_LABEL, k)}</span>
+                    <span className="text-xs font-mono font-bold text-emerald-400 shrink-0">
+                      {formatFullMoney(Number(v) || 0)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <div className="bg-[#12141C] border border-slate-800 rounded-2xl overflow-hidden">
+                <div className="px-3 py-2 border-b border-slate-800 text-[10px] font-bold uppercase tracking-wider text-rose-400">
+                  Spendings · -{formatFullMoney(kasSpendTotal)}
+                </div>
+                {kasSpendRows.length === 0 && (
+                  <div className="px-3 py-4 text-xs text-slate-600">Belum ada pengeluaran minggu ini.</div>
+                )}
+                {kasSpendRows.map(([k, v]) => (
+                  <div key={k} className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-slate-800/40 last:border-0">
+                    <span className="text-xs text-slate-300 truncate">{kasLabel(KAS_SPEND_LABEL, k)}</span>
+                    <span className="text-xs font-mono font-bold text-rose-400 shrink-0">
+                      -{formatFullMoney(Math.abs(Number(v) || 0))}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="text-[10px] text-slate-600">
+              Sumber: inventoryAccount.getInventoryAccounts (riwayat sejak 2025-01) · minggu game = Senin 00:00 UTC (Senin
+              07:00 WIB) · update terakhir {kasWeek.updatedAt ? formatDate(kasWeek.updatedAt) : '-'}
             </div>
           </div>
         )}
