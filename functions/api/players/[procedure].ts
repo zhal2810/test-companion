@@ -59,8 +59,15 @@ export const onRequest: PagesFunction = async (context) => {
   try {
     // Key user didahulukan; kalau pengunjung tidak bawa, pakai owner token.
     const callerKey = request.headers.get('X-API-Key') || '';
-    const key = callerKey || getOwnerToken((context as any)?.env || {});
-    const direct = await callApi2(procedure, input, key);
+    const ownerKey = getOwnerToken((context as any)?.env || {}) || '';
+    const key = callerKey || ownerKey;
+    console.log(`[CF Proxy players] ${procedure} key: ${callerKey ? 'user' : key ? 'owner' : 'NONE'}`);
+    let direct = await callApi2(procedure, input, key);
+    // Key user ditolak auth (401/403) -> coba owner key sebelum community.
+    if (!direct && callerKey && ownerKey && ownerKey !== callerKey) {
+      console.log(`[CF Proxy players] ${procedure} retry dgn owner key`);
+      direct = await callApi2(procedure, input, ownerKey, 12000);
+    }
     if (direct) {
       return Response.json(direct, { status: 200, headers: getCorsHeaders(request) });
     }

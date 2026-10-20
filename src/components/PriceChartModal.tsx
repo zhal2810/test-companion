@@ -459,22 +459,20 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
     };
   }, [item.item, lastCandle, liveLatestPrice]);
   
-  // % perubahan 24 jam — dihitung dari candle (candle terakhir vs candle ~24 jam
-  // lalu), sumber yang sama dengan warera-pulse. changeByRange['24h'] hanya dipakai
-  // bila tersedia; jangan jatuh ke changeValue (perbandingan cache antar-fetch
-  // yang nilainya ~0 dan tidak merepresentasikan perubahan 24 jam sesungguhnya).
+  // % perubahan 24 jam — dihitung dari candle sendiri (poll 30 dtk, paling segar
+  // dan sama dengan candle yang digambar di chart). changeByRange['24h'] hanya
+  // dipakai bila candle tidak cukup, supaya header selalu konsisten dengan chart.
   const displayChange = React.useMemo(() => {
-    const change24h = item.changeByRange?.['24h'];
-    if (change24h !== null && change24h !== undefined && Number.isFinite(Number(change24h)) && Math.abs(Number(change24h)) > 0.05) {
-      return Number(change24h);
-    }
     if (lastCandle && sortedCandles.length > 1) {
       const rolling = computeRollingChange(sortedCandles, 24 * 3600);
       if (rolling !== null) return rolling;
     }
-    if (Number.isFinite(Number(item.changeValue))) return Number(item.changeValue);
+    const change24h = item.changeByRange?.['24h'];
+    if (change24h !== null && change24h !== undefined && Number.isFinite(Number(change24h))) {
+      return Number(change24h);
+    }
     return 0;
-  }, [item.changeByRange, item.changeValue, lastCandle, sortedCandles]);
+  }, [item.changeByRange, lastCandle, sortedCandles]);
 
   const displayHigh = hasCandles 
     ? Math.max(...filteredCandles.map(c => c.high)) 
@@ -677,7 +675,7 @@ export default function PriceChartModal({ item, onClose, priceMap = {}, avgWageP
               {isLivePrice && <span className="text-[8px] bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-1 py-0.5 rounded font-black animate-pulse">LIVE</span>}
             </div>
             <div className={`text-[10px] font-mono font-bold flex items-center justify-end gap-0.5 ${isUp ? 'text-emerald-400' : 'text-rose-400'}`}>
-              {isUp ? '▲' : '▼'} {isUp ? '+' : ''}{displayChange.toFixed(2)}% {isLivePrice && <span className="text-[8px] text-slate-500">• real-time</span>}
+              {isUp ? '▲' : '▼'} {isUp ? '+' : ''}{displayChange.toFixed(2)}%
             </div>
           </div>
 

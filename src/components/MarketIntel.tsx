@@ -514,10 +514,16 @@ export default function MarketIntel({ token, paused = false }: MarketIntelProps)
   };
 
   useEffect(() => {
-    if (sortedEntries.length > 0 && !selectedItem) {
-      setSelectedItem(sortedEntries[0]);
+    if (!selectedItem) {
+      if (sortedEntries.length > 0) setSelectedItem(sortedEntries[0]);
+      return;
     }
-  }, [sortedEntries, selectedItem]);
+    // Sinkronkan selectedItem dengan entry segar (list refresh ~3 menit),
+    // supaya changeByRange yang diteruskan ke PriceChartModal selalu up-to-date
+    // dan % chart header tidak beda dengan % kartu list.
+    const fresh = sortedEntries.find((e) => e.item === selectedItem.item);
+    if (fresh && fresh !== selectedItem) setSelectedItem(fresh);
+  }, [sortedEntries]);
 
   // Prefetch 3 teratas (HP tanpa hover + desktop sebelum hover sempat).
   const prefetchedRef = React.useRef<string>('');

@@ -22,6 +22,7 @@ export async function callApi2(
 ): Promise<any | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const t0 = Date.now();
   try {
     const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': GAME_UA };
     if (key) headers['X-API-Key'] = key;
@@ -33,17 +34,24 @@ export async function callApi2(
           body: JSON.stringify(input ?? {}),
           signal: controller.signal,
         });
-        if (!response.ok) continue;
+        if (!response.ok) {
+          console.log(`[api2] ${procedure} ${base} -> HTTP ${response.status} (${Date.now() - t0}ms, key:${key ? 'y' : 'n'})`);
+          continue;
+        }
         const json: any = await response.json();
         if (json && json.result) {
           clearTimeout(timer);
+          console.log(`[api2] ${procedure} ${base} -> OK (${Date.now() - t0}ms, key:${key ? 'y' : 'n'})`);
           return { result: json.result };
         }
-      } catch {
+        console.log(`[api2] ${procedure} ${base} -> HTTP 200 tanpa result (${Date.now() - t0}ms): ${JSON.stringify(json).slice(0, 300)}`);
+      } catch (e: any) {
+        console.log(`[api2] ${procedure} ${base} -> ERR ${e?.message || e} (${Date.now() - t0}ms)`);
         // coba base berikut
       }
     }
     clearTimeout(timer);
+    console.log(`[api2] ${procedure} -> null (gagal semua base, ${Date.now() - t0}ms, key:${key ? 'y' : 'n'})`);
     return null;
   } catch {
     return null;

@@ -22,11 +22,16 @@ async function tryApi2Keyless(procedure: string, input: unknown, timeoutMs: numb
       signal: controller.signal,
     });
     clearTimeout(timer);
-    if (!response.ok) return null;
+    if (!response.ok) {
+      console.log(`[community] ${procedure} api2-keyless -> HTTP ${response.status}`);
+      return null;
+    }
     const json: any = await response.json();
     if (json && json.result) return { result: json.result };
+    console.log(`[community] ${procedure} api2-keyless -> 200 tanpa result`);
     return null;
-  } catch {
+  } catch (e: any) {
+    console.log(`[community] ${procedure} api2-keyless -> ERR ${e?.message || e}`);
     return null;
   } finally {
     clearTimeout(timer);
@@ -56,11 +61,16 @@ export async function callCommunity(
       signal: controller.signal,
     });
     clearTimeout(timer);
-    if (!response.ok) return null;
+    if (!response.ok) {
+      console.log(`[community] ${procedure} proxy -> HTTP ${response.status}`);
+      return null;
+    }
     const json: any = await response.json();
     if (json?.ok && json?.data) return json.data;
+    console.log(`[community] ${procedure} proxy -> shape tak dikenal: ${JSON.stringify(json).slice(0, 200)}`);
     return null;
-  } catch {
+  } catch (e: any) {
+    console.log(`[community] ${procedure} proxy -> ERR ${e?.message || e}`);
     return null;
   } finally {
     clearTimeout(timer);
