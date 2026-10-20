@@ -22,7 +22,7 @@ async function main() {
   const todayStart = nowIso.slice(0, 10) + 'T00:00:00.000Z';
 
   const res = await fetch(
-    `${SB_URL}/rest/v1/countries?select=country_id,country_wealth,current_population,active_population,average_development&limit=250`,
+    `${SB_URL}/rest/v1/countries?select=country_id,country_wealth,current_population,active_population,average_development,specialized_item,production_bonus&limit=250`,
     { headers: H },
   );
   if (!res.ok) throw new Error(`baca countries gagal: ${res.status}`);
@@ -47,6 +47,8 @@ async function main() {
       current_population: c.current_population ?? null,
       active_population: c.active_population ?? null,
       average_development: c.average_development ?? null,
+      specialized_item: c.specialized_item ?? null,
+      production_bonus: c.production_bonus ?? null,
     }));
 
   let inserted = 0;
