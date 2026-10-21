@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import fs from 'fs';
 
 const SB_URL = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
 const SB_KEY = process.env.SUPABASE_SERVICE_KEY || '';
@@ -64,18 +65,28 @@ async function callApi2(procedure: string, input: unknown): Promise<any | null> 
 
 async function main() {
   const snapshotDate = new Date().toISOString().slice(0, 10);
-  let cursor: string | null = null;
+  const CURSOR_FILE = 'discover-cursor.txt';
+  let cursor: string | null =
+    process.argv[4] ||
+    (fs.existsSync(CURSOR_FILE) ? fs.readFileSync(CURSOR_FILE, 'utf8').trim() || null : null);
   let pages = 0;
   let scanned = 0;
   let inserted = 0;
+  let complete = false;
   const found: string[] = [];
+  if (cursor) console.log('lanjut dari cursor tersimpan');
 
   while (pages < MAX_PAGES) {
     const input: Record<string, any> = {};
     if (cursor) input.cursor = cursor;
-    const json = await callApi2('company.getCompanies', input);
+    let json = await callApi2('company.getCompanies', input);
+    for (let attempt = 0; !json && attempt < 3; attempt++) {
+      await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+      json = await callApi2('company.getCompanies', input);
+    }
     if (!json) {
-      console.warn('api gagal di halaman', pages + 1);
+      console.warn('api gagal di halaman', pages + 1, '— cursor disimpan untuk resume');
+      if (cursor) fs.writeFileSync(CURSOR_FILE, cursor);
       break;
     }
     const data = json?.result?.data || {};
@@ -84,14 +95,27 @@ async function main() {
     scanned += items.length;
     found.push(...items);
 
-    if (items.length === 0 && !data.nextCursor) break;
+    if (items.length === 0 && !data.nextCursor) {
+      complete = true;
+      break;
+    }
     cursor = data.nextCursor || null;
     if (pages % 25 === 0) {
-      console.log(`halaman ${pages} · terlihat ${scanned} · kandidat baru ${found.length}`);
+      console.log(`halaman ${pages} · terlihat ${scanned}`);
+      if (cursor) fs.writeFileSync(CURSOR_FILE, cursor);
     }
-    if (!cursor) break;
+    if (!cursor) {
+      complete = true;
+      break;
+    }
     await new Promise((r) => setTimeout(r, DELAY_MS));
   }
+
+  if (!complete) {
+    console.log('scan belum selesai — jalankan lagi untuk melanjutkan dari cursor.');
+    return;
+  }
+  if (fs.existsSync(CURSOR_FILE)) fs.rmSync(CURSOR_FILE);
 
   // Dedupe & cek mana yang belum ada di DB (chunk 200 id per query).
   const unique = Array.from(new Set(found));

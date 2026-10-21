@@ -8,3 +8,6 @@ cache/
 .env*
 !.env.example
 .wrangler/
+discover-cursor.txt
+map-factories.log
+discover.log

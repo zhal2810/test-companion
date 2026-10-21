@@ -893,6 +893,7 @@ export default function TrackingPanel() {
   const [kasLoading, setKasLoading] = useState(true);
   const [kasError, setKasError] = useState<string | null>(null);
   const [kasBreakdown, setKasBreakdown] = useState<KasBreakdown | null>(null);
+  const [wageTaxData, setWageTaxData] = useState<any>(null);
   const kasRunRef = useRef(0);
 
   const loadKas = useCallback(async () => {
@@ -900,6 +901,10 @@ export default function TrackingPanel() {
     setKasLoading(true);
     setKasError(null);
     try {
+      // Ringkasan pajak tenaga kerja dari Supabase (keyless).
+      const wtRes = await fetch(`${import.meta.env.VITE_API_BASE || ''}/api/tracker/state-wage-tax?countryId=${countryId}`).then(r => r.json());
+      if (wtRes.success) setWageTaxData(wtRes.data);
+
       const res = await fetchWarera('inventoryAccount.getInventoryAccounts', { ownerId: countryId });
       if (kasRunRef.current !== runId) return;
       if (res.success && Array.isArray(res.data)) {
@@ -973,6 +978,67 @@ export default function TrackingPanel() {
     () => (kasWeek?.spending ? Object.values(kasWeek.spending).reduce((a, b) => a + (Number(b) || 0), 0) : 0),
     [kasWeek],
   );
+  const kasDaily = useMemo(() => {
+    const daysSince = (fromIso?: string | null) => {
+      const t = fromIso ? Date.parse(fromIso) : NaN;
+      if (!Number.isFinite(t)) return 1;
+      return Math.max(1, Math.floor((Date.now() - t) / 86400000) + 1);
+    };
+    const wDays = Math.max(1, Number(wageTaxData?.coverage?.daysCollected) || 1);
+    const pDays = daysSince(pnl?.from);
+
+    const income: { label: string; value: number; ready: boolean }[] = [
+      {
+        label: 'Regions Development',
+        value: kasBreakdown?.estimatePerDay || 0,
+        ready: !!kasBreakdown,
+      },
+      {
+        label: 'Foreign Citizen Work',
+        value: (Number(wageTaxData?.foreignCitizenWork?.estimate) || 0) / wDays,
+        ready: !!wageTaxData,
+      },
+      {
+        label: 'Donation',
+        value: (Number(donation?.week?.total) || 0) / 7,
+        ready: !!donation,
+      },
+      {
+        label: 'Market Taxes',
+        value: (Number(tax?.aggregate?.totalTax) || 0) / 7,
+        ready: !!tax,
+      },
+      {
+        label: 'Income Taxes',
+        value: (Number(wageTaxData?.incomeTaxes?.estimate) || 0) / wDays,
+        ready: !!wageTaxData,
+      },
+      {
+        label: 'Trading Market',
+        value: (Number(pnl?.totalSell) || 0) / pDays,
+        ready: !!pnl,
+      },
+    ];
+
+    const spending: { label: string; value: number; ready: boolean }[] = [
+      {
+        label: 'Government Wage',
+        value: Number(costs?.government?.total) || 0,
+        ready: !!costs,
+      },
+      {
+        label: 'Trading Market',
+        value: (Number(pnl?.totalBuy) || 0) / pDays,
+        ready: !!pnl,
+      },
+    ];
+
+    const incomeTotal = income.reduce((a, r) => a + (r.ready ? r.value : 0), 0);
+    const spendTotal = spending.reduce((a, r) => a + (r.ready ? r.value : 0), 0);
+    const hasAny = income.some((r) => r.ready) || spending.some((r) => r.ready);
+    return { income, spending, incomeTotal, spendTotal, balance: incomeTotal - spendTotal, hasAny };
+  }, [kasBreakdown, wageTaxData, donation, tax, pnl, costs]);
+
   const kasIncomeRows = useMemo(() => {
     const rows = Object.entries(kasWeek?.incomes || {});
     return rows
@@ -2350,9 +2416,73 @@ export default function TrackingPanel() {
             </div>
           </div>
         )}
-        {!kasLoading && !kasError && !kasWeek && (
+        {!kasLoading && !kasError && !kasWeek && !kasDaily.hasAny && (
           <div className="p-8 text-center text-xs text-slate-500">
             Belum ada data untuk minggu ini — riwayat kas tersedia sejak 2025-01, atau minggu ini belum tercatat.
+          </div>
+        )}
+
+        {!kasLoading && !kasError && !kasWeek && kasDaily.hasAny && (
+          <div className="p-3 space-y-3">
+            <div className="bg-[#12141C] border border-slate-800 rounded-2xl overflow-hidden">
+              <div className="px-3 py-2 border-b border-slate-800 text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                Income
+              </div>
+              {kasDaily.income.map((r, i) => (
+                <div
+                  key={`${r.label}-${i}`}
+                  className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-slate-800/40 last:border-0"
+                >
+                  <span className="text-xs text-slate-300">{r.label}</span>
+                  <span className="text-xs font-mono text-emerald-400">
+                    {r.ready ? formatFullMoney(r.value) : '—'}
+                  </span>
+                </div>
+              ))}
+              <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-t border-slate-700 bg-emerald-500/5">
+                <span className="text-xs font-bold text-slate-200">Total</span>
+                <span className="text-xs font-bold font-mono text-emerald-400">
+                  {formatFullMoney(kasDaily.incomeTotal)}
+                </span>
+              </div>
+            </div>
+
+            <div className="bg-[#12141C] border border-slate-800 rounded-2xl overflow-hidden">
+              <div className="px-3 py-2 border-b border-slate-800 text-[10px] font-bold uppercase tracking-wider text-rose-400">
+                Spendings
+              </div>
+              {kasDaily.spending.map((r, i) => (
+                <div
+                  key={`${r.label}-${i}`}
+                  className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-slate-800/40 last:border-0"
+                >
+                  <span className="text-xs text-slate-300">{r.label}</span>
+                  <span className="text-xs font-mono text-rose-400">
+                    {r.ready ? `-${formatFullMoney(r.value)}` : '—'}
+                  </span>
+                </div>
+              ))}
+              <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-t border-slate-700 bg-rose-500/5">
+                <span className="text-xs font-bold text-slate-200">Total</span>
+                <span className="text-xs font-bold font-mono text-rose-400">
+                  -{formatFullMoney(kasDaily.spendTotal)}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 px-3 py-2 bg-[#12141C] border border-slate-800 rounded-2xl">
+              <span className="text-xs font-bold text-slate-300">Weekly balance</span>
+              <span
+                className={`text-sm font-bold font-mono ${kasDaily.balance >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}
+              >
+                {formatFullMoney(kasDaily.balance)}
+              </span>
+            </div>
+
+            <div className="text-[10px] text-slate-600">
+              Angka per hari · pajak wage {wageTaxData?.coverage?.daysCollected ?? 0} hari data ·{' '}
+              {wageTaxData?.coverage?.factoriesCount ?? 0} pabrik terpetakan
+            </div>
           </div>
         )}
 
