@@ -99,7 +99,7 @@ async function main() {
         const uRes = await callApi2('work.getStatsByUserId', { userId: ownerId });
         const uStats: any[] = uRes?.result?.data ?? uRes?.result ?? [];
         const active = (Array.isArray(uStats) ? uStats : []).some(
-          (s: any) => (Number(s.wage) > 0 || Number(s.selfWork) > 0) && String(s.dailyDate) >= WINDOW_FROM
+          (s: any) => Number(s.wage) > 0 && String(s.dailyDate) >= WINDOW_FROM
         );
         if (!active) {
           skipped++;
