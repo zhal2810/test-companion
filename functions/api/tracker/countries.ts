@@ -47,7 +47,7 @@ export const onRequestGet: PagesFunction = async (context) => {
 
     let snaps: any[] = [];
     try {
-      const since = new Date(Date.now() - 4 * 86400000).toISOString();
+      const since = new Date(Date.now() - 7 * 86400000).toISOString();
       snaps = await sbSelect(
         creds,
         'country_snapshots',

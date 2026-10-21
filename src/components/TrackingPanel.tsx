@@ -893,7 +893,6 @@ export default function TrackingPanel() {
   const [kasLoading, setKasLoading] = useState(true);
   const [kasError, setKasError] = useState<string | null>(null);
   const [kasBreakdown, setKasBreakdown] = useState<KasBreakdown | null>(null);
-  const [wageTaxData, setWageTaxData] = useState<any>(null);
   const kasRunRef = useRef(0);
 
   const loadKas = useCallback(async () => {
@@ -901,18 +900,13 @@ export default function TrackingPanel() {
     setKasLoading(true);
     setKasError(null);
     try {
-      // 1. Ambil data estimasi dari Supabase (Keyless)
-      const wtRes = await fetch(`${import.meta.env.VITE_API_BASE || ''}/api/tracker/state-wage-tax?countryId=${countryId}`).then(r => r.json());
-      if (wtRes.success) setWageTaxData(wtRes.data);
-
-      // 2. Ambil data aktual (Butuh Token)
       const res = await fetchWarera('inventoryAccount.getInventoryAccounts', { ownerId: countryId });
       if (kasRunRef.current !== runId) return;
       if (res.success && Array.isArray(res.data)) {
         setKasWeeks(res.data as KasWeek[]);
       }
     } catch (err: any) {
-      // Abaikan error inventoryAccount agar tidak memblokir estimasi
+      // Data kas negara butuh login game; tanpa token bagian ini kosong.
     } finally {
       if (kasRunRef.current === runId) setKasLoading(false);
     }
@@ -981,19 +975,10 @@ export default function TrackingPanel() {
   );
   const kasIncomeRows = useMemo(() => {
     const rows = Object.entries(kasWeek?.incomes || {});
-    // Jika tidak ada data aktual, masukkan data estimasi dari Supabase
-    if (rows.length === 0 && wageTaxData) {
-      if (wageTaxData.incomeTaxes?.estimate > 0) {
-        rows.push(['incomeTaxes', wageTaxData.incomeTaxes.estimate]);
-      }
-      if (wageTaxData.foreignCitizenWork?.estimate > 0) {
-        rows.push(['foreignCitizenWork', wageTaxData.foreignCitizenWork.estimate]);
-      }
-    }
     return rows
       .filter(([, v]) => Math.abs(Number(v) || 0) > 0.0009)
       .sort((a, b) => Math.abs(Number(b[1])) - Math.abs(Number(a[1])));
-  }, [kasWeek, wageTaxData]);
+  }, [kasWeek]);
 
   const kasSpendRows = useMemo(
     () =>
@@ -2365,73 +2350,9 @@ export default function TrackingPanel() {
             </div>
           </div>
         )}
-        {!kasLoading && !kasError && !kasWeek && !wageTaxData && (
+        {!kasLoading && !kasError && !kasWeek && (
           <div className="p-8 text-center text-xs text-slate-500">
             Belum ada data untuk minggu ini — riwayat kas tersedia sejak 2025-01, atau minggu ini belum tercatat.
-          </div>
-        )}
-
-        {!kasLoading && !kasError && !kasWeek && wageTaxData && (
-          <div className="p-3 space-y-3">
-            <div className="bg-amber-950/20 border border-amber-500/30 rounded-xl px-3 py-2 text-[10px] text-amber-300/80">
-              Mode estimasi — data aktual kas negara butuh login game, jadi yang ditampilkan adalah perhitungan dari
-              pajak tenaga kerja (wage + selfwork).
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-              <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
-                <div className="text-[10px] text-slate-500 uppercase tracking-wider">Income Taxes</div>
-                <div className="text-sm font-bold text-emerald-400 font-mono mt-0.5">
-                  {formatFullMoney(wageTaxData.incomeTaxes?.estimate || 0)}
-                </div>
-                <div className="text-[10px] text-slate-600 mt-0.5">
-                  rate {wageTaxData.incomeTaxes?.rate ?? 0}% · selfwork {wageTaxData.incomeTaxes?.selfWorkRate ?? 0}%
-                </div>
-              </div>
-              <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
-                <div className="text-[10px] text-slate-500 uppercase tracking-wider">Foreign Citizen Work</div>
-                <div className="text-sm font-bold text-sky-400 font-mono mt-0.5">
-                  {formatFullMoney(wageTaxData.foreignCitizenWork?.estimate || 0)}
-                </div>
-                <div className="text-[10px] text-slate-600 mt-0.5">
-                  {wageTaxData.foreignCitizenWork?.workers ?? 0} warga di luar negeri
-                </div>
-              </div>
-              <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
-                <div className="text-[10px] text-slate-500 uppercase tracking-wider">Cakupan Data</div>
-                <div className="text-sm font-bold text-slate-200 font-mono mt-0.5">
-                  {wageTaxData.coverage?.daysCollected ?? 0} hari
-                </div>
-                <div className="text-[10px] text-slate-600 mt-0.5">
-                  {wageTaxData.coverage?.factoriesCount ?? 0} pabrik terpetakan
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-[#12141C] border border-slate-800 rounded-2xl overflow-hidden">
-              <div className="px-3 py-2 border-b border-slate-800 text-[10px] font-bold uppercase tracking-wider text-emerald-400">
-                Rincian Estimasi
-              </div>
-              <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-slate-800/40">
-                <span className="text-xs text-slate-300">Basis wage (upah dibayar)</span>
-                <span className="text-xs font-mono text-slate-400">{formatFullMoney(wageTaxData.incomeTaxes?.wageBase || 0)}</span>
-              </div>
-              <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-slate-800/40">
-                <span className="text-xs text-slate-300">Basis selfwork</span>
-                <span className="text-xs font-mono text-slate-400">{formatFullMoney(wageTaxData.incomeTaxes?.selfWorkBase || 0)}</span>
-              </div>
-              <div className="flex items-center justify-between gap-2 px-3 py-1.5">
-                <span className="text-xs text-slate-300">Income Taxes (wage × rate + selfwork × rate)</span>
-                <span className="text-xs font-mono font-bold text-emerald-400">
-                  {formatFullMoney(wageTaxData.incomeTaxes?.estimate || 0)}
-                </span>
-              </div>
-            </div>
-
-            <div className="text-[10px] text-slate-600">
-              Window data sejak {wageTaxData.coverage?.firstDate || '2026-10-01'} · sumber work.getStatsByCompany &amp;
-              wage_tax · update {wageTaxData.updatedAt ? formatDate(wageTaxData.updatedAt) : '-'}
-            </div>
           </div>
         )}
 
@@ -2497,9 +2418,6 @@ export default function TrackingPanel() {
                   <div key={k} className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-slate-800/40 last:border-0">
                     <span className="text-xs text-slate-300 truncate">
                       {kasLabel(KAS_INCOME_LABEL, k)}
-                      {k === 'incomeTaxes' && (
-                        <span className="ml-1 text-[10px] text-slate-500">(gabungan wage + selfwork)</span>
-                      )}
                     </span>
                     <span className="text-xs font-mono font-bold text-emerald-400 shrink-0">
                       {formatFullMoney(Number(v) || 0)}

@@ -62,6 +62,15 @@ async function main() {
     inserted += Math.min(200, rows.length - i);
   }
   console.log(`snapshot ok: ${inserted} negara @ ${nowIso}`);
+
+  // Simpan riwayat 7 hari saja (pembanding UI memakai window 7 hari).
+  const RETENTION_DAYS = 7;
+  const cutoff = new Date(Date.now() - RETENTION_DAYS * 86400000).toISOString();
+  const del = await fetch(
+    `${SB_URL}/rest/v1/country_snapshots?captured_at=lt.${encodeURIComponent(cutoff)}`,
+    { method: 'DELETE', headers: H },
+  ).catch(() => null);
+  console.log(`prune > ${RETENTION_DAYS} hari: ${del?.ok ? 'ok' : 'gagal'}`);
 }
 
 main().catch((e) => {

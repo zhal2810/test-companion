@@ -38,18 +38,16 @@ export const onRequestGet: PagesFunction = async (context) => {
   };
 
   try {
-    // 1. Rate pajak negara
+    // 1. Rate pajak negara (selfwork tidak dikenakan pajak lagi)
     let taxIncome = 0;
-    let taxSelfWork = 0;
     try {
       const cRes = await fetch(
-        `${creds.url}/rest/v1/countries?country_id=eq.${countryId}&select=tax_income,tax_selfwork`,
+        `${creds.url}/rest/v1/countries?country_id=eq.${countryId}&select=tax_income`,
         { headers: auth }
       );
       if (cRes.ok) {
         const rows: any[] = await cRes.json();
         taxIncome = (Number(rows[0]?.tax_income) || 0) / 100;
-        taxSelfWork = (Number(rows[0]?.tax_selfwork) || 0) / 100;
       }
     } catch {
       /* abaikan */
@@ -76,10 +74,10 @@ export const onRequestGet: PagesFunction = async (context) => {
     const rows: any[] = await rpcRes.json();
     const s = rows[0] || {};
     const wageBase = Number(s.wage_base) || 0;
-    const selfWorkBase = Number(s.selfwork_base) || 0;
     const foreignWage = Number(s.foreign_wage) || 0;
 
-    const incomeTaxEstimate = wageBase * taxIncome + selfWorkBase * taxSelfWork;
+    // Selfwork tidak dikenakan pajak lagi, jadi basis pajak hanya wage.
+    const incomeTaxEstimate = wageBase * taxIncome;
     const foreignEstimate = foreignWage * 0.3 * taxIncome;
 
     return Response.json(
@@ -91,9 +89,7 @@ export const onRequestGet: PagesFunction = async (context) => {
             estimate: Math.round(incomeTaxEstimate),
             actual: null,
             wageBase: Math.round(wageBase),
-            selfWorkBase: Math.round(selfWorkBase),
             rate: Math.round(taxIncome * 1000) / 10,
-            selfWorkRate: Math.round(taxSelfWork * 1000) / 10,
           },
           foreignCitizenWork: {
             estimate: Math.round(foreignEstimate),
