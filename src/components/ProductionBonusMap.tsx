@@ -81,6 +81,8 @@ export default function ProductionBonusMap({ token }: { token?: string | null })
   const [allianceId, setAllianceId] = useState('');
   const [showDeposit, setShowDeposit] = useState(true);
   const [regions, setRegions] = useState<BonusRegion[]>([]);
+  const [factoryCounts, setFactoryCounts] = useState<Record<string, number>>({});
+  const [factoryMeta, setFactoryMeta] = useState<{ total: number; mapped: number } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -195,6 +197,32 @@ export default function ProductionBonusMap({ token }: { token?: string | null })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [itemCode, token]);
 
+  // Jumlah pabrik per region untuk item terpilih (dari tabel factories).
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const r = await fetch(`/api/tracker/factory-counts?itemCode=${encodeURIComponent(itemCode)}`);
+        const j = await r.json();
+        if (!mounted) return;
+        if (j?.success && j.data) {
+          setFactoryCounts(j.data as Record<string, number>);
+          setFactoryMeta({
+            total: Number(j.coverage?.total) || 0,
+            mapped: Number(j.coverage?.mapped) || 0,
+          });
+        } else {
+          setFactoryCounts({});
+        }
+      } catch {
+        if (mounted) setFactoryCounts({});
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, [itemCode]);
+
   const selectedAlliance = useMemo(
     () => alliances.find((a) => a._id === allianceId) || null,
     [alliances, allianceId],
@@ -292,6 +320,7 @@ export default function ProductionBonusMap({ token }: { token?: string | null })
                   <th className="px-3.5 py-2.5 font-bold">Negara</th>
                   <th className="px-3.5 py-2.5 font-bold">Bonus</th>
                   <th className="px-3.5 py-2.5 font-bold">Pajak</th>
+                  <th className="px-3.5 py-2.5 font-bold">Pabrik</th>
                   <th className="px-3.5 py-2.5 font-bold">
                       <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
                         <input
@@ -319,6 +348,9 @@ export default function ProductionBonusMap({ token }: { token?: string | null })
                     </td>
                     <td className="px-3.5 py-2.5 text-emerald-400 font-mono font-bold">{r.bonus}%</td>
                     <td className="px-3.5 py-2.5 text-slate-400 font-mono">{r.taxPercent}%</td>
+                    <td className="px-3.5 py-2.5 text-slate-300 font-mono font-bold">
+                      {(r.ownerCountryId && factoryCounts[r.ownerCountryId]) ?? '—'}
+                    </td>
                     {showDeposit && (
                       <td className="px-3.5 py-2.5 text-slate-400 font-mono">{formatDepositLeft(r.depositEndAt, now)}</td>
                     )}
@@ -326,6 +358,12 @@ export default function ProductionBonusMap({ token }: { token?: string | null })
                 ))}
               </tbody>
             </table>
+          </div>
+          <div className="px-3.5 py-2 border-t border-slate-800/60 text-[10px] text-slate-600">
+            Pabrik = total pabrik {itemName(itemCode)} di negara pemilik region
+            {factoryMeta && factoryMeta.total > 0 && (
+              <> · cakupan {factoryMeta.mapped.toLocaleString('id-ID')}/{factoryMeta.total.toLocaleString('id-ID')}</>
+            )}
           </div>
         </div>
       )}

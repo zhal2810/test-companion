@@ -5,6 +5,7 @@
 // atribusi via peta seller_country milik sendiri: buyer citizen = wage_out,
 // seller citizen (buyer asing) = wage_in.
 // -> wage_tx + weekly_country_flow (kind=wage_out/wage_in).
+// -> wage_tax (foreign citizen work).
 import { callApi2OrCommunity } from '../_shared/api2';
 import { getSupabaseCreds, sbSelect, sbUpsert, sbUpsertNew } from '../_shared/supabase';
 import { batchGetUsers } from '../_shared/batchUsers';
@@ -82,7 +83,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       if (cursor) input.cursor = cursor;
       let json: any = null;
       try {
-        json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, env, 8000);
+        json = await callApi2OrCommunity(env, 'transaction.getPaginatedTransactions', input, 8000);
       } catch {
         json = null;
       }
@@ -124,7 +125,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       }
     }
 
-    // Peta negara: yang dikenal + resolve sisanya via batch (tumbuh tiap run).
+    // Peta negara
     const mapRows: any[] = await sbSelect(creds, 'seller_country', 'select=seller_id,country_id,username').catch(() => []);
     const countryOf = new Map<string, string>();
     for (const r of mapRows) countryOf.set(String(r.seller_id), String(r.country_id));
@@ -145,28 +146,61 @@ export const onRequestGet: PagesFunction = async (context) => {
       } catch { /* lewati */ }
     }
 
+    // Mapping pabrik untuk resolve country_id pabrik
+    const { data: factories } = await sbSelect(creds, 'factories', 'select=factory_id,country_id,owner_id,item_code').catch(() => ({ data: [] })) as any;
+    const factoryMap = new Map<string, any>();
+    if (factories) {
+      for (const f of factories) factoryMap.set(f.factory_id, f);
+    }
+
     const rows: Record<string, any>[] = [];
+    const taxRows: Record<string, any>[] = [];
+    
     for (const r of raws) {
-      const buyer = String(r.tx?.buyerId || '');
-      const seller = String(r.tx?.sellerId || '');
+      const buyer = String(r.tx?.buyerId || ''); // Owner pabrik
+      const seller = String(r.tx?.sellerId || ''); // Pekerja
       const buyerC = countryOf.get(buyer) || '';
       const sellerC = countryOf.get(seller) || '';
-      // Hanya yang menyentuh negara ini.
-      if (buyerC !== countryId && sellerC !== countryId) continue;
-      rows.push({
-        tx_id: String(r.tx?._id || ''),
-        country_id: countryId,
-        payer_id: buyer,
-        payee_id: seller,
-        money: r.money,
-        created_at: new Date(r.t).toISOString(),
-        inserted_at: nowIso,
-      });
+
+      // Tentukan pabrik (tx wage biasanya punya itemCode atau context lain, 
+      // tapi di data global transaction.getPaginatedTransactions tidak selalu ada factoryId eksplisit.
+      // Kita pakai buyerId (owner) untuk tebak lokasi bila hanya 1 negara, atau biarkan kosong untuk di-resolve nanti).
+      
+      // HANYA yang menyentuh negara ini (sebagai pembayar/penerima atau pemilik pabrik)
+      if (buyerC === countryId || sellerC === countryId) {
+        rows.push({
+          tx_id: String(r.tx?._id || ''),
+          country_id: countryId,
+          payer_id: buyer,
+          payee_id: seller,
+          money: r.money,
+          created_at: new Date(r.t).toISOString(),
+          inserted_at: nowIso,
+        });
+
+        // Data untuk wage_tax (foreign work)
+        if (sellerC && buyerC && sellerC !== buyerC) {
+          taxRows.push({
+            tx_id: String(r.tx?._id || ''),
+            worker_id: seller,
+            worker_country_id: sellerC,
+            owner_id: buyer,
+            factory_country_id: buyerC, // Fallback ke negara owner sementara
+            wage: r.money,
+            is_foreign: true,
+            created_at: new Date(r.t).toISOString(),
+            week_start: mondayOf(new Date(r.t).toISOString()),
+          });
+        }
+      }
     }
 
     const inserted = await sbUpsertNew(creds, 'wage_tx', rows, 'tx_id').catch(() => []);
+    if (taxRows.length > 0) {
+      await sbUpsert(creds, 'wage_tax', taxRows, 'tx_id').catch(() => null);
+    }
+
     const fresh = Array.isArray(inserted) ? inserted : [];
-    // Arah dari sisi negara ini: bayar = out, terima = in.
     await addWeeklyFlow(
       creds,
       fresh.map((x: any) => {
