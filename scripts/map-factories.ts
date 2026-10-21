@@ -3,7 +3,7 @@ import 'dotenv/config';
 const SB_URL = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
 const SB_KEY = process.env.SUPABASE_SERVICE_KEY || '';
 const OWNER_TOKEN = process.env.OWNER_API_TOKEN || '';
-const API_BASES = ['https://api2.warera.io', 'https://api4.warera.io'];
+const API_BASES = ['https://api2.warera.io'];
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
@@ -74,12 +74,13 @@ async function main() {
   for (;;) {
     const factories = await sbSelect(
       'factories',
-      `or(region_id.is.null,region_id.eq.)&select=factory_id&order=factory_id.desc&limit=${BATCH}`
+      `region_id=eq.&select=factory_id&order=factory_id.desc&limit=${BATCH}`
     );
     if (!factories || factories.length === 0) break;
     rounds++;
 
     const queue = [...factories];
+    const mappedBefore = mapped;
     const workers = Array.from({ length: Math.min(CONCURRENCY, queue.length) }, async () => {
       while (queue.length > 0) {
         const f = queue.shift();
@@ -94,6 +95,7 @@ async function main() {
               {
                 region_id: regionId,
                 country_id: regionToCountry.get(regionId) || '',
+                owner_id: comp.user || '',
                 item_code: comp.itemCode || '',
                 name: comp.name || '',
                 worker_count: comp.workerCount || 0,
@@ -121,6 +123,12 @@ async function main() {
     console.log(
       `[r${rounds}] mapped=${mapped} failed=${failed} sisa=${factories.length} terakhir=${factories[factories.length - 1]?.factory_id}`
     );
+
+    // Semua sisa gagal (pabrik sudah tidak ada) -> berhenti agar tidak loop selamanya.
+    if (mapped === mappedBefore) {
+      console.log(`Tidak ada progres di ronde ${rounds}; sisa ${factories.length} kemungkinan pabrik mati.`);
+      break;
+    }
   }
 
   console.log('SELESAI. mapped=', mapped, 'failed=', failed);

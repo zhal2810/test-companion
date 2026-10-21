@@ -145,6 +145,13 @@ def api_country(cid):
             v = getattr(c, snake, None)
             if v is not None:
                 data[camel] = v
+        # Item spesialis + strategic resources (sumber bonus produksi).
+        si = getattr(c, "specialized_item", None)
+        if si is not None:
+            data["specializedItem"] = si
+        sr = getattr(c, "strategic_resources", None)
+        if sr is not None:
+            data["strategicResources"] = sr if isinstance(sr, dict) else getattr(sr, "__dict__", None) or sr
         # Dev/pop belum ada -> tarik objek penuh dari api2 (utk captured_at).
         # Gagal pun tidak masalah: wealth/pop tetap terpakai, captured_at tidak di-update.
         if data.get("averageDevelopment") is None and DIRECT_API:
@@ -231,7 +238,13 @@ def fill(cid):
     si = d.get("specializedItem") or d.get("specialized_item")
     if si is not None:
         body["specialized_item"] = si
-    pb = d.get("productionBonus") or d.get("production_bonus")
+    # api2 mengirim bonus produksi di strategicResources.bonuses.productionPercent;
+    # key productionBonus langsung sudah tidak dipakai lagi.
+    sr = d.get("strategicResources") or d.get("strategic_resources") or {}
+    bonuses = (sr.get("bonuses") or {}) if isinstance(sr, dict) else {}
+    pb = _pick(d, "productionBonus", "production_bonus")
+    if pb is None:
+        pb = _pick(bonuses, "productionPercent", "production_percent")
     if pb is not None:
         body["production_bonus"] = pb
     # Pajak

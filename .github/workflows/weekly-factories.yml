@@ -1,0 +1,48 @@
+# .github/workflows/weekly-factories.yml
+# Temukan pabrik baru (company.getCompanies), petakan region/negara,
+# lalu tarik work stats 31 hari. Bisa juga dijalankan manual.
+#
+# Secrets yang dibutuhkan: SUPABASE_URL, SUPABASE_SERVICE_KEY, OWNER_API_TOKEN.
+
+name: weekly-factories
+
+on:
+  schedule:
+    - cron: '0 18 * * 0'
+  workflow_dispatch:
+    inputs:
+      discover_pages:
+        description: 'Maks halaman discovery (10 id/halaman)'
+        default: '20000'
+        required: false
+      map_concurrency:
+        description: 'Konkurensi mapping'
+        default: '4'
+        required: false
+
+jobs:
+  factories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      OWNER_API_TOKEN: ${{ secrets.OWNER_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install deps
+        run: npm ci --no-audit --no-fund
+
+      - name: Discover pabrik baru
+        run: npx tsx scripts/discover-factories.ts ${{ github.event.inputs.discover_pages || '20000' }}
+
+      - name: Map region/country
+        run: npx tsx scripts/map-factories.ts ${{ github.event.inputs.map_concurrency || '4' }}
+
+      - name: Work stats (31 hari)
+        run: npx tsx scripts/work-stats-ingest.ts

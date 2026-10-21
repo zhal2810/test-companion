@@ -17,7 +17,7 @@ export async function onRequest(context: any): Promise<Response> {
   const factories = await sbSelect(
     creds,
     'factories',
-    `or(region_id.is.null,region_id.eq.)&select=factory_id&order=factory_id.desc&limit=${limit}`
+    `region_id=eq.&select=factory_id&order=factory_id.desc&limit=${limit}`
   ).catch(() => []);
 
   if (!factories || factories.length === 0) {
@@ -59,10 +59,11 @@ export async function onRequest(context: any): Promise<Response> {
           await sbUpdateReturn(
             creds,
             'factories',
-            {
-              region_id: regionId,
-              country_id: countryId,
-              item_code: comp.itemCode || '',
+          {
+            region_id: regionId,
+            country_id: countryId,
+            owner_id: comp.user || '',
+            item_code: comp.itemCode || '',
               name: comp.name || '',
               worker_count: comp.workerCount || 0,
               production: comp.production || 0,
