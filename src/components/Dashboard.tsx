@@ -13,7 +13,7 @@ import CombatUnitOptimizer from './CombatUnitOptimizer';
 import PlayerLocations from './PlayerLocations';
 import ProductionBonusMap from './ProductionBonusMap';
 import Logo from './Logo';
-import { Wallet, Building2, TrendingUp, Settings, ChevronRight, FileText, RefreshCw, LogIn, AlertCircle, Newspaper, Radar, Swords, Target, MapPin, Percent, Flag, User } from 'lucide-react';
+import { Wallet, Building2, ChartCandlestick, Settings, ChevronRight, FileText, RefreshCw, LogIn, AlertCircle, Newspaper, Calculator, Swords, Target, MapPin, Percent, Flag, User } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { DEFAULT_TOKEN, DEFAULT_USER_ID, DEFAULT_USERNAME, SHOW_ONLY_MARKET } from '../config/appDefaults';
 
@@ -22,7 +22,11 @@ function formatRangeDate(date: Date): string {
 }
 
 export default function Dashboard() {
-  const [activeTab, setActiveTab] = useState<'transaction' | 'company' | 'market' | 'optimizer' | 'news' | 'tracking' | 'battle' | 'location' | 'bonus' | 'negara' | 'akun'>(SHOW_ONLY_MARKET ? 'market' : 'company');  const [config, setConfig] = useState<any>(null);
+  const [activeTab, setActiveTab] = useState<'transaction' | 'company' | 'market' | 'optimizer' | 'news' | 'tracking' | 'battle' | 'location' | 'bonus' | 'negara' | 'akun'>(() => {
+    if (SHOW_ONLY_MARKET) return 'market';
+    if (typeof window !== 'undefined' && window.matchMedia('(max-width: 639px)').matches) return 'market';
+    return 'company';
+  });  const [config, setConfig] = useState<any>(null);
   const [isConfigOpen, setIsConfigOpen] = useState(false);
   const [playerWealth, setPlayerWealth] = useState<any>(null);
   // Loading tab Akun (diangkat dari AkunPanel) — ikon tab jadi spinner.
@@ -98,7 +102,10 @@ export default function Dashboard() {
     
     // Swipe hanya di nav, threshold diperberat biar tidak kesenggol pas scroll
     if (Math.abs(diffX) > 90 && Math.abs(diffX) > Math.abs(diffY) * 2) {
-      const tabs: ('company' | 'transaction' | 'market' | 'optimizer' | 'news' | 'tracking' | 'battle' | 'location' | 'bonus' | 'negara' | 'akun')[] = ['company', 'transaction', 'market', 'location', 'bonus', 'optimizer', 'news', 'tracking', 'battle', 'negara', 'akun'];
+      const isMobile = typeof window !== 'undefined' && window.matchMedia('(max-width: 639px)').matches;
+      const tabs: typeof activeTab[] = isMobile
+        ? ['market', 'bonus', 'tracking', 'negara']
+        : ['company', 'transaction', 'market', 'location', 'bonus', 'optimizer', 'news', 'tracking', 'battle', 'negara', 'akun'];
       const currentIndex = tabs.indexOf(activeTab);
       
       if (diffX > 0) {
@@ -267,10 +274,11 @@ export default function Dashboard() {
   }, [transactions, weekOffset, txTypeFilter]);
 
   return (
-    <div className="min-h-screen bg-[#07080D] text-slate-200 font-sans selection:bg-emerald-500/20 selection:text-emerald-400">
+    <div className="h-[100dvh] md:h-auto md:min-h-screen overflow-hidden md:overflow-visible flex flex-col bg-[#07080D] text-slate-200 font-sans selection:bg-emerald-500/20 selection:text-emerald-400">
       
-      {/* HEADER BAR */}
-      <header className="sticky top-0 z-40 bg-[#090A0E]/95 backdrop-blur-md border-b border-slate-800/80 px-3 md:px-8 py-3.5 flex items-center justify-between gap-2">
+      {/* HEADER + NAV (satu blok tetap di mobile) */}
+      <header className="shrink-0 sticky top-0 z-40 bg-[#090A0E]/95 backdrop-blur-md border-b border-slate-800/80 pt-[calc(env(safe-area-inset-top)+0.5rem)] md:pt-3.5">
+        <div className="px-3 md:px-8 pb-2 md:pb-3.5 flex items-center justify-between gap-2">
         
         {/* LOGO */}
         <div className="flex items-center gap-2 min-w-0">
@@ -313,12 +321,36 @@ export default function Dashboard() {
             )}
           </div>
         )}
+        </div>
 
+        <nav className="sm:hidden flex items-stretch border-t border-slate-800/60">
+          {(
+            [
+              { id: 'market', label: 'Market', icon: <ChartCandlestick className="w-4 h-4" /> },
+              { id: 'bonus', label: 'Bonus', icon: <Percent className="w-4 h-4" /> },
+              { id: 'tracking', label: 'Tracking', icon: <Calculator className="w-4 h-4" /> },
+              { id: 'negara', label: 'Negara', icon: <Flag className="w-4 h-4" /> },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setActiveTab(t.id)}
+              className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 py-2 border-b-2 transition duration-200 ${
+                activeTab === t.id
+                  ? 'border-emerald-500 text-emerald-400 font-bold'
+                  : 'border-transparent text-slate-400 active:text-slate-200'
+              }`}
+            >
+              <span className="shrink-0">{t.icon}</span>
+              <span className="text-[10px] leading-none truncate max-w-full">{t.label}</span>
+            </button>
+          ))}
+        </nav>
       </header>
 
       {/* DASHBOARD CORE CONTAINER */}
       <main 
-        className="w-full max-w-none mx-auto px-4 md:px-8 py-6 space-y-6"
+        className="flex-1 min-h-0 w-full max-w-none mx-auto px-4 md:px-8 py-6 space-y-6 overflow-y-auto overscroll-contain md:overflow-visible"
       >
 
         {/* PROFILE PROMPT FOR DISCONNECTED STATES - hidden jika SHOW_ONLY_MARKET */}
@@ -349,7 +381,7 @@ export default function Dashboard() {
             onTouchStart={handleTouchStart}
             onTouchMove={handleTouchMove}
             onTouchEnd={handleTouchEnd}
-            className="flex border-b border-slate-800/80 gap-1 overflow-x-auto scrollbar-none flex-nowrap touch-pan-y"
+            className="hidden sm:flex border-b border-slate-800/80 gap-1 overflow-x-auto scrollbar-none flex-nowrap touch-pan-y"
           >
             <TabButton 
               active={activeTab === 'company'} 
@@ -367,7 +399,7 @@ export default function Dashboard() {
               active={activeTab === 'market'} 
               onClick={() => setActiveTab('market')}
               label="MARKET"
-              icon={<TrendingUp className="w-4 h-4" />}
+              icon={<ChartCandlestick className="w-4 h-4" />}
             />
             <TabButton 
               active={activeTab === 'location'} 
@@ -397,7 +429,7 @@ export default function Dashboard() {
               active={activeTab === 'tracking'} 
               onClick={() => setActiveTab('tracking')}
               label="Tracking"
-              icon={<Radar className="w-4 h-4" />}
+              icon={<Calculator className="w-4 h-4" />}
             />
             <TabButton 
               active={activeTab === 'battle'} 
@@ -419,12 +451,12 @@ export default function Dashboard() {
             />
           </div>
         ) : (
-          <div className="flex border-b border-slate-800/80 overflow-x-auto scrollbar-none flex-nowrap">
+          <div className="hidden sm:flex border-b border-slate-800/80 overflow-x-auto scrollbar-none flex-nowrap">
             <TabButton 
               active={activeTab === 'market'} 
               onClick={() => setActiveTab('market')}
               label="MARKET"
-              icon={<TrendingUp className="w-4 h-4" />}
+              icon={<ChartCandlestick className="w-4 h-4" />}
             />
             <TabButton 
               active={activeTab === 'location'} 
@@ -442,7 +474,7 @@ export default function Dashboard() {
               active={activeTab === 'tracking'} 
               onClick={() => setActiveTab('tracking')}
               label="Tracking"
-              icon={<Radar className="w-4 h-4" />}
+              icon={<Calculator className="w-4 h-4" />}
             />
             <TabButton 
               active={activeTab === 'negara'} 
