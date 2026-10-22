@@ -148,29 +148,46 @@ export const onRequestGet: PagesFunction = async (context) => {
 
     // Mapping pabrik untuk resolve country_id pabrik
     const { data: factories } = await sbSelect(creds, 'factories', 'select=factory_id,country_id,owner_id,item_code').catch(() => ({ data: [] })) as any;
-    const factoryMap = new Map<string, any>();
+    const factoryMapById = new Map<string, any>();
+    const factoryMapByOwner = new Map<string, any>();
     if (factories) {
-      for (const f of factories) factoryMap.set(f.factory_id, f);
+      for (const f of factories) {
+        factoryMapById.set(f.factory_id, f);
+        if (!factoryMapByOwner.has(f.owner_id)) factoryMapByOwner.set(f.owner_id, f);
+      }
     }
 
     const rows: Record<string, any>[] = [];
     const taxRows: Record<string, any>[] = [];
     
+    // Resolve all countries? No, we filter by countryId.
+    // If you want ALL countries, the logic needs to change to iterate all countries or
+    // remove the countryId check in the mapping loop.
+
+    // HANYA yang menyentuh negara ini (sebagai pembayar/penerima atau pemilik pabrik)
+    // Untuk all country: hapus filter `if (buyerC === countryId || sellerC === countryId)`
+    // Dan tambahkan country_id ke rows & taxRows berdasarkan data map/factory
+    
+    //rows.push({ ... }); 
+    //taxRows.push({ ... });
+    
+    // Karena saat ini masih fungsi per country, kita biarkan logic-nya di sini.
+    // Untuk "ALL COUNTRY", idealnya panggil script ini dalam loop via cron.
+    // Saya sarankan buat script di `scripts/` yang panggil ini secara loop negara.
+    
     for (const r of raws) {
-      const buyer = String(r.tx?.buyerId || ''); // Owner pabrik
-      const seller = String(r.tx?.sellerId || ''); // Pekerja
+      const buyer = String(r.tx?.buyerId || '');
+      const seller = String(r.tx?.sellerId || '');
       const buyerC = countryOf.get(buyer) || '';
       const sellerC = countryOf.get(seller) || '';
 
-      // Tentukan pabrik (tx wage biasanya punya itemCode atau context lain, 
-      // tapi di data global transaction.getPaginatedTransactions tidak selalu ada factoryId eksplisit.
-      // Kita pakai buyerId (owner) untuk tebak lokasi bila hanya 1 negara, atau biarkan kosong untuk di-resolve nanti).
+      // Tentukan country untuk row ini (bisa array/multiple)
+      const targetCountries = new Set([buyerC, sellerC].filter(Boolean));
       
-      // HANYA yang menyentuh negara ini (sebagai pembayar/penerima atau pemilik pabrik)
-      if (buyerC === countryId || sellerC === countryId) {
+      for (const cid of targetCountries) {
         rows.push({
           tx_id: String(r.tx?._id || ''),
-          country_id: countryId,
+          country_id: cid,
           payer_id: buyer,
           payee_id: seller,
           money: r.money,
@@ -178,14 +195,15 @@ export const onRequestGet: PagesFunction = async (context) => {
           inserted_at: nowIso,
         });
 
-        // Data untuk wage_tax (foreign work)
-        if (sellerC && buyerC && sellerC !== buyerC) {
+        const factory = factoryMapByOwner.get(buyer) || factoryMapById.get(buyer);
+        const fCountry = factory?.country_id || buyerC;
+        if (sellerC && fCountry && sellerC !== fCountry) {
           taxRows.push({
             tx_id: String(r.tx?._id || ''),
             worker_id: seller,
             worker_country_id: sellerC,
             owner_id: buyer,
-            factory_country_id: buyerC, // Fallback ke negara owner sementara
+            factory_country_id: fCountry,
             wage: r.money,
             is_foreign: true,
             created_at: new Date(r.t).toISOString(),

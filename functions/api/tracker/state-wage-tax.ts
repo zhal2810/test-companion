@@ -76,9 +76,9 @@ export const onRequestGet: PagesFunction = async (context) => {
     const wageBase = Number(s.wage_base) || 0;
     const foreignWage = Number(s.foreign_wage) || 0;
 
-    // Selfwork tidak dikenakan pajak lagi, jadi basis pajak hanya wage.
-    const incomeTaxEstimate = wageBase * taxIncome;
-    const foreignEstimate = foreignWage * 0.3 * taxIncome;
+    // 70% dari wage ke negara lokasi pabrik (Income Taxes), 30% pool pekerja asing
+    const incomeTaxEstimate = wageBase * 0.7 * taxIncome;
+    const foreignEstimate = wageBase * 0.3 * taxIncome;
 
     return Response.json(
       {

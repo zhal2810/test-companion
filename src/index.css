@@ -11,7 +11,11 @@ body {
   color: #E2E8F0;
   font-family: var(--font-sans);
 }
-
+html, body {
+  overscroll-behavior: none;              /* hilangkan efek tarik/bounce satu halaman */
+  -webkit-tap-highlight-color: transparent;
+}
+button { touch-action: manipulation; }    /* hilangkan delay tap */
 /* Custom Scrollbars and Utilities */
 .scrollbar-none::-webkit-scrollbar {
   display: none;
@@ -35,5 +39,14 @@ body {
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
   background: #334155;
 }
+/* Transisi pindah tab */
+@keyframes tabIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.tab-enter { animation: tabIn 0.18s ease-out; }
 
+@media (prefers-reduced-motion: reduce) {
+  .tab-enter { animation: none; }
+}
 

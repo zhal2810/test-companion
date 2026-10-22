@@ -420,6 +420,7 @@ export default function MarketIntel({ token, paused = false }: MarketIntelProps)
   const [selectedItem, setSelectedItem] = useState<PriceEntry | null>(null);
   const [averageWagePerPP, setAverageWagePerPP] = useState(DEFAULT_AVG_WAGE_PER_PP);
   const [showMarketList, setShowMarketList] = useState(false);
+  const [marketSubTab, setMarketSubTab] = useState<'chart' | 'orderbook' | 'economy' | 'sim'>('chart');
 
   // List Market via 1 request batch (market-overview) + SWR cache modul-level.
   // Chart/orderbook/riwayat HANYA untuk item terpilih (di PriceChartModal via item-detail).
@@ -500,10 +501,6 @@ export default function MarketIntel({ token, paused = false }: MarketIntelProps)
       default:
         comparison = 0;
     }
-{/* ✅ Optional: Show cache stats for debugging */}
-<div className="text-[10px] text-slate-600 text-center">
-  Cache Status: {getCacheStats().hitRate}
-</div>
     return sortDirection === 'desc' ? comparison : -comparison;
   });
 
@@ -604,6 +601,34 @@ export default function MarketIntel({ token, paused = false }: MarketIntelProps)
             {loading ? 'MEMUAT...' : 'SINKRON'}
           </button>
         </div>
+      </div>
+
+      {/* MOBILE MARKET SUBTABS (Item Market Price Chart, Bursa Bid & Offer, Ekonomi Produksi, Simulasi Lokal) */}
+      <div className="sm:hidden flex border border-slate-800 rounded-xl bg-[#08090C] overflow-x-auto scrollbar-none p-1 gap-1">
+        <button
+          onClick={() => setMarketSubTab('chart')}
+          className={`flex-1 min-w-0 py-1.5 px-2 rounded-lg text-[10px] font-bold uppercase tracking-wider transition cursor-pointer text-center truncate ${marketSubTab === 'chart' ? 'bg-sky-500/20 text-sky-400 border border-sky-500/30' : 'text-slate-400 hover:text-slate-200'}`}
+        >
+          Chart
+        </button>
+        <button
+          onClick={() => setMarketSubTab('orderbook')}
+          className={`flex-1 min-w-0 py-1.5 px-2 rounded-lg text-[10px] font-bold uppercase tracking-wider transition cursor-pointer text-center truncate ${marketSubTab === 'orderbook' ? 'bg-sky-500/20 text-sky-400 border border-sky-500/30' : 'text-slate-400 hover:text-slate-200'}`}
+        >
+          Order
+        </button>
+        <button
+          onClick={() => setMarketSubTab('economy')}
+          className={`flex-1 min-w-0 py-1.5 px-2 rounded-lg text-[10px] font-bold uppercase tracking-wider transition cursor-pointer text-center truncate ${marketSubTab === 'economy' ? 'bg-sky-500/20 text-sky-400 border border-sky-500/30' : 'text-slate-400 hover:text-slate-200'}`}
+        >
+          Ekonomi
+        </button>
+        <button
+          onClick={() => setMarketSubTab('sim')}
+          className={`flex-1 min-w-0 py-1.5 px-2 rounded-lg text-[10px] font-bold uppercase tracking-wider transition cursor-pointer text-center truncate ${marketSubTab === 'sim' ? 'bg-sky-500/20 text-sky-400 border border-sky-500/30' : 'text-slate-400 hover:text-slate-200'}`}
+        >
+          Simulasi
+        </button>
       </div>
 
       {/* MARKET COMMODITIES CARDS (ROW) */}
@@ -783,6 +808,7 @@ export default function MarketIntel({ token, paused = false }: MarketIntelProps)
                   avgWagePerPP={averageWagePerPP}
                   isInline={true}
                   paused={paused}
+                  activeSubTab={marketSubTab}
                 />
               </React.Suspense>
             </div>

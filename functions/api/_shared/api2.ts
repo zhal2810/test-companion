@@ -7,10 +7,9 @@
 // Gagal -> null (pemanggil fallback ke community proxy).
 
 const API2 = 'https://api2.warera.io';
-// api4 = host yang dipakai game client langsung (ilder community: tanpa key
-// untuk prosedur publik, transaksi tetap butuh key). Dipakai berlapis.
-const API4 = 'https://api4.warera.io';
-const API_BASES = [API2, API4];
+// Hapus api4.warera.io (sebabkan 429), ganti dengan komunitas warera.realmarijn.nl
+const API_COMMUNITY = 'https://warera.realmarijn.nl';
+const API_BASES = [API2, API_COMMUNITY];
 // UA browser: fetch server-side tanpa UA diblokir 403 dari sebagian IP.
 export const GAME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 

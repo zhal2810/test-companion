@@ -277,8 +277,8 @@ export default function Dashboard() {
     <div className="h-[100dvh] md:h-auto md:min-h-screen overflow-hidden md:overflow-visible flex flex-col bg-[#07080D] text-slate-200 font-sans selection:bg-emerald-500/20 selection:text-emerald-400">
       
       {/* HEADER + NAV (satu blok tetap di mobile) */}
-      <header className="shrink-0 sticky top-0 z-40 bg-[#090A0E]/95 backdrop-blur-md border-b border-slate-800/80 pt-[calc(env(safe-area-inset-top)+0.5rem)] md:pt-3.5">
-        <div className="px-3 md:px-8 pb-2 md:pb-3.5 flex items-center justify-between gap-2">
+      <header className="shrink-0 sticky top-0 z-40 bg-[#090A0E]/95 backdrop-blur-md border-b border-slate-800/80 pt-[env(safe-area-inset-top)] md:pt-3.5">
+        <div className="px-3 md:px-8 py-2 md:pb-3.5 flex items-center justify-between gap-2">
         
         {/* LOGO */}
         <div className="flex items-center gap-2 min-w-0">
@@ -323,26 +323,33 @@ export default function Dashboard() {
         )}
         </div>
 
-        <nav className="sm:hidden flex items-stretch border-t border-slate-800/60">
+        <nav className="sm:hidden flex items-stretch border-t border-slate-800/60 w-full">
           {(
-            [
+            SHOW_ONLY_MARKET ? [
               { id: 'market', label: 'Market', icon: <ChartCandlestick className="w-4 h-4" /> },
+              { id: 'location', label: 'Lokasi', icon: <MapPin className="w-4 h-4" /> },
               { id: 'bonus', label: 'Bonus', icon: <Percent className="w-4 h-4" /> },
               { id: 'tracking', label: 'Tracking', icon: <Calculator className="w-4 h-4" /> },
-              { id: 'negara', label: 'Negara', icon: <Flag className="w-4 h-4" /> },
-            ] as const
+              { id: 'akun', label: 'Akun', icon: <User className="w-4 h-4" /> },
+            ] : [
+              { id: 'market', label: 'Market', icon: <ChartCandlestick className="w-4 h-4" /> },
+              { id: 'location', label: 'Lokasi', icon: <MapPin className="w-4 h-4" /> },
+              { id: 'bonus', label: 'Bonus', icon: <Percent className="w-4 h-4" /> },
+              { id: 'tracking', label: 'Tracking', icon: <Calculator className="w-4 h-4" /> },
+              { id: 'akun', label: 'Akun', icon: <User className="w-4 h-4" /> },
+            ]
           ).map((t) => (
             <button
               key={t.id}
-              onClick={() => setActiveTab(t.id)}
-              className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 py-2 border-b-2 transition duration-200 ${
+              onClick={() => setActiveTab(t.id as any)}
+              className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-1 py-2 border-b-2 transition duration-200 cursor-pointer ${
                 activeTab === t.id
-                  ? 'border-emerald-500 text-emerald-400 font-bold'
+                  ? 'border-emerald-500 text-emerald-400 font-bold bg-[#0D1016]'
                   : 'border-transparent text-slate-400 active:text-slate-200'
               }`}
             >
               <span className="shrink-0">{t.icon}</span>
-              <span className="text-[10px] leading-none truncate max-w-full">{t.label}</span>
+              <span className="text-[10px] leading-tight truncate max-w-full px-0.5">{t.label}</span>
             </button>
           ))}
         </nav>
@@ -351,6 +358,7 @@ export default function Dashboard() {
       {/* DASHBOARD CORE CONTAINER */}
       <main 
         className="flex-1 min-h-0 w-full max-w-none mx-auto px-4 md:px-8 py-6 space-y-6 overflow-y-auto overscroll-contain md:overflow-visible"
+        style={{ height: 'calc(100dvh - var(--header-height, 105px))' }}
       >
 
         {/* PROFILE PROMPT FOR DISCONNECTED STATES - hidden jika SHOW_ONLY_MARKET */}
@@ -583,15 +591,14 @@ export default function Dashboard() {
               </div>
             </>
           ) : (
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={activeTab}
-              initial={{ opacity: 0, x: 15 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -15 }}
-              transition={{ duration: 0.15, ease: 'easeOut' }}
-              className="space-y-6"
-            >
+          <AnimatePresence initial={false}>
+  <motion.div
+    key={activeTab}
+    initial={{ opacity: 0, y: 8 }}
+    animate={{ opacity: 1, y: 0 }}
+    transition={{ duration: 0.18, ease: 'easeOut' }}
+    className="space-y-6"
+  >
               {activeTab === 'company' && (
                 <CompanyAnalysis 
                   userId={config?.userId} 

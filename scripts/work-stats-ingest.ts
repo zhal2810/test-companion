@@ -1,9 +1,8 @@
 import 'dotenv/config';
 
-const SB_URL = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+const SB_URL = (process.env.SUPABASE_URL || '').replace(/\/\$/, '');
 const SB_KEY = process.env.SUPABASE_SERVICE_KEY || '';
 const OWNER_TOKEN = process.env.OWNER_API_TOKEN || '';
-const API_BASES = ['https://api2.warera.io', 'https://api4.warera.io'];
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
@@ -34,32 +33,55 @@ async function sbUpsert(table: string, rows: Record<string, any>[], onConflict: 
   if (!res.ok) throw new Error(`SB upsert ${table} ${res.status}: ${(await res.text()).slice(0, 200)}`);
 }
 
+/**
+ * Mengambil data secara eksklusif via Jalur Komunitas (Proxy Baru)
+ */
 async function callApi2(procedure: string, input: unknown): Promise<any | null> {
+  const communityBase = 'https://warera.realmarijn.nl';
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'application/json',
     'User-Agent': UA,
   };
-  if (OWNER_TOKEN) headers['X-API-Key'] = OWNER_TOKEN;
-  for (const base of API_BASES) {
-    try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 10000);
-      const res = await fetch(`${base}/trpc/${procedure}`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(input ?? {}),
-        signal: ctrl.signal,
-      });
-      clearTimeout(timer);
-      if (!res.ok) continue;
-      const json: any = await res.json();
-      if (json && json.result) return { result: json.result };
-    } catch {
-      /* lanjut base berikutnya */
+
+  const ctrl = new AbortController();
+  // Menggunakan batas waktu 30 detik agar toleran terhadap performa server proxy
+  const timer = setTimeout(() => ctrl.abort(), 30000);
+
+  try {
+    // Menembak secara langsung ke endpoint proxy komunitas baru (/api/proxy/)
+    const res = await fetch(`${communityBase}/api/proxy/${procedure}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(input ?? {}),
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+
+    if (!res.ok) {
+      console.error(`[API Community Error] ${procedure} -> HTTP Status ${res.status}`);
+      return null;
     }
+
+    const json: any = await res.json();
+
+    // Normalisasi bentuk data: Mengonversi struktur { ok: true, data: ... } 
+    // menjadi format { result: ... } yang dibutuhkan oleh alur logika downstream Anda.
+    if (json && json.ok && json.data) {
+      if (json.data.result) {
+        return json.data;
+      }
+      return { result: json.data };
+    }
+
+    console.warn(`[API Community] Format skema respons tidak cocok: ${JSON.stringify(json).slice(0, 150)}`);
+    return null;
+
+  } catch (err: any) {
+    clearTimeout(timer);
+    console.error(`[API Community Fatal] Gagal memuat data ${procedure}. Alasan:`, err?.message || err);
+    return null;
   }
-  return null;
 }
 
 async function loadOwners(): Promise<Map<string, string[]>> {
@@ -81,8 +103,10 @@ async function loadOwners(): Promise<Map<string, string[]>> {
 }
 
 async function main() {
+  console.log('Memulai proses memuat data pemilik pabrik...');
   const owners = await loadOwners();
-  console.log(`owner aktif (punya pabrik terpetakan): ${owners.size}`);
+  console.log(`Owner aktif (punya pabrik terpetakan): ${owners.size}`);
+  
   let done = 0;
   let skipped = 0;
   let companies = 0;
@@ -90,10 +114,13 @@ async function main() {
 
   const entries = [...owners.entries()];
   let idx = 0;
-
+  
   const worker = async () => {
     while (idx < entries.length) {
-      const [ownerId, factoryIds] = entries[idx++];
+      const currentIdx = idx++;
+      if (currentIdx >= entries.length) break;
+      
+      const [ownerId, factoryIds] = entries[currentIdx];
       done++;
       try {
         const uRes = await callApi2('work.getStatsByUserId', { userId: ownerId });
@@ -101,6 +128,7 @@ async function main() {
         const active = (Array.isArray(uStats) ? uStats : []).some(
           (s: any) => Number(s.wage) > 0 && String(s.dailyDate) >= WINDOW_FROM
         );
+        
         if (!active) {
           skipped++;
         } else {
@@ -108,6 +136,7 @@ async function main() {
             const cRes = await callApi2('work.getStatsByCompany', { companyId: id, days: 31 });
             const list: any[] = cRes?.result?.data ?? cRes?.result ?? [];
             const rows: Record<string, any>[] = [];
+            
             for (const s of Array.isArray(list) ? list : []) {
               const day = String(s.dailyDate || s.date || '').slice(0, 10);
               if (!day || day < WINDOW_FROM) continue;
@@ -121,6 +150,7 @@ async function main() {
                 automated_engine: Number(s.automatedEngine) || 0,
               });
             }
+            
             if (rows.length > 0) {
               await sbUpsert('work_daily', rows, 'company_id,daily_date');
               rowsInserted += rows.length;
@@ -129,17 +159,21 @@ async function main() {
             await new Promise((r) => setTimeout(r, DELAY_MS));
           }
         }
-      } catch {
-        /* lewati owner ini */
+      } catch (err: any) {
+        console.error(`[Worker Error] Terjadi kegagalan pada pemrosesan ownerId: ${ownerId}. Detail:`, err?.message || err);
+        /* Lewati baris data owner ini jika terjadi kegagalan fatal, lalu lanjut ke indeks berikutnya */
       }
+      
       if (done % 50 === 0) {
-        console.log(`owner ${done}/${entries.length} · company ${companies} · baris ${rowsInserted} · skip ${skipped}`);
+        console.log(`Progres: owner ${done}/${entries.length} · company ${companies} · baris ${rowsInserted} · skip ${skipped}`);
       }
     }
   };
 
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, entries.length || 1) }, worker));
-  console.log(`selesai · owner ${done}/${entries.length} · company ${companies} · baris ${rowsInserted} · skip ${skipped}`);
+  console.log(`SELESAI wage-ingest · owner ${done}/${entries.length} · company ${companies} · baris ${rowsInserted} · skip ${skipped}`);
 }
 
-main();
+main().catch((err) => {
+  console.error('Proses terhenti akibat eror tidak tertangani pada fungsi main:', err);
+});

@@ -240,16 +240,14 @@ export default function OrderBook({
       <div className="flex items-center justify-between">
         <div>
           <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-            Bursa Pasar · Bid & Offer
+            Top 10 Order Book
           </div>
-          <div className="text-[9px] text-slate-600 mt-0.5">
-            10 order teratas ditampilkan dari data order book.
-          </div>
+          
         </div>
 
         <div className="text-right">
           <div className="text-[8px] uppercase tracking-wider text-slate-600 font-bold">
-            Rasio Supply / Demand
+            Supply / Demand
           </div>
           <div className="text-xs font-mono font-black text-slate-300">
             {Number.isFinite(ratio) ? ratio.toFixed(2) : '∞'}
@@ -278,7 +276,7 @@ export default function OrderBook({
         />
       </div>
 
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-2 gap-2">
         <div className="rounded-lg border border-emerald-500/15 bg-emerald-950/10 px-2.5 py-2">
           <div className="text-[8px] uppercase tracking-wider text-emerald-500/70 font-bold">
             Bid Vol
@@ -297,14 +295,7 @@ export default function OrderBook({
           </div>
         </div>
 
-        <div className="rounded-lg border border-slate-800 bg-slate-900/20 px-2.5 py-2">
-          <div className="text-[8px] uppercase tracking-wider text-slate-600 font-bold">
-            Total Orders
-          </div>
-          <div className="text-xs font-mono font-black text-slate-300">
-            {buyOrders.length + sellOrders.length} orders
-          </div>
-        </div>
+        
       </div>
     </section>
   );

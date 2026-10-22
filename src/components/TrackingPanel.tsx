@@ -1938,20 +1938,22 @@ export default function TrackingPanel() {
               const cumOrder = costs.spend.ordersPaper || 0;
               return (
                 <div className="bg-[#12141C] border border-amber-500/25 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
-                  <div>
+                <div className="bg-[#12141C] border border-amber-500/25 rounded-2xl p-3 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
+                  <div className="w-full sm:w-auto">
                     <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Total paper hari ini</div>
                     <div className="text-xl font-black font-mono text-amber-300 mt-0.5">
                       {formatMoney(todayTotal)}
                     </div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">
-                      sejak 1 Okt: {formatMoney(cumLaw + cumOrder)} (law {formatMoney(cumLaw)} + order {formatMoney(cumOrder)})
+                    <div className="text-[10px] text-slate-500 mt-0.5 truncate">
+                      sejak 1 Okt: {formatMoney(cumLaw + cumOrder)}
                     </div>
                   </div>
-                  <div className="text-right text-[11px] font-mono space-y-0.5">
+                  <div className="w-full sm:w-auto text-center sm:text-right text-[11px] font-mono space-y-0.5 border-t sm:border-t-0 border-slate-800 pt-2 sm:pt-0">
                     <div className="text-slate-400">upkeep <span className="text-slate-200 font-bold">{formatMoney(costs.upkeep.total)}/hari</span></div>
                     <div className="text-slate-400">order hari ini <span className="text-slate-200 font-bold">{formatMoney(todaySpend)}</span></div>
                     <div className="text-slate-600 text-[10px]">law {formatMoney(todayLaw)} + order {formatMoney(todayOrder)}</div>
                   </div>
+                </div>
                 </div>
               );
             })()}

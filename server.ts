@@ -1605,17 +1605,51 @@ async function startServer() {
         } catch { /* lewati */ }
       }
       const rows: Record<string, any>[] = [];
+      const taxRows: Record<string, any>[] = [];
+      // Peta pabrik -> negara pabrik (untuk deteksi pekerja asing).
+      const facRows: any[] = await sbDev(sbUrl, sbKey, 'factories?select=factory_id,country_id,owner_id').catch(() => []);
+      const facByOwner = new Map<string, string>();
+      for (const f of facRows) {
+        const o = String(f.owner_id || '');
+        const c = String(f.country_id || '');
+        if (!o || !c) continue;
+        if (!facByOwner.has(o)) facByOwner.set(o, c);
+      }
       for (const r of raws) {
         const buyer = String(r.tx?.buyerId || '');
         const seller = String(r.tx?.sellerId || '');
-        if (countryOf.get(buyer) !== countryId && countryOf.get(seller) !== countryId) continue;
-        rows.push({
-          tx_id: String(r.tx?._id || ''), country_id: countryId,
-          payer_id: buyer, payee_id: seller, money: r.money,
-          created_at: new Date(r.t).toISOString(), inserted_at: nowIso,
-        });
+        const buyerC = countryOf.get(buyer) || '';
+        const sellerC = countryOf.get(seller) || '';
+        const fCountry = facByOwner.get(buyer) || buyerC;
+        // Semua negara yang tersentuh tx ini (payer + payee).
+        const touched = new Set([buyerC, sellerC].filter(Boolean));
+        for (const cid of touched) {
+          rows.push({
+            tx_id: String(r.tx?._id || ''), country_id: cid,
+            payer_id: buyer, payee_id: seller, money: r.money,
+            created_at: new Date(r.t).toISOString(), inserted_at: nowIso,
+          });
+        }
+        // Pekerja asing: kewarganegaraan pekerja != negara pabrik.
+        if (sellerC && fCountry && sellerC !== fCountry) {
+          taxRows.push({
+            tx_id: String(r.tx?._id || ''),
+            worker_id: seller,
+            worker_country_id: sellerC,
+            owner_id: buyer,
+            factory_country_id: fCountry,
+            wage: r.money,
+            is_foreign: true,
+            created_at: new Date(r.t).toISOString(),
+            week_start: monday(new Date(r.t).toISOString()),
+            inserted_at: nowIso,
+          });
+        }
       }
       const inserted: any[] = await sbDevUpsert(sbUrl, sbKey, 'wage_tx', rows, 'tx_id', false).catch(() => []) || [];
+      if (taxRows.length > 0) {
+        await sbDevUpsert(sbUrl, sbKey, 'wage_tax', taxRows, 'tx_id', true).catch(() => null);
+      }
       const byKey = new Map<string, { country_id: string; week_start: string; kind: string; total: number; tx_count: number }>();
       for (const x of inserted) {
         const out = String(x.payer_id) && countryOf.get(String(x.payer_id)) === countryId;
@@ -2801,6 +2835,22 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     } catch (err: any) {
       console.error('[Stats Error]', err);
       res.status(502).json({ success: false, error: 'Community API unavailable' });
+    }
+  });
+
+  app.get('/api/tracker/income-taxes', async (req, res) => {
+    const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+    const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
+    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'Config missing' });
+    
+    try {
+      const response = await fetch(`${sbUrl}/rest/v1/wage_tax?select=*`, {
+        headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}` }
+      });
+      const data = await response.json();
+      res.json({ success: true, data });
+    } catch (err) {
+      res.status(502).json({ success: false, error: 'Database fetch failed' });
     }
   });
 

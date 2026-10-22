@@ -319,7 +319,7 @@ export default function CandleChart({
             {!loading && !errorMsg && (
               <div className="mt-2 border-t border-slate-800/50 pt-2">
                 <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Bursa · Bid vs Offer</span>
+                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Daftar Order</span>
                   <span className="text-[8px] text-slate-600 font-mono">5 level / sisi</span>
                 </div>
 
