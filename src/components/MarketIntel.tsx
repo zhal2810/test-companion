@@ -110,13 +110,22 @@ function buildOverviewEntries(items: any[]): PriceEntry[] {
     const sig = computeMarketSignal(spark.length > 0 ? spark : [price], price, book, bestBid, bestOffer);
     const tbq = qtyAt(bookBuy, bestBid);
     const tsq = qtyAt(bookSell, bestOffer);
-    return {
+    
+    const realtimePrice = bestOffer !== null && bestBid !== null 
+      ? (bestOffer + bestBid) / 2 
+      : (spark.length > 0 ? spark[spark.length - 1] : price);
+
+    // Hitung ulang change24h menggunakan harga dari database (c24)
+    // agar sinkron dengan data yang ditampilkan di chart detail modal.
+    const effectiveChange24h = c24 !== null && Number.isFinite(c24) ? c24 : changeValue;
+
+    const entry = {
       item: key,
       name: configItem?.name || formatItemName(key),
-      price,
-      changeValue,
-      change: formatChange(changeValue),
-      changeByRange: { all: changeValue, '24h': c24, '7d': c7, '30d': null, '90d': null },
+      price: realtimePrice,
+      changeValue: effectiveChange24h,
+      change: formatChange(effectiveChange24h),
+      changeByRange: { all: effectiveChange24h, '24h': effectiveChange24h, '7d': c7, '30d': null, '90d': null },
       volumeValue: Number(it?.volume24h) || 0,
       volume: Number(it?.volume24h) || 0,
       points: spark.length > 0 ? spark : undefined,
@@ -132,7 +141,16 @@ function buildOverviewEntries(items: any[]): PriceEntry[] {
       bidVolume: book.bidVolume,
       offerVolume: book.askVolume,
       imbalanceRatio: book.imbalanceRatio,
-    } as PriceEntry;
+    };
+    
+    // Update titik spark terakhir agar mencerminkan harga realtime, 
+    // tapi tetap mempertahankan persentase change yang berasal dari data database (c24).
+    if (entry.points && entry.points.length > 0) {
+      entry.points = [...entry.points];
+      entry.points[entry.points.length - 1] = realtimePrice;
+    }
+    
+    return entry as PriceEntry;
   }).filter((e): e is PriceEntry => e !== null);
 }
 
@@ -654,7 +672,7 @@ export default function MarketIntel({ token, paused = false }: MarketIntelProps)
               </span>
               <span className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[10px] font-black uppercase tracking-wider transition ${showMarketList ? 'bg-sky-500/20 text-sky-400 border-sky-500/30' : 'bg-slate-900 text-slate-400 border-slate-800'}`}>
                 {showMarketList ? <X className="w-3 h-3"/> : <Menu className="w-3 h-3"/>}
-                CHANGE
+                {selectedItem ? formatChange(getDisplayChangeValue(selectedItem)) : 'CHANGE'}
               </span>
             </button>
             {showMarketList && (

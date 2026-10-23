@@ -103,6 +103,11 @@ function bucketStartMs(t: number, tf: '1h' | '12h'): number {
 // ─── BURSA ───
 async function ingestBursaItem(sb: any, itemCode: string, maxPages: number) {
   const nowIso = new Date().toISOString();
+  
+  // Otomatis bersihkan candle yang lebih tua dari 7 hari agar Supabase tetap ringan
+  const cutoffIso = new Date(Date.now() - 7 * 86400000).toISOString();
+  await sb.from('bursa_candles').delete().lt('bucket_start', cutoffIso);
+
   const { data: frows } = await sb
     .from('bursa_frontier')
     .select('newest_seen_at')
