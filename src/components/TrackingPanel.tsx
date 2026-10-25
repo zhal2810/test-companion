@@ -34,12 +34,12 @@ function mondayOf(input: string | Date): string {
 }
 
 function groupWarItemsByRegion(warWeek) {
-  const regionGroups: Record<string, { bounty: number; contract: number; total: number; count: number; items: Array<{ region: string; bounty: number; contract: number; total: number; at: string }> }> = {};
+  const regionGroups: Record<string, { region: string; bounty: number; contract: number; total: number; count: number; items: Array<{ region: string; bounty: number; contract: number; total: number; at: string }> }> = {};
   for (const day of warWeek.days) {
     for (const item of day.items) {
       const region = item.region || 'Region tak diketahui';
       if (!regionGroups[region]) {
-        regionGroups[region] = { bounty: 0, contract: 0, total: 0, count: 0, items: [] };
+        regionGroups[region] = { region, bounty: 0, contract: 0, total: 0, count: 0, items: [] };
       }
       const group = regionGroups[region];
       group.bounty += item.bounty;
