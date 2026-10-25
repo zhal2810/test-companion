@@ -5,6 +5,7 @@
 // GET /api/tracker/trading-pnl?countryId=&from=2026-10-01
 import { callCommunity } from '../_shared/community';
 import { getSupabaseCreds, sbSelect } from '../_shared/supabase';
+import { currentMonday, weekRangeUTC, isValidWeekStart } from '../_shared/week';
 
 const ALLOWED_ORIGINS = [
   'https://test-companion.pages.dev',
@@ -46,8 +47,11 @@ export const onRequestGet: PagesFunction = async (context) => {
   const headers = getCorsHeaders(request);
   const url = new URL(request.url);
   const countryId = url.searchParams.get('countryId') || DEFAULT_COUNTRY_ID;
-  const fromParam = url.searchParams.get('from') || DEFAULT_FROM;
-  const from = /^\d{4}-\d{2}-\d{2}$/.test(fromParam) ? fromParam : DEFAULT_FROM;
+  const weekParam = url.searchParams.get('weekStart') || '';
+  const weekStart = weekParam && isValidWeekStart(weekParam) ? weekParam : currentMonday();
+  const { start: weekStartDate, end: weekEndDate } = weekRangeUTC(weekStart);
+  const from = weekStartDate.toISOString();
+  const to = weekEndDate.toISOString();
 
   const creds = getSupabaseCreds((context as any)?.env || {});
   if (!creds) {
@@ -61,7 +65,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     const cache = caches.default;
     const base = new URL(request.url);
     base.search = '';
-    const slug = `tradepnl:${countryId}:${from}`.replace(/[^a-zA-Z0-9:_-]/g, '_');
+    const slug = `tradepnl:${countryId}:${weekStart}`.replace(/[^a-zA-Z0-9:_-]/g, '_');
     const cacheKey = new URL(base);
     cacheKey.pathname = `/__tracker_tradepnl/${slug}`;
     if (!url.searchParams.has('_')) {
@@ -83,7 +87,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       const page: any[] = await sbSelect(
         creds,
         'trading_tx',
-        `country_id=eq.${countryId}&created_at=gte.${from}T00:00:00.000Z&select=item_code,money,is_buy,is_sell,created_at&order=created_at.asc&limit=1000&offset=${off}`,
+        `country_id=eq.${countryId}&created_at=gte.${from}&created_at=lt.${to}&select=item_code,money,is_buy,is_sell,created_at&order=created_at.asc&limit=1000&offset=${off}`,
       ).catch(() => []);
       rows.push(...page);
       if (page.length < 1000) break;
@@ -124,7 +128,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     const recent: any[] = await sbSelect(
       creds,
       'trading_tx',
-      `country_id=eq.${countryId}&created_at=gte.${from}T00:00:00.000Z&select=item_code,money,quantity,unit_price,is_buy,is_sell,buyer_id,seller_id,created_at&order=created_at.desc&limit=30`,
+      `country_id=eq.${countryId}&created_at=gte.${from}&created_at=lt.${to}&select=item_code,money,quantity,unit_price,is_buy,is_sell,buyer_id,seller_id,created_at&order=created_at.desc&limit=30`,
     ).catch(() => []);
 
     // Nama lawan (cache dulu semua; resolve maksimal 12 yang miss).
@@ -171,7 +175,8 @@ export const onRequestGet: PagesFunction = async (context) => {
       success: true,
       data: {
         countryId,
-        from,
+        from: weekStart,
+        to: weekEndDate.toISOString().slice(0, 10),
         fetchedAt: new Date().toISOString(),
         totalBuy,
         buyCount,

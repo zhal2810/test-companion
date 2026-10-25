@@ -439,15 +439,16 @@ export default function TrackingPanel() {
   const [fifoRealized, setFifoRealized] = useState(0);
   const [fifoLoading, setFifoLoading] = useState(false);
 
+  // ─── Load trading-txs untuk FIFO ───
   useEffect(() => {
     let cancelled = false;
     (async () => {
       setFifoLoading(true);
       try {
-        const res = await fetch(`/api/tracker/trading-txs?countryId=${countryId}&from=2026-10-01`);
+        const res = await fetch(`/api/tracker/trading-txs?countryId=${countryId}&weekStart=${weekStart}`);
         const json = await res.json();
         const list = Array.isArray(json?.data?.txs) ? json.data.txs : [];
-        if (!cancelled && list.length > 0) {
+        if (!cancelled && list.length >= 0) {
           const r = computeFifo(
             list.map((t: any, i: number) => ({
               _id: String(i),
@@ -471,7 +472,7 @@ export default function TrackingPanel() {
     return () => {
       cancelled = true;
     };
-  }, [countryId]);
+  }, [countryId, weekStart]);
 
   // Antrian order terbuka (live, tanpa simpan).
   interface OpenOrder {
@@ -544,7 +545,7 @@ export default function TrackingPanel() {
       setPnlLoading(true);
       setPnlError(null);
       try {
-        const params = new URLSearchParams({ countryId, from: '2026-10-01' });
+        const params = new URLSearchParams({ countryId, weekStart });
         if (force) params.set('_', String(Date.now()));
         const res = await fetch(`/api/tracker/trading-pnl?${params.toString()}`);
         const json = await res.json();
@@ -556,7 +557,7 @@ export default function TrackingPanel() {
         setPnlLoading(false);
       }
     },
-    [countryId],
+    [countryId, weekStart],
   );
 
   useEffect(() => {
@@ -566,7 +567,7 @@ export default function TrackingPanel() {
       if (cancelled) return;
       // Delta ingest ringan (5 halaman) lalu muat ulang bila ada data baru.
       try {
-        const r = await fetch(`/api/tracker/trading-ingest?countryId=${countryId}&from=2026-10-01&pages=5`);
+        const r = await fetch(`/api/tracker/trading-ingest?countryId=${countryId}&from=${weekStart}&pages=5`);
         const j = await r.json();
         if (!cancelled && j.success && (j.data?.newRows || 0) > 0) await loadPnl();
       } catch {
@@ -576,9 +577,10 @@ export default function TrackingPanel() {
     return () => {
       cancelled = true;
     };
-  }, [countryId, loadPnl]);
+  }, [countryId, weekStart, loadPnl]);
 
   // ─── Load donasi ───
+  const [donationMonth, setDonationMonth] = useState<any>(null);
   const loadDonations = useCallback(
     async (force = false) => {
       setDonLoading(true);
@@ -590,6 +592,13 @@ export default function TrackingPanel() {
         const json = await res.json();
         if (!json.success || !json.data) throw new Error(json.error || 'Gagal memuat donasi');
         setDonation(json.data);
+
+        // Fetch bulan ini (estimasi sederhana menggunakan awal bulan)
+        const monthStart = weekStart.substring(0, 8) + '01';
+        const pMonth = new URLSearchParams({ countryId, weekStart: monthStart });
+        const rMonth = await fetch(`/api/tracker/donations?${pMonth.toString()}`);
+        const jMonth = await rMonth.json();
+        if (jMonth.success && jMonth.data) setDonationMonth(jMonth.data);
       } catch (err: any) {
         setDonError(err.message || 'Terjadi kesalahan');
       } finally {
@@ -1611,14 +1620,14 @@ export default function TrackingPanel() {
           )}
         </div>
 
-        {/* ══════════ SECTION: P&L TRADING (sejak 1 Okt) ══════════ */}
+              {/* ══════════ SECTION: P&L TRADING  ══════════ */}
         <div className={`bg-[#0C0D13] border border-slate-800 rounded-2xl overflow-hidden min-w-0 ${show('rincian')}`}>
           <div className="px-3 py-2.5 border-b border-slate-800 flex items-center justify-between">
             <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
               <TrendingUp className="w-3.5 h-3.5 text-sky-400" /> Trading INDONESIA
             </h3>
             <span className="text-[10px] text-slate-500">
-              {pnl ? `sejak 1 Okt · ${pnl.txCount.toLocaleString('id-ID')} transaksi` : '…'}
+              {pnl ? `minggu ${new Date(weekStart).toLocaleDateString('id-ID', {day: 'numeric', month: 'short'})} · ${pnl.txCount.toLocaleString('id-ID')} transaksi` : '…'}
             </span>
           </div>
 
@@ -2461,11 +2470,11 @@ export default function TrackingPanel() {
         <div className="bg-[#0C0D13] border border-slate-800 rounded-2xl overflow-hidden min-w-0 lg:col-span-2">
           <div className="px-3 py-2.5 border-b border-slate-800 flex items-center justify-between">
             <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-              <Wallet className="w-3.5 h-3.5 text-emerald-400" /> Kas Negara — Income &amp; Spendings
+              <Wallet className="w-3.5 h-3.5 text-emerald-400" /> Kas Negara — Income & Spendings
             </h3>
             <span className="text-[10px] text-slate-500">
               {kasWeek
-                ? `minggu ${kasWeek.yearWeek} · saldo ${formatFullMoney(Number(kasWeek.balance) || 0)}`
+                ? `minggu ${kasWeek.yearWeek} · ${formatFullMoney(kasDaily.incomeTotal - kasDaily.spendTotal)} net · saldo ${formatFullMoney(Number(kasWeek.balance) || 0)}`
                 : kasLoading
                   ? '…'
                   : ''}

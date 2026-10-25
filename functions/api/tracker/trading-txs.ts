@@ -5,6 +5,7 @@
 //
 // GET /api/tracker/trading-txs?countryId=&from=2026-10-01
 import { getSupabaseCreds, sbSelect } from '../_shared/supabase';
+import { currentMonday, weekRangeUTC, isValidWeekStart } from '../_shared/week';
 
 const ALLOWED_ORIGINS = [
   'https://test-companion.pages.dev',
@@ -40,8 +41,11 @@ export const onRequestGet: PagesFunction = async (context) => {
   const headers = getCorsHeaders(request);
   const url = new URL(request.url);
   const countryId = url.searchParams.get('countryId') || DEFAULT_COUNTRY_ID;
-  const fromParam = url.searchParams.get('from') || DEFAULT_FROM;
-  const from = /^\d{4}-\d{2}-\d{2}$/.test(fromParam) ? fromParam : DEFAULT_FROM;
+  const weekParam = url.searchParams.get('weekStart') || '';
+  const weekStart = weekParam && isValidWeekStart(weekParam) ? weekParam : currentMonday();
+  const { start: weekStartDate, end: weekEndDate } = weekRangeUTC(weekStart);
+  const from = weekStartDate.toISOString();
+  const to = weekEndDate.toISOString();
 
   const creds = getSupabaseCreds((context as any)?.env || {});
   if (!creds) {
@@ -55,7 +59,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     const cache = caches.default;
     const base = new URL(request.url);
     base.search = '';
-    const slug = `tradetxs:${countryId}:${from}`.replace(/[^a-zA-Z0-9:_-]/g, '_');
+    const slug = `tradetxs:${countryId}:${weekStart}`.replace(/[^a-zA-Z0-9:_-]/g, '_');
     const cacheKey = new URL(base);
     cacheKey.pathname = `/__tracker_tradetxs/${slug}`;
     if (!url.searchParams.has('_')) {
@@ -76,7 +80,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       const page: any[] = await sbSelect(
         creds,
         'trading_tx',
-        `country_id=eq.${countryId}&created_at=gte.${from}T00:00:00.000Z&select=item_code,money,quantity,is_buy,is_sell,created_at&order=created_at.asc&limit=1000&offset=${off}`,
+        `country_id=eq.${countryId}&created_at=gte.${from}&created_at=lt.${to}&select=item_code,money,quantity,is_buy,is_sell,created_at&order=created_at.asc&limit=1000&offset=${off}`,
       ).catch(() => []);
       for (const r of page) {
         const qty = toNumber(r.quantity);
