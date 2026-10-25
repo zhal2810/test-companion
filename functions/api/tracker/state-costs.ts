@@ -79,6 +79,8 @@ interface WarItem {
   total: number;
   at: string;
   timeLabel: string;
+  count: number;
+  lastAt: string;
 }
 interface WarDay {
   date: string;
@@ -120,14 +122,27 @@ function buildWarWeeks(events: WarEvent[]) {
     }
     const hb = t.getUTCHours();
     const mb = t.getUTCMinutes();
-    day.items.push({
-      region: e.region,
-      bounty: round2(e.bounty),
-      contract: round2(e.contract),
-      total: round2(e.bounty + e.contract),
-      at: e.at,
-      timeLabel: `${String(hb).padStart(2, '0')}.${String(mb).padStart(2, '0')}`,
-    });
+    // Group by region within same day
+    const existing = day.items.find(it => it.region === e.region);
+    if (existing) {
+      existing.bounty = round2(existing.bounty + e.bounty);
+      existing.contract = round2(existing.contract + e.contract);
+      existing.total = round2(existing.total + e.bounty + e.contract);
+      existing.count += 1;
+      if (e.at > existing.at) existing.at = e.at;
+      if (e.at > existing.lastAt) existing.lastAt = e.at;
+    } else {
+      day.items.push({
+        region: e.region,
+        bounty: round2(e.bounty),
+        contract: round2(e.contract),
+        total: round2(e.bounty + e.contract),
+        at: e.at,
+        timeLabel: `${String(hb).padStart(2, '0')}.${String(mb).padStart(2, '0')}`,
+        count: 1,
+        lastAt: e.at,
+      });
+    }
     day.total += e.bounty + e.contract;
     day.count += 1;
     wk.total += e.bounty + e.contract;

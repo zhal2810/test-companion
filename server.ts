@@ -390,9 +390,7 @@ async function startServer() {
     return resolved;
   }
 
-  // 2.4.2 Tracker Donations (dev mirror: EVENT-based, transactionType=donation)
-  // Cache 4 menit (tanpa ini selalu paling lambat: scan 80 halaman).
-  // Nama/avatar TIDAK di-resolve di sini (client batch-resolve via browser).
+  // 2.4.2 Tracker Donations — reads from Supabase, background ingests new donations.
   const donationsCache = new Map<string, { ts: number; payload: any }>();
   const DONATIONS_TTL_MS = 4 * 60 * 1000;
   app.get('/api/tracker/donations', async (req, res) => {
@@ -403,37 +401,29 @@ async function startServer() {
     if (hit && Date.now() - hit.ts < DONATIONS_TTL_MS) {
       return res.json(hit.payload);
     }
+    const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+    const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
+    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
     try {
       const ws = new Date(`${weekStart}T00:00:00.000Z`).getTime();
       const we = ws + 7 * 86400000;
       const wDate = new Date(ws);
       const monthStart = Date.UTC(wDate.getUTCFullYear(), wDate.getUTCMonth(), 1);
-      const stopAt = Math.min(ws, monthStart);
-      const events: { money: number; time: number; donorId: string }[] = [];
-      let cursor: string | null = null;
-      let pagesUsed = 0;
-      for (let page = 0; page < 80; page++) {
-        const input: Record<string, any> = { countryId, transactionType: 'donation', limit: 100 };
-        if (cursor) input.cursor = cursor;
-        let json: any = null;
-        try { json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, null, 8000); } catch { json = null; }
-        if (!json) break;
-        const items = Array.isArray(json?.result?.data?.items) ? json.result.data.items : [];
-        if (items.length === 0) break;
-        pagesUsed++;
-        let reachedStop = false;
-        for (const tx of items) {
-          const t = new Date(tx?.createdAt || 0).getTime();
-          if (!Number.isFinite(t)) continue;
-          if (t < stopAt) { reachedStop = true; break; }
-          const money = Number(tx?.money) || 0;
-          if (!(money > 0)) continue;
-          events.push({ money, time: t, donorId: String(tx?.buyerId || tx?.sellerId || '') });
-        }
-        if (reachedStop) break;
-        cursor = json?.result?.data?.nextCursor || null;
-        if (!cursor) break;
+      // Query database for this week + month range
+      const monthStartIso = new Date(monthStart).toISOString();
+      const weekEndIso = new Date(we).toISOString();
+      const resDb = await sbDev(sbUrl, sbKey,
+        `donation_tx?country_id=eq.${countryId}&created_at=gte.${monthStartIso}&created_at=lt.${weekEndIso}&select=tx_id,donor_id,money,created_at&order=created_at.desc&limit=10000`
+      );
+      const events: { money: number; time: number; donorId: string; txId: string }[] = [];
+      for (const r of resDb) {
+        const t = new Date(r.created_at).getTime();
+        if (!Number.isFinite(t)) continue;
+        const money = Number(r.money) || 0;
+        if (!(money > 0)) continue;
+        events.push({ money, time: t, donorId: String(r.donor_id), txId: String(r.tx_id) });
       }
+      // Aggregation
       const daily = Array.from({ length: 7 }, (_, i) => ({ date: new Date(ws + i * 86400000).toISOString().slice(0, 10), total: 0, count: 0 }));
       let weekTotal = 0, weekCount = 0, monthTotal = 0, monthCount = 0;
       const donorMap = new Map<string, { total: number; count: number; lastAt: number }>();
@@ -454,7 +444,7 @@ async function startServer() {
       const payload = {
         success: true,
         data: {
-          countryId, weekStart, fetchedAt: new Date().toISOString(), pagesUsed,
+          countryId, weekStart, fetchedAt: new Date().toISOString(), pagesUsed: 0,
           week: { total: weekTotal, count: weekCount, donors: donorMap.size, daily },
           month: { month: `${wDate.getUTCFullYear()}-${String(wDate.getUTCMonth() + 1).padStart(2, '0')}`, total: monthTotal, count: monthCount },
           topDonors: ranked.map(([userId, e]) => ({ userId, username: '', avatarUrl: '', total: e.total, count: e.count, lastAt: new Date(e.lastAt).toISOString() })),
@@ -462,6 +452,11 @@ async function startServer() {
             .map((e) => ({ donorId: e.donorId, donorName: '', donorAvatar: '', money: e.money, at: new Date(e.time).toISOString() })),
         },
       };
+      // Background ingest new donations (non-blocking)
+      const forceRefresh = ('_' in (req.query as any));
+      if (!forceRefresh) {
+        ingestDonations(countryId, sbUrl, sbKey, ws).catch(e => console.error('[Donations Ingest] Error:', e));
+      }
       donationsCache.set(cacheKey, { ts: Date.now(), payload });
       res.json(payload);
     } catch (err: any) {
@@ -469,6 +464,66 @@ async function startServer() {
       res.status(502).json({ success: false, error: 'Gagal mengambil data donasi' });
     }
   });
+
+  // Background ingest function
+  async function ingestDonations(countryId: string, sbUrl: string, sbKey: string, weekStartMs: number) {
+    // Check ingest state
+    let istate: any = null;
+    try {
+      const srows: any[] = await sbDev(sbUrl, sbKey, `donation_ingest_state?country_id=eq.${countryId}&select=last_cursor,newest_seen_at,updated_at`);
+      istate = srows[0] || null;
+    } catch { istate = null; }
+    const stateFresh = istate && istate.updated_at && (Date.now() - new Date(istate.updated_at).getTime() < 900000);
+    const isPastWeek = (weekStartMs + 7 * 86400000) <= Date.now();
+    // For current week, always ingest; for past weeks, skip if done & fresh
+    if (stateFresh && isPastWeek) return;
+    let cursor = istate?.last_cursor || null;
+    let newestSeenMs = istate?.newest_seen_at ? new Date(istate.newest_seen_at).getTime() : 0;
+    const stopNewest = !isPastWeek && newestSeenMs ? newestSeenMs - 60000 : 0;
+    const newRows: any[] = [];
+    for (let page = 0; page < 50; page++) {
+      const input: Record<string, any> = { countryId, transactionType: 'donation', limit: 100 };
+      if (cursor) input.cursor = cursor;
+      let json: any = null;
+      try { json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, null, 8000); } catch { json = null; }
+      if (!json) break;
+      const items = Array.isArray(json?.result?.data?.items) ? json.result.data.items : [];
+      if (items.length === 0) break;
+      let stopChunk = false;
+      for (const tx of items) {
+        const created = String(tx?.createdAt || '');
+        const t = new Date(created).getTime();
+        if (!Number.isFinite(t)) continue;
+        if (t > newestSeenMs) newestSeenMs = t;
+        if (!isPastWeek && stopNewest && t <= stopNewest) { stopChunk = true; break; }
+        const money = Number(tx?.money) || 0;
+        if (!(money > 0)) continue;
+        const txId = String(tx?.buyerId || '') + '_' + t; // composite ID
+        newRows.push({
+          tx_id: txId,
+          country_id: countryId,
+          donor_id: String(tx?.buyerId || tx?.sellerId || ''),
+          money,
+          created_at: created
+        });
+      }
+      if (stopChunk) break;
+      cursor = json?.result?.data?.nextCursor || null;
+      if (!cursor) break;
+    }
+    if (newRows.length > 0) {
+      // Upsert into donation_tx
+      await sbDevUpsert(sbUrl, sbKey, 'donation_tx', newRows, 'tx_id', true);
+    }
+    // Update ingest state
+    const done = !cursor;
+    await sbDevUpsert(sbUrl, sbKey, 'donation_ingest_state', [{
+      country_id: countryId,
+      last_cursor: cursor || '',
+      newest_seen_at: newestSeenMs ? new Date(newestSeenMs).toISOString() : new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    }], 'country_id', true);
+  }
 
   // 2.4.3 Tracker Market Tax (dev mirror of functions/api/tracker/market-tax.ts)
   app.get('/api/tracker/market-tax', async (req, res) => {
