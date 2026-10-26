@@ -40,7 +40,7 @@ export function normalizeRawItem(code: string, raw: RawGameItem): GameItem {
   const item: GameItem = {
     code,
     name: ITEM_NAMES[code] ?? deriveName(code),
-    type: (['raw', 'product', 'weapon', 'equipment', 'case'].includes(raw.type) ? raw.type : 'product') as GameItem['type'],
+    type: (['raw', 'product', 'weapon', 'equipment', 'case', 'tool'].includes(raw.type) ? raw.type : 'product') as GameItem['type'],
     rarity: raw.rarity ?? 'common',
     productionPoints: raw.productionPoints ?? 0,
   };

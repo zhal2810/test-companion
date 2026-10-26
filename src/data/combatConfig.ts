@@ -59,7 +59,8 @@ export type EconomicSkillKey =
   | 'energy'
   | 'production'
   | 'companies'
-  | 'management';
+  | 'management'
+  | 'leadership';
 
 export interface EconomicSkillDef {
   key: EconomicSkillKey;
@@ -68,14 +69,16 @@ export interface EconomicSkillDef {
   base: number;
   perLevel: number;
   unlockAtLevel: number;
+  group?: string;
 }
 
 export const ECONOMIC_SKILLS: EconomicSkillDef[] = [
-  { key: 'entrepreneurship', name: 'Entrepreneurship', desc: '+5 energi wirausaha/level', base: 30, perLevel: 5, unlockAtLevel: 1 },
-  { key: 'energy', name: 'Energy', desc: '+10 energy/level', base: 30, perLevel: 10, unlockAtLevel: 1 },
-  { key: 'production', name: 'Production', desc: '+3 produksi/level', base: 10, perLevel: 3, unlockAtLevel: 1 },
-  { key: 'companies', name: 'Companies', desc: '+1 company slot/level', base: 2, perLevel: 1, unlockAtLevel: 5 },
-  { key: 'management', name: 'Management', desc: '+2 manajemen/level', base: 4, perLevel: 2, unlockAtLevel: 10 },
+  { key: 'entrepreneurship', name: 'Entrepreneurship', group: 'eco', desc: 'Business management & profit', base: 30, perLevel: 5, unlockAtLevel: 1 },
+  { key: 'energy', name: 'Energy', group: 'eco', desc: 'Energie global', base: 100, perLevel: 10, unlockAtLevel: 1 },
+  { key: 'production', name: 'Production', group: 'eco', desc: 'Produksi global', base: 30, perLevel: 3, unlockAtLevel: 1 },
+  { key: 'companies', name: 'Companies', group: 'eco', desc: 'Jumlah perusahaan', base: 2, perLevel: 1, unlockAtLevel: 5 },
+  { key: 'management', name: 'Management', group: 'eco', desc: 'Manajemen & kapasitas', base: 1, perLevel: 2, unlockAtLevel: 10 },
+  { key: 'leadership', name: 'Leadership', group: 'eco', desc: 'Kepimpinan & efisiensi', base: 0, perLevel: 1, unlockAtLevel: 1 },
 ];
 
 export const ECONOMIC_SKILL_MAP = Object.fromEntries(

@@ -1,4 +1,4 @@
-export type ItemType = 'raw' | 'product' | 'weapon' | 'equipment' | 'case';
+export type ItemType = 'raw' | 'product' | 'weapon' | 'equipment' | 'case' | 'tool';
 
 export interface GameItem {
   code: string;
