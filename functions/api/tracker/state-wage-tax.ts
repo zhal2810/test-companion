@@ -42,18 +42,21 @@ export const onRequestGet: PagesFunction = async (context) => {
     // 1. Ambil rate pajak terbaru dari API game (country.getCountryById)
     //    Struktur baru: income.employeeIncomeTax / income.managerIncomeTax
     let taxIncome = 0;
+    let taxManager = 0;
     let taxRateSource = 'db';
     try {
       const countryRes = await callApi2OrCommunity('country.getCountryById', { countryId }, env, 8000);
       const countryData = countryRes?.result?.data ?? countryRes?.data ?? countryRes;
       if (countryData) {
-        // Prioritaskan employeeIncomeTax dari income object (struktur baru)
         const empTax = countryData?.income?.employeeIncomeTax;
+        const mgrTax = countryData?.income?.managerIncomeTax;
         if (typeof empTax === 'number') {
           taxIncome = empTax / 100;
+          taxManager = typeof mgrTax === 'number' ? mgrTax / 100 : taxIncome;
           taxRateSource = 'api-income';
         } else if (countryData?.taxes?.income != null) {
           taxIncome = Number(countryData.taxes.income) / 100;
+          taxManager = taxIncome;
           taxRateSource = 'api-taxes';
         }
       }
@@ -71,6 +74,7 @@ export const onRequestGet: PagesFunction = async (context) => {
         if (cRes.ok) {
           const rows: any[] = await cRes.json();
           taxIncome = (Number(rows[0]?.tax_income) || 0) / 100;
+          taxManager = taxIncome;
           taxRateSource = 'db';
         }
       } catch {
@@ -78,7 +82,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       }
     }
 
-    // 2. Agregasi di Postgres (RPC) — hindari batas 1000 baris PostgREST.
+    // 2. Agregasi di Postgres (RPC)
     const rpcRes = await fetch(`${creds.url}/rest/v1/rpc/state_wage_tax_summary`, {
       method: 'POST',
       headers: auth,
@@ -90,7 +94,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       return Response.json(
         {
           success: false,
-          error: `RPC state_wage_tax_summary gagal (jalankan income_tax_schema.sql): ${errText}`,
+          error: `RPC state_wage_tax_summary gagal: ${errText}`,
         },
         { status: 500, headers }
       );
@@ -101,10 +105,12 @@ export const onRequestGet: PagesFunction = async (context) => {
     const wageBase = Number(s.wage_base) || 0;
     const foreignWage = Number(s.foreign_wage) || 0;
 
-    // 70% dari wage ke negara lokasi pabrik (Income Taxes), 30% pool pekerja asing
+    // Estimasi
     const incomeTaxEstimate = wageBase * 0.7 * taxIncome;
     const foreignEstimate = wageBase * 0.3 * taxIncome;
+    const managerEstimate = wageBase * 0.2 * taxManager; // Asumsi 20% basis
 
+    // TODO: Simpan ke DB lewat sbUpsertNew atau langsung di RPC
     return Response.json(
       {
         success: true,
@@ -122,12 +128,17 @@ export const onRequestGet: PagesFunction = async (context) => {
             actual: null,
             workers: Number(s.foreign_count) || 0,
           },
+          managerIncomeTaxes: {
+            estimate: Math.round(managerEstimate),
+            actual: null,
+            rate: Math.round(taxManager * 1000) / 10,
+          },
           coverage: {
             factoriesCount: Number(s.factories_count) || 0,
             daysCollected: Number(s.days_collected) || 0,
             firstDate: '2026-10-01',
           },
-          updatedAt: new Date().toISOString(),
+          updatedAt: nowIso,
         },
       },
       { headers }

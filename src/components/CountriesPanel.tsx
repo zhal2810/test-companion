@@ -318,8 +318,8 @@ export default function CountriesPanel() {
               {headerCell('Country', 'name', 'text-left')}
               {headerCell('Inc%')}
               {headerCell('Mkt%')}
-              <th className="px-2 py-2 font-bold text-slate-500">Item</th>
-              <th className="px-2 py-2 font-bold text-slate-500">Bonus%</th>
+              {headerCell('Mgr%')}
+              <th className="px-2 py-2 font-bold text-slate-500">Resource</th>
               {headerCell('Dev', 'dev')}
               {headerCell('Pop', 'pop')}
               {headerCell('Active', 'active')}
@@ -348,6 +348,7 @@ export default function CountriesPanel() {
                 </td>
                 <td className="px-2 py-1.5 text-right font-mono text-slate-300">{e.taxIncome != null ? `${e.taxIncome}%` : '—'}</td>
                 <td className="px-2 py-1.5 text-right font-mono text-slate-300">{e.taxMarket != null ? `${e.taxMarket}%` : '—'}</td>
+                <td className="px-2 py-1.5 text-right font-mono text-slate-300">{e.taxSelf != null ? `${e.taxSelf}%` : '—'}</td>
                 <td className="px-2 py-1.5">
                   {e.item ? (
                     <span className="inline-flex items-center gap-1 text-slate-300">
@@ -355,7 +356,6 @@ export default function CountriesPanel() {
                     </span>
                   ) : <span className="text-slate-600">—</span>}
                 </td>
-                <td className="px-2 py-1.5 text-right font-mono text-slate-300">{e.bonus != null ? `${e.bonus}%` : '—'}</td>
                 <td className="px-2 py-1.5 text-right font-mono text-slate-300 whitespace-nowrap">
                   {fmtNum(e.dev)}<DeltaBadge pct={e.change?.dev} />
                 </td>

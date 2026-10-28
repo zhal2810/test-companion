@@ -3063,17 +3063,21 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
 
     let taxIncome = 0;
+    let taxManager = 0;
     let taxRateSource = 'db';
     try {
       const countryRes = await callApi2OrCommunity('country.getCountryById', { countryId }, null, 8000);
       const countryData = countryRes?.result?.data ?? countryRes?.data ?? countryRes;
       if (countryData) {
         const empTax = countryData?.income?.employeeIncomeTax;
+        const mgrTax = countryData?.income?.managerIncomeTax;
         if (typeof empTax === 'number') {
           taxIncome = empTax / 100;
+          taxManager = typeof mgrTax === 'number' ? mgrTax / 100 : taxIncome;
           taxRateSource = 'api-income';
         } else if (countryData?.taxes?.income != null) {
           taxIncome = Number(countryData.taxes.income) / 100;
+          taxManager = taxIncome;
           taxRateSource = 'api-taxes';
         }
       }
@@ -3110,6 +3114,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
 
     const incomeTaxEstimate = wageBase * 0.7 * taxIncome;
     const foreignEstimate = (foreignWage || wageBase * 0.3) * taxIncome;
+    const managerEstimate = wageBase * 0.2 * taxManager; // Asumsi porsi manajer
 
     res.json({
       success: true,
@@ -3128,8 +3133,9 @@ app.get('/api/tracker/state-costs', async (req, res) => {
           workers: foreignCount,
         },
         managerIncomeTaxes: {
-          estimate: 0,
+          estimate: Math.round(managerEstimate),
           actual: null,
+          rate: Math.round(taxManager * 1000) / 10,
         },
         coverage: {
           factoriesCount,

@@ -96,7 +96,7 @@ const KAS_SPEND_LABEL: Record<string, string> = {
   battleBounty: 'Battle Bounty',
   battleMercenaryPool: 'Battle Mercenary Pool',
   mercenaryContractAuction: 'Mercenary Contract Auction',
-  mercenaryContractCancellationPenalty: 'Merc. Contract Cancellation',
+  mercenaryContractCancellationPenalty: 'Mercenary Contract Auction',
   lawEnacting: 'Law Enacting',
   transferToCountry: 'Transfer to Country',
   upgradeMaintenance: 'Upgrade Maintenance',
@@ -1053,17 +1053,17 @@ export default function TrackingPanel() {
         ready: !!donation,
       },
       {
-        label: 'Market Taxes',
-        value: (Number(tax?.aggregate?.totalTax) || 0),
-        ready: !!tax,
-      },
-      {
         label: 'Income Taxes',
         value: (Number(wageTaxData?.incomeTaxes?.estimate) || 0),
         ready: !!wageTaxData,
       },
       {
-        label: 'Manager Income Taxes',
+        label: 'Market Taxes',
+        value: (Number(tax?.aggregate?.totalTax) || 0),
+        ready: !!tax,
+      },
+      {
+        label: 'Manager Taxes',
         value: (Number(wageTaxData?.managerIncomeTaxes?.estimate) || 0),
         ready: !!wageTaxData,
       },
