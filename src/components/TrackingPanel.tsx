@@ -1054,9 +1054,24 @@ export default function TrackingPanel() {
         ready: !!tax,
       },
       {
-        label: wageTaxData?.incomeTaxes?.rateSource === 'api-income' ? `Income Taxes (${wageTaxData?.incomeTaxes?.rate}%)` : 'Income Taxes',
+        label: 'Income Taxes',
         value: (Number(wageTaxData?.incomeTaxes?.estimate) || 0),
         ready: !!wageTaxData,
+      },
+      {
+        label: 'Manager Income Taxes',
+        value: (Number(wageTaxData?.managerIncomeTaxes?.estimate) || 0),
+        ready: !!wageTaxData,
+      },
+      {
+        label: 'Mercenary Contract Auction',
+        value: Number(kasWeek?.incomes?.mercenaryContractAuction) || 0,
+        ready: !!kasWeek?.incomes?.mercenaryContractAuction,
+      },
+      {
+        label: 'Battle Bounty',
+        value: Number(kasWeek?.incomes?.battleBounty) || 0,
+        ready: !!kasWeek?.incomes?.battleBounty,
       },
       {
         label: 'Trading Market',
@@ -1082,9 +1097,14 @@ export default function TrackingPanel() {
         ready: !!kasWeek?.spending?.battleBounty,
       },
       {
-        label: 'Mercenary Contract',
-        value: (Number(kasWeek?.spending?.mercenaryContractAuction) || 0) + (Number(kasWeek?.spending?.mercenaryContractProposal) || 0),
-        ready: !!kasWeek?.spending?.mercenaryContractAuction || !!kasWeek?.spending?.mercenaryContractProposal,
+        label: 'Mercenary Contract Auction',
+        value: Number(kasWeek?.spending?.mercenaryContractAuction) || 0,
+        ready: !!kasWeek?.spending?.mercenaryContractAuction,
+      },
+      {
+        label: 'Merc. Contract Cancellation',
+        value: Number(kasWeek?.spending?.mercenaryContractCancellationPenalty) || 0,
+        ready: !!kasWeek?.spending?.mercenaryContractCancellationPenalty,
       },
       {
         label: 'Trading Market',
