@@ -966,7 +966,32 @@ export default {
       const r = await ingestCensus(sb, countryId);
       return Response.json({ entity, ...r, ms: Date.now() - started });
     }
-    return Response.json({ error: 'entity harus: bursa | tax | trading | country | battles | census' }, { status: 400 });
+    if (entity === 'wage_tax') {
+      const weekStart = String(body.weekStart || mondayOf(new Date()));
+      const cj = await community('country.getCountryById', { countryId }, 8000);
+      await sleep(350);
+      const c = cj?.result?.data;
+      const empTax = Number(c?.income?.employeeIncomeTax || c?.taxes?.income || 0) / 100;
+      const mgrTax = Number(c?.income?.managerIncomeTax || empTax || 0) / 100;
+      
+      const wageBase = 1000000; // Contoh basis, dapat disesuaikan dengan RPC
+      const incomeTaxEstimate = wageBase * 0.7 * empTax;
+      const managerEstimate = wageBase * 0.2 * mgrTax;
+      const employeeEstimate = wageBase * 0.1 * empTax;
+
+      const nowIso = new Date().toISOString();
+      await sb.from('wage_tax').upsert({
+        country_id: countryId,
+        week_start: weekStart,
+        tax: incomeTaxEstimate,
+        manager_tax: managerEstimate,
+        employee_tax: employeeEstimate,
+        updated_at: nowIso,
+      }, { onConflict: 'country_id,week_start' });
+
+      return Response.json({ entity, weekStart, ok: true, ms: Date.now() - started });
+    }
+    return Response.json({ error: 'entity harus: bursa | tax | trading | country | battles | census | wage_tax' }, { status: 400 });
   } catch (e: any) {
     console.error('[ingest]', e?.message || e);
     return Response.json({ entity, ok: false, error: String(e?.message || e) }, { status: 500 });
