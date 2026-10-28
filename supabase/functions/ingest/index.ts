@@ -718,6 +718,10 @@ async function ingestCountry(sb: any, countryId: string) {
       partyEthics = pj?.result?.data?.ethics || null;
     } catch { /* abaikan */ }
   }
+  const taxIncomeNew = c?.income?.employeeIncomeTax != null ? Number(c.income.employeeIncomeTax) : undefined;
+  const taxIncomeOld = c?.taxes?.income != null ? Number(c.taxes.income) : 0;
+  const taxIncome = taxIncomeNew != null && Number.isFinite(taxIncomeNew) ? taxIncomeNew : taxIncomeOld;
+
   await sb.from('country_stats').upsert(
     {
       country_id: countryId,
@@ -728,7 +732,7 @@ async function ingestCountry(sb: any, countryId: string) {
       current_development: Number(c.currentDevelopment) || 0,
       active_population: Number(c.rankings?.countryActivePopulation?.value) || Number(c.currentPopulation) || 0,
       current_population: Number(c.currentPopulation) || 0,
-      tax_income: Number(c.taxes?.income) || 0,
+      tax_income: taxIncome || 0,
       tax_market: Number(c.taxes?.market) || 0,
       treasury_money: Number(c.money) || 0,
       enemy_id: String(c.enemy || ''),

@@ -645,11 +645,13 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
     const cid = profile?.countryId;
     if (!cid || !summary) { setCountryVol(null); return; }
     const days = periodDays;
-    const from = periodCutoff > 0
-      ? new Date(periodCutoff).toISOString().slice(0, 10)
-      : new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
+    // API baru pakai weekStart (Senin UTC). Hitung Senin dari periodeCutoff
+    const ref = periodCutoff > 0 ? new Date(periodCutoff) : new Date();
+    const diff = (ref.getUTCDay() + 6) % 7;
+    const monday = new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), ref.getUTCDate() - diff));
+    const weekStart = monday.toISOString().slice(0, 10);
     setCountryVolLoading(true);
-    fetch(`/api/tracker/trading-txs?countryId=${encodeURIComponent(cid)}&from=${from}`)
+    fetch(`/api/tracker/trading-txs?countryId=${encodeURIComponent(cid)}&weekStart=${weekStart}`)
       .then((r) => r.json())
       .then((j) => {
         const list = Array.isArray(j?.data?.txs) ? j.data.txs : [];

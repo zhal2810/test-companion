@@ -1,4 +1,5 @@
 import { getSupabaseCreds } from '../_shared/supabase';
+import { callApi2OrCommunity } from '../_shared/api2';
 
 const ALLOWED_ORIGINS = [
   'https://test-companion.pages.dev',
@@ -38,19 +39,43 @@ export const onRequestGet: PagesFunction = async (context) => {
   };
 
   try {
-    // 1. Rate pajak negara (selfwork tidak dikenakan pajak lagi)
+    // 1. Ambil rate pajak terbaru dari API game (country.getCountryById)
+    //    Struktur baru: income.employeeIncomeTax / income.managerIncomeTax
     let taxIncome = 0;
+    let taxRateSource = 'db';
     try {
-      const cRes = await fetch(
-        `${creds.url}/rest/v1/countries?country_id=eq.${countryId}&select=tax_income`,
-        { headers: auth }
-      );
-      if (cRes.ok) {
-        const rows: any[] = await cRes.json();
-        taxIncome = (Number(rows[0]?.tax_income) || 0) / 100;
+      const countryRes = await callApi2OrCommunity('country.getCountryById', { countryId }, env, 8000);
+      const countryData = countryRes?.result?.data ?? countryRes?.data ?? countryRes;
+      if (countryData) {
+        // Prioritaskan employeeIncomeTax dari income object (struktur baru)
+        const empTax = countryData?.income?.employeeIncomeTax;
+        if (typeof empTax === 'number') {
+          taxIncome = empTax / 100;
+          taxRateSource = 'api-income';
+        } else if (countryData?.taxes?.income != null) {
+          taxIncome = Number(countryData.taxes.income) / 100;
+          taxRateSource = 'api-taxes';
+        }
       }
     } catch {
-      /* abaikan */
+      /* fallback ke DB */
+    }
+
+    // Fallback ke Supabase jika API gagal
+    if (taxIncome === 0) {
+      try {
+        const cRes = await fetch(
+          `${creds.url}/rest/v1/countries?country_id=eq.${countryId}&select=tax_income`,
+          { headers: auth }
+        );
+        if (cRes.ok) {
+          const rows: any[] = await cRes.json();
+          taxIncome = (Number(rows[0]?.tax_income) || 0) / 100;
+          taxRateSource = 'db';
+        }
+      } catch {
+        /* abaikan */
+      }
     }
 
     // 2. Agregasi di Postgres (RPC) — hindari batas 1000 baris PostgREST.
@@ -90,6 +115,7 @@ export const onRequestGet: PagesFunction = async (context) => {
             actual: null,
             wageBase: Math.round(wageBase),
             rate: Math.round(taxIncome * 1000) / 10,
+            rateSource: taxRateSource,
           },
           foreignCitizenWork: {
             estimate: Math.round(foreignEstimate),

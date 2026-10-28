@@ -92,6 +92,7 @@ export function emptyEconomicSkillLevels(): Record<EconomicSkillKey, number> {
     production: 0,
     companies: 0,
     management: 0,
+    leadership: 0,
   };
 }
 

@@ -1054,7 +1054,7 @@ export default function TrackingPanel() {
         ready: !!tax,
       },
       {
-        label: 'Income Taxes',
+        label: wageTaxData?.incomeTaxes?.rateSource === 'api-income' ? `Income Taxes (${wageTaxData?.incomeTaxes?.rate}%)` : 'Income Taxes',
         value: (Number(wageTaxData?.incomeTaxes?.estimate) || 0),
         ready: !!wageTaxData,
       },

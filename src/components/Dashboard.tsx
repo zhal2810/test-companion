@@ -12,7 +12,7 @@ import LiveBattles from './LiveBattles';
 import CombatUnitOptimizer from './CombatUnitOptimizer';
 import PlayerLocations from './PlayerLocations';
 import Logo from './Logo';
-import { Wallet, Building2, ChartCandlestick, Settings, ChevronRight, FileText, RefreshCw, LogIn, AlertCircle, Newspaper, Calculator, Swords, Target, MapPin, Flag, User } from 'lucide-react';
+import { Wallet, Building2, ChartCandlestick, Settings, ChevronRight, FileText, RefreshCw, LogIn, AlertCircle, Newspaper, Calculator, Swords, Target, MapPin, Flag, User, Percent } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { DEFAULT_TOKEN, DEFAULT_USER_ID, DEFAULT_USERNAME, SHOW_ONLY_MARKET } from '../config/appDefaults';
 
@@ -327,13 +327,11 @@ export default function Dashboard() {
             SHOW_ONLY_MARKET ? [
               { id: 'market', label: 'Market', icon: <ChartCandlestick className="w-4 h-4" /> },
               { id: 'location', label: 'Lokasi', icon: <MapPin className="w-4 h-4" /> },
-              { id: 'bonus', label: 'Bonus', icon: <Percent className="w-4 h-4" /> },
               { id: 'tracking', label: 'Tracking', icon: <Calculator className="w-4 h-4" /> },
               { id: 'akun', label: 'Akun', icon: <User className="w-4 h-4" /> },
             ] : [
               { id: 'market', label: 'Market', icon: <ChartCandlestick className="w-4 h-4" /> },
               { id: 'location', label: 'Lokasi', icon: <MapPin className="w-4 h-4" /> },
-              { id: 'bonus', label: 'Bonus', icon: <Percent className="w-4 h-4" /> },
               { id: 'tracking', label: 'Tracking', icon: <Calculator className="w-4 h-4" /> },
               { id: 'akun', label: 'Akun', icon: <User className="w-4 h-4" /> },
             ]

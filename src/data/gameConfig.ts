@@ -21,7 +21,7 @@ export const GAME_ITEMS: Record<string, GameItem> = new Proxy({} as Record<strin
 });
 
 // Skill production values (Level 0 to 10)
-export const PRODUCTION_SKILL_VALUES = [10, 13, 16, 19, 22, 25, 28, 31, 34, 37, 40];
+export const PRODUCTION_SKILL_VALUES = [30, 33, 36, 42, 45, 48, 51, 54, 57, 60];
 
 // Automated engine daily production points (Level 1 to 7)
 export const AUTOMATED_ENGINE_DAILY_PROD = [24, 48, 72, 96, 120, 144, 168];
