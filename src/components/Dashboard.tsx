@@ -328,11 +328,13 @@ export default function Dashboard() {
               { id: 'market', label: 'Market', icon: <ChartCandlestick className="w-4 h-4" /> },
               { id: 'location', label: 'Lokasi', icon: <MapPin className="w-4 h-4" /> },
               { id: 'tracking', label: 'Tracking', icon: <Calculator className="w-4 h-4" /> },
+              { id: 'negara', label: 'Negara', icon: <Flag className="w-4 h-4" /> },
               { id: 'akun', label: 'Akun', icon: <User className="w-4 h-4" /> },
             ] : [
               { id: 'market', label: 'Market', icon: <ChartCandlestick className="w-4 h-4" /> },
               { id: 'location', label: 'Lokasi', icon: <MapPin className="w-4 h-4" /> },
               { id: 'tracking', label: 'Tracking', icon: <Calculator className="w-4 h-4" /> },
+              { id: 'negara', label: 'Negara', icon: <Flag className="w-4 h-4" /> },
               { id: 'akun', label: 'Akun', icon: <User className="w-4 h-4" /> },
             ]
           ).map((t) => (
