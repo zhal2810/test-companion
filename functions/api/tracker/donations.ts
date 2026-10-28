@@ -71,8 +71,10 @@ export const onRequestGet: PagesFunction = async (context) => {
     }
 
     const { start: weekStartDate, end: weekEndDate } = weekRangeUTC(weekStart);
-    const monthStart = new Date(Date.UTC(weekStartDate.getUTCFullYear(), weekStartDate.getUTCMonth(), 1));
-    const stopAt = Math.min(weekStartDate.getTime(), monthStart.getTime());
+    // HARUS filter ketat: hanya 7 hari minggu ini, jangan sampai awal bulan
+    const weekStartMs = weekStartDate.getTime();
+    const weekEndMs = weekEndDate.getTime();
+    const stopAt = weekStartMs; // berhenti pas awal minggu ini
 
     // Tarik event donasi terbaru->terlama, berhenti di awal minggu/bulan.
     const events: { money: number; time: number; donorId: string }[] = [];
@@ -121,7 +123,6 @@ export const onRequestGet: PagesFunction = async (context) => {
     let monthCount = 0;
     const donorMap = new Map<string, { total: number; count: number; lastAt: number }>();
     for (const e of events) {
-      const inWeek = e.time >= weekStartDate.getTime() && e.time < weekEndDate.getTime();
       const d = new Date(e.time);
       const inMonth =
         d.getUTCFullYear() === weekStartDate.getUTCFullYear() &&
@@ -130,23 +131,25 @@ export const onRequestGet: PagesFunction = async (context) => {
         monthTotal += e.money;
         monthCount++;
       }
-      if (!inWeek) continue;
-      weekTotal += e.money;
-      weekCount++;
-      const idx = Math.floor((e.time - weekStartDate.getTime()) / 86400000);
-      if (idx >= 0 && idx < 7) {
-        daily[idx].total += e.money;
-        daily[idx].count++;
-      }
-      if (e.donorId) {
-        let entry = donorMap.get(e.donorId);
-        if (!entry) {
-          entry = { total: 0, count: 0, lastAt: 0 };
-          donorMap.set(e.donorId, entry);
+      // Hanya hitung ke minggu ini, bukan seluruh bulan
+      if (e.time >= weekStartMs && e.time < weekEndMs) {
+        weekTotal += e.money;
+        weekCount++;
+        const idx = Math.floor((e.time - weekStartMs) / 86400000);
+        if (idx >= 0 && idx < 7) {
+          daily[idx].total += e.money;
+          daily[idx].count++;
         }
-        entry.total += e.money;
-        entry.count++;
-        entry.lastAt = Math.max(entry.lastAt, e.time);
+        if (e.donorId) {
+          let entry = donorMap.get(e.donorId);
+          if (!entry) {
+            entry = { total: 0, count: 0, lastAt: 0 };
+            donorMap.set(e.donorId, entry);
+          }
+          entry.total += e.money;
+          entry.count++;
+          entry.lastAt = Math.max(entry.lastAt, e.time);
+        }
       }
     }
 
