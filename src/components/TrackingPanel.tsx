@@ -19,7 +19,7 @@ import ItemIcon, { hasItemImage } from './ItemIcon';
 import DonationIcon from './DonationIcon';
 import { computeFifo, type Flip, type Position } from '../utils/fifo';
 import { resolveUserNames } from '../utils/batchUsers';
-import { fetchWarera } from '../api/apiClient';
+// fetchWarera('inventoryAccount.getInventoryAccounts') dihapus karena tidak terpakai
 
 const DEFAULT_COUNTRY_ID = '6813b6d546e731854c7ac829'; // Indonesia
 const TRUNCATED_ID_RE = /^[0-9a-f]{8}$/i;
@@ -919,6 +919,7 @@ export default function TrackingPanel() {
   }, [countryId, startCostsPoll]);
 
   // ─── KAS NEGARA: income & spending mingguan ───
+// Hapus kasWeeks state & logikanya
   const [kasWeeks, setKasWeeks] = useState<KasWeek[]>([]);
   const [kasLoading, setKasLoading] = useState(true);
   const [kasError, setKasError] = useState<string | null>(null);
@@ -934,14 +935,10 @@ export default function TrackingPanel() {
       // Ringkasan pajak tenaga kerja dari Supabase (keyless).
       const wtRes = await fetch(`${import.meta.env.VITE_API_BASE || ''}/api/tracker/state-wage-tax?countryId=${countryId}`).then(r => r.json());
       if (wtRes.success) setWageTaxData(wtRes.data);
-
-      const res = await fetchWarera('inventoryAccount.getInventoryAccounts', { ownerId: countryId });
-      if (kasRunRef.current !== runId) return;
-      if (res.success && Array.isArray(res.data)) {
-        setKasWeeks(res.data as KasWeek[]);
-      }
+      
+      // getInventoryAccounts dihapus (tidak terpakai)
     } catch (err: any) {
-      // Data kas negara butuh login game; tanpa token bagian ini kosong.
+      // ignore
     } finally {
       if (kasRunRef.current === runId) setKasLoading(false);
     }
