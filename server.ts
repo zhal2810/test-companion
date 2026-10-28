@@ -347,45 +347,193 @@ async function startServer() {
     const diff = (d.getUTCDay() + 6) % 7;
     return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - diff)).toISOString().slice(0, 10);
   }
-  async function sbDev(sbUrl: string, sbKey: string, path: string): Promise<any[]> {
-    const r = await fetch(`${sbUrl}/rest/v1/${path}`, { headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}` } });
-    if (!r.ok) throw new Error(`Supabase ${r.status}`);
-    const t = await r.text();
-    return t ? JSON.parse(t) : [];
+  // ─── In-Memory Storage for Supabase-backed tables (fallback when SUPABASE_URL not configured) ──
+  const inMemoryStore = new Map<string, any[]>();
+
+  function queryInMemoryTable(table: string, queryStr: string): any[] {
+    const rows = inMemoryStore.get(table) || [];
+    if (!queryStr) return [...rows];
+
+    const decoded = decodeURIComponent(queryStr);
+    const params = new URLSearchParams(decoded);
+    let filtered = [...rows];
+
+    for (const [key, rawVal] of params.entries()) {
+      if (key === 'select' || key === 'order' || key === 'limit' || key === 'offset') continue;
+      const val = rawVal.trim();
+      if (val.startsWith('eq.')) {
+        const target = val.slice(3);
+        filtered = filtered.filter((r) => String(r[key] ?? '') === target);
+      } else if (val.startsWith('in.(') && val.endsWith(')')) {
+        const targetSet = new Set(val.slice(4, -1).split(',').map((s) => s.trim()));
+        filtered = filtered.filter((r) => targetSet.has(String(r[key] ?? '')));
+      } else if (val.startsWith('gte.')) {
+        const target = val.slice(4);
+        filtered = filtered.filter((r) => String(r[key] ?? '') >= target);
+      } else if (val.startsWith('lte.')) {
+        const target = val.slice(4);
+        filtered = filtered.filter((r) => String(r[key] ?? '') <= target);
+      } else if (val.startsWith('gt.')) {
+        const target = val.slice(3);
+        filtered = filtered.filter((r) => String(r[key] ?? '') > target);
+      } else if (val.startsWith('lt.')) {
+        const target = val.slice(3);
+        filtered = filtered.filter((r) => String(r[key] ?? '') < target);
+      }
+    }
+
+    const order = params.get('order');
+    if (order) {
+      const [field, dir] = order.split('.');
+      const isDesc = dir === 'desc';
+      filtered.sort((a, b) => {
+        const va = a[field] ?? '';
+        const vb = b[field] ?? '';
+        if (typeof va === 'number' && typeof vb === 'number') {
+          return isDesc ? vb - va : va - vb;
+        }
+        const sa = String(va);
+        const sb = String(vb);
+        if (sa < sb) return isDesc ? 1 : -1;
+        if (sa > sb) return isDesc ? -1 : 1;
+        return 0;
+      });
+    }
+
+    const offset = params.get('offset');
+    if (offset) {
+      const off = Number(offset);
+      if (Number.isFinite(off) && off > 0) {
+        filtered = filtered.slice(off);
+      }
+    }
+
+    const limit = params.get('limit');
+    if (limit) {
+      const lim = Number(limit);
+      if (Number.isFinite(lim) && lim > 0) {
+        filtered = filtered.slice(0, lim);
+      }
+    }
+
+    return filtered;
   }
+
+  function upsertInMemoryTable(table: string, rows: Record<string, any>[], onConflict: string, merge: boolean): any[] {
+    if (!rows || rows.length === 0) return [];
+    let existing = inMemoryStore.get(table) || [];
+    const keys = onConflict ? onConflict.split(',').map((s) => s.trim()) : ['id'];
+    const getKey = (r: any) => keys.map((k) => String(r[k] ?? '')).join('|');
+
+    const indexMap = new Map<string, number>();
+    existing.forEach((r, idx) => indexMap.set(getKey(r), idx));
+
+    const insertedOrMerged: any[] = [];
+    for (const row of rows) {
+      const k = getKey(row);
+      if (indexMap.has(k)) {
+        const idx = indexMap.get(k)!;
+        if (merge) {
+          existing[idx] = { ...existing[idx], ...row };
+          insertedOrMerged.push(existing[idx]);
+        }
+      } else {
+        existing.push({ ...row });
+        indexMap.set(k, existing.length - 1);
+        insertedOrMerged.push(row);
+      }
+    }
+    inMemoryStore.set(table, existing);
+    return insertedOrMerged;
+  }
+
+  function updateInMemoryTable(table: string, patch: Record<string, any>, queryStr: string): any[] {
+    const existing = inMemoryStore.get(table) || [];
+    const decoded = decodeURIComponent(queryStr);
+    const params = new URLSearchParams(decoded);
+    const updated: any[] = [];
+
+    for (let i = 0; i < existing.length; i++) {
+      const r = existing[i];
+      let match = true;
+      for (const [key, rawVal] of params.entries()) {
+        if (key === 'select' || key === 'order' || key === 'limit' || key === 'offset') continue;
+        const val = rawVal.trim();
+        if (val.startsWith('eq.')) {
+          if (String(r[key] ?? '') !== val.slice(3)) match = false;
+        } else if (val.startsWith('in.(') && val.endsWith(')')) {
+          const targetSet = new Set(val.slice(4, -1).split(',').map((s) => s.trim()));
+          if (!targetSet.has(String(r[key] ?? ''))) match = false;
+        }
+        if (!match) break;
+      }
+      if (match) {
+        existing[i] = { ...existing[i], ...patch };
+        updated.push(existing[i]);
+      }
+    }
+    inMemoryStore.set(table, existing);
+    return updated;
+  }
+
+  async function sbDev(sbUrl: string, sbKey: string, path: string): Promise<any[]> {
+    if (!sbUrl || !sbKey) {
+      const [table, q] = path.split('?');
+      return queryInMemoryTable(table, q || '');
+    }
+    try {
+      const r = await fetch(`${sbUrl}/rest/v1/${path}`, { headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}` } });
+      if (!r.ok) throw new Error(`Supabase ${r.status}`);
+      const t = await r.text();
+      return t ? JSON.parse(t) : [];
+    } catch {
+      const [table, q] = path.split('?');
+      return queryInMemoryTable(table, q || '');
+    }
+  }
+
   async function sbDevUpsert(sbUrl: string, sbKey: string, table: string, rows: Record<string, any>[], onConflict: string, merge: boolean): Promise<any[]> {
     if (rows.length === 0) return [];
-    const r = await fetch(`${sbUrl}/rest/v1/${table}?on_conflict=${onConflict}`, {
-      method: 'POST',
-      headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}`, 'Content-Type': 'application/json', Prefer: `${merge ? 'resolution=merge-duplicates' : 'resolution=ignore-duplicates'},return=representation` },
-      body: JSON.stringify(rows),
-    });
-    if (!r.ok) throw new Error(`Supabase upsert ${r.status}`);
-    const t = await r.text();
-    return t ? JSON.parse(t) : [];
+    if (!sbUrl || !sbKey) {
+      return upsertInMemoryTable(table, rows, onConflict, merge);
+    }
+    try {
+      const r = await fetch(`${sbUrl}/rest/v1/${table}?on_conflict=${onConflict}`, {
+        method: 'POST',
+        headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}`, 'Content-Type': 'application/json', Prefer: `${merge ? 'resolution=merge-duplicates' : 'resolution=ignore-duplicates'},return=representation` },
+        body: JSON.stringify(rows),
+      });
+      if (!r.ok) throw new Error(`Supabase upsert ${r.status}`);
+      const t = await r.text();
+      return t ? JSON.parse(t) : [];
+    } catch {
+      return upsertInMemoryTable(table, rows, onConflict, merge);
+    }
   }
+
   async function sbDevUpdateReturn(sbUrl: string, sbKey: string, table: string, patch: Record<string, any>, query: string): Promise<any[]> {
-    const r = await fetch(`${sbUrl}/rest/v1/${table}?${query}`, {
-      method: 'PATCH',
-      headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}`, 'Content-Type': 'application/json', Prefer: 'return=representation' },
-      body: JSON.stringify(patch),
-    });
-    if (!r.ok) throw new Error(`Supabase update ${r.status}`);
-    const t = await r.text();
-    return t ? JSON.parse(t) : [];
+    if (!sbUrl || !sbKey) {
+      return updateInMemoryTable(table, patch, query);
+    }
+    try {
+      const r = await fetch(`${sbUrl}/rest/v1/${table}?${query}`, {
+        method: 'PATCH',
+        headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}`, 'Content-Type': 'application/json', Prefer: 'return=representation' },
+        body: JSON.stringify(patch),
+      });
+      if (!r.ok) throw new Error(`Supabase update ${r.status}`);
+      const t = await r.text();
+      return t ? JSON.parse(t) : [];
+    } catch {
+      return updateInMemoryTable(table, patch, query);
+    }
   }
   async function resolveSellersDev(sellerIds: string[], budget: number): Promise<Map<string, { country: string; username: string }>> {
-    const resolved = new Map<string, { country: string; username: string }>();
     const queue = sellerIds.slice(0, Math.max(0, budget));
-    for (const sid of queue) {
-      try {
-        const json = await callCommunity('user.getUserLite', { userId: sid }, 5000);
-        const user = json?.result?.data;
-        const country = String(user?.country || '');
-        const username = String(user?.username || '');
-        if (country || username) resolved.set(sid, { country, username });
-      } catch { /* lewati */ }
-      await new Promise((r) => setTimeout(r, 300));
+    const userMap = await fetchUserLiteThrottled(queue);
+    const resolved = new Map<string, { country: string; username: string }>();
+    for (const [id, u] of userMap.entries()) {
+      resolved.set(id, { country: u.country, username: u.username });
     }
     return resolved;
   }
@@ -403,7 +551,6 @@ async function startServer() {
     }
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
-    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
     try {
       const ws = new Date(`${weekStart}T00:00:00.000Z`).getTime();
       const we = ws + 7 * 86400000;
@@ -412,9 +559,15 @@ async function startServer() {
       // Query database for this week + month range
       const monthStartIso = new Date(monthStart).toISOString();
       const weekEndIso = new Date(we).toISOString();
-      const resDb = await sbDev(sbUrl, sbKey,
+      let resDb = await sbDev(sbUrl, sbKey,
         `donation_tx?country_id=eq.${countryId}&created_at=gte.${monthStartIso}&created_at=lt.${weekEndIso}&select=tx_id,donor_id,money,created_at&order=created_at.desc&limit=10000`
       );
+      if (resDb.length === 0) {
+        await ingestDonations(countryId, sbUrl, sbKey, ws, 3).catch(e => console.error('[Donations Ingest] Error:', e));
+        resDb = await sbDev(sbUrl, sbKey,
+          `donation_tx?country_id=eq.${countryId}&created_at=gte.${monthStartIso}&created_at=lt.${weekEndIso}&select=tx_id,donor_id,money,created_at&order=created_at.desc&limit=10000`
+        );
+      }
       const events: { money: number; time: number; donorId: string; txId: string }[] = [];
       for (const r of resDb) {
         const t = new Date(r.created_at).getTime();
@@ -466,7 +619,7 @@ async function startServer() {
   });
 
   // Background ingest function
-  async function ingestDonations(countryId: string, sbUrl: string, sbKey: string, weekStartMs: number) {
+  async function ingestDonations(countryId: string, sbUrl: string, sbKey: string, weekStartMs: number, maxPages = 20) {
     // Check ingest state
     let istate: any = null;
     try {
@@ -481,7 +634,7 @@ async function startServer() {
     let newestSeenMs = istate?.newest_seen_at ? new Date(istate.newest_seen_at).getTime() : 0;
     const stopNewest = !isPastWeek && newestSeenMs ? newestSeenMs - 60000 : 0;
     const newRows: any[] = [];
-    for (let page = 0; page < 50; page++) {
+    for (let page = 0; page < maxPages; page++) {
       const input: Record<string, any> = { countryId, transactionType: 'donation', limit: 100 };
       if (cursor) input.cursor = cursor;
       let json: any = null;
@@ -534,7 +687,6 @@ async function startServer() {
     const forceRefresh = ('_' in (req.query as any));
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
-    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
     try {
       const nowIso = new Date().toISOString();
       const weekStartMs = new Date(`${weekStart}T00:00:00.000Z`).getTime();
@@ -768,7 +920,7 @@ async function startServer() {
   app.get('/api/tracker/bursa-ingest', async (req, res) => {
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
-    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     const itemCode = String(req.query.itemCode || '').trim();
     const pages = Math.max(1, Math.min(30, Number(req.query.pages) || 10));
     try {
@@ -876,7 +1028,7 @@ async function startServer() {
   app.get('/api/tracker/candles', async (req, res) => {
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
-    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     const itemCode = String(req.query.itemCode || '').trim();
     const range = String(req.query.tf || 'week').toLowerCase() === 'month' ? 'month' : 'week';
     const { tf, days } = tfSpec(range);
@@ -899,7 +1051,7 @@ async function startServer() {
   app.get('/api/tracker/market-overview', async (req, res) => {
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
-    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       // [prices] via batch 1-call, lalu topOrders PARALEL per item
       // (batch serial 31-call terbukti lambat >30 dtk di production).
@@ -1030,7 +1182,7 @@ async function startServer() {
   app.get('/api/tracker/item-detail', async (req, res) => {
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
-    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     const itemCode = String(req.query.itemCode || '').trim();
     if (!isValidItemCode(itemCode)) return res.status(400).json({ success: false, error: 'itemCode tidak valid' });
     const tfMonth = String(req.query.tf || 'week').toLowerCase() === 'month';
@@ -1146,7 +1298,7 @@ async function startServer() {
     const forceFull = ('_' in (req.query as any));
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
-    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const nowIso = new Date().toISOString();
       let stopMs = fromMs;
@@ -1228,7 +1380,7 @@ async function startServer() {
     const from = /^\d{4}-\d{2}-\d{2}$/.test(fromParam) ? fromParam : '2026-10-01';
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
-    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const rows: any[] = [];
       for (let off = 0; off < 50000; off += 1000) {
@@ -1300,7 +1452,7 @@ async function startServer() {
     const stopAtParam = Number(req.query.stopAt) || 0;
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
-    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const nowIso = new Date().toISOString();
       let stopMs = 0;
@@ -1380,7 +1532,7 @@ async function startServer() {
     const limit = Math.max(1, Math.min(20000, Number(req.query.limit) || 5000));
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
-    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const txs: any[] = [];
       for (let off = 0; off < limit; off += 1000) {
@@ -1411,7 +1563,7 @@ async function startServer() {
     let cursor: string | null = (req.query.cursor as string) || null;
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
-    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
       const monday = (iso: string): string => {
@@ -1495,7 +1647,7 @@ async function startServer() {
     const pages = Math.max(1, Math.min(10, Number(req.query.pages) || 4));
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
-    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
       const monday = (iso: string): string => {
@@ -1590,7 +1742,7 @@ async function startServer() {
     const forceFull = ('_' in (req.query as any));
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
-    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
       const monday = (iso: string): string => {
@@ -1741,7 +1893,7 @@ async function startServer() {
     const forceFull = ('_' in (req.query as any));
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
-    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
       const monday = (iso: string): string => {
@@ -2256,7 +2408,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
-    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     const baseFromPriority = (p: string): number => {
       const v = parseFloat(String(p || ''));
       if (v >= 15) return 20;
@@ -2365,7 +2517,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     const from = /^\d{4}-\d{2}-\d{2}$/.test(fromParam) ? fromParam : '2026-10-01';
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
-    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const txs: any[] = [];
       for (let off = 0; off < 50000; off += 1000) {
@@ -2681,7 +2833,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
   app.get('/api/tracker/countries', async (req, res) => {
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
-    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const [countries, alliances] = await Promise.all([
         sbDev(sbUrl, sbKey, 'countries?select=country_id,name,code,money,tax_income,tax_market,tax_selfwork,orgs,production_bonus,specialized_item,enemy,core_development,average_development,current_development,current_population,active_population,defensive_pacts,alliance_id,ruling_party,country_wealth,country_wealth_rank,captured_at&order=name.asc&limit=250').catch(() => []),
@@ -2764,7 +2916,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
   app.get('/api/tracker/country-regions', async (req, res) => {
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
-    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     const countryId = String(req.query.countryId || '').trim();
     if (!countryId) return res.status(400).json({ success: false, error: 'countryId wajib diisi' });
     try {
@@ -2781,7 +2933,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
   app.get('/api/tracker/wealth-history', async (req, res) => {
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
-    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     const userId = String(req.query.userId || '').trim();
     if (!userId) return res.status(400).json({ success: false, error: 'userId wajib diisi' });
     try {
@@ -2798,7 +2950,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
   app.post('/api/tracker/wealth-snapshot', async (req, res) => {
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
-    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)' });
+    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     const userId = String(req.body?.userId || '').trim();
     const w = req.body?.wealth || {};
     if (!userId) return res.status(400).json({ success: false, error: 'userId wajib diisi' });
@@ -2896,17 +3048,97 @@ app.get('/api/tracker/state-costs', async (req, res) => {
   app.get('/api/tracker/income-taxes', async (req, res) => {
     const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
     const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
-    if (!sbUrl || !sbKey) return res.status(500).json({ success: false, error: 'Config missing' });
-    
     try {
-      const response = await fetch(`${sbUrl}/rest/v1/wage_tax?select=*`, {
-        headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}` }
-      });
-      const data = await response.json();
+      const data = await sbDev(sbUrl, sbKey, 'wage_tax?select=*');
       res.json({ success: true, data });
-    } catch (err) {
-      res.status(502).json({ success: false, error: 'Database fetch failed' });
+    } catch {
+      res.json({ success: true, data: [] });
     }
+  });
+
+  // 2.4.11 State Wage Tax
+  app.get('/api/tracker/state-wage-tax', async (req, res) => {
+    const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
+    const sbUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+    const sbKey = process.env.SUPABASE_SERVICE_KEY || '';
+
+    let taxIncome = 0;
+    let taxRateSource = 'db';
+    try {
+      const countryRes = await callApi2OrCommunity('country.getCountryById', { countryId }, null, 8000);
+      const countryData = countryRes?.result?.data ?? countryRes?.data ?? countryRes;
+      if (countryData) {
+        const empTax = countryData?.income?.employeeIncomeTax;
+        if (typeof empTax === 'number') {
+          taxIncome = empTax / 100;
+          taxRateSource = 'api-income';
+        } else if (countryData?.taxes?.income != null) {
+          taxIncome = Number(countryData.taxes.income) / 100;
+          taxRateSource = 'api-taxes';
+        }
+      }
+    } catch {
+      /* fallback */
+    }
+
+    let wageBase = 0;
+    let foreignWage = 0;
+    let foreignCount = 0;
+    let factoriesCount = 0;
+    let daysCollected = 0;
+
+    if (sbUrl && sbKey) {
+      try {
+        const rpcRes = await fetch(`${sbUrl}/rest/v1/rpc/state_wage_tax_summary`, {
+          method: 'POST',
+          headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ p_country: countryId }),
+        });
+        if (rpcRes.ok) {
+          const rows: any[] = await rpcRes.json();
+          const s = rows[0] || {};
+          wageBase = Number(s.wage_base) || 0;
+          foreignWage = Number(s.foreign_wage) || 0;
+          foreignCount = Number(s.foreign_count) || 0;
+          factoriesCount = Number(s.factories_count) || 0;
+          daysCollected = Number(s.days_collected) || 0;
+        }
+      } catch {
+        /* fallback to estimates */
+      }
+    }
+
+    const incomeTaxEstimate = wageBase * 0.7 * taxIncome;
+    const foreignEstimate = (foreignWage || wageBase * 0.3) * taxIncome;
+
+    res.json({
+      success: true,
+      data: {
+        countryId,
+        incomeTaxes: {
+          estimate: Math.round(incomeTaxEstimate),
+          actual: null,
+          wageBase: Math.round(wageBase),
+          rate: Math.round(taxIncome * 1000) / 10,
+          rateSource: taxRateSource,
+        },
+        foreignCitizenWork: {
+          estimate: Math.round(foreignEstimate),
+          actual: null,
+          workers: foreignCount,
+        },
+        managerIncomeTaxes: {
+          estimate: 0,
+          actual: null,
+        },
+        coverage: {
+          factoriesCount,
+          daysCollected,
+          firstDate: '2026-10-01',
+        },
+        updatedAt: new Date().toISOString(),
+      },
+    });
   });
 
   // INTEGRATE VITE MIDDLEWARE

@@ -15,7 +15,9 @@ export function currentMonday(): string {
 }
 
 export function weekRangeUTC(weekStart: string): { start: Date; end: Date } {
-  const start = new Date(`${weekStart}T00:00:00.000Z`);
+  // Normalisasi: kalau bukan Senin, geser ke Senin minggunya
+  const normalized = mondayOf(weekStart);
+  const start = new Date(`${normalized}T00:00:00.000Z`);
   const end = new Date(start.getTime() + 7 * 24 * 60 * 60 * 1000);
   return { start, end };
 }
@@ -38,6 +40,7 @@ export function weekLabel(weekStart: string): string {
   return `${fmtWIB(start.toISOString())} – ${fmtWIB(end.toISOString())} WIB`;
 }
 
+// Validasi: cek apakah string sudah benar format Senin
 export function isValidWeekStart(v: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
   return mondayOf(`${v}T00:00:00.000Z`) === v;

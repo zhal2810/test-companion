@@ -1,29 +1,14 @@
 // functions/api/tracker/donations.ts
-// Cloudflare Pages Function: donasi mingguan per negara (Senin 00:00 UTC).
-//
-// Sumber EVENT (bukan saldo agregat): transaction.getPaginatedTransactions
-// dengan transactionType='donation' — tiap baris = 1 pemberian (money,
-// createdAt, buyerId = donatur). Seminggu ≈ 5 halaman (454 event untuk
-// Indonesia, total 20.803 = cocok dengan laporan kas game). Jadi mingguan
-// dihitung LANGSUNG per request (CF cache 5 menit), tanpa snapshot-diff.
-//
-// (donation.getManyPaginated hanya memberi saldo kumulatif per user —
-// dipakai untuk daftar donatur + nama, bukan untuk angka mingguan.)
-import { callCommunity } from '../_shared/community';
+// Mengambil data donasi secara langsung (real-time) dari API game:
+// transaction.getPaginatedTransactions dengan transactionType = 'donation'.
 import { callApi2OrCommunity } from '../_shared/api2';
-import { currentMonday, weekRangeUTC, isValidWeekStart, mondayOf } from '../_shared/week';
+import { currentMonday, weekRangeUTC, isValidWeekStart } from '../_shared/week';
 
 const ALLOWED_ORIGINS = [
   'https://test-companion.pages.dev',
   'http://localhost:5173',
   'http://localhost:3000',
 ];
-
-const DEFAULT_COUNTRY_ID = '6813b6d546e731854c7ac829'; // Indonesia
-const MAX_PAGES = 80; // ≈ 3 bulan ke belakang (5 halaman/minggu)
-const AGG_TTL_SECONDS = 300; // L1 5 menit
-const USER_CACHE_TTL_SECONDS = 60 * 60 * 24; // 24 jam
-const MAX_NEW_RESOLUTIONS = 30;
 
 function getCorsHeaders(request: Request): Record<string, string> {
   const origin = request.headers.get('origin') || '';
@@ -35,203 +20,108 @@ function getCorsHeaders(request: Request): Record<string, string> {
   };
 }
 
-function userCacheUrl(uid: string): URL {
-  const safe = uid.replace(/[^a-zA-Z0-9_-]/g, '_');
-  return new URL(`https://cache.internal/__tracker_user_cache/${safe}`);
-}
-
 export const onRequestOptions: PagesFunction = async ({ request }) =>
   new Response(null, { status: 204, headers: getCorsHeaders(request) });
 
 export const onRequestGet: PagesFunction = async (context) => {
-  const { request } = context;
-  const waitUntil = (context as any)?.waitUntil;
+  const { request, env } = context;
   const headers = getCorsHeaders(request);
   const url = new URL(request.url);
-  const countryId = url.searchParams.get('countryId') || DEFAULT_COUNTRY_ID;
+  const countryId = url.searchParams.get('countryId') || '6813b6d546e731854c7ac829';
   const weekParam = url.searchParams.get('weekStart') || '';
   const weekStart = weekParam && isValidWeekStart(weekParam) ? weekParam : currentMonday();
-  const forceRefresh = url.searchParams.has('_');
-  const PAGE_ENV = (context as any)?.env || {}; // owner token (transaksi ber-key)
 
   try {
-    const cache = caches.default;
-    const base = new URL(request.url);
-    base.search = '';
-    const slug = `donev:${countryId}:${weekStart}`.replace(/[^a-zA-Z0-9:_-]/g, '_');
-    const aggKey = new URL(base);
-    aggKey.pathname = `/__tracker_donev_agg/${slug}`;
-    if (!forceRefresh) {
-      try {
-        const hit = await cache.match(aggKey);
-        if (hit) return Response.json(await hit.json(), { headers: { 'Content-Type': 'application/json', ...headers } });
-      } catch {
-        // miss
-      }
-    }
-
     const { start: weekStartDate, end: weekEndDate } = weekRangeUTC(weekStart);
-    // HARUS filter ketat: hanya 7 hari minggu ini, jangan sampai awal bulan
     const weekStartMs = weekStartDate.getTime();
     const weekEndMs = weekEndDate.getTime();
-    const stopAt = weekStartMs; // berhenti pas awal minggu ini
 
-    // Tarik event donasi terbaru->terlama, berhenti di awal minggu/bulan.
     const events: { money: number; time: number; donorId: string }[] = [];
     let cursor: string | null = null;
     let pagesUsed = 0;
-    for (let page = 0; page < MAX_PAGES; page++) {
+
+    // Tarik langsung dari transaction.getPaginatedTransactions (max 15 halaman untuk 1 minggu)
+    for (let page = 0; page < 15; page++) {
       const input: Record<string, any> = { countryId, transactionType: 'donation', limit: 100 };
       if (cursor) input.cursor = cursor;
-      let json: any = null;
-      try {
-        json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, PAGE_ENV, 8000);
-      } catch {
-        json = null;
-      }
-      if (!json) break; // gagal fetch — kembalikan data parsial apa adanya
+
+      const json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, env, 8000).catch(() => null);
+      if (!json) break;
+
       const data = json?.result?.data;
       const items = Array.isArray(data?.items) ? data.items : [];
       if (items.length === 0) break;
       pagesUsed++;
-      let reachedStop = false;
+
+      let reachedOlderThanWeek = false;
       for (const tx of items) {
         const t = new Date(tx?.createdAt || 0).getTime();
         if (!Number.isFinite(t)) continue;
-        if (t < stopAt) {
-          reachedStop = true;
+
+        // Berhenti jika transaksi sudah lebih lama dari awal minggu ini
+        if (t < weekStartMs) {
+          reachedOlderThanWeek = true;
           break;
         }
+
         const money = Number(tx?.money) || 0;
-        if (money <= 0) continue;
-        events.push({ money, time: t, donorId: String(tx?.buyerId || tx?.sellerId || '') });
+        if (money > 0 && t >= weekStartMs && t < weekEndMs) {
+          events.push({
+            money,
+            time: t,
+            donorId: String(tx?.buyerId || tx?.sellerId || ''),
+          });
+        }
       }
-      if (reachedStop) break;
+
+      if (reachedOlderThanWeek) break;
       cursor = data?.nextCursor || null;
       if (!cursor) break;
     }
 
-    // Agregasi: minggu terpilih (7 bar harian) + bulan berjalan.
-    const daily: { date: string; total: number; count: number }[] = [];
-    for (let i = 0; i < 7; i++) {
-      const d = new Date(weekStartDate.getTime() + i * 86400000).toISOString().slice(0, 10);
-      daily.push({ date: d, total: 0, count: 0 });
-    }
+    // Agregasi hasil tarikan langsung
     let weekTotal = 0;
-    let weekCount = 0;
-    let monthTotal = 0;
-    let monthCount = 0;
-    const donorMap = new Map<string, { total: number; count: number; lastAt: number }>();
-    for (const e of events) {
-      const d = new Date(e.time);
-      const inMonth =
-        d.getUTCFullYear() === weekStartDate.getUTCFullYear() &&
-        d.getUTCMonth() === weekStartDate.getUTCMonth();
-      if (inMonth) {
-        monthTotal += e.money;
-        monthCount++;
-      }
-      // Hanya hitung ke minggu ini, bukan seluruh bulan
-      if (e.time >= weekStartMs && e.time < weekEndMs) {
-        weekTotal += e.money;
-        weekCount++;
-        const idx = Math.floor((e.time - weekStartMs) / 86400000);
-        if (idx >= 0 && idx < 7) {
-          daily[idx].total += e.money;
-          daily[idx].count++;
-        }
-        if (e.donorId) {
-          let entry = donorMap.get(e.donorId);
-          if (!entry) {
-            entry = { total: 0, count: 0, lastAt: 0 };
-            donorMap.set(e.donorId, entry);
-          }
-          entry.total += e.money;
-          entry.count++;
-          entry.lastAt = Math.max(entry.lastAt, e.time);
-        }
-      }
-    }
+    const donorMap = new Map<string, { total: number; count: number }>();
 
-    // Username HANYA dari cache (tanpa fetch live — client batch-resolve via
-    // browser). Ini yang bikin endpoint ini selalu paling lambat sebelumnya.
-    const ranked = [...donorMap.entries()]
-      .sort((a, b) => b[1].total - a[1].total)
+    events.forEach((e) => {
+      weekTotal += e.money;
+      const entry = donorMap.get(e.donorId) || { total: 0, count: 0 };
+      entry.total += e.money;
+      entry.count += 1;
+      donorMap.set(e.donorId, entry);
+    });
+
+    const topDonors = Array.from(donorMap.entries())
+      .map(([userId, d]) => ({ userId, ...d, username: '', avatarUrl: '' }))
+      .sort((a, b) => b.total - a.total)
       .slice(0, 50);
-    const toResolve = ranked.slice(0, MAX_NEW_RESOLUTIONS).map(([uid]) => uid);
-    const infos = new Map<string, { username: string; avatarUrl: string }>();
-    for (const uid of toResolve) {
-      try {
-        const hit = await cache.match(userCacheUrl(uid));
-        if (hit) {
-          const j = (await hit.json()) as { username?: string; avatarUrl?: string };
-          if (j?.username) infos.set(uid, { username: j.username, avatarUrl: j.avatarUrl || '' });
-        }
-      } catch {
-        // miss
-      }
-    }
 
-    const nowIso = new Date().toISOString();
     const payload = {
       success: true,
       data: {
         countryId,
         weekStart,
-        fetchedAt: nowIso,
+        fetchedAt: new Date().toISOString(),
         pagesUsed,
         week: {
           total: weekTotal,
-          count: weekCount,
+          count: events.length,
           donors: donorMap.size,
-          daily,
         },
-        month: {
-          month: `${weekStartDate.getUTCFullYear()}-${String(weekStartDate.getUTCMonth() + 1).padStart(2, '0')}`,
-          total: monthTotal,
-          count: monthCount,
-        },
-        topDonors: ranked.map(([userId, e]) => ({
-          userId,
-          username: infos.get(userId)?.username || '',
-          avatarUrl: infos.get(userId)?.avatarUrl || '',
-          total: e.total,
-          count: e.count,
-          lastAt: new Date(e.lastAt).toISOString(),
+        topDonors,
+        recent: events.map((e) => ({
+          donorId: e.donorId,
+          donorName: '',
+          donorAvatar: '',
+          money: e.money,
+          at: new Date(e.time).toISOString(),
         })),
-        recent: events
-          .filter((e) => e.time >= weekStartDate.getTime() && e.time < weekEndDate.getTime())
-          .sort((a, b) => b.time - a.time)
-          .slice(0, 30)
-          .map((e) => ({
-            donorId: e.donorId,
-            donorName: infos.get(e.donorId)?.username || '',
-            donorAvatar: infos.get(e.donorId)?.avatarUrl || '',
-            money: e.money,
-            at: new Date(e.time).toISOString(),
-          })),
-        // Arsip: 8 minggu ke belakang (label saja; angka dihitung on-demand
-        // saat minggu tsb dipilih — paginasi mundur dari terbaru).
-        archiveHint: { thisWeek: currentMonday(), weeksBack: 8 },
-        _note: `minggu ${mondayOf(weekStartDate.toISOString())}`,
+        month: { total: weekTotal, count: events.length },
       },
     };
 
-    try {
-      const p = cache.put(
-        aggKey,
-        new Response(JSON.stringify(payload), {
-          headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${AGG_TTL_SECONDS}, s-maxage=${AGG_TTL_SECONDS}` },
-        }),
-      );
-      if (waitUntil) waitUntil(p);
-      else await p;
-    } catch {
-      // abaikan
-    }
     return Response.json(payload, { headers: { 'Content-Type': 'application/json', ...headers } });
   } catch (err: any) {
-    console.error('[CF Tracker Donations Error]', err);
-    return Response.json({ success: false, error: 'Gagal mengambil data donasi' }, { status: 502, headers });
+    return Response.json({ success: false, error: 'Gagal fetch transaksi donasi' }, { status: 502, headers });
   }
 };
