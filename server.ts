@@ -1481,6 +1481,35 @@ async function startServer() {
     }
   });
 
+  app.get('/api/tracker/user-search', async (req, res) => {
+    const q = String(req.query.q || '').trim().slice(0, 40);
+    const limit = Math.max(1, Math.min(Number(req.query.limit) || 8, 25));
+    if (q.length < 2) return res.json({ success: true, data: [] });
+    const safe = q.replace(/[(),*"\\%]/g, ' ').trim();
+    if (!safe) return res.json({ success: true, data: [] });
+    const enc = encodeURIComponent(safe);
+    try {
+      const rows = await sbDev(
+        SB_BIGDATA_URL,
+        SB_BIGDATA_KEY,
+        `user_profiles?select=user_id,username,avatar_url,country_id,level,prestige_level&or=(username.ilike.*${enc}*,user_id.ilike.${enc}*)&order=username.asc&limit=${limit}`,
+      );
+      const data = (Array.isArray(rows) ? rows : []).map((row: any) => ({
+        userId: String(row.user_id || ''),
+        username: String(row.username || ''),
+        avatarUrl: String(row.avatar_url || ''),
+        countryId: String(row.country_id || ''),
+        level: Number(row.level) || 0,
+        prestigeLevel: Number(row.prestige_level) || 0,
+      }));
+      res.set('Cache-Control', 'public, max-age=60');
+      res.json({ success: true, data });
+    } catch (err: any) {
+      console.error('[User Search] Error:', err);
+      res.status(502).json({ success: false, error: err?.message || 'Gagal mencari user' });
+    }
+  });
+
   app.get('/api/tracker/item-turnover', async (req, res) => {
     const itemCode = String(req.query.itemCode || '').trim();
     if (!isValidItemCode(itemCode)) return res.status(400).json({ success: false, error: 'itemCode tidak valid' });

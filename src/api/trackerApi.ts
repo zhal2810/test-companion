@@ -145,6 +145,25 @@ export function getItemTurnover<T>(
   );
 }
 
+export interface UserSearchResult {
+  userId: string;
+  username: string;
+  avatarUrl: string;
+  countryId: string;
+  level: number;
+  prestigeLevel: number;
+}
+
+export function searchUserProfiles(
+  query: string,
+  limit = 8
+): Promise<Result<UserSearchResult[]>> {
+  return requestEnvelope<UserSearchResult[]>(
+    withQuery(`${TRACKER}/user-search`, { q: query, limit }),
+    { context: 'search user profiles' }
+  );
+}
+
 export function getWealthHistory<T>(userId: string): Promise<Result<T>> {
   return requestEnvelope<T>(
     withQuery(`${TRACKER}/wealth-history`, { userId }),

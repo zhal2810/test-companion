@@ -1,20 +1,17 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, RefreshCw, Search, Shield, Skull, Star, Swords, User as UserIcon, X } from 'lucide-react';
 import { getUserById } from '../services/warera/userService';
 import { getMuById } from '../services/warera/muService';
 import { getCountryMap, flagImgUrl, isoForCountry } from '../utils/countryFlag';
-import {
-  getUserProfile,
-  searchUserProfiles,
-  type UserProfileRow,
-} from '../utils/userProfiles';
+import { searchUserProfiles } from '../api/trackerApi';
+import type { UserProfileRow, UserSearchResult } from '../utils/userProfiles';
 
 interface SayaProfileProps {
   config: any;
 }
 
 interface DisplayProfile extends UserProfileRow {
-  source: 'csv' | 'live';
+  source: 'live';
 }
 
 function toNumber(value: any): number {
@@ -82,25 +79,30 @@ export default function SayaProfile({ config }: SayaProfileProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const activeId = selectedId || ownUserId;
 
-  const [profile, setProfile] = useState<DisplayProfile | null>(() => {
-    const csv = getUserProfile(ownUserId);
-    return csv ? { ...csv, source: 'csv' } : null;
-  });
+  const [profile, setProfile] = useState<DisplayProfile | null>(null);
   const [loading, setLoading] = useState(false);
   const [country, setCountry] = useState<{ name: string; code: string } | null>(null);
   const [muName, setMuName] = useState<string | null>(null);
 
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
-  const searchResults = useMemo(() => searchUserProfiles(query), [query]);
+  const [searchResults, setSearchResults] = useState<UserSearchResult[]>([]);
+
+  useEffect(() => {
+    const text = query.trim();
+    if (text.length < 2) { setSearchResults([]); return; }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      searchUserProfiles(text, 8).then((res) => {
+        if (cancelled) return;
+        setSearchResults(res.success ? res.data || [] : []);
+      });
+    }, 300);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [query]);
 
   useEffect(() => {
     if (!activeId) { setProfile(null); return; }
-    const csv = getUserProfile(activeId);
-    if (csv) {
-      setProfile({ ...csv, source: 'csv' });
-      return;
-    }
     let cancelled = false;
     setLoading(true);
     setProfile(null);
@@ -166,7 +168,7 @@ export default function SayaProfile({ config }: SayaProfileProps) {
     return () => { cancelled = true; };
   }, [profile?.mu]);
 
-  const pickProfile = (row: UserProfileRow) => {
+  const pickProfile = (row: UserSearchResult) => {
     setSelectedId(row.userId);
     setQuery('');
     setSearchOpen(false);
@@ -270,7 +272,7 @@ export default function SayaProfile({ config }: SayaProfileProps) {
             {loading && <RefreshCw className="w-4 h-4 text-emerald-400 animate-spin" />}
             {profile && (
               <span className="text-[10px] font-mono text-slate-500 border border-slate-800/50 rounded px-1.5 py-0.5">
-                {profile.source === 'csv' ? 'CSV user_profile_pilihan' : 'Live API'}
+                Live API
               </span>
             )}
           </div>
