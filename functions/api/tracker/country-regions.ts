@@ -44,20 +44,44 @@ function normalizeLiveRegion(r: any) {
   };
 }
 
-async function fetchLiveRegions(countryId: string) {
+async function fetchLiveRegionMap(): Promise<Record<string, any>> {
   try {
     const res = await fetch(`${WARERA_API2}/region.getRegionsObject`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: '{}',
     });
+    if (!res.ok) return {};
+    const json: any = await res.json();
+    return json?.result?.data || {};
+  } catch {
+    return {};
+  }
+}
+
+// Strategic resource satu negara: regionIds per resource dari API resmi,
+// dipetakan ke nama region via region object. Ini yang dipakai halaman negara
+// karena tabel countries tidak menyimpan daftar resource.
+async function fetchStrategicResources(countryId: string, regionMap: Record<string, any>) {
+  try {
+    const res = await fetch(`${WARERA_API2}/country.getStrategicResourceBonuses`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ countryId }),
+    });
     if (!res.ok) return [];
     const json: any = await res.json();
-    const obj = json?.result?.data || {};
-    return Object.values(obj)
-      .filter((r: any) => String(r?.country || '') === countryId)
-      .map(normalizeLiveRegion)
-      .sort((a: any, b: any) => (Number(b.development) || 0) - (Number(a.development) || 0));
+    const regionIds = json?.result?.data?.regionIds || {};
+    return Object.entries(regionIds)
+      .map(([name, ids]) => ({
+        name,
+        regions: (Array.isArray(ids) ? ids : []).map((id: string) => ({
+          id,
+          name: regionMap[id]?.name || regionMap[id]?.code || null,
+        })),
+      }))
+      .filter((r) => r.regions.length > 0)
+      .sort((a, b) => a.name.localeCompare(b.name));
   } catch {
     return [];
   }
@@ -101,16 +125,24 @@ export const onRequestGet: PagesFunction = async (context) => {
   }
 
   try {
-    let regions: any[] = await sbSelect(
-      creds,
-      'regions',
-      `country_id=eq.${encodeURIComponent(countryId)}&select=region_id,code,name,development,base_development,deposit_type,deposit_bonus_percent,current_population,lvl_base,lvl_bunker,lvl_pacification_center,has_active_battle&order=development.desc&limit=200`,
-    ).catch(() => []);
-    if (!Array.isArray(regions) || regions.length === 0) {
-      regions = await fetchLiveRegions(countryId);
+    const [dbRegions, liveMap] = await Promise.all([
+      sbSelect(
+        creds,
+        'regions',
+        `country_id=eq.${encodeURIComponent(countryId)}&select=region_id,code,name,development,base_development,deposit_type,deposit_bonus_percent,current_population,lvl_base,lvl_bunker,lvl_pacification_center,has_active_battle&order=development.desc&limit=200`,
+      ).catch(() => []),
+      fetchLiveRegionMap(),
+    ]);
+    let regions: any[] = Array.isArray(dbRegions) ? dbRegions : [];
+    if (regions.length === 0) {
+      regions = Object.values(liveMap)
+        .filter((r: any) => String(r?.country || '') === countryId)
+        .map(normalizeLiveRegion)
+        .sort((a: any, b: any) => (Number(b.development) || 0) - (Number(a.development) || 0));
     }
+    const resources = await fetchStrategicResources(countryId, liveMap);
     return Response.json(
-      { success: true, data: { countryId, regions } },
+      { success: true, data: { countryId, regions, resources } },
       { headers: { 'Content-Type': 'application/json', ...headers, 'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}, s-maxage=${CACHE_TTL_SECONDS}` } },
     );
   } catch (err: any) {

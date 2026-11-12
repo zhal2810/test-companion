@@ -8,7 +8,7 @@ import TrackingPanel from './TrackingPanel';
 
 const INDONESIA_COUNTRY_ID = '6813b6d546e731854c7ac829';
 import { fmtCompact, fmtDate, fmtInt, fmtNum, slugify } from './countries/format';
-import type { CountryEntry, CountryRanking, RegionRow } from './countries/types';
+import type { CountryEntry, CountryRanking, CountryResource, RegionRow } from './countries/types';
 
 function StatBox({ label, value, sub, accent = 'text-slate-200' }: { label: string; value: string; sub?: string; accent?: string }) {
   return (
@@ -63,6 +63,7 @@ export default function CountryDetailPanel() {
   const location = useLocation();
   const [countries, setCountries] = useState<CountryEntry[]>([]);
   const [regions, setRegions] = useState<RegionRow[]>([]);
+  const [liveResources, setLiveResources] = useState<CountryResource[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -84,13 +85,15 @@ export default function CountryDetailPanel() {
       setCountries(Array.isArray(countryResult.data.countries) ? countryResult.data.countries : []);
 
       if (countryId) {
-        const regionResult = await getCountryRegions<{ regions?: RegionRow[] }>(countryId);
+        const regionResult = await getCountryRegions<{ regions?: RegionRow[]; resources?: CountryResource[] }>(countryId);
         if (cancelled) return;
         if (!regionResult.success) {
           logger.warn('API_REQUEST', 'load country regions failed', regionResult.details);
           setRegions([]);
+          setLiveResources([]);
         } else {
           setRegions(Array.isArray(regionResult.data.regions) ? regionResult.data.regions : []);
+          setLiveResources(Array.isArray(regionResult.data.resources) ? regionResult.data.resources : []);
         }
       }
       setLoading(false);
@@ -148,7 +151,9 @@ export default function CountryDetailPanel() {
   // Backend tracker tidak selalu mengirim field ini — jaga agar halaman tidak blank.
   const pacts = Array.isArray(country.pacts) ? country.pacts : [];
   const warsWith = Array.isArray(country.warsWith) ? country.warsWith : [];
-  const resources = Array.isArray(country.resources) ? country.resources : [];
+  const resources = Array.isArray(country.resources) && country.resources.length
+    ? country.resources
+    : liveResources;
   const orgs = Array.isArray(country.orgs) ? country.orgs : [];
 
   return (
