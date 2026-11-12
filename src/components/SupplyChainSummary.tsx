@@ -46,10 +46,10 @@ export default function SupplyChainSummary({ companies, globalSettings }: Supply
   });
 
   return (
-    <div className="bg-[#0F1117] border border-slate-800 rounded-xl p-5 shadow-lg text-slate-100 flex flex-col gap-6" id="supply-chain-summary">
+    <div className="bg-[#0F1117] border border-slate-800/50 rounded-xl p-5 shadow-lg text-slate-100 flex flex-col gap-6" id="supply-chain-summary">
       
       {/* Header and Toggle Mode */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800/25 pb-4">
         <div>
           <div className="flex items-center gap-2">
             <Layers className="w-5 h-5 text-indigo-400" />
@@ -65,7 +65,7 @@ export default function SupplyChainSummary({ companies, globalSettings }: Supply
         </div>
 
         {/* Mode Selector */}
-        <div className="flex bg-[#0A0C10] p-1 rounded-lg border border-slate-800 self-start md:self-auto">
+        <div className="flex bg-[#0A0C10] p-1 rounded-lg border border-slate-800/50 self-start md:self-auto">
           <button
             onClick={() => setAllocationMode('sufficient')}
             className={`px-3 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
@@ -92,7 +92,7 @@ export default function SupplyChainSummary({ companies, globalSettings }: Supply
       </div>
 
       {/* Info Notice based on Mode */}
-      <div className="p-3.5 rounded-lg border text-xs leading-relaxed flex items-start gap-3 bg-[#0A0C10] border-slate-800/80">
+      <div className="p-3.5 rounded-lg border text-xs leading-relaxed flex items-start gap-3 bg-[#0A0C10] border-slate-800/50">
         <Info className="w-4 h-4 text-indigo-400 flex-shrink-0 mt-0.5" />
         <div>
           {allocationMode === 'sufficient' ? (
@@ -108,7 +108,7 @@ export default function SupplyChainSummary({ companies, globalSettings }: Supply
       </div>
 
       {companies.length === 0 ? (
-        <div className="text-center py-10 border border-dashed border-slate-800 rounded-lg text-slate-500">
+        <div className="text-center py-10 border border-dashed border-slate-800/50 rounded-lg text-slate-500">
           <Activity className="w-8 h-8 mx-auto mb-2 opacity-50" />
           <p className="text-sm">No companies registered yet. Add companies above to populate the supply chain flow.</p>
         </div>
@@ -132,7 +132,7 @@ export default function SupplyChainSummary({ companies, globalSettings }: Supply
                         ? 'bg-red-950/10 border-red-900/40'
                         : node.net > 0.001
                         ? 'bg-emerald-950/10 border-emerald-900/30'
-                        : 'bg-[#0A0C10] border-slate-800'
+                        : 'bg-[#0A0C10] border-slate-800/50'
                     }`}
                     id={`balance-node-${node.itemCode}`}
                   >
@@ -163,7 +163,7 @@ export default function SupplyChainSummary({ companies, globalSettings }: Supply
                     </div>
 
                     {/* Numeric breakdown bar */}
-                    <div className="grid grid-cols-3 gap-2 text-center text-xs border-y border-slate-800/40 py-2 my-2.5 bg-[#0F1117]/60 rounded-lg">
+                    <div className="grid grid-cols-3 gap-2 text-center text-xs border-y border-slate-800/25 py-2 my-2.5 bg-[#0F1117]/60 rounded-lg">
                       <div>
                         <div className="text-slate-500 text-[10px] uppercase font-semibold">Produced</div>
                         <div className="text-slate-300 font-mono font-bold">+{node.produced.toFixed(1)}</div>
@@ -218,7 +218,7 @@ export default function SupplyChainSummary({ companies, globalSettings }: Supply
           </div>
 
           {/* Rantai Alokasi Rantai Produksi Visualizer */}
-          <div className="bg-[#0A0C10] rounded-xl p-5 border border-slate-800 flex flex-col gap-4">
+          <div className="bg-[#0A0C10] rounded-xl p-5 border border-slate-800/50 flex flex-col gap-4">
             <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">Production Chain Dependencies</h3>
             
             <div className="flex flex-col gap-4 max-h-[480px] overflow-y-auto">
@@ -230,7 +230,7 @@ export default function SupplyChainSummary({ companies, globalSettings }: Supply
                 const isProduct = item.type === 'product';
 
                 return (
-                  <div key={res.companyId} className="bg-[#161920] border border-slate-800 p-4 rounded-lg flex flex-col gap-2.5">
+                  <div key={res.companyId} className="bg-[#161920] border border-slate-800/50 p-4 rounded-lg flex flex-col gap-2.5">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-slate-200">{res.companyName}</span>
                       <span className="text-[10px] text-indigo-400 font-semibold uppercase bg-indigo-950/40 px-2 py-0.5 border border-indigo-900/30 rounded font-mono">
@@ -238,7 +238,7 @@ export default function SupplyChainSummary({ companies, globalSettings }: Supply
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-3 bg-[#0A0C10] p-2.5 rounded-lg border border-slate-800/60">
+                    <div className="flex items-center gap-3 bg-[#0A0C10] p-2.5 rounded-lg border border-slate-800/50">
                       {isProduct && item.productionNeeds ? (
                         <div className="flex-1 flex flex-col gap-1">
                           <span className="text-[10px] text-slate-500 font-semibold uppercase">Needs</span>
@@ -280,7 +280,7 @@ export default function SupplyChainSummary({ companies, globalSettings }: Supply
                       const fin = financials[res.companyId];
                       if (!fin) return null;
                       return (
-                        <div className="bg-[#0A0C10] p-2.5 rounded-lg border border-slate-800/60 flex flex-col gap-1.5 text-xs">
+                        <div className="bg-[#0A0C10] p-2.5 rounded-lg border border-slate-800/50 flex flex-col gap-1.5 text-xs">
                           {fin.usedInternallyQty > 0.001 && (
                             <div className="flex justify-between text-slate-400">
                               <span>Used Internally</span>
@@ -310,7 +310,7 @@ export default function SupplyChainSummary({ companies, globalSettings }: Supply
                               ))}
                             </>
                           )}
-                          <div className="flex justify-between font-bold pt-1.5 border-t border-slate-800/60">
+                          <div className="flex justify-between font-bold pt-1.5 border-t border-slate-800/25">
                             <span className="text-slate-300">Net Income</span>
                             <span className={`font-mono ${fin.netIncome >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
                               {fin.netIncome >= 0 ? '+' : ''}{fin.netIncome.toFixed(3)}

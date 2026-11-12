@@ -1,13 +1,21 @@
 import { GameItem } from '../types';
 import { getGameItems } from './gameConfigStore';
+import {
+  EMPTY_STRATEGIC_BONUS,
+  StrategicBonus,
+} from './strategicResources';
 
 // ============================================================================
 // WarEra Combat Unit Optimizer — data & kalkulasi
-// Semua tabel skill bersumber dari gameConfig.getGameConfig (v0.25.x).
-// Model damage terverifikasi dengan profil live (user.getUserLite):
-//   attack.total = (skillAttack + weaponAttack + precisionOverflow*4)
-//                  * (1 + ammo%) * (1 + buffs%) * (1 + rank%)
-//   precision cap 100 (overflow -> attack x4), critChance cap 60 (overflow -> critDmg x4)
+// Semua tabel skill bersumber dari gameConfig.getGameConfig (v0.28.x).
+// Model damage mengikuti engine 2026:
+//   flat    = skill + weapon + overflow*4 + tournament
+//   attack  = flat * ammo * rank * pill * battle
+//   eDPH    = attack * (0.5 + 0.5*P + P*C*critDmg)
+//   precision cap 100 (surplus -> +4 attack), crit chance cap 100
+//   (skill cap 60, surplus -> +4 crit damage), crit damage max 490%.
+// Tanpa ammo, firearm hanya dihitung 40 attack (level pisau) dan
+// kehilangan crit chance + precision dari senjatanya.
 // ============================================================================
 
 export type CombatSkillKey =
@@ -39,8 +47,8 @@ export const COMBAT_SKILLS: SkillDef[] = [
   { key: 'precision', name: 'Precision', group: 'damage', desc: '+5% hit/level (cap 100%)', base: 50, perLevel: 5, unlockAtLevel: 1, cap: 100, overflowTo: 'attack', overflowValue: 4 },
   { key: 'criticalChance', name: 'Crit Chance', group: 'damage', desc: '+5% crit/level (cap 60%)', base: 10, perLevel: 5, unlockAtLevel: 5, cap: 60, overflowTo: 'criticalDamages', overflowValue: 4 },
   { key: 'criticalDamages', name: 'Crit Damage', group: 'damage', desc: '+20% crit dmg/level', base: 100, perLevel: 20, unlockAtLevel: 10 },
-  { key: 'armor', name: 'Armor', group: 'defense', desc: '+6 armor/level (soft-cap 40)', base: 0, perLevel: 6, unlockAtLevel: 5 },
-  { key: 'dodge', name: 'Dodge', group: 'defense', desc: '+4 dodge/level (soft-cap 40)', base: 0, perLevel: 4, unlockAtLevel: 10 },
+  { key: 'armor', name: 'Armor', group: 'defense', desc: '+6 armor/level (max 60, total 200)', base: 0, perLevel: 6, unlockAtLevel: 5 },
+  { key: 'dodge', name: 'Dodge', group: 'defense', desc: '+4 dodge/level (max 40, total 100)', base: 0, perLevel: 4, unlockAtLevel: 10 },
   { key: 'health', name: 'Health', group: 'sustain', desc: '+10 max HP/level', base: 100, perLevel: 10, unlockAtLevel: 5 },
   { key: 'hunger', name: 'Hunger', group: 'sustain', desc: '+1 slot makanan/level', base: 4, perLevel: 1, unlockAtLevel: 10 },
   { key: 'lootChance', name: 'Loot Chance', group: 'sustain', desc: '+2% loot/level', base: 5, perLevel: 2, unlockAtLevel: 1 },
@@ -55,12 +63,10 @@ export const SKILL_MAP = Object.fromEntries(
 // ============================================================================
 
 export type EconomicSkillKey =
-  | 'entrepreneurship'
   | 'energy'
   | 'production'
-  | 'companies'
   | 'management'
-  | 'leadership';
+  | 'companies';
 
 export interface EconomicSkillDef {
   key: EconomicSkillKey;
@@ -73,12 +79,10 @@ export interface EconomicSkillDef {
 }
 
 export const ECONOMIC_SKILLS: EconomicSkillDef[] = [
-  { key: 'entrepreneurship', name: 'Entrepreneurship', group: 'eco', desc: 'Business management & profit', base: 30, perLevel: 5, unlockAtLevel: 1 },
-  { key: 'energy', name: 'Energy', group: 'eco', desc: 'Energie global', base: 100, perLevel: 10, unlockAtLevel: 1 },
-  { key: 'production', name: 'Production', group: 'eco', desc: 'Produksi global', base: 30, perLevel: 3, unlockAtLevel: 1 },
-  { key: 'companies', name: 'Companies', group: 'eco', desc: 'Jumlah perusahaan', base: 2, perLevel: 1, unlockAtLevel: 5 },
-  { key: 'management', name: 'Management', group: 'eco', desc: 'Manajemen & kapasitas', base: 1, perLevel: 2, unlockAtLevel: 10 },
-  { key: 'leadership', name: 'Leadership', group: 'eco', desc: 'Kepimpinan & efisiensi', base: 0, perLevel: 1, unlockAtLevel: 1 },
+  { key: 'energy', name: 'Energy', desc: 'Max energi & regen', base: 100, perLevel: 10, unlockAtLevel: 1 },
+  { key: 'production', name: 'Production', desc: '+3 PP self-work/level', base: 30, perLevel: 3, unlockAtLevel: 1 },
+  { key: 'companies', name: 'Companies', desc: '+1 batas perusahaan/level', base: 2, perLevel: 1, unlockAtLevel: 5 },
+  { key: 'management', name: 'Management', desc: '+1%/level output', base: 1, perLevel: 1, unlockAtLevel: 10 },
 ];
 
 export const ECONOMIC_SKILL_MAP = Object.fromEntries(
@@ -87,17 +91,58 @@ export const ECONOMIC_SKILL_MAP = Object.fromEntries(
 
 export function emptyEconomicSkillLevels(): Record<EconomicSkillKey, number> {
   return {
-    entrepreneurship: 0,
     energy: 0,
     production: 0,
     companies: 0,
     management: 0,
-    leadership: 0,
   };
 }
 
 export const MAX_SKILL_LEVEL = 10;
 export const DEFAULT_POINTS_PER_LEVEL = 4;
+/** Config prestige: tiap prestige menambah 1 level maksimal skill. */
+export const PRESTIGE_SKILL_BONUS_LEVELS = 1;
+
+/** Batas level skill efektif = 10 + prestige x skillBonusLevels. */
+export function maxSkillLevelForPrestige(prestigeLevel: number): number {
+  const lv = Math.max(0, Math.floor(Number(prestigeLevel) || 0));
+  return MAX_SKILL_LEVEL + lv * PRESTIGE_SKILL_BONUS_LEVELS;
+}
+
+// ── Engine 2026 constants ────────────────────────────────────────────────────
+/** Precision di atas 100% jadi +4 flat attack per 1%. */
+export const PRECISION_CAP = 100;
+export const PRECISION_OVERFLOW_ATTACK = 4;
+/** Crit chance total (skill + weapon) di-cap 100%; surplus jadi +4 crit damage. */
+export const CRIT_CHANCE_CAP = 100;
+export const CRIT_OVERFLOW_CRIT_DAMAGE = 4;
+/** 300% skill + 150% helmet + 40% overflow. */
+export const CRIT_DAMAGE_CAP = 490;
+/** Firearm tanpa ammo turun ke level pisau. */
+export const UNLOADED_WEAPON_ATTACK = 40;
+/** Total battle bonus di-cap +95% (revolt +115%). */
+export const BATTLE_BONUS_CAP = 95;
+/** Health hilang per hit sebelum armor. */
+export const BASE_HEALTH_COST_PER_HIT = 10;
+/** Regen health/hunger 10% max per jam. */
+export const REGEN_PER_HOUR_PERCENT = 10;
+
+/**
+ * Rank militer setelah v0.28.2 (2026-11-09) — bonus 2× lipat.
+ * Landmark; tabel penuh 120 langkah ada di client.
+ */
+export const MILITARY_RANKS: { name: string; bonus: number; lifetimeDamage: number }[] = [
+  { name: 'Initiate', bonus: 0, lifetimeDamage: 0 },
+  { name: 'Private', bonus: 10, lifetimeDamage: 32_000 },
+  { name: 'Sergeant', bonus: 20, lifetimeDamage: 200_000 },
+  { name: 'Petty Officer', bonus: 27.5, lifetimeDamage: 670_000 },
+  { name: 'Chief', bonus: 30, lifetimeDamage: 1_000_000 },
+  { name: 'Captain', bonus: 40, lifetimeDamage: 5_000_000 },
+  { name: 'Brigadier', bonus: 50, lifetimeDamage: 26_000_000 },
+  { name: 'Rear Admiral', bonus: 57.5, lifetimeDamage: 100_000_000 },
+  { name: 'General', bonus: 68.5, lifetimeDamage: 1_000_000_000 },
+  { name: 'Supreme Commander', bonus: 75, lifetimeDamage: 10_000_000_000 },
+];
 
 // Biaya poin: level ke-N butuh N poin. Total menuju level L = L*(L+1)/2.
 // (Terverifikasi: profil level 45 -> totalSkillPoints 180 = 45*4,
@@ -105,15 +150,16 @@ export const DEFAULT_POINTS_PER_LEVEL = 4;
 export function skillPointCost(nextLevel: number): number {
   return Math.max(1, Math.round(nextLevel));
 }
-export function skillTotalCost(level: number): number {
-  const lv = clampLevel(level);
+export function skillTotalCost(level: number, maxLevel = MAX_SKILL_LEVEL): number {
+  // Level bonus dari prestige (di atas 10) tidak memakan poin.
+  const lv = Math.min(MAX_SKILL_LEVEL, clampLevel(level, maxLevel));
   return (lv * (lv + 1)) / 2;
 }
-export function clampLevel(v: number): number {
-  return Math.max(0, Math.min(MAX_SKILL_LEVEL, Math.round(v || 0)));
+export function clampLevel(v: number, maxLevel = MAX_SKILL_LEVEL): number {
+  return Math.max(0, Math.min(maxLevel, Math.round(v || 0)));
 }
-export function skillValue(def: SkillDef, level: number): number {
-  return def.base + def.perLevel * clampLevel(level);
+export function skillValue(def: SkillDef, level: number, maxLevel = MAX_SKILL_LEVEL): number {
+  return def.base + def.perLevel * clampLevel(level, maxLevel);
 }
 
 // ============================================================================
@@ -314,15 +360,25 @@ export function buildGearOptions(
 // ============================================================================
 
 export interface CombatSettings {
-  militaryRankPercent: number; // bonus % damage dari rank militer
+  militaryRankPercent: number; // bonus % damage dari rank militer (live: attack.militaryRankPercent)
   ammoPerHit: number;          // konsumsi amunisi per serangan (1)
   bountyPer1000: number;       // cc yang didapat per 1.000 damage (0 = off)
-  pillEnabled: boolean;        // pill/cocain aktif (buff +60% attack)
+  pillEnabled: boolean;        // pill/cocain fase fresh: attack ×1.60
   regenPerHourPercent: number; // regen HP/hunger per jam (10)
   healthCostPerHit: number;    // HP yang hilang per serangan (10)
   armorDenom: number;          // 40 pada armor/(armor+40)
   dodgeDenom: number;          // 40 pada dodge/(dodge+40)
   dmgReductionCap: number;     // cap total armor DR (0.9)
+  /** Bonus turnamen: flat attack points, +25 per level bonus. */
+  tournamentAttackPoints: number;
+  /** Total battle bonus dalam persen (multiplicative, cap +95). */
+  battleBonusPercent: number;
+  /** Window simulasi regen per hari (default 24; 8 = window pill). */
+  hoursPerDay: number;
+  /** Level prestige user: tiap level menambah batas maksimal skill. */
+  prestigeLevel: number;
+  /** Bonus strategic resource (alliance / negara). */
+  strategicBonus: StrategicBonus;
 }
 
 export const DEFAULT_SETTINGS: CombatSettings = {
@@ -330,11 +386,16 @@ export const DEFAULT_SETTINGS: CombatSettings = {
   ammoPerHit: 1,
   bountyPer1000: 0,
   pillEnabled: true,
-  regenPerHourPercent: 10,
-  healthCostPerHit: 10,
+  regenPerHourPercent: REGEN_PER_HOUR_PERCENT,
+  healthCostPerHit: BASE_HEALTH_COST_PER_HIT,
   armorDenom: 40,
   dodgeDenom: 40,
   dmgReductionCap: 0.9,
+  tournamentAttackPoints: 0,
+  battleBonusPercent: 0,
+  hoursPerDay: 24,
+  prestigeLevel: 0,
+  strategicBonus: { ...EMPTY_STRATEGIC_BONUS },
 };
 
 export interface CombatStats {
@@ -389,12 +450,23 @@ export function emptySkillLevels(): Record<CombatSkillKey, number> {
   };
 }
 
-export function sumSkillCost(levels: Partial<Record<CombatSkillKey, number>>): number {
-  return COMBAT_SKILLS.reduce((sum, def) => sum + skillTotalCost(levels[def.key] ?? 0), 0);
+export function sumSkillCost(
+  levels: Partial<Record<CombatSkillKey, number>>,
+  maxLevel = MAX_SKILL_LEVEL,
+): number {
+  return COMBAT_SKILLS.reduce((sum, def) => sum + skillTotalCost(levels[def.key] ?? 0, maxLevel), 0);
 }
 
 function gv(stats: Partial<Record<GearStatKey, number>> | undefined, key: GearStatKey): number {
   return stats?.[key] ?? 0;
+}
+
+/** Bulatkan ke N significant digit (game: effective armor 2 digit). */
+export function roundSignificant(value: number, digits: number): number {
+  if (!(value > 0) || !Number.isFinite(value)) return 0;
+  const exp = Math.floor(Math.log10(value));
+  const factor = Math.pow(10, digits - 1 - exp);
+  return Math.round(value * factor) / factor;
 }
 
 export function computeCombatStats(
@@ -402,46 +474,89 @@ export function computeCombatStats(
   gear: UnitGear,
   settings: CombatSettings
 ): CombatStats {
-  const lv = (k: CombatSkillKey) => clampLevel(skillLevels[k] ?? 0);
+  const maxLevel = maxSkillLevelForPrestige(settings.prestigeLevel);
+  const bonus = settings.strategicBonus ?? EMPTY_STRATEGIC_BONUS;
+  const lv = (k: CombatSkillKey) => clampLevel(skillLevels[k] ?? 0, maxLevel);
 
-  const attackSkill = skillValue(SKILL_MAP.attack, lv('attack'));
-  const precisionSkill = skillValue(SKILL_MAP.precision, lv('precision'));
-  const critChanceSkill = skillValue(SKILL_MAP.criticalChance, lv('criticalChance'));
-  const critDmgSkill = skillValue(SKILL_MAP.criticalDamages, lv('criticalDamages'));
-  const armorSkill = skillValue(SKILL_MAP.armor, lv('armor'));
-  const dodgeSkill = skillValue(SKILL_MAP.dodge, lv('dodge'));
-  const maxHealth = skillValue(SKILL_MAP.health, lv('health'));
-  const maxHunger = skillValue(SKILL_MAP.hunger, lv('hunger'));
+  const attackSkill = skillValue(SKILL_MAP.attack, lv('attack'), maxLevel);
+  const precisionSkill = skillValue(SKILL_MAP.precision, lv('precision'), maxLevel);
+  const critChanceSkill = skillValue(SKILL_MAP.criticalChance, lv('criticalChance'), maxLevel);
+  const critDmgSkill = skillValue(SKILL_MAP.criticalDamages, lv('criticalDamages'), maxLevel);
+  const armorSkill = skillValue(SKILL_MAP.armor, lv('armor'), maxLevel);
+  const dodgeSkill = skillValue(SKILL_MAP.dodge, lv('dodge'), maxLevel);
+  const maxHealth = skillValue(SKILL_MAP.health, lv('health'), maxLevel) + Math.max(0, bonus.health);
+  const maxHunger = skillValue(SKILL_MAP.hunger, lv('hunger'), maxLevel);
 
-  // Precision — cap 100, overflow x4 -> attack
-  let precisionTotal = precisionSkill + gv(gear.gloves?.stats, 'precision');
-  const precisionCap = SKILL_MAP.precision.cap ?? 100;
-  const precisionOverflow = Math.max(0, precisionTotal - precisionCap);
-  precisionTotal = Math.min(precisionTotal, precisionCap);
+  // Ammo & senjata: firearm tanpa ammo turun ke level pisau (40 attack) dan
+  // kehilangan crit chance + precision bawaan senjata. Pisau tidak butuh ammo.
+  const weaponCode = gear.weapon?.code ?? '';
+  const isFirearm = Boolean(gear.weapon) && weaponCode !== 'knife';
+  const hasAmmo = Boolean(gear.ammo);
+  const unloadedFirearm = isFirearm && !hasAmmo;
 
-  // Crit chance — cap 60, overflow x4 -> crit damage
-  let critChanceTotal = critChanceSkill + gv(gear.weapon?.stats, 'criticalChance');
-  const critCap = SKILL_MAP.criticalChance.cap ?? 60;
-  const critOverflow = Math.max(0, critChanceTotal - critCap);
-  critChanceTotal = Math.min(critChanceTotal, critCap);
+  const weaponAttackRaw = gv(gear.weapon?.stats, 'attack');
+  const weaponAttack = unloadedFirearm
+    ? Math.min(weaponAttackRaw, UNLOADED_WEAPON_ATTACK)
+    : weaponAttackRaw;
+  const weaponCritChance = unloadedFirearm ? 0 : gv(gear.weapon?.stats, 'criticalChance');
+  const weaponPrecision = unloadedFirearm ? 0 : gv(gear.weapon?.stats, 'precision');
 
+  // Precision — cap 100, surplus x4 -> flat attack.
+  // Bonus strategic resource (Coal) masuk sebelum cap, jadi bisa overflow.
+  let precisionTotal =
+    precisionSkill +
+    gv(gear.gloves?.stats, 'precision') +
+    weaponPrecision +
+    Math.max(0, bonus.precision);
+  const precisionOverflow = Math.max(0, precisionTotal - PRECISION_CAP);
+  precisionTotal = Math.min(precisionTotal, PRECISION_CAP);
+
+  // Crit chance — total cap 100 (skill max 60 + weapon max 50),
+  // surplus x4 -> crit damage.
+  let critChanceTotal = critChanceSkill + weaponCritChance;
+  const critOverflow = Math.max(0, critChanceTotal - CRIT_CHANCE_CAP);
+  critChanceTotal = Math.min(critChanceTotal, CRIT_CHANCE_CAP);
+
+  // flat attack = skill + weapon + overflow + equipment/tournament
+  const tournamentAttack = Math.max(0, settings.tournamentAttackPoints ?? 0);
   const attackBase =
-    attackSkill + gv(gear.weapon?.stats, 'attack') + precisionOverflow * (SKILL_MAP.precision.overflowValue ?? 4);
-  const critDamage =
-    critDmgSkill + gv(gear.helmet?.stats, 'criticalDamages') + critOverflow * (SKILL_MAP.criticalChance.overflowValue ?? 4);
+    attackSkill +
+    weaponAttack +
+    precisionOverflow * PRECISION_OVERFLOW_ATTACK +
+    tournamentAttack;
 
-  const ammoPercent = gv(gear.ammo?.stats, 'percentAttack');
+  const critDamage = Math.min(
+    CRIT_DAMAGE_CAP,
+    critDmgSkill +
+      gv(gear.helmet?.stats, 'criticalDamages') +
+      critOverflow * CRIT_OVERFLOW_CRIT_DAMAGE,
+  );
+
+  const ammoPercent = hasAmmo ? gv(gear.ammo?.stats, 'percentAttack') : 0;
   const rankMult = 1 + Math.max(0, settings.militaryRankPercent) / 100;
 
+  // Pill: fresh = x1.60. (Fase cooldown x0.40 tidak dipakai sebagai default.)
   const hasPill = settings.pillEnabled;
-  const pillBurst = hasPill ? 60 : 0;
+  const pillMult = hasPill ? 1.6 : 1;
 
-  const attackBurst = attackBase * (1 + ammoPercent / 100) * (1 + pillBurst / 100) * rankMult;
+  // Battle bonus: satu faktor multiplicative, cap +95%.
+  const battlePercent = Math.min(
+    BATTLE_BONUS_CAP,
+    Math.max(-100, settings.battleBonusPercent ?? 0),
+  );
+  const battleMult = 1 + battlePercent / 100;
+
+  const attackBurst =
+    attackBase * (1 + ammoPercent / 100) * rankMult * pillMult * battleMult;
 
   const armorTotal = armorSkill + gv(gear.chest?.stats, 'armor') + gv(gear.pants?.stats, 'armor');
   const dodgeTotal = dodgeSkill + gv(gear.boots?.stats, 'dodge');
 
-  const armorDR = Math.min(settings.dmgReductionCap, armorTotal / (armorTotal + settings.armorDenom));
+  // Game membulatkan effective armor ke 2 significant digit; dodge smooth.
+  const armorDR = Math.min(
+    settings.dmgReductionCap,
+    roundSignificant(armorTotal / (armorTotal + settings.armorDenom), 2),
+  );
   const dodgeRate = Math.min(settings.dmgReductionCap, dodgeTotal / (dodgeTotal + settings.dodgeDenom));
   const healthLossPerHit = Math.max(1, settings.healthCostPerHit * (1 - armorDR));
   const expectedHealthPerHit = healthLossPerHit * (1 - dodgeRate);
@@ -453,16 +568,16 @@ export function computeCombatStats(
   const missProb = Math.max(0, 1 - hitProb);
 
   const critMult = 1 + critDamage / 100;
+  // eDPH = attack * (0.5 + 0.5*P + P*C*critDmg)
   const eDPHBurst = critProb * attackBurst * critMult + normalProb * attackBurst + missProb * (attackBurst / 2);
 
-  // Sustain — matching war planner model:
-  // Pill reduces regen window to 18h (debuff hours consume part of the day).
-  const regenHours = hasPill ? 18 : 24;
+  // Sustain — window regen default 24 jam (8 jam = window pill).
+  const regenHours = Math.max(0, Math.min(24, settings.hoursPerDay ?? 24));
   const regenRate = settings.regenPerHourPercent / 100; // 0.10
   const passiveHealthPerDay = maxHealth * regenRate * regenHours;
   const foodHealPct = gear.food?.healPercent ?? 0;
   const foodBonus = (foodHealPct / 100) * maxHealth;
-  const foodRegenPerDay = (hasPill || gear.food) ? maxHunger * regenRate * regenHours * foodBonus : 0;
+  const foodRegenPerDay = gear.food ? maxHunger * regenRate * regenHours * foodBonus : 0;
   const totalHealthPerDay = passiveHealthPerDay + foodRegenPerDay;
   const hitsPerDay = totalHealthPerDay / Math.max(1e-6, expectedHealthPerHit);
 
@@ -574,6 +689,7 @@ export function optimizeSkills(opts: {
 }): OptimizeResult {
   const pp = opts.pointsPerLevel ?? DEFAULT_POINTS_PER_LEVEL;
   const totalPoints = Math.max(0, Math.round(opts.playerLevel * pp));
+  const maxLevel = maxSkillLevelForPrestige(opts.settings.prestigeLevel);
   const exclude = new Set<CombatSkillKey>(opts.exclude ?? ['lootChance']);
   const current = { ...opts.skillLevels };
   const lockedNonCombat = opts.lockedNonCombatPoints ?? 0;
@@ -583,12 +699,12 @@ export function optimizeSkills(opts: {
 
   if (opts.mode === 'respec') {
     lockedLevels = emptySkillLevels();
-    for (const k of exclude) lockedLevels[k] = clampLevel(current[k] ?? 0);
+    for (const k of exclude) lockedLevels[k] = clampLevel(current[k] ?? 0, maxLevel);
     budget = totalPoints - lockedNonCombat;
-    for (const k of exclude) budget -= skillTotalCost(lockedLevels[k]);
+    for (const k of exclude) budget -= skillTotalCost(lockedLevels[k], maxLevel);
   } else {
     lockedLevels = { ...current };
-    budget = totalPoints - lockedNonCombat - sumSkillCost(current);
+    budget = totalPoints - lockedNonCombat - sumSkillCost(current, maxLevel);
   }
   budget = Math.max(0, budget);
 
@@ -602,9 +718,9 @@ export function optimizeSkills(opts: {
   const availDamage = damageKeys.filter(k => opts.playerLevel >= SKILL_MAP[k].unlockAtLevel && !exclude.has(k));
   const availSustain = sustainKeys.filter(k => opts.playerLevel >= SKILL_MAP[k].unlockAtLevel && !exclude.has(k));
 
-  // Precompute costs for all levels 0..MAX_SKILL_LEVEL
+  // Precompute costs for all levels 0..maxLevel (naik dengan prestige)
   const costCache: number[] = [];
-  for (let i = 0; i <= MAX_SKILL_LEVEL; i++) costCache[i] = skillTotalCost(i);
+  for (let i = 0; i <= maxLevel; i++) costCache[i] = skillTotalCost(i);
 
   // Generate all possible skill level combinations within budget for a group
   type Pattern = { cost: number; levels: number[]; keys: CombatSkillKey[] };
@@ -618,7 +734,7 @@ export function optimizeSkills(opts: {
       }
       const key = keys[idx];
       const lockedLv = lockedLevels[key] ?? 0;
-      for (let lv = lockedLv; lv <= MAX_SKILL_LEVEL; lv++) {
+      for (let lv = lockedLv; lv <= maxLevel; lv++) {
         const added = costCache[lv] - costCache[lockedLv];
         if (usedBudget + added > budgetLimit) break;
         currentLevels.push(lv);
@@ -661,7 +777,11 @@ export function optimizeSkills(opts: {
     }
   }
 
-  return { levels: bestLevels, spent: sumSkillCost(bestLevels), remaining: budget - sumSkillCost(bestLevels) + sumSkillCost(lockedLevels) };
+  return {
+    levels: bestLevels,
+    spent: sumSkillCost(bestLevels, maxLevel),
+    remaining: budget - sumSkillCost(bestLevels, maxLevel) + sumSkillCost(lockedLevels, maxLevel),
+  };
 }
 
 // ============================================================================
@@ -913,9 +1033,9 @@ export function simulateCombat(
      (gear.gloves ? gear.gloves.price : 0)) / 100 * armorDecayMult;
   const ammoCostPerHit = gear.ammo ? gear.ammo.price * combatSettings.ammoPerHit : 0;
 
-  // Food cost: price × hungerLevel × dayMultiplier (pill = 1.8, normal = 2.4)
+  // Food cost: harga × hunger regen per window (10%/jam, tidak terpengaruh pill).
   const hasPill = combatSettings.pillEnabled;
-  const dayMultiplier = hasPill ? 1.8 : 2.4;
+  const dayMultiplier = Math.max(0, Math.min(1, (combatSettings.hoursPerDay ?? 24) / 24));
   const foodCostPerDay = gear.food ? gear.food.price * stats.maxHunger * dayMultiplier : 0;
   const foodCostPerHit = stats.hitsPerDay > 0 ? foodCostPerDay / stats.hitsPerDay : 0;
 
@@ -931,8 +1051,12 @@ export function simulateCombat(
   const boosterTotal = pillCostPerHit * N;
   const totalCosts = weaponTotal + armorTotal + ammoTotal + foodTotal + boosterTotal;
 
-  // Loot drops — war planner formula: loot = 0.02 + 0.02 × level
-  const lootRate = Math.min(0.5, 0.02 + 0.02 * lootChanceLevel);
+  // Loot chance: 5% di level 0, +2%/level, max 25% (v0.24.1+).
+  // Bonus Uranium (+2% per level) ditambahkan sebelum cap.
+  // Hanya hit yang landed yang loot; miss tidak loot.
+  const lootBonusPercent =
+    (combatSettings.strategicBonus?.lootChance ?? 0);
+  const lootRate = Math.min(0.25, 0.05 + 0.02 * lootChanceLevel + lootBonusPercent / 100);
   const successfulHitsForLoot = successfulHits;
   const case1Drops = Math.round(lootRate * successfulHitsForLoot);
   const case2Drops = Math.round((lootRate / 100) * successfulHitsForLoot);

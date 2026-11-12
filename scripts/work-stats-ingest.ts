@@ -1,179 +1,249 @@
 import 'dotenv/config';
+import { Err, Ok, Result } from '../src/core/result';
+import { logger } from '../src/core/logger';
+import { validateHex24, validateIntegerInRange } from '../src/core/validators';
+import { readSupabaseConfig, selectRows, upsertRows, type SupabaseConfig } from './_shared/supabase';
+import { callCommunity } from './_shared/warera';
+import { runScript } from './_shared/run';
 
-const SB_URL = (process.env.SUPABASE_URL || '').replace(/\/\$/, '');
-const SB_KEY = process.env.SUPABASE_SERVICE_KEY || '';
-const OWNER_TOKEN = process.env.OWNER_API_TOKEN || '';
-const UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
-
-const CONCURRENCY = Number(process.argv[2]) || 3;
-const DELAY_MS = Number(process.argv[3]) || 250;
+const TAG = 'WORK_STATS_INGEST' as const;
 const WINDOW_FROM = '2026-10-01';
+const PAGE_SIZE = 1000;
+const MAX_OWNERS = 500000;
+const ISO_DAY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const CONCURRENCY = validateIntegerInRange(process.argv[2], 1, 10, 3);
+const DELAY_MS = validateIntegerInRange(process.argv[3], 0, 5000, 250);
 
-if (!SB_URL || !SB_KEY) {
-  console.error('SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set');
-  process.exit(1);
+type WorkStatsRow = {
+  company_id: string;
+  daily_date: string;
+  total: number;
+  wage: number;
+  employee_prod: number;
+  self_work: number;
+  automated_engine: number;
+};
+
+interface OwnerIngestResult {
+  readonly companies: number;
+  readonly rows: number;
+  readonly skipped: boolean;
 }
 
-const H = { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, 'Content-Type': 'application/json' };
-
-async function sbSelect(table: string, query: string): Promise<any[]> {
-  const res = await fetch(`${SB_URL}/rest/v1/${table}?${query}`, { headers: H });
-  if (!res.ok) throw new Error(`SB ${table} ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  return res.json();
+interface IngestSummary {
+  readonly owners: number;
+  readonly companies: number;
+  readonly rows: number;
+  readonly skipped: number;
+  readonly failed: number;
 }
 
-async function sbUpsert(table: string, rows: Record<string, any>[], onConflict: string): Promise<void> {
-  if (rows.length === 0) return;
-  const res = await fetch(`${SB_URL}/rest/v1/${table}?on_conflict=${onConflict}`, {
-    method: 'POST',
-    headers: { ...H, Prefer: 'resolution=merge-duplicates,return=minimal' },
-    body: JSON.stringify(rows),
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function toNumber(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function toIsoDay(value: unknown): string | null {
+  const text = String(value ?? '').slice(0, 10);
+  return ISO_DAY_REGEX.test(text) ? text : null;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function extractList(payload: unknown): unknown[] {
+  if (Array.isArray(payload)) return payload;
+  if (!isRecord(payload)) return [];
+
+  for (const key of ['data', 'result', 'items']) {
+    const value = payload[key];
+    if (Array.isArray(value)) return value;
+    const nested = extractList(value);
+    if (nested.length > 0) return nested;
+  }
+
+  return [];
+}
+
+async function hasRecentWork(ownerId: string): Promise<Result<boolean>> {
+  const response = await callCommunity('work.getStatsByUserId', { userId: ownerId });
+  if (!response.success) return Err(response.error, response.code, response.details);
+
+  const stats = extractList(response.data);
+  const active = stats.some((entry) => {
+    if (!isRecord(entry)) return false;
+    const day = toIsoDay(entry.dailyDate ?? entry.date);
+    return toNumber(entry.wage) > 0 && day !== null && day >= WINDOW_FROM;
   });
-  if (!res.ok) throw new Error(`SB upsert ${table} ${res.status}: ${(await res.text()).slice(0, 200)}`);
+
+  return Ok(active);
 }
 
-/**
- * Mengambil data secara eksklusif via Jalur Komunitas (Proxy Baru)
- */
-async function callApi2(procedure: string, input: unknown): Promise<any | null> {
-  const communityBase = 'https://warera.realmarijn.nl';
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    Accept: 'application/json',
-    'User-Agent': UA,
+function toWorkStatsRow(companyId: string, raw: unknown): WorkStatsRow | null {
+  if (!isRecord(raw)) return null;
+
+  const day = toIsoDay(raw.dailyDate ?? raw.date);
+  if (!day || day < WINDOW_FROM) return null;
+
+  return {
+    company_id: companyId,
+    daily_date: day,
+    total: toNumber(raw.total),
+    wage: toNumber(raw.wage),
+    employee_prod: toNumber(raw.employeeProd),
+    self_work: toNumber(raw.selfWork),
+    automated_engine: toNumber(raw.automatedEngine),
   };
-
-  const ctrl = new AbortController();
-  // Menggunakan batas waktu 30 detik agar toleran terhadap performa server proxy
-  const timer = setTimeout(() => ctrl.abort(), 30000);
-
-  try {
-    // Menembak secara langsung ke endpoint proxy komunitas baru (/api/proxy/)
-    const res = await fetch(`${communityBase}/api/proxy/${procedure}`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(input ?? {}),
-      signal: ctrl.signal,
-    });
-    clearTimeout(timer);
-
-    if (!res.ok) {
-      console.error(`[API Community Error] ${procedure} -> HTTP Status ${res.status}`);
-      return null;
-    }
-
-    const json: any = await res.json();
-
-    // Normalisasi bentuk data: Mengonversi struktur { ok: true, data: ... } 
-    // menjadi format { result: ... } yang dibutuhkan oleh alur logika downstream Anda.
-    if (json && json.ok && json.data) {
-      if (json.data.result) {
-        return json.data;
-      }
-      return { result: json.data };
-    }
-
-    console.warn(`[API Community] Format skema respons tidak cocok: ${JSON.stringify(json).slice(0, 150)}`);
-    return null;
-
-  } catch (err: any) {
-    clearTimeout(timer);
-    console.error(`[API Community Fatal] Gagal memuat data ${procedure}. Alasan:`, err?.message || err);
-    return null;
-  }
 }
 
-async function loadOwners(): Promise<Map<string, string[]>> {
-  const map = new Map<string, string[]>();
-  for (let off = 0; off < 500000; off += 1000) {
-    const rows = await sbSelect(
-      'factories',
-      `select=owner_id,factory_id&country_id=neq.&order=owner_id.asc&limit=1000&offset=${off}`
-    );
-    for (const r of rows) {
-      const owner = String(r.owner_id || '');
-      if (!owner) continue;
-      if (!map.has(owner)) map.set(owner, []);
-      map.get(owner)!.push(String(r.factory_id));
-    }
-    if (rows.length < 1000) break;
-  }
-  return map;
+async function loadCompanyStats(companyId: string): Promise<Result<unknown[]>> {
+  const response = await callCommunity('work.getStatsByCompany', { companyId, days: 31 });
+  if (!response.success) return Err(response.error, response.code, response.details);
+  return Ok(extractList(response.data));
 }
 
-async function main() {
-  console.log('Memulai proses memuat data pemilik pabrik...');
-  const owners = await loadOwners();
-  console.log(`Owner aktif (punya pabrik terpetakan): ${owners.size}`);
-  
-  let done = 0;
-  let skipped = 0;
+async function ingestFactory(config: SupabaseConfig, companyId: string): Promise<Result<number>> {
+  const stats = await loadCompanyStats(companyId);
+  if (!stats.success) return Err(stats.error, stats.code, stats.details);
+
+  const rows = stats.data
+    .map((raw) => toWorkStatsRow(companyId, raw))
+    .filter((row): row is WorkStatsRow => row !== null);
+  if (rows.length === 0) return Ok(0);
+
+  const saved = await upsertRows(
+    config,
+    'work_daily',
+    rows.map((row) => ({ ...row })),
+    'company_id,daily_date',
+    `upsert work_daily ${companyId}`
+  );
+  if (!saved.success) return Err(saved.error, saved.code, saved.details);
+
+  return Ok(saved.data);
+}
+
+async function ingestOwner(
+  config: SupabaseConfig,
+  ownerId: string,
+  factoryIds: string[]
+): Promise<Result<OwnerIngestResult>> {
+  const active = await hasRecentWork(ownerId);
+  if (!active.success) return Err(active.error, active.code, active.details);
+  if (!active.data) return Ok({ companies: 0, rows: 0, skipped: true });
+
   let companies = 0;
-  let rowsInserted = 0;
+  let rows = 0;
 
-  const entries = [...owners.entries()];
-  let idx = 0;
-  
-  const worker = async () => {
-    while (idx < entries.length) {
-      const currentIdx = idx++;
-      if (currentIdx >= entries.length) break;
-      
-      const [ownerId, factoryIds] = entries[currentIdx];
-      done++;
-      try {
-        const uRes = await callApi2('work.getStatsByUserId', { userId: ownerId });
-        const uStats: any[] = uRes?.result?.data ?? uRes?.result ?? [];
-        const active = (Array.isArray(uStats) ? uStats : []).some(
-          (s: any) => Number(s.wage) > 0 && String(s.dailyDate) >= WINDOW_FROM
-        );
-        
-        if (!active) {
-          skipped++;
-        } else {
-          for (const id of factoryIds) {
-            const cRes = await callApi2('work.getStatsByCompany', { companyId: id, days: 31 });
-            const list: any[] = cRes?.result?.data ?? cRes?.result ?? [];
-            const rows: Record<string, any>[] = [];
-            
-            for (const s of Array.isArray(list) ? list : []) {
-              const day = String(s.dailyDate || s.date || '').slice(0, 10);
-              if (!day || day < WINDOW_FROM) continue;
-              rows.push({
-                company_id: id,
-                daily_date: day,
-                total: Number(s.total) || 0,
-                wage: Number(s.wage) || 0,
-                employee_prod: Number(s.employeeProd) || 0,
-                self_work: Number(s.selfWork) || 0,
-                automated_engine: Number(s.automatedEngine) || 0,
-              });
-            }
-            
-            if (rows.length > 0) {
-              await sbUpsert('work_daily', rows, 'company_id,daily_date');
-              rowsInserted += rows.length;
-            }
-            companies++;
-            await new Promise((r) => setTimeout(r, DELAY_MS));
-          }
-        }
-      } catch (err: any) {
-        console.error(`[Worker Error] Terjadi kegagalan pada pemrosesan ownerId: ${ownerId}. Detail:`, err?.message || err);
-        /* Lewati baris data owner ini jika terjadi kegagalan fatal, lalu lanjut ke indeks berikutnya */
+  for (const factoryId of factoryIds) {
+    const result = await ingestFactory(config, factoryId);
+    if (!result.success) {
+      return Err(result.error, result.code, { ownerId, factoryId, companies, rows, details: result.details });
+    }
+
+    companies += 1;
+    rows += result.data;
+    await delay(DELAY_MS);
+  }
+
+  return Ok({ companies, rows, skipped: false });
+}
+
+async function loadOwners(config: SupabaseConfig): Promise<Result<Map<string, string[]>>> {
+  const owners = new Map<string, string[]>();
+  let invalidRows = 0;
+
+  for (let offset = 0; offset < MAX_OWNERS; offset += PAGE_SIZE) {
+    const rows = await selectRows<Record<string, unknown>>(
+      config,
+      'factories',
+      `select=owner_id,factory_id&country_id=neq.&order=owner_id.asc&limit=${PAGE_SIZE}&offset=${offset}`,
+      'load factory owners'
+    );
+    if (!rows.success) return Err(rows.error, rows.code, rows.details);
+
+    for (const row of rows.data) {
+      const ownerId = validateHex24(row.owner_id, 'owner_id');
+      const factoryId = validateHex24(row.factory_id, 'factory_id');
+      if (!ownerId.success || !factoryId.success) {
+        invalidRows += 1;
+        continue;
       }
-      
+
+      const factoryIds = owners.get(ownerId.data) ?? [];
+      factoryIds.push(factoryId.data);
+      owners.set(ownerId.data, factoryIds);
+    }
+
+    if (rows.data.length < PAGE_SIZE) break;
+  }
+
+  if (invalidRows > 0) {
+    logger.warn(TAG, `skipped ${invalidRows} factory row(s) with invalid owner/factory id`);
+  }
+
+  return Ok(owners);
+}
+
+async function runWorkers(
+  config: SupabaseConfig,
+  entries: Array<[string, string[]]>
+): Promise<IngestSummary> {
+  let done = 0;
+  let companies = 0;
+  let rows = 0;
+  let skipped = 0;
+  let failed = 0;
+  let index = 0;
+
+  const worker = async (): Promise<void> => {
+    while (index < entries.length) {
+      const [ownerId, factoryIds] = entries[index];
+      index += 1;
+      done += 1;
+
+      const result = await ingestOwner(config, ownerId, factoryIds);
+      if (!result.success) {
+        failed += 1;
+        logger.error(TAG, `owner failed: ${ownerId}`, result.details);
+      } else {
+        companies += result.data.companies;
+        rows += result.data.rows;
+        skipped += result.data.skipped ? 1 : 0;
+      }
+
       if (done % 50 === 0) {
-        console.log(`Progres: owner ${done}/${entries.length} · company ${companies} · baris ${rowsInserted} · skip ${skipped}`);
+        logger.info(TAG, `progress ${done}/${entries.length}`, { companies, rows, skipped, failed });
       }
     }
   };
 
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, entries.length || 1) }, worker));
-  console.log(`SELESAI wage-ingest · owner ${done}/${entries.length} · company ${companies} · baris ${rowsInserted} · skip ${skipped}`);
+  const workerCount = Math.min(CONCURRENCY, entries.length);
+  await Promise.all(Array.from({ length: workerCount }, worker));
+
+  return { owners: done, companies, rows, skipped, failed };
 }
 
-main().catch((err) => {
-  console.error('Proses terhenti akibat eror tidak tertangani pada fungsi main:', err);
-});
+async function runWorkStatsIngest(): Promise<Result<IngestSummary>> {
+  const config = readSupabaseConfig(process.env, 'work_daily');
+  if (!config.success) return Err(config.error, config.code, config.details);
+
+  logger.info(TAG, 'loading factory owners');
+  const owners = await loadOwners(config.data);
+  if (!owners.success) return Err(owners.error, owners.code, owners.details);
+  logger.info(TAG, `owners loaded: ${owners.data.size}`);
+
+  const entries = [...owners.data.entries()];
+  if (entries.length === 0) {
+    return Ok({ owners: 0, companies: 0, rows: 0, skipped: 0, failed: 0 });
+  }
+
+  return Ok(await runWorkers(config.data, entries));
+}
+
+runScript(TAG, runWorkStatsIngest);

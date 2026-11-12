@@ -2,25 +2,15 @@ import axios from 'axios';
 import { normalizeWareraPayload, extractCompanyReferences, normalizeCompanyDetail } from './companyData';
 import { GAME_ITEMS } from '../data/gameConfig';
 import { applyGameConfigItems } from '../data/gameConfigStore';
-
-import { DEFAULT_TOKEN } from '../config/appDefaults';
-
-const ENV_TOKEN = (import.meta as any).env?.VITE_WARERA_TOKEN as string | undefined;
+import type { CompanyRoster } from '../types';
 
 const api = axios.create({
   baseURL: '/api/players',
 });
 
-export const fetchWarera = async (procedure: string, input?: any, explicitToken: string | null = null): Promise<{ success: boolean; error: string | null; data: any }> => {
-  const token = explicitToken ?? localStorage.getItem('warera_api_token') ?? (DEFAULT_TOKEN || null) ?? (ENV_TOKEN || null);
+export const fetchWarera = async (procedure: string, input?: any, _explicitToken: string | null = null): Promise<{ success: boolean; error: string | null; data: any }> => {
   try {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (token) {
-      headers['X-API-Key'] = token;
-    }
-
     const response = await api.get(`/${procedure}`, {
-      headers,
       params: input ?? {},
     });
     return { success: true, error: null, data: normalizeWareraPayload(response.data) };
@@ -162,16 +152,18 @@ export const refreshGameConfig = async (token: string | null = null): Promise<bo
   return false;
 };
 
-export const getProductionBonus = async (companyId: string, token: string | null = null): Promise<{ success: boolean; error: string | null; data: any }> => {
-  try {
-    const result = await fetchWarera('company.getProductionBonus', { companyId }, token);
-    if (!result.success) throw new Error(result.error || 'Gagal mengambil bonus produksi');
-    return { success: true, error: null, data: result.data };
-  } catch (err: any) {
-    return { success: false, error: err.message, data: null };
-  }
+/**
+ * @deprecated Update Game v0.27 (26 Okt 2026) menghapus deposit & bonus sumber daya strategis.
+ * Nilai selalu 0, fungsi di-bypass agar tidak membuang request & rate limit.
+ */
+export const getProductionBonus = async (_companyId: string, _token: string | null = null): Promise<{ success: boolean; error: string | null; data: any }> => {
+  return { success: true, error: null, data: { depositBonus: 0, total: 0 } };
 };
 
+/**
+ * @deprecated v0.27: player-worker (fidelity/energi) diganti karyawan NPC.
+ * Dipakai hanya bila perlu data worker lama; perhitungan baru pakai getCompanyRoster.
+ */
 export const getWorkersByUserId = async (userId: string, token: string | null = null): Promise<{ success: boolean; error: string | null; data: Record<string, any[]> }> => {
   try {
     const result = await fetchWarera('worker.getWorkers', { userId, perPage: 100 }, token);
@@ -190,15 +182,106 @@ export const getWorkersByUserId = async (userId: string, token: string | null = 
   }
 };
 
-export const getUserEcoSkills = async (userId: string, token: string | null = null): Promise<{ success: boolean; error: string | null; data: { energyValue: number; productionValue: number; entrepreneurshipValue: number; username?: string; avatarUrl?: string } }> => {
+/**
+ * Manager satu company (v0.27). Satu slot manager per company, unlock Lv 10.
+ * manager.getByCompanyId → data manager atau null (belum dihire).
+ * NOTE: field name belum terdokumentasi (owner belum punya manager saat probe),
+ * render defensif di UI.
+ */
+export const getManagerByCompanyId = async (
+  companyId: string,
+  token: string | null = null
+): Promise<{ success: boolean; error: string | null; data: any }> => {
+  try {
+    const result = await fetchWarera('manager.getByCompanyId', { companyId }, token);
+    if (!result.success) {
+      return { success: false, error: result.error || 'Gagal mengambil manager', data: null };
+    }
+    return { success: true, error: null, data: result.data ?? null };
+  } catch (err: any) {
+    return { success: false, error: err.message, data: null };
+  }
+};
+
+/**
+ * Roster karyawan NPC satu company (v0.27).
+ * employee.getCompanyRoster → { employees: [...], hourly: { production, toolboxes, wageCost, managerCost, cap, engineMultiplier } }
+ * Hanya terbaca untuk company milik sendiri (owner token) — company orang lain 404.
+ */
+export const getCompanyRoster = async (
+  companyId: string,
+  token: string | null = null
+): Promise<{ success: boolean; error: string | null; data: CompanyRoster | null }> => {
+  try {
+    const result = await fetchWarera('employee.getCompanyRoster', { companyId }, token);
+    if (!result.success || !result.data) {
+      return { success: false, error: result.error || 'Gagal mengambil roster karyawan', data: null };
+    }
+    const raw = result.data;
+    const employees = Array.isArray(raw?.employees)
+      ? raw.employees
+      : Array.isArray(raw)
+        ? raw
+        : [];
+    return { success: true, error: null, data: { employees, hourly: raw?.hourly ?? null } };
+  } catch (err: any) {
+    return { success: false, error: err.message, data: null };
+  }
+};
+
+/**
+ * Ringkasan workforce akun (v0.27): total karyawan semua company, PP/jam,
+ * upah/jam, toolbox/jam. Owner-only (butuh token).
+ * Bentuk respons bervariasi → dikembalikan mentah, dinormalisasi di pemakai.
+ */
+export const getMyWorkforceSummary = async (
+  token: string | null = null
+): Promise<{ success: boolean; error: string | null; data: any | null }> => {
+  try {
+    const result = await fetchWarera('employee.getMyWorkforceSummary', {}, token);
+    if (!result.success) {
+      return { success: false, error: result.error || 'Gagal mengambil ringkasan workforce', data: null };
+    }
+    return { success: true, error: null, data: result.data ?? null };
+  } catch (err: any) {
+    return { success: false, error: err.message, data: null };
+  }
+};
+
+export const getUserEcoSkills = async (userId: string, token: string | null = null): Promise<{
+  success: boolean;
+  error: string | null;
+  data: {
+    energyValue: number;
+    productionValue: number;
+    entrepreneurshipValue: number;
+    // v0.27 self-work: PP/sesi = production skill value (30 lv0 → 60 lv10),
+    // energyMax & regen/jam dari skill energy (regen = maxEnergy/10).
+    energyLevel: number;
+    energyMax: number;
+    energyRegenPerHour: number;
+    productionLevel: number;
+    productionPPPerSession: number;
+    username?: string;
+    avatarUrl?: string;
+  };
+}> => {
   try {
     const result = await fetchWarera('user.getUserById', { userId }, token);
     if (!result.success) throw new Error(result.error || 'Gagal mengambil data user');
 
     const skills = result.data?.skills || {};
-    const energyValue = skills?.energy?.total ?? skills?.energy?.value ?? 0;
-    const productionValue = skills?.production?.total ?? skills?.production?.value ?? 0;
+    const energy = skills?.energy || {};
+    const production = skills?.production || {};
+    const energyValue = energy?.total ?? energy?.value ?? 0;
+    const productionValue = production?.total ?? production?.value ?? 0;
     const entrepreneurshipValue = skills?.entrepreneurship?.total ?? skills?.entrepreneurship?.value ?? 0;
+
+    const energyMax = Number(energy?.total ?? energy?.value ?? 0) || 0;
+    const energyRegenPerHour = Number(energy?.hourlyBarRegen) || (energyMax > 0 ? energyMax / 10 : 0);
+    const productionLevel = Number(production?.level) || 0;
+    // PP per sesi kerja = skill value (30 + 3×level); pakai `value` bukan `total`.
+    const productionPPPerSession = Number(production?.value) || (30 + productionLevel * 3);
 
     return {
       success: true,
@@ -207,12 +290,17 @@ export const getUserEcoSkills = async (userId: string, token: string | null = nu
         energyValue,
         productionValue,
         entrepreneurshipValue,
+        energyLevel: Number(energy?.level) || 0,
+        energyMax,
+        energyRegenPerHour,
+        productionLevel,
+        productionPPPerSession,
         username: result.data?.username || result.data?.name || '',
         avatarUrl: result.data?.avatarUrl || result.data?.avatar || '',
       },
     };
   } catch (err: any) {
-    return { success: false, error: err.message, data: { energyValue: 0, productionValue: 0, entrepreneurshipValue: 0, username: '', avatarUrl: '' } };
+    return { success: false, error: err.message, data: { energyValue: 0, productionValue: 0, entrepreneurshipValue: 0, energyLevel: 0, energyMax: 0, energyRegenPerHour: 0, productionLevel: 0, productionPPPerSession: 30, username: '', avatarUrl: '' } };
   }
 };
 

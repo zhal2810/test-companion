@@ -1,0 +1,417 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { AlertCircle, CheckCircle2, RefreshCw, Search, Shield, Skull, Star, Swords, User as UserIcon, X } from 'lucide-react';
+import { getUserById } from '../services/warera/userService';
+import { getMuById } from '../services/warera/muService';
+import { getCountryMap, flagImgUrl, isoForCountry } from '../utils/countryFlag';
+import {
+  getUserProfile,
+  searchUserProfiles,
+  type UserProfileRow,
+} from '../utils/userProfiles';
+
+interface SayaProfileProps {
+  config: any;
+}
+
+interface DisplayProfile extends UserProfileRow {
+  source: 'csv' | 'live';
+}
+
+function toNumber(value: any): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function mapLiveProfile(userId: string, data: any, fallback?: any): DisplayProfile {
+  const d = data || {};
+  const stats = d.stats || {};
+  const leveling = d.leveling || {};
+  const rankings = d.rankings || {};
+  const dates = d.dates || {};
+  const infos = d.infos || {};
+
+  return {
+    userId: String(d._id || d.id || userId || ''),
+    username: String(d.username || d.name || fallback?.username || userId.slice(0, 8)),
+    countryId: String(d.country || d.countryId || fallback?.countryId || ''),
+    level: toNumber(leveling.level ?? d.level ?? stats.level),
+    prestigeLevel: toNumber(leveling.prestigeLevel ?? d.prestigeLevel ?? stats.prestigeLevel),
+    militaryRank: toNumber(d.militaryRank ?? stats.militaryRank),
+    damagesCount: toNumber(stats.damagesCount ?? d.damagesCount),
+    avatarUrl: String(d.avatarUrl || d.avatar || fallback?.avatarUrl || ''),
+    isActive: Boolean(d.isActive ?? fallback?.isActive),
+    isPremium: Boolean(infos.isPremium ?? d.isPremium ?? fallback?.isPremium),
+    premiumMonthsCount: toNumber(infos.premiumMonthsCount ?? d.premiumMonthsCount ?? fallback?.premiumMonthsCount),
+    lastConnectionAt: String(dates.lastConnectionAt || d.lastConnectionAt || ''),
+    lastWorkAt: String(dates.lastWorkAt || d.lastWorkAt || ''),
+    createdAt: String(d.createdAt || ''),
+    rankDamageValue: toNumber(rankings.userDamages?.value ?? d.rankDamageValue),
+    rankDamageGlobal: toNumber(rankings.userDamages?.rank ?? d.rankDamageGlobal),
+    rankDamageTier: String(rankings.userDamages?.tier || d.rankDamageTier || ''),
+    rankWeeklyDamage: toNumber(rankings.weeklyUserDamages?.value ?? d.rankWeeklyDamage),
+    rankWeeklyGlobal: toNumber(rankings.weeklyUserDamages?.rank ?? d.rankWeeklyGlobal),
+    rankWealthValue: toNumber(rankings.userWealth?.value ?? d.rankWealthValue),
+    rankWealthGlobal: toNumber(rankings.userWealth?.rank ?? d.rankWealthGlobal),
+    rankLevelGlobal: toNumber(rankings.userLevel?.rank ?? d.rankLevelGlobal),
+    congressMemberOf: String(d.congressMemberOf || ''),
+    mu: String(d.mu || fallback?.mu || ''),
+    source: 'live',
+  };
+}
+
+function fmtDate(value: string): string {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (!Number.isFinite(d.getTime())) return '—';
+  return d.toLocaleString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function fmtNumber(value: number): string {
+  if (!Number.isFinite(value)) return '—';
+  return value.toLocaleString('id-ID');
+}
+
+export default function SayaProfile({ config }: SayaProfileProps) {
+  const ownUserId = String(config?.userId || '');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const activeId = selectedId || ownUserId;
+
+  const [profile, setProfile] = useState<DisplayProfile | null>(() => {
+    const csv = getUserProfile(ownUserId);
+    return csv ? { ...csv, source: 'csv' } : null;
+  });
+  const [loading, setLoading] = useState(false);
+  const [country, setCountry] = useState<{ name: string; code: string } | null>(null);
+  const [muName, setMuName] = useState<string | null>(null);
+
+  const [query, setQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchResults = useMemo(() => searchUserProfiles(query), [query]);
+
+  useEffect(() => {
+    if (!activeId) { setProfile(null); return; }
+    const csv = getUserProfile(activeId);
+    if (csv) {
+      setProfile({ ...csv, source: 'csv' });
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setProfile(null);
+    (async () => {
+      const res = await getUserById(activeId);
+      if (cancelled) return;
+      if (res.success && res.data) {
+        const fallback = activeId === ownUserId ? config?.user : null;
+        setProfile(mapLiveProfile(activeId, res.data, fallback));
+      } else if (activeId === ownUserId && config?.username) {
+        setProfile({
+          userId: activeId,
+          username: String(config.username),
+          countryId: '',
+          level: 0,
+          prestigeLevel: 0,
+          militaryRank: 0,
+          damagesCount: 0,
+          avatarUrl: String(config.avatarUrl || ''),
+          isActive: false,
+          isPremium: false,
+          premiumMonthsCount: 0,
+          lastConnectionAt: '',
+          lastWorkAt: '',
+          createdAt: '',
+          rankDamageValue: 0,
+          rankDamageGlobal: 0,
+          rankDamageTier: '',
+          rankWeeklyDamage: 0,
+          rankWeeklyGlobal: 0,
+          rankWealthValue: 0,
+          rankWealthGlobal: 0,
+          rankLevelGlobal: 0,
+          congressMemberOf: '',
+          mu: '',
+          source: 'live',
+        });
+      }
+    })().finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [activeId, ownUserId, config?.username, config?.avatarUrl]);
+
+  useEffect(() => {
+    const countryId = profile?.countryId;
+    if (!countryId) { setCountry(null); return; }
+    let cancelled = false;
+    getCountryMap().then((map) => {
+      if (!cancelled) setCountry(map[countryId] || null);
+    });
+    return () => { cancelled = true; };
+  }, [profile?.countryId]);
+
+  useEffect(() => {
+    const muId = profile?.mu;
+    if (!muId) { setMuName(null); return; }
+    let cancelled = false;
+    setMuName(null);
+    getMuById(muId).then((res) => {
+      if (!cancelled && res.success && res.data?.name) {
+        setMuName(res.data.name);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [profile?.mu]);
+
+  const pickProfile = (row: UserProfileRow) => {
+    setSelectedId(row.userId);
+    setQuery('');
+    setSearchOpen(false);
+  };
+
+  const ownProfile = selectedId !== null && selectedId !== ownUserId;
+  const iso = country ? (isoForCountry(country.code, country.name) || country.code.toLowerCase()) : '';
+
+  if (!activeId) {
+    return (
+      <div className="bg-[#0C0D13] border border-dashed border-slate-800/50 rounded-2xl p-8 text-center">
+        <AlertCircle className="w-10 h-10 text-amber-400 mx-auto mb-3" />
+        <h3 className="text-sm font-bold text-slate-200">Belum ada akun terhubung</h3>
+        <p className="text-xs text-slate-500 mt-1">Hubungkan akun WarEra lewat tombol di kanan atas.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4 max-w-7xl mx-auto">
+      {/* PENCARIAN PROFIL DARI DATASET CSV */}
+      <div className="bg-[#0C0D13] border border-slate-800/50 rounded-xl p-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+            Cari profil akun
+          </div>
+          {selectedId && (
+            <button
+              onClick={() => setSelectedId(null)}
+              className="flex items-center gap-1 text-[10px] font-semibold text-emerald-400 hover:text-emerald-300 cursor-pointer"
+            >
+              <X className="w-3 h-3" /> Kembali ke akun saya
+            </button>
+          )}
+        </div>
+        <div className="relative mt-2">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
+          <input
+            value={query}
+            onChange={(e) => { setQuery(e.target.value); setSearchOpen(true); }}
+            onFocus={() => setSearchOpen(true)}
+            placeholder="Ketik username atau userId (min. 2 huruf)"
+            className="w-full bg-[#08090C] border border-slate-800/50 focus:border-emerald-500/50 rounded-lg py-2 pl-9 pr-3 text-xs text-slate-200 placeholder-slate-600 outline-none transition"
+          />
+          {searchOpen && searchResults.length > 0 && (
+            <div className="absolute z-20 left-0 right-0 mt-1.5 bg-[#08090C] border border-slate-800/50 rounded-lg overflow-hidden max-h-64 overflow-y-auto shadow-xl">
+              {searchResults.map((u) => (
+                <button
+                  key={u.userId}
+                  onClick={() => pickProfile(u)}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-slate-800/60 text-left transition cursor-pointer"
+                >
+                  {u.avatarUrl ? (
+                    <img src={u.avatarUrl} alt="" loading="lazy" decoding="async" className="w-6 h-6 rounded-full border border-slate-700 object-cover" />
+                  ) : (
+                    <div className="w-6 h-6 rounded-full bg-slate-800 flex items-center justify-center text-[10px] text-slate-400">
+                      {u.username.charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="flex-1 min-w-0">
+                    <div className="text-xs font-bold text-slate-200 truncate">{u.username}</div>
+                    <div className="text-[10px] text-slate-500 truncate">ID: {u.userId.slice(0, 8)}… · Lv {u.level}</div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* KARTU PROFIL LENGKAP */}
+      <div className="bg-[#0C0D13] border border-slate-800/50 rounded-2xl overflow-hidden">
+        <div className="h-24 bg-gradient-to-r from-emerald-950/60 via-slate-900 to-slate-950" />
+        <div className="px-5 pb-5">
+          <div className="flex items-end justify-between gap-3 -mt-10">
+            {profile?.avatarUrl ? (
+              <img
+                src={profile.avatarUrl}
+                alt={profile.username}
+                loading="lazy"
+                decoding="async"
+                className="w-20 h-20 rounded-2xl border-4 border-[#0C0D13] object-cover bg-slate-900 shrink-0"
+              />
+            ) : (
+              <div className="w-20 h-20 rounded-2xl border-4 border-[#0C0D13] bg-emerald-500/15 flex items-center justify-center text-emerald-400 font-black text-2xl shrink-0">
+                {(profile?.username || '?').charAt(0).toUpperCase()}
+              </div>
+            )}
+            <span className={`mb-1 inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full border ${
+              ownProfile
+                ? 'text-sky-300 border-sky-500/30 bg-sky-950/30'
+                : 'text-emerald-300 border-emerald-500/30 bg-emerald-950/30'
+            }`}>
+              {ownProfile ? <UserIcon className="w-3.5 h-3.5" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+              {ownProfile ? 'Profil lain' : 'Akun terhubung'}
+            </span>
+          </div>
+
+          <div className="mt-3 flex items-center gap-2 flex-wrap">
+            <h1 className="text-xl font-extrabold text-white truncate">{profile?.username || 'Memuat profil…'}</h1>
+            {loading && <RefreshCw className="w-4 h-4 text-emerald-400 animate-spin" />}
+            {profile && (
+              <span className="text-[10px] font-mono text-slate-500 border border-slate-800/50 rounded px-1.5 py-0.5">
+                {profile.source === 'csv' ? 'CSV user_profile_pilihan' : 'Live API'}
+              </span>
+            )}
+          </div>
+          <div className="mt-1 flex items-center gap-2 text-xs text-slate-400 flex-wrap">
+            <span className="font-mono">ID: {profile?.userId || activeId}</span>
+            {country && (
+              <span className="inline-flex items-center gap-1.5">
+                <span className="text-slate-600">·</span>
+                {flagImgUrl(iso) && <img src={flagImgUrl(iso)} alt="" loading="lazy" className="w-4 h-3 object-cover rounded-[2px]" />}
+                {country.name}
+              </span>
+            )}
+            {profile?.mu && (
+              <span className="inline-flex items-center gap-1.5" title={profile.mu}>
+                <span className="text-slate-600">·</span>
+                <span className="font-bold uppercase tracking-wider text-slate-500">MU</span>
+                <span className={muName ? 'text-slate-300 font-semibold truncate max-w-[160px]' : 'font-mono'}>
+                  {muName || profile.mu}
+                </span>
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-5">
+            <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
+              <div className="flex items-center gap-1 text-[10px] text-slate-500 uppercase tracking-wider font-bold">
+                <Star className="w-3 h-3" /> Level
+              </div>
+              <div className="text-lg font-black font-mono text-white mt-1">{fmtNumber(profile?.level || 0)}</div>
+            </div>
+            <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
+              <div className="flex items-center gap-1 text-[10px] text-slate-500 uppercase tracking-wider font-bold">
+                <Skull className="w-3 h-3" /> Prestige
+              </div>
+              <div className="text-lg font-black font-mono text-amber-400 mt-1">{fmtNumber(profile?.prestigeLevel || 0)}</div>
+            </div>
+            <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
+              <div className="flex items-center gap-1 text-[10px] text-slate-500 uppercase tracking-wider font-bold">
+                <Shield className="w-3 h-3" /> Rank Militer
+              </div>
+              <div className="text-lg font-black font-mono text-sky-400 mt-1">{fmtNumber(profile?.militaryRank || 0)}</div>
+            </div>
+            <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
+              <div className="flex items-center gap-1 text-[10px] text-slate-500 uppercase tracking-wider font-bold">
+                <Swords className="w-3 h-3" /> Total Damage
+              </div>
+              <div className="text-lg font-black font-mono text-rose-400 mt-1">{fmtNumber(profile?.damagesCount || 0)}</div>
+            </div>
+          </div>
+
+          <div className="mt-3 flex items-center gap-2 text-[10px] text-slate-500">
+            <span className="font-bold uppercase tracking-wider">Negara</span>
+            <span className="font-mono">{profile?.countryId || '—'}</span>
+          </div>
+
+          {/* STATUS AKUN */}
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-full border ${
+              profile?.isActive
+                ? 'text-emerald-300 border-emerald-500/30 bg-emerald-950/30'
+                : 'text-slate-400 border-slate-700 bg-slate-900/40'
+            }`}>
+              <span className={`w-1.5 h-1.5 rounded-full ${profile?.isActive ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+              {profile?.isActive ? 'Aktif' : 'Tidak aktif'}
+            </span>
+            {profile?.isPremium && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-full border text-amber-300 border-amber-500/30 bg-amber-950/30">
+                <Star className="w-3 h-3" /> Premium {profile.premiumMonthsCount > 0 ? `${profile.premiumMonthsCount} bln` : ''}
+              </span>
+            )}
+            {profile?.congressMemberOf && profile.congressMemberOf !== '-' && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-full border text-sky-300 border-sky-500/30 bg-sky-950/30">
+                Anggota Kongres
+              </span>
+            )}
+          </div>
+
+          {/* STATISTIK & PERINGKAT */}
+          <div className="mt-5">
+            <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">Statistik & Peringkat</div>
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+              <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
+                <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Damage Value</div>
+                <div className="text-base font-black font-mono text-white mt-1">{fmtNumber(profile?.rankDamageValue || 0)}</div>
+              </div>
+              <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
+                <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Rank Damage Global</div>
+                <div className="text-base font-black font-mono text-emerald-400 mt-1">
+                  {profile?.rankDamageGlobal ? `#${fmtNumber(profile.rankDamageGlobal)}` : '—'}
+                </div>
+              </div>
+              <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
+                <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Damage Tier</div>
+                <div className="text-base font-black font-mono text-amber-400 mt-1 capitalize">{profile?.rankDamageTier || '—'}</div>
+              </div>
+              <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
+                <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Weekly Damage</div>
+                <div className="text-base font-black font-mono text-white mt-1">{fmtNumber(profile?.rankWeeklyDamage || 0)}</div>
+              </div>
+              <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
+                <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Rank Weekly Global</div>
+                <div className="text-base font-black font-mono text-emerald-400 mt-1">
+                  {profile?.rankWeeklyGlobal ? `#${fmtNumber(profile.rankWeeklyGlobal)}` : '—'}
+                </div>
+              </div>
+              <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
+                <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Rank Level Global</div>
+                <div className="text-base font-black font-mono text-white mt-1">
+                  {profile?.rankLevelGlobal ? `#${fmtNumber(profile.rankLevelGlobal)}` : '—'}
+                </div>
+              </div>
+              <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
+                <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Wealth</div>
+                <div className="text-base font-black font-mono text-white mt-1">{fmtNumber(profile?.rankWealthValue || 0)}</div>
+              </div>
+              <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
+                <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Rank Wealth Global</div>
+                <div className="text-base font-black font-mono text-emerald-400 mt-1">
+                  {profile?.rankWealthGlobal ? `#${fmtNumber(profile.rankWealthGlobal)}` : '—'}
+                </div>
+              </div>
+              <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
+                <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Bergabung</div>
+                <div className="text-xs font-bold font-mono text-slate-300 mt-1">{fmtDate(profile?.createdAt || '')}</div>
+              </div>
+            </div>
+          </div>
+
+          {/* AKTIVITAS */}
+          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
+              <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Terakhir aktif</div>
+              <div className="text-xs font-bold font-mono text-slate-300 mt-1">{fmtDate(profile?.lastConnectionAt || '')}</div>
+            </div>
+            <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
+              <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Terakhir Kerja</div>
+              <div className="text-xs font-bold font-mono text-slate-300 mt-1">{fmtDate(profile?.lastWorkAt || '')}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

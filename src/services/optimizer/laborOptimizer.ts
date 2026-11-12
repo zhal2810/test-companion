@@ -1,0 +1,496 @@
+import type { WorkforceEmployee } from '../../types';
+import { computeEmployeeDaily } from '../../components/production';
+
+/** Asumsi saat angka pasti belum tersedia dari game. */
+export const OPT_DAYS = 30;
+export const MIN_PLAN_GAIN_BTC = 3;
+export const MIN_PLAN_GAIN_PER_DAY = MIN_PLAN_GAIN_BTC / OPT_DAYS;
+export const SPEC_POINT_PERCENT = 0.01;
+export const SPEC_MAX = 20;
+
+export type PlanStepKind = 'move' | 'swap' | 'tool';
+export type EmployeeStatus = 'Bad' | 'Mediocre' | 'Good' | 'Excellent';
+
+export interface PlanToolInfo {
+  code: string;
+  label: string;
+  percent: number;
+}
+
+export interface PlanStep {
+  order: number;
+  kind: PlanStepKind;
+  /** Nama karyawan yang pindah / menerima alat. */
+  name?: string;
+  /** Nama pasangan pada swap. */
+  otherName?: string;
+  from?: string;
+  to?: string;
+  /** ID company asal/tujuan untuk mencocokkan swap. */
+  fromId?: string;
+  toId?: string;
+  fromItem?: string;
+  toItem?: string;
+  /** PP/hari di seat baru. */
+  ppAfter?: number;
+  /** Perubahan PP/hari dari langkah ini. */
+  ppDelta?: number;
+  /** Perubahan profit per hari (satuan gold/BTC). */
+  goldDelta?: number;
+  tool?: PlanToolInfo;
+  toolAction?: 'handOver' | 'takeOff';
+  giverName?: string;
+}
+
+export interface PlanEmployee {
+  wareraId: string;
+  name: string;
+  countryCode: string;
+  company: string;
+  companyDisabled: boolean;
+  status: EmployeeStatus;
+  /** PP/hari tanpa spesialisasi & tool. */
+  baseProductionPerDay: number;
+  netProfitPerDay: number;
+  trainingsLeft: number | null;
+  productionPerDay: number;
+  wagePerDay: number;
+  toolCode: string | null;
+}
+
+export interface OptDiagnostics {
+  companies: number;
+  employees: number;
+  fullCompanies: number;
+  countries: number;
+  pricedItems: number;
+  zeroPPEmployees: number;
+  candidateMoves: number;
+  candidateSwaps: number;
+}
+
+export interface OptResult {
+  steps: PlanStep[];
+  employees: PlanEmployee[];
+  /** Gain per hari (satuan gold). */
+  gainPerDay: number;
+  baselineProfitPerDay: number;
+  finalProfitPerDay: number;
+  baselinePPPerDay: number;
+  finalPPPerDay: number;
+  iterations: number;
+  diagnostics: OptDiagnostics;
+}
+
+export interface OptCompany {
+  id: string;
+  name: string;
+  itemCode: string;
+  region: string;
+  country: string;
+  countryCode: string;
+  disabled: boolean;
+  cap: number | null;
+  employees: WorkforceEmployee[];
+}
+
+export interface OptContext {
+  priceByItem: Record<string, number>;
+  ppPerUnitByItem: Record<string, number>;
+  countryByRegion: Record<string, string>;
+}
+
+interface EmpState {
+  emp: WorkforceEmployee;
+  companyId: string;
+  companyName: string;
+  itemCode: string;
+  country: string;
+  countryCode: string;
+  companyDisabled: boolean;
+  ppDay: number;
+  basePPDay: number;
+  wageDay: number;
+  specByItem: Record<string, number>;
+  quickStudy: boolean;
+  toolCode: string | null;
+  toolBonusPct: number;
+  toolItems: string[];
+}
+
+function traitCodes(emp: WorkforceEmployee): string[] {
+  return Array.isArray(emp.traits)
+    ? emp.traits.map((t) => String(t?.code || '').toLowerCase()).filter(Boolean)
+    : [];
+}
+
+function specEnd(start: number, quickStudy: boolean): number {
+  return Math.min(SPEC_MAX, start + OPT_DAYS * (quickStudy ? 2 : 1));
+}
+
+function specFactor(points: number): number {
+  return 1 + Math.max(0, points) * SPEC_POINT_PERCENT;
+}
+
+function makeState(emp: WorkforceEmployee, company: OptCompany): EmpState {
+  const d = computeEmployeeDaily(emp);
+  const traits = traitCodes(emp);
+  const specRaw = (emp.specializations || {}) as Record<string, number>;
+  const specByItem: Record<string, number> = {};
+  for (const [code, val] of Object.entries(specRaw)) {
+    const n = Number(val);
+    if (Number.isFinite(n)) specByItem[code] = n;
+  }
+
+  const tool = emp.toolItem || null;
+  const toolItems = tool?.skills ? Object.keys(tool.skills) : [];
+  const bonus = Number(emp.toolStatus?.bonusPercent ?? emp.toolStatus?.rolledPercent ?? 0) || 0;
+
+  return {
+    emp,
+    companyId: company.id,
+    companyName: company.name,
+    itemCode: company.itemCode,
+    country: company.country,
+    countryCode: company.countryCode,
+    companyDisabled: company.disabled,
+    ppDay: d.dailyPP,
+    // PP tanpa spesialisasi & tool: production stat × 0.25 × 24.
+    basePPDay: d.statProduction * 0.25 * 24,
+    wageDay: d.dailyWage,
+    specByItem,
+    quickStudy: traits.includes('quickstudy'),
+    toolCode: tool?.code ? String(tool.code) : null,
+    toolBonusPct: bonus,
+    toolItems,
+  };
+}
+
+function ppForCompany(s: EmpState, itemCode: string): number {
+  const curSpec = s.specByItem[s.itemCode] ?? 0;
+  const tgtSpec = s.specByItem[itemCode] ?? 0;
+
+  const curPts = specEnd(curSpec, s.quickStudy);
+  const tgtPts = specEnd(tgtSpec, s.quickStudy);
+
+  const toolWorksTarget = s.toolItems.length === 0 || s.toolItems.includes(itemCode);
+  const toolWorksCurrent = s.toolItems.length === 0 || s.toolItems.includes(s.itemCode);
+
+  const curTool = toolWorksCurrent ? 1 + s.toolBonusPct / 100 : 1;
+  const tgtTool = toolWorksTarget ? 1 + s.toolBonusPct / 100 : 1;
+
+  return s.ppDay * (specFactor(tgtPts) / specFactor(curPts)) * (tgtTool / curTool);
+}
+
+function valuePerPP(itemCode: string, ctx: OptContext): number {
+  const price = ctx.priceByItem[itemCode] ?? 0;
+  const ppu = ctx.ppPerUnitByItem[itemCode] ?? 1;
+  return ppu > 0 ? price / ppu : 0;
+}
+
+function statusBuckets(rows: PlanEmployee[]): PlanEmployee[] {
+  if (rows.length === 0) return rows;
+  const values = rows.map((r) => r.netProfitPerDay).sort((a, b) => a - b);
+  const q = (p: number) => values[Math.min(values.length - 1, Math.max(0, Math.floor(p * values.length)))];
+  const q25 = q(0.25);
+  const q50 = q(0.5);
+  const q75 = q(0.75);
+  return rows.map((r) => {
+    const v = r.netProfitPerDay;
+    const status: EmployeeStatus =
+      v >= q75 ? 'Excellent' : v >= q50 ? 'Good' : v >= q25 ? 'Mediocre' : 'Bad';
+    return { ...r, status };
+  });
+}
+
+export function optimizeLabor(
+  companies: OptCompany[],
+  ctx: OptContext,
+  baselineProfitPerDay: number,
+): OptResult {
+  const states: EmpState[] = [];
+  for (const comp of companies) {
+    for (const emp of comp.employees) {
+      states.push(makeState(emp, comp));
+    }
+  }
+
+  const countByCompany: Record<string, number> = {};
+  for (const s of states) countByCompany[s.companyId] = (countByCompany[s.companyId] || 0) + 1;
+
+  const companyById: Record<string, OptCompany> = {};
+  for (const c of companies) companyById[c.id] = c;
+
+  const canTakeTool = (s: EmpState, itemCode: string) =>
+    s.toolItems.length === 0 || s.toolItems.includes(itemCode);
+
+  const profitAt = (s: EmpState, itemCode: string) =>
+    ppForCompany(s, itemCode) * valuePerPP(itemCode, ctx);
+
+  const baselinePPPerDay = states.reduce((sum, s) => sum + s.ppDay, 0);
+  const applied: PlanStep[] = [];
+  const iterations = Math.min(200, Math.max(10, states.length * 2));
+
+  const diagnostics: OptDiagnostics = {
+    companies: companies.length,
+    employees: states.length,
+    fullCompanies: companies.filter(
+      (c) => c.cap != null && (countByCompany[c.id] || 0) >= c.cap,
+    ).length,
+    countries: new Set(companies.map((c) => c.country)).size,
+    pricedItems: Object.values(ctx.priceByItem).filter((v) => v > 0).length,
+    zeroPPEmployees: states.filter((s) => !(s.ppDay > 0)).length,
+    candidateMoves: 0,
+    candidateSwaps: 0,
+  };
+
+  for (let step = 0; step < iterations; step++) {
+    let best: { s: EmpState; target: OptCompany; gain: number; newPP: number } | null = null;
+
+    for (const s of states) {
+      for (const target of companies) {
+        if (target.id === s.companyId) continue;
+        if (target.country !== s.country) continue;
+        if (target.disabled) continue;
+        if (target.cap != null && (countByCompany[target.id] || 0) >= target.cap) continue;
+        if (!canTakeTool(s, target.itemCode)) continue;
+
+        const newPP = ppForCompany(s, target.itemCode);
+        const dailyDelta =
+          newPP * valuePerPP(target.itemCode, ctx) - profitAt(s, s.itemCode);
+        if (dailyDelta <= 0) continue;
+        if (step === 0) diagnostics.candidateMoves += 1;
+        if (!best || dailyDelta > best.gain) best = { s, target, gain: dailyDelta, newPP };
+      }
+    }
+
+    // Swap: tukar dua karyawan antar company (solusi saat semua kursi penuh).
+    let bestSwap: {
+      a: EmpState;
+      b: EmpState;
+      gain: number;
+      aPP: number;
+      bPP: number;
+    } | null = null;
+
+    for (let i = 0; i < states.length; i++) {
+      const a = states[i];
+      for (let j = i + 1; j < states.length; j++) {
+        const b = states[j];
+        if (a.companyId === b.companyId) continue;
+        if (a.country !== b.country) continue;
+        const aHome = companyById[a.companyId];
+        const bHome = companyById[b.companyId];
+        if (!aHome || !bHome || aHome.disabled || bHome.disabled) continue;
+        if (!canTakeTool(a, b.itemCode) || !canTakeTool(b, a.itemCode)) continue;
+
+        const aPP = ppForCompany(a, b.itemCode);
+        const bPP = ppForCompany(b, a.itemCode);
+        const gain =
+          aPP * valuePerPP(b.itemCode, ctx) +
+          bPP * valuePerPP(a.itemCode, ctx) -
+          profitAt(a, a.itemCode) -
+          profitAt(b, b.itemCode);
+        if (gain <= 1e-9) continue;
+        if (step === 0) diagnostics.candidateSwaps += 1;
+        if (!bestSwap || gain > bestSwap.gain) bestSwap = { a, b, gain, aPP, bPP };
+      }
+    }
+
+    const swapWins = bestSwap && (!best || bestSwap.gain > best.gain);
+
+    if (swapWins && bestSwap) {
+      const { a, b, gain, aPP, bPP } = bestSwap;
+      const aHome = companyById[a.companyId];
+      const bHome = companyById[b.companyId];
+
+      applied.push({
+        order: applied.length + 1,
+        kind: 'swap',
+        name: String(a.emp.name || 'Tanpa nama'),
+        otherName: String(b.emp.name || 'Tanpa nama'),
+        from: a.companyName,
+        to: b.companyName,
+        fromId: a.companyId,
+        toId: b.companyId,
+        fromItem: a.itemCode,
+        toItem: b.itemCode,
+        ppAfter: aPP + bPP,
+        ppDelta: aPP - a.ppDay + (bPP - b.ppDay),
+        goldDelta: gain,
+      });
+
+      a.ppDay = aPP;
+      a.companyId = bHome.id;
+      a.companyName = bHome.name;
+      a.itemCode = bHome.itemCode;
+      a.companyDisabled = bHome.disabled;
+
+      b.ppDay = bPP;
+      b.companyId = aHome.id;
+      b.companyName = aHome.name;
+      b.itemCode = aHome.itemCode;
+      b.companyDisabled = aHome.disabled;
+      continue;
+    }
+
+    if (!best) break;
+
+    const { s, target, gain, newPP } = best;
+    applied.push({
+      order: applied.length + 1,
+      kind: 'move',
+      name: String(s.emp.name || 'Tanpa nama'),
+      from: s.companyName,
+      to: target.name,
+      fromId: s.companyId,
+      toId: target.id,
+      fromItem: s.itemCode,
+      toItem: target.itemCode,
+      ppAfter: newPP,
+      ppDelta: newPP - s.ppDay,
+      goldDelta: gain,
+    });
+
+    countByCompany[s.companyId] = Math.max(0, (countByCompany[s.companyId] || 0) - 1);
+    countByCompany[target.id] = (countByCompany[target.id] || 0) + 1;
+
+    s.ppDay = newPP;
+    s.companyId = target.id;
+    s.companyName = target.name;
+    s.itemCode = target.itemCode;
+    s.companyDisabled = target.disabled;
+  }
+
+  // Pasangkan dua move yang saling bertukar company menjadi satu langkah swap.
+  const steps: PlanStep[] = [];
+  const used = new Set<number>();
+  for (let i = 0; i < applied.length; i++) {
+    if (used.has(i)) continue;
+    const a = applied[i];
+    const j = applied.findIndex(
+      (b, idx) =>
+        idx !== i &&
+        !used.has(idx) &&
+        b.kind === 'move' &&
+        b.fromId === a.toId &&
+        b.toId === a.fromId,
+    );
+    if (j >= 0) {
+      const b = applied[j];
+      used.add(i);
+      used.add(j);
+      steps.push({
+        order: steps.length + 1,
+        kind: 'swap',
+        name: a.name,
+        otherName: b.name,
+        from: a.from,
+        to: a.to,
+        fromId: a.fromId,
+        toId: a.toId,
+        fromItem: a.fromItem,
+        toItem: a.toItem,
+        ppAfter: (a.ppAfter || 0) + (b.ppAfter || 0),
+        ppDelta: (a.ppDelta || 0) + (b.ppDelta || 0),
+        goldDelta: (a.goldDelta || 0) + (b.goldDelta || 0),
+      });
+    } else {
+      used.add(i);
+      steps.push({ ...a, order: steps.length + 1 });
+    }
+  }
+
+  // Alat: lepas dari karyawan yang alatnya tidak cocok, atau serahkan ke seat yang cocok.
+  const tools: PlanStep[] = [];
+  const claimedReceivers = new Set<string>();
+  for (const holder of states) {
+    if (!holder.toolCode || holder.toolItems.length === 0) continue;
+    if (holder.toolItems.includes(holder.itemCode)) continue; // alat sudah cocok di seat ini
+
+    const targetItem = holder.toolItems[0];
+    const targetCompany = companies.find(
+      (c) => c.itemCode === targetItem && !c.disabled && c.id !== holder.companyId,
+    );
+    const receiver =
+      targetCompany && targetCompany.country === holder.country
+        ? targetCompany.employees
+            .map((e) => ({ e, d: computeEmployeeDaily(e) }))
+            .filter((x) => !x.e.toolItem && !claimedReceivers.has(String(x.e._id || '')))
+            .sort((a, b) => b.d.dailyPP - a.d.dailyPP)[0]
+        : undefined;
+
+    if (receiver && targetCompany) {
+      const gain = receiver.d.dailyPP * (holder.toolBonusPct / 100) * valuePerPP(targetItem, ctx);
+      if (!(gain > 0)) continue;
+      claimedReceivers.add(String(receiver.e._id || ''));
+      tools.push({
+        order: 0,
+        kind: 'tool',
+        name: String(receiver.e.name || 'Tanpa nama'),
+        from: holder.companyName,
+        to: targetCompany.name,
+        fromId: holder.companyId,
+        toId: targetCompany.id,
+        fromItem: holder.itemCode,
+        toItem: targetItem,
+        tool: { code: holder.toolCode, label: holder.toolCode, percent: holder.toolBonusPct },
+        giverName: String(holder.emp.name || 'Tanpa nama'),
+        ppDelta: receiver.d.dailyPP * (holder.toolBonusPct / 100),
+        goldDelta: gain,
+      });
+    } else {
+      tools.push({
+        order: 0,
+        kind: 'tool',
+        name: String(holder.emp.name || 'Tanpa nama'),
+        from: holder.companyName,
+        fromItem: holder.itemCode,
+        tool: { code: holder.toolCode, label: holder.toolCode, percent: holder.toolBonusPct },
+        toolAction: 'takeOff',
+        giverName: String(holder.emp.name || 'Tanpa nama'),
+        ppDelta: 0,
+        goldDelta: 0,
+      });
+    }
+  }
+
+  // Ambang 3 BTC/30 hari diterapkan pada total rencana, bukan per langkah —
+  // banyak langkah kecil (mis. 0.02 gold/hari) tetap berharga bila dijumlahkan.
+  const ordered: PlanStep[] = [...steps, ...tools].map((s, i) => ({ ...s, order: i + 1 }));
+  const totalGainPerDay = ordered.reduce((sum, s) => sum + (s.goldDelta || 0), 0);
+  const totalPPDelta = ordered.reduce((sum, s) => sum + (s.ppDelta || 0), 0);
+
+  // Distribusi akhir untuk tabel karyawan (pakai state terbaru).
+  const rawEmployees: PlanEmployee[] = states.map((s) => ({
+    wareraId: String(s.emp._id || ''),
+    name: String(s.emp.name || 'Tanpa nama'),
+    countryCode: s.countryCode,
+    company: s.companyName,
+    companyDisabled: s.companyDisabled,
+    status: 'Mediocre',
+    baseProductionPerDay: s.basePPDay,
+    netProfitPerDay: s.ppDay * valuePerPP(s.itemCode, ctx) - s.wageDay,
+    trainingsLeft:
+      typeof s.emp.potential === 'number' && typeof s.emp.potentialMax === 'number'
+        ? Math.max(0, s.emp.potentialMax - s.emp.potential)
+        : null,
+    productionPerDay: s.ppDay,
+    wagePerDay: s.wageDay,
+    toolCode: s.toolCode,
+  }));
+
+  const materiallyPositive = totalGainPerDay >= MIN_PLAN_GAIN_PER_DAY;
+
+  return {
+    steps: materiallyPositive ? ordered : [],
+    employees: statusBuckets(rawEmployees),
+    gainPerDay: materiallyPositive ? totalGainPerDay : 0,
+    baselineProfitPerDay,
+    finalProfitPerDay: baselineProfitPerDay + (materiallyPositive ? totalGainPerDay : 0),
+    baselinePPPerDay,
+    finalPPPerDay: baselinePPPerDay + (materiallyPositive ? totalPPDelta : 0),
+    iterations,
+    diagnostics,
+  };
+}

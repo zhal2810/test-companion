@@ -1,0 +1,16 @@
+# Cloudflare Pages / Workers — konfigurasi D1 + env bindings.
+# Isi database_id setelah: npx wrangler d1 create warera-d1
+name = "era-production-planner"
+compatibility_date = "2026-01-01"
+pages_build_output_dir = "dist"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "warera-d1"
+database_id = "8dbcdfcf-eb71-4c86-a8bf-e788b2a09b3d"
+
+# Env vars (nilai produksi di-set via dashboard Pages → Settings → Variables,
+# atau `wrangler pages secret put`). Jangan taruh secret di file ini.
+[vars]
+# SUPABASE_CORE_URL = "https://mtmbhdbmlojxpgmpydur.supabase.co"
+# SUPABASE_BIGDATA_URL = "https://spqwrbxpzhdxqionwaxe.supabase.co"

@@ -10,9 +10,10 @@ export const DEFAULT_TOKEN = "";
 // terakhir dilihat tersimpan di localStorage masing-masing.
 export const DEFAULT_USERNAME = "";
 export const DEFAULT_USER_ID = "";
+export const DEFAULT_COUNTRY_ID = "6813b6d546e731854c7ac829";
 
 // Jika DEFAULT_TOKEN diisi, akan dipakai otomatis jika localStorage kosong.
 // Prioritas: localStorage > DEFAULT_TOKEN > import.meta.env.VITE_WARERA_TOKEN
 
-// Mode Bursa Only: true = hanya tampil Bursa Pasar, header tetap, lainnya hidden
-export const SHOW_ONLY_MARKET = true;
+// Mode Bursa Only: false = tampilkan semua fitur (Pabrik, Kas Negara, Pasar, Roster, dll)
+export const SHOW_ONLY_MARKET = false;

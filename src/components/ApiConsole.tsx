@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Play, Shield, Terminal, ArrowRight, CheckCircle2, AlertTriangle, RefreshCw, Layers } from 'lucide-react';
+import { logger } from '../core/logger';
 
 interface EndpointPreset {
   name: string;
@@ -94,7 +95,7 @@ export default function ApiConsole() {
         }
       }
     } catch (err: any) {
-      console.error('Request failed:', err);
+      logger.error('API_REQUEST', 'request failed from API console', err);
       setErrorText(err.message || 'Unknown network error. Is the development server running?');
       setResponseStatus(500);
     } finally {
@@ -103,10 +104,10 @@ export default function ApiConsole() {
   };
 
   return (
-    <div className="bg-[#0F1117] border border-slate-800 rounded-xl p-5 shadow-lg flex flex-col gap-5" id="api-console-panel">
+    <div className="bg-[#0F1117] border border-slate-800/50 rounded-xl p-5 shadow-lg flex flex-col gap-5" id="api-console-panel">
       
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800/25 pb-4">
         <div>
           <div className="flex items-center gap-2">
             <Terminal className="w-5 h-5 text-indigo-400 animate-pulse" />
@@ -116,7 +117,7 @@ export default function ApiConsole() {
             Test real-time game state queries via our custom backend secure reverse proxy.
           </p>
         </div>
-        <div className="flex items-center gap-1.5 text-[10px] bg-slate-900 border border-slate-800 px-2.5 py-1 rounded-lg text-slate-400 font-mono">
+        <div className="flex items-center gap-1.5 text-[10px] bg-slate-900 border border-slate-800/50 px-2.5 py-1 rounded-lg text-slate-400 font-mono">
           <Shield className="w-3.5 h-3.5 text-emerald-500" />
           <span>CORS_BYPASS_PROXY: ACTIVE</span>
         </div>
@@ -138,12 +139,12 @@ export default function ApiConsole() {
                   className={`text-left p-3 rounded-lg border transition cursor-pointer flex flex-col gap-1 ${
                     isSelected
                       ? 'bg-indigo-950/20 border-indigo-500/50 text-slate-200'
-                      : 'bg-[#0A0C10]/80 border-slate-800/80 hover:border-slate-700 text-slate-400'
+                      : 'bg-[#0A0C10]/80 border-slate-800/50 hover:border-slate-700 text-slate-400'
                   }`}
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold">{p.name}</span>
-                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 uppercase font-mono tracking-wider">
+                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800/50 uppercase font-mono tracking-wider">
                       {p.category}
                     </span>
                   </div>
@@ -163,8 +164,8 @@ export default function ApiConsole() {
             
             <div className="flex flex-col gap-2">
               {/* URL builder */}
-              <div className="flex items-stretch bg-[#0A0C10] border border-slate-800 rounded-lg overflow-hidden font-mono text-xs">
-                <div className="bg-slate-900 px-3 flex items-center text-slate-500 border-r border-slate-800 select-none">
+              <div className="flex items-stretch bg-[#0A0C10] border border-slate-800/50 rounded-lg overflow-hidden font-mono text-xs">
+                <div className="bg-slate-900 px-3 flex items-center text-slate-500 border-r border-slate-800/25 select-none">
                   GET
                 </div>
                 <div className="bg-slate-950 px-3 flex items-center text-slate-400 select-none">
@@ -232,7 +233,7 @@ export default function ApiConsole() {
           )}
         </div>
 
-        <div className="relative bg-[#0A0C10] border border-slate-800 rounded-lg p-4 h-[250px] overflow-hidden flex flex-col font-mono text-xs text-slate-300">
+        <div className="relative bg-[#0A0C10] border border-slate-800/50 rounded-lg p-4 h-[250px] overflow-hidden flex flex-col font-mono text-xs text-slate-300">
           {isLoading ? (
             <div className="absolute inset-0 bg-[#0A0C10]/80 backdrop-blur-sm flex flex-col items-center justify-center gap-2">
               <RefreshCw className="w-6 h-6 text-indigo-400 animate-spin" />
@@ -274,7 +275,7 @@ export default function ApiConsole() {
       </div>
 
       {/* Explanation of Testing & Flow */}
-      <div className="bg-[#161920]/40 border border-slate-800/60 rounded-lg p-3.5 flex items-start gap-3 text-xs leading-relaxed">
+      <div className="bg-[#161920]/40 border border-slate-800/50 rounded-lg p-3.5 flex items-start gap-3 text-xs leading-relaxed">
         <Shield className="w-4 h-4 text-indigo-400 flex-shrink-0 mt-0.5" />
         <div className="flex flex-col gap-1">
           <span className="font-bold text-slate-300">How to test and what to check?</span>

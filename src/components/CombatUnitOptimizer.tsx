@@ -9,13 +9,19 @@ import ItemIcon from './ItemIcon';
 import CurrencyIcon from './CurrencyIcon';
 import { formatPrice } from '../utils/priceHelper';
 import {
-  COMBAT_SKILLS, MAX_SKILL_LEVEL, DEFAULT_POINTS_PER_LEVEL,
+  COMBAT_SKILLS, DEFAULT_POINTS_PER_LEVEL,
+  maxSkillLevelForPrestige,
   skillValue, skillTotalCost, clampLevel,
   buildGearOptions, computeCombatStats, optimizeSkills, generateBuilds,
   emptySkillLevels, sumSkillCost, fmtNum, DEFAULT_SETTINGS, GEAR_SLOTS, SLOT_LABEL,
   STAT_LABELS, ECONOMIC_SKILLS, emptyEconomicSkillLevels,
   simulateCombat, DEFAULT_SIM_SETTINGS,
 } from '../data/combatConfig';
+import {
+  STRATEGIC_RESOURCES, EMPTY_STRATEGIC_BONUS, STRATEGIC_COPIES_PER_LEVEL,
+  emptyStrategicCopies, copiesToLevel, bonusFromCopies, describeBonus,
+} from '../data/strategicResources';
+import type { StrategicCopies } from '../data/strategicResources';
 import type {
   CombatSkillKey, GearSlot, GearPiece, UnitGear, CombatSettings,
   OptimizeObjective, BuildObjective, BuildCandidate, CombatStats, GearStatKey,
@@ -36,13 +42,12 @@ const SLOT_ICONS: Record<GearSlot, React.ReactNode> = {
   gloves: <Hand className="w-3.5 h-3.5" />,
   ammo: <Boxes className="w-3.5 h-3.5" />,
   food: <Beef className="w-3.5 h-3.5" />,
-  pill: <Pill className="w-3.5 h-3.5" />,
 };
 
 const inputCls =
-  'w-full bg-[#08090C] text-slate-200 border border-slate-800 hover:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-semibold outline-none focus:border-emerald-500/60 transition duration-150';
+  'w-full bg-[#08090C] text-slate-200 border border-slate-800/50 hover:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-semibold outline-none focus:border-emerald-500/60 transition duration-150';
 const selectCls =
-  'w-full bg-[#08090C] text-slate-200 border border-slate-800 hover:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-semibold outline-none focus:border-emerald-500/60 transition duration-150 cursor-pointer';
+  'w-full bg-[#08090C] text-slate-200 border border-slate-800/50 hover:border-slate-700 rounded-lg px-2 py-1.5 text-xs font-semibold outline-none focus:border-emerald-500/60 transition duration-150 cursor-pointer';
 
 const RARITY_COLORS: Record<string, string> = {
   common: 'text-slate-400',
@@ -63,7 +68,7 @@ function fmtPct(n: number): string {
 
 function Card({ children, className = '', id }: { children: React.ReactNode; className?: string; id?: string }) {
   return (
-    <div id={id} className={`bg-[#0C0D13] border border-slate-800/60 rounded-xl p-4 md:p-5 ${className}`}>
+    <div id={id} className={`bg-[#0C0D13] border border-slate-800/50 rounded-xl p-4 md:p-5 ${className}`}>
       {children}
     </div>
   );
@@ -107,7 +112,7 @@ function StatBox({
   accent?: string;
 }) {
   return (
-    <div className="bg-[#0C0D13] border border-slate-800/60 rounded-xl px-3 py-2.5">
+    <div className="bg-[#0C0D13] border border-slate-800/50 rounded-xl px-3 py-2.5">
       <div className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">{label}</div>
       <div className={`text-sm font-mono font-bold mt-0.5 ${accent}`}>{value}</div>
       {hint && <div className="text-[9px] text-slate-600 font-mono">{hint}</div>}
@@ -167,6 +172,18 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
 
   const [marketPrices, setMarketPrices] = useState<Record<string, number> | null>(null);
   const [settings, setSettings] = useState<CombatSettings>({ ...DEFAULT_SETTINGS });
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [strategicCopies, setStrategicCopiesState] = useState<StrategicCopies>(emptyStrategicCopies());
+  const strategicBonus = useMemo(
+    () => bonusFromCopies(strategicCopies),
+    [strategicCopies]
+  );
+  const maxSkillLevel = maxSkillLevelForPrestige(settings.prestigeLevel);
+
+  function setStrategicCopies(next: StrategicCopies) {
+    setStrategicCopiesState(next);
+    setSettings((s) => ({ ...s, strategicBonus: bonusFromCopies(next) }));
+  }
 
   const [optObjective, setOptObjective] = useState<OptimizeObjective>('dpd');
   const [optMode, setOptMode] = useState<'respec' | 'incremental'>('respec');
@@ -234,13 +251,28 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
     }
     const p = res.data.profile;
 
+    const importedPrestige = Math.max(
+      0,
+      Math.floor(Number(p.leveling?.prestigeLevel ?? p.prestigeLevel) || 0)
+    );
+    const importedMaxLevel = maxSkillLevelForPrestige(importedPrestige);
+    setSettings((s) => ({ ...s, prestigeLevel: importedPrestige }));
+
     const newLevels = emptySkillLevels();
     COMBAT_SKILLS.forEach((def) => {
-      newLevels[def.key] = clampLevel(p.skills?.[def.key]?.level ?? 0);
+      const raw = p.skills?.[def.key] ?? {};
+      newLevels[def.key] = clampLevel(
+        (Number(raw.level) || 0) + (Number(raw.prestige) || 0),
+        importedMaxLevel
+      );
     });
     const newEconLevels = emptyEconomicSkillLevels();
     ECONOMIC_SKILLS.forEach((def) => {
-      newEconLevels[def.key] = clampLevel(p.skills?.[def.key]?.level ?? 0);
+      const raw = (p.skills as Record<string, any> | undefined)?.[def.key] ?? {};
+      newEconLevels[def.key] = clampLevel(
+        (Number(raw.level) || 0) + (Number(raw.prestige) || 0),
+        importedMaxLevel
+      );
     });
     const level = Math.max(1, Number(p.leveling?.level) || 1);
     setPlayerLevel(level);
@@ -413,13 +445,24 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
             <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider">Model Simulasi</h3>
           </div>
           <button
-            onClick={() => setSettings({ ...DEFAULT_SETTINGS })}
+            onClick={() => {
+              setSettings({ ...DEFAULT_SETTINGS, strategicBonus: { ...EMPTY_STRATEGIC_BONUS } });
+              setStrategicCopiesState(emptyStrategicCopies());
+            }}
             className="text-[10px] text-slate-500 hover:text-emerald-400 font-bold uppercase tracking-wider transition cursor-pointer"
           >
             Reset Model
           </button>
         </div>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <Field
+            label="Prestige"
+            value={settings.prestigeLevel}
+            onChange={(v) => setSettings((s) => ({ ...s, prestigeLevel: Math.max(0, Math.round(v || 0)) }))}
+            min={0}
+            step={1}
+            suffix={`→ Lv ${maxSkillLevel}`}
+          />
           <Field
             label="Bonus Rank %"
             value={settings.militaryRankPercent}
@@ -441,11 +484,87 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
             min={0}
           />
         </div>
-        <p className="text-[10px] text-slate-600 mt-2.5 leading-relaxed">
-          Formula mengikuti WarEra War Planner: Attack = (skill + weapon) × ammo × pill(1.6x) × rank;
-          Precision cap 100% (overflow→Attack ×4); Crit Chance cap 60% (overflow→Crit Dmg ×4);
-          Armor DR = armor/(armor+40) cap 90%; HP/hunger regen 10%/jam. Pill = toggle (+60% ATK, food multiplier 1.8x, harga flat/hari).
-        </p>
+
+        <button
+          onClick={() => setShowAdvanced((v) => !v)}
+          className="mt-2.5 text-[10px] text-slate-500 hover:text-emerald-400 font-bold uppercase tracking-wider transition cursor-pointer"
+        >
+          {showAdvanced ? '▾ Sembunyikan Lanjutan' : '▸ Pengaturan Lanjutan'}
+        </button>
+
+        {showAdvanced && (
+          <>
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mt-2.5">
+              <Field
+                label="Tournament Attack"
+                value={settings.tournamentAttackPoints}
+                onChange={(v) => setSettings((s) => ({ ...s, tournamentAttackPoints: Math.max(0, v) }))}
+                min={0}
+                suffix="atk"
+              />
+              <Field
+                label="Battle Bonus"
+                value={settings.battleBonusPercent}
+                onChange={(v) => setSettings((s) => ({ ...s, battleBonusPercent: v }))}
+                suffix="%"
+              />
+              <Field
+                label="Jam / Hari"
+                value={settings.hoursPerDay}
+                onChange={(v) => setSettings((s) => ({ ...s, hoursPerDay: Math.max(0, Math.min(24, v || 0)) }))}
+                min={0}
+                max={24}
+                suffix="jam"
+              />
+            </div>
+
+            {/* Strategic resources — copy region (negara + alliance) */}
+            <div className="mt-4 pt-3 border-t border-slate-800/25">
+              <div className="flex items-center justify-between mb-2">
+                <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Strategic Resources</h4>
+                <span className="text-[9px] text-slate-600 font-mono">
+                  level: 1/4/9 copy · alliance pakai total copy
+                </span>
+              </div>
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">
+                {STRATEGIC_RESOURCES.map((def) => {
+                  const copies = strategicCopies[def.key];
+                  const level = copiesToLevel(copies);
+                  const next = level === 3 ? null : STRATEGIC_COPIES_PER_LEVEL[level];
+                  return (
+                    <label key={def.key} className="block">
+                      <span className="text-[9px] uppercase tracking-wider text-slate-500 font-bold block truncate">
+                        {def.name}
+                      </span>
+                      <div className="flex items-center gap-1 mt-0.5">
+                        <input
+                          type="number"
+                          min={0}
+                          value={copies}
+                          onChange={(e) =>
+                            setStrategicCopies({
+                              ...strategicCopies,
+                              [def.key]: Math.max(0, Math.round(Number(e.target.value) || 0)),
+                            })
+                          }
+                          className={inputCls}
+                        />
+                        <span className={`text-[9px] font-mono shrink-0 ${level > 0 ? 'text-emerald-400' : 'text-slate-600'}`}>
+                          L{level}{next !== null ? `/${next}` : ''}
+                        </span>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+              <div className="mt-2 text-[10px] text-slate-500 font-mono">
+                {describeBonus(strategicBonus).length > 0
+                  ? describeBonus(strategicBonus).join(' · ')
+                  : 'Belum ada bonus aktif.'}
+              </div>
+            </div>
+          </>
+        )}
       </Card>
 
       {/* ============ LANGKAH 1: IMPORT UNIT ============ */}
@@ -506,7 +625,11 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
               <div>
                 <div className="text-sm font-bold text-white">{profile.username}</div>
                 <div className="text-[10px] text-slate-500 font-mono">
-                  Level {profile.leveling?.level} · {profile.leveling?.totalSkillPoints} poin total ·{' '}
+                  Level {profile.leveling?.level}
+                  {Number(profile.leveling?.prestigeLevel) > 0 && (
+                    <span className="text-amber-400 font-bold"> · Prestige {profile.leveling.prestigeLevel}</span>
+                  )}
+                  {' · '}{profile.leveling?.totalSkillPoints} poin total ·{' '}
                   {profile.leveling?.spentSkillPoints} terpakai · {profile.leveling?.availableSkillPoints} tersisa
                 </div>
               </div>
@@ -565,7 +688,6 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
             </div>
             <div className="flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-slate-400 font-mono mt-1.5">
               <span className="text-[9px] text-slate-500 font-bold uppercase tracking-wider mr-1">Economic:</span>
-              <span>Entrepreneurship <b className="text-slate-200">{profile.skills?.entrepreneurship?.level ?? 0}</b></span>
               <span>Energy <b className="text-slate-200">{profile.skills?.energy?.level ?? 0}</b></span>
               <span>Production <b className="text-slate-200">{profile.skills?.production?.level ?? 0}</b></span>
               <span>Companies <b className="text-slate-200">{profile.skills?.companies?.level ?? 0}</b></span>
@@ -575,7 +697,7 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
         )}
 
         {/* Manual unit settings */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-4 pt-4 border-t border-slate-800/60">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-4 pt-4 border-t border-slate-800/25">
           <Field label="Level Unit" value={playerLevel} onChange={(v) => setPlayerLevel(Math.max(1, Math.round(v)))} min={1} max={100} />
           <Field label="Poin / Level" value={pointsPerLevel} onChange={(v) => setPointsPerLevel(Math.max(1, Math.round(v)))} min={1} max={10} />
           <Field label="Poin Non-Combat" value={lockedPoints} onChange={(v) => setLockedPoints(Math.max(0, Math.round(v)))} min={0} />
@@ -666,31 +788,27 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
               {COMBAT_SKILLS.map((def) => {
                 const lv = skillLevels[def.key];
                 const recLv = recoLevels ? recoLevels[def.key] : null;
-                const value = skillValue(def, lv);
+                const value = skillValue(def, lv, maxSkillLevel);
                 const unlocked = playerLevel >= def.unlockAtLevel;
                 const isLocked = def.key === 'lootChance';
                 return (
-                  <tr key={def.key} className="border-t border-slate-800/50">
+                  <tr key={def.key} className="border-t border-slate-800/25">
                     <td className="py-2 pr-2">
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-slate-200">{def.name}</span>
-                        <span className={`text-[9px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider ${
-                          def.group === 'damage' ? 'bg-rose-500/10 text-rose-400'
-                          : def.group === 'defense' ? 'bg-sky-500/10 text-sky-400'
-                          : 'bg-amber-500/10 text-amber-400'
-                        }`}>{def.group}</span>
-                        {isLocked && <span className="text-[9px] text-slate-600 font-mono">manual</span>}
+                        {lv > 10 && <span className="text-[9px] text-amber-400 font-mono font-bold">P{lv - 10}</span>}
+                        {isLocked && <span className="text-[9px] text-slate-600 font-mono">(manual)</span>}
                       </div>
-                      <div className="text-[10px] text-slate-600 mt-0.5">{def.desc} · buka Lv {def.unlockAtLevel}</div>
+                      <div className="text-[10px] text-slate-600 mt-0.5">{def.desc}</div>
                     </td>
                     <td className="py-2 pr-2 text-right">
                       <select
                         value={lv}
                         disabled={!unlocked || isLocked}
-                        onChange={(e) => setSkillLevels((s) => ({ ...s, [def.key]: clampLevel(Number(e.target.value)) }))}
+                        onChange={(e) => setSkillLevels((s) => ({ ...s, [def.key]: clampLevel(Number(e.target.value), maxSkillLevel) }))}
                         className={`${selectCls} w-16 ${!unlocked ? 'opacity-40' : ''}`}
                       >
-                        {Array.from({ length: MAX_SKILL_LEVEL + 1 }, (_, i) => (
+                        {Array.from({ length: maxSkillLevel + 1 }, (_, i) => (
                           <option key={i} value={i}>{i}</option>
                         ))}
                       </select>
@@ -707,10 +825,10 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
                       )}
                     </td>
                     <td className="py-2 pr-2 text-right font-mono text-slate-400">
-                      {recLv !== null ? skillValue(def, recLv) : '—'}
+                      {recLv !== null ? skillValue(def, recLv, maxSkillLevel) : '—'}
                     </td>
                     <td className="py-2 text-right font-mono text-slate-500">
-                      {skillTotalCost(lv)} <span className="text-[9px] text-slate-700">/ max {skillTotalCost(MAX_SKILL_LEVEL)}</span>
+                      {skillTotalCost(lv, maxSkillLevel)}
                     </td>
                   </tr>
                 );
@@ -729,7 +847,7 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
         )}
 
         {/* Economic Skills Table */}
-        <div className="mt-4 pt-4 border-t border-slate-800/60">
+        <div className="mt-4 pt-4 border-t border-slate-800/25">
           <h4 className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-3">Economic Skills</h4>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs min-w-[400px]">
@@ -744,30 +862,30 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
               <tbody>
                 {ECONOMIC_SKILLS.map((def) => {
                   const lv = economicSkillLevels[def.key];
-                  const value = def.base + def.perLevel * clampLevel(lv);
+                  const value = def.base + def.perLevel * clampLevel(lv, maxSkillLevel);
                   return (
-                    <tr key={def.key} className="border-t border-slate-800/50">
+                    <tr key={def.key} className="border-t border-slate-800/25">
                       <td className="py-2 pr-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 justify-end">
                           <span className="font-bold text-slate-200">{def.name}</span>
-                          <span className="text-[9px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider bg-amber-500/10 text-amber-400">economic</span>
+                          {lv > 10 && <span className="text-[9px] text-amber-400 font-mono font-bold">P{lv - 10}</span>}
                         </div>
                         <div className="text-[10px] text-slate-600 mt-0.5">{def.desc}</div>
                       </td>
                       <td className="py-2 pr-2 text-right">
                         <select
                           value={lv}
-                          onChange={(e) => setEconomicSkillLevels((s) => ({ ...s, [def.key]: clampLevel(Number(e.target.value)) }))}
+                          onChange={(e) => setEconomicSkillLevels((s) => ({ ...s, [def.key]: clampLevel(Number(e.target.value), maxSkillLevel) }))}
                           className={`${selectCls} w-16`}
                         >
-                          {Array.from({ length: MAX_SKILL_LEVEL + 1 }, (_, i) => (
+                          {Array.from({ length: maxSkillLevel + 1 }, (_, i) => (
                             <option key={i} value={i}>{i}</option>
                           ))}
                         </select>
                       </td>
                       <td className="py-2 pr-2 text-right font-mono text-slate-300">{value}</td>
                       <td className="py-2 text-right font-mono text-slate-500">
-                        {skillTotalCost(lv)} <span className="text-[9px] text-slate-700">/ max {skillTotalCost(MAX_SKILL_LEVEL)}</span>
+                        {skillTotalCost(lv, maxSkillLevel)}
                       </td>
                     </tr>
                   );
@@ -897,7 +1015,7 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
         )}
 
         {!builds && !building && (
-          <div className="flex items-center justify-center gap-2 py-8 text-slate-600 text-xs border border-dashed border-slate-800 rounded-xl">
+          <div className="flex items-center justify-center gap-2 py-8 text-slate-600 text-xs border border-dashed border-slate-800/50 rounded-xl">
             <ArrowRight className="w-4 h-4" /> Atur skill & gear, lalu tekan Generate Builds
           </div>
         )}
@@ -981,19 +1099,19 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
 
             {/* Hit Distribution */}
             <div className="grid grid-cols-4 gap-2">
-              <div className="bg-[#0E1017] border border-slate-800/70 rounded-lg p-2.5 text-center">
+              <div className="bg-[#0E1017] border border-slate-800/50 rounded-lg p-2.5 text-center">
                 <div className="text-lg font-mono font-bold text-sky-300">{simResult.normalHits}</div>
                 <div className="text-[9px] text-slate-500 uppercase tracking-wider">Normal</div>
               </div>
-              <div className="bg-[#0E1017] border border-slate-800/70 rounded-lg p-2.5 text-center">
+              <div className="bg-[#0E1017] border border-slate-800/50 rounded-lg p-2.5 text-center">
                 <div className="text-lg font-mono font-bold text-amber-300">{simResult.critHits} <span className="text-[10px] text-slate-500">({simResult.critPct.toFixed(1)}%)</span></div>
                 <div className="text-[9px] text-slate-500 uppercase tracking-wider">Crit</div>
               </div>
-              <div className="bg-[#0E1017] border border-slate-800/70 rounded-lg p-2.5 text-center">
+              <div className="bg-[#0E1017] border border-slate-800/50 rounded-lg p-2.5 text-center">
                 <div className="text-lg font-mono font-bold text-slate-400">{simResult.missHits} <span className="text-[10px] text-slate-500">({simResult.missPct.toFixed(1)}%)</span></div>
                 <div className="text-[9px] text-slate-500 uppercase tracking-wider">Miss</div>
               </div>
-              <div className="bg-[#0E1017] border border-slate-800/70 rounded-lg p-2.5 text-center">
+              <div className="bg-[#0E1017] border border-slate-800/50 rounded-lg p-2.5 text-center">
                 <div className="text-lg font-mono font-bold text-rose-300">{simResult.dodgeHits} <span className="text-[10px] text-slate-500">({simResult.dodgePct.toFixed(1)}%)</span></div>
                 <div className="text-[9px] text-slate-500 uppercase tracking-wider">Dodge</div>
               </div>
@@ -1013,7 +1131,7 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
             {/* Costs & Revenue */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {/* Costs */}
-              <div className="bg-[#0E1017] border border-slate-800/70 rounded-xl p-3.5">
+              <div className="bg-[#0E1017] border border-slate-800/50 rounded-xl p-3.5">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-[10px] font-bold text-rose-400 uppercase tracking-wider">Costs</span>
                   <span className="text-xs font-mono font-bold text-rose-300">{fmtNum(simResult.costs.total)} G</span>
@@ -1042,7 +1160,7 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
                     </div>
                   )}
                   {simResult.resources.steelConsumed > 0 && (
-                    <div className="flex justify-between border-t border-slate-800/50 pt-1.5">
+                    <div className="flex justify-between border-t border-slate-800/25 pt-1.5">
                       <span className="text-slate-500">Steel consumed</span>
                       <span className="text-slate-400">{simResult.resources.steelConsumed}</span>
                     </div>
@@ -1057,7 +1175,7 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
               </div>
 
               {/* Revenue */}
-              <div className="bg-[#0E1017] border border-slate-800/70 rounded-xl p-3.5">
+              <div className="bg-[#0E1017] border border-slate-800/50 rounded-xl p-3.5">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-[10px] font-bold text-emerald-400 uppercase tracking-wider">Revenue</span>
                   <span className="text-xs font-mono font-bold text-emerald-300">{fmtNum(simResult.revenue.total)} G</span>
@@ -1082,7 +1200,7 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
                 </div>
 
                 {/* Net Profit Bar */}
-                <div className="mt-3 pt-2 border-t border-slate-800/50">
+                <div className="mt-3 pt-2 border-t border-slate-800/25">
                   <div className="flex justify-between text-[10px] font-mono">
                     <span className="text-slate-400">Net Profit</span>
                     <span className={`font-bold ${simResult.netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
@@ -1102,7 +1220,7 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
         )}
 
         {!simResult && (
-          <div className="flex items-center justify-center gap-2 py-8 text-slate-600 text-xs border border-dashed border-slate-800 rounded-xl">
+          <div className="flex items-center justify-center gap-2 py-8 text-slate-600 text-xs border border-dashed border-slate-800/50 rounded-xl">
             <Zap className="w-4 h-4" /> Atur jumlah hit & harga item, lalu tekan Run Simulation
           </div>
         )}
@@ -1133,9 +1251,9 @@ function GearSlotPicker({
   const dynamicKeys = piece?.ranges ? (Object.keys(piece.ranges) as GearStatKey[]) : [];
 
   return (
-    <div className={`bg-[#0E1017] border rounded-xl p-3 ${piece ? 'border-emerald-500/25' : 'border-slate-800/70'}`}>
+    <div className={`bg-[#0E1017] border rounded-xl p-3 ${piece ? 'border-emerald-500/25' : 'border-slate-800/50'}`}>
       <div className="flex items-center gap-2 mb-2">
-        <div className="w-7 h-7 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center text-slate-400 shrink-0">
+        <div className="w-7 h-7 rounded-lg bg-slate-900 border border-slate-800/50 flex items-center justify-center text-slate-400 shrink-0">
           {icon}
         </div>
         <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">{label}</span>
@@ -1165,7 +1283,7 @@ function GearSlotPicker({
                 {piece.rarity}
               </span>
               {(Object.keys(piece.stats) as GearStatKey[]).map((k) => (
-                <span key={k} className="text-[10px] font-mono bg-slate-900 border border-slate-800 rounded-md px-1.5 py-0.5 text-slate-300">
+                <span key={k} className="text-[10px] font-mono bg-slate-900 border border-slate-800/50 rounded-md px-1.5 py-0.5 text-slate-300">
                   {STAT_LABELS[k]} <b className={k === 'percentAttack' || k === 'healthRegenPercent' ? 'text-emerald-400' : 'text-sky-300'}>
                     {k === 'percentAttack' || k === 'healthRegenPercent' ? `+${piece.stats[k]}%` : `+${piece.stats[k]}`}
                   </b>
@@ -1227,7 +1345,7 @@ function GearSlotPicker({
           </div>
         </div>
       ) : (
-        <div className="flex items-center justify-center py-2 text-[10px] text-slate-600 border border-dashed border-slate-800 rounded-lg">
+        <div className="flex items-center justify-center py-2 text-[10px] text-slate-600 border border-dashed border-slate-800/50 rounded-lg">
           Tidak dipakai
         </div>
       )}
@@ -1238,7 +1356,6 @@ function GearSlotPicker({
 function BuildCard({
   rank,
   build,
-  objective,
   settings,
   onApply,
 }: {
@@ -1254,7 +1371,7 @@ function BuildCard({
   const slots: GearSlot[] = ['weapon', 'helmet', 'chest', 'pants', 'boots', 'gloves', 'ammo', 'food'];
 
   return (
-    <div className={`bg-[#0E1017] border rounded-xl p-3.5 ${rank === 1 ? 'border-emerald-500/40 shadow-lg shadow-emerald-950/20' : 'border-slate-800/70'}`}>
+    <div className={`bg-[#0E1017] border rounded-xl p-3.5 ${rank === 1 ? 'border-emerald-500/40 shadow-lg shadow-emerald-950/20' : 'border-slate-800/50'}`}>
       <div className="flex items-start justify-between gap-2 mb-2.5">
         <div className="flex items-center gap-2">
           {rank === 1 ? (
@@ -1262,7 +1379,7 @@ function BuildCard({
               <Zap className="w-3.5 h-3.5" />
             </div>
           ) : (
-            <div className="w-7 h-7 rounded-lg bg-slate-900 border border-slate-800 text-slate-400 flex items-center justify-center font-mono font-bold text-xs">
+            <div className="w-7 h-7 rounded-lg bg-slate-900 border border-slate-800/50 text-slate-400 flex items-center justify-center font-mono font-bold text-xs">
               #{rank}
             </div>
           )}
@@ -1301,7 +1418,7 @@ function BuildCard({
           .map((sl) => (
             <span
               key={sl}
-              className={`inline-flex items-center gap-1.5 bg-slate-900 border border-slate-800 rounded-lg pl-1 pr-2 py-0.5 text-[10px] ${rarityColor(build.gear[sl]!.rarity)}`}
+              className={`inline-flex items-center gap-1.5 bg-slate-900 border border-slate-800/50 rounded-lg pl-1 pr-2 py-0.5 text-[10px] ${rarityColor(build.gear[sl]!.rarity)}`}
             >
               <ItemIcon itemCode={build.gear[sl]!.code} size="sm" className="!w-4 !h-4" />
               {build.gear[sl]!.name}

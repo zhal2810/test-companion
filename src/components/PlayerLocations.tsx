@@ -16,7 +16,7 @@ function flagEmoji(code: string): string {
   );
 }
 
-function CountryFlagPng({ code, className = 'w-4.5 h-3.5 object-cover rounded shadow-sm border border-slate-800/40 inline-block align-middle mr-1.5' }: { code?: string; className?: string }) {
+function CountryFlagPng({ code, className = 'w-4.5 h-3.5 object-cover rounded shadow-sm border border-slate-800/50 inline-block align-middle mr-1.5' }: { code?: string; className?: string }) {
   const [error, setError] = React.useState(false);
   const clean = code?.toLowerCase() || '';
   // Game memakai 'uk', ISO/flagcdn memakai 'gb'.
@@ -259,7 +259,7 @@ export default function PlayerLocations({ token }: PlayerLocationsProps) {
         members: Array.isArray(detail?.members) ? detail.members : [],
       };
       muCacheRef.current[mu._id] = fresh;
-      userIds = fresh.members;
+      userIds = fresh.members ?? [];
     }
 
     if (!userIds || userIds.length === 0) {
@@ -354,7 +354,7 @@ export default function PlayerLocations({ token }: PlayerLocationsProps) {
       </div>
 
       {/* Cari MU — ketik nama */}
-      <div className="bg-[#12141C] border border-slate-800/70 rounded-xl p-3.5 flex flex-col gap-2.5">
+      <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3.5 flex flex-col gap-2.5">
         <div className="flex items-center gap-2">
           <Users className="w-4 h-4 text-slate-500 shrink-0" />
           <input
@@ -364,7 +364,7 @@ export default function PlayerLocations({ token }: PlayerLocationsProps) {
               if (e.key === 'Enter') searchMu(searchInput);
             }}
             placeholder="Ketik nama Military Unit..."
-            className="flex-1 bg-[#08090C] text-slate-200 border border-slate-800 hover:border-slate-700 focus:border-emerald-500/50 rounded-lg px-3 py-2 text-xs font-semibold outline-none placeholder:text-slate-600"
+            className="flex-1 bg-[#08090C] text-slate-200 border border-slate-800/50 hover:border-slate-700 focus:border-emerald-500/50 rounded-lg px-3 py-2 text-xs font-semibold outline-none placeholder:text-slate-600"
           />
           {suggestionLoading && <Loader className="w-4 h-4 text-slate-500 animate-spin shrink-0" />}
         </div>
@@ -376,7 +376,7 @@ export default function PlayerLocations({ token }: PlayerLocationsProps) {
               <button
                 key={mu._id}
                 onClick={() => loadMembers(mu)}
-                className="flex items-center justify-between gap-2 w-full text-left bg-[#0C0D13] border border-slate-800/70 hover:border-emerald-500/40 hover:bg-slate-800/40 rounded-lg px-3 py-2 transition duration-150 cursor-pointer"
+                className="flex items-center justify-between gap-2 w-full text-left bg-[#0C0D13] border border-slate-800/50 hover:border-emerald-500/40 hover:bg-slate-800/40 rounded-lg px-3 py-2 transition duration-150 cursor-pointer"
               >
                 <span className="text-xs font-semibold text-slate-200 truncate">{mu.name}</span>
                 <span className="text-[10px] text-slate-500 shrink-0">
@@ -406,11 +406,11 @@ export default function PlayerLocations({ token }: PlayerLocationsProps) {
 
       {/* Tabel */}
       {!memberLoading && !error && members.length > 0 && (
-        <div className="bg-[#12141C] border border-slate-800/70 rounded-xl overflow-hidden">
+        <div className="bg-[#12141C] border border-slate-800/50 rounded-xl overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs min-w-[560px]">
               <thead>
-                <tr className="border-b border-slate-800/80 text-[9.5px] text-slate-500 uppercase tracking-wider">
+                <tr className="border-b border-slate-800/25 text-[9.5px] text-slate-500 uppercase tracking-wider">
                   <th className="px-3.5 py-2.5 font-bold text-left">
                     <button onClick={() => handleSort('player')} className={`inline-flex items-center gap-1 uppercase text-[10px] tracking-wider cursor-pointer transition ${sortKey === 'player' ? 'text-emerald-400' : 'text-slate-400 hover:text-slate-200'}`}>
                       Player {sortKey === 'player' ? (sortDir === 'asc' ? '▲' : '▼') : ''}
@@ -450,7 +450,7 @@ export default function PlayerLocations({ token }: PlayerLocationsProps) {
               </thead>
               <tbody>
                 {filtered.map((m) => (
-                  <tr key={m.userId} className="border-b border-slate-800/40 hover:bg-slate-800/20 transition-colors">
+                  <tr key={m.userId} className="border-b border-slate-800/25 hover:bg-slate-800/20 transition-colors">
                     <td className="px-3.5 py-2.5">
                       <div className="flex items-center gap-2 min-w-0">
                         {m.avatarUrl ? (
@@ -567,7 +567,7 @@ export default function PlayerLocations({ token }: PlayerLocationsProps) {
 
       {/* Empty state */}
       {!memberLoading && !error && members.length === 0 && (
-        <div className="bg-[#12141C] border border-dashed border-slate-800 rounded-xl p-8 text-center">
+        <div className="bg-[#12141C] border border-dashed border-slate-800/50 rounded-xl p-8 text-center">
           <MapPin className="w-8 h-8 text-slate-600 mx-auto mb-2" />
           <p className="text-xs text-slate-500">
             Ketik nama Military Unit untuk melihat lokasi para anggotanya.

@@ -23,16 +23,16 @@ export default function CompanyCard({ company, globalSettings, onUpdate, onDelet
   };
 
   return (
-    <div className="bg-[#161920] border border-slate-800 hover:border-slate-700 transition rounded-xl p-5 shadow-lg text-slate-100 flex flex-col gap-4" id={`company-card-${company.id}`}>
+    <div className="bg-[#161920] border border-slate-800/50 hover:border-slate-700 transition rounded-xl p-5 shadow-lg text-slate-100 flex flex-col gap-4" id={`company-card-${company.id}`}>
       {/* Header */}
-      <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-3">
+      <div className="flex items-start justify-between gap-2 border-b border-slate-800/25 pb-3">
         <div className="flex-1 min-w-0">
           <input
             id={`company-name-input-${company.id}`}
             type="text"
             value={company.name}
             onChange={(e) => handleFieldChange('name', e.target.value)}
-            className="w-full bg-transparent text-base font-bold text-white focus:outline-none border-b border-transparent focus:border-slate-700 hover:border-slate-800 pb-0.5 rounded px-1 -mx-1"
+            className="w-full bg-transparent text-base font-bold text-white focus:outline-none border-b border-transparent focus:border-slate-700 hover:border-slate-800/25 pb-0.5 rounded px-1 -mx-1"
             placeholder="Company Name"
           />
           <div className="flex items-center gap-1.5 mt-1 flex-wrap">
@@ -65,7 +65,7 @@ export default function CompanyCard({ company, globalSettings, onUpdate, onDelet
             id={`item-select-${company.id}`}
             value={company.itemCode}
             onChange={(e) => handleFieldChange('itemCode', e.target.value)}
-            className="bg-[#0A0C10] border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 w-full cursor-pointer"
+            className="bg-[#0A0C10] border border-slate-800/50 rounded-lg px-2 py-1.5 text-xs text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 w-full cursor-pointer"
           >
             <optgroup label="Bahan Mentah (Raw)" className="bg-[#0A0C10]">
               {Object.values(GAME_ITEMS)
@@ -94,7 +94,7 @@ export default function CompanyCard({ company, globalSettings, onUpdate, onDelet
             id={`mode-select-${company.id}`}
             value={company.mode}
             onChange={(e) => handleFieldChange('mode', e.target.value as any)}
-            className="bg-[#0A0C10] border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 w-full cursor-pointer"
+            className="bg-[#0A0C10] border border-slate-800/50 rounded-lg px-2 py-1.5 text-xs text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 w-full cursor-pointer"
           >
             <option value="manual">Manual Work</option>
             <option value="automated">Automated Engine</option>
@@ -105,8 +105,8 @@ export default function CompanyCard({ company, globalSettings, onUpdate, onDelet
 
       {/* Manual / Worker Controls */}
       {(company.mode === 'manual' || company.mode === 'both') && (
-        <div className="bg-[#0A0C10] border border-slate-800/80 rounded-lg p-3 flex flex-col gap-2.5">
-          <div className="flex items-center gap-1.5 border-b border-slate-800/60 pb-1.5">
+        <div className="bg-[#0A0C10] border border-slate-800/50 rounded-lg p-3 flex flex-col gap-2.5">
+          <div className="flex items-center gap-1.5 border-b border-slate-800/25 pb-1.5">
             <Wrench className="w-3.5 h-3.5 text-indigo-400" />
             <span className="text-xs font-bold text-slate-300">Manual / Worker Configuration</span>
           </div>
@@ -136,7 +136,7 @@ export default function CompanyCard({ company, globalSettings, onUpdate, onDelet
                 max="10"
                 value={company.workerCount}
                 onChange={(e) => handleFieldChange('workerCount', Math.max(0, parseInt(e.target.value, 10) || 0))}
-                className="bg-[#161920] border border-slate-800 rounded px-2 py-1 text-xs text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono"
+                className="bg-[#161920] border border-slate-800/50 rounded px-2 py-1 text-xs text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono"
               />
             </div>
             <div className="flex flex-col gap-1">
@@ -147,7 +147,7 @@ export default function CompanyCard({ company, globalSettings, onUpdate, onDelet
                 max="50"
                 value={company.workerActions}
                 onChange={(e) => handleFieldChange('workerActions', Math.max(0, parseInt(e.target.value, 10) || 0))}
-                className="bg-[#161920] border border-slate-800 rounded px-2 py-1 text-xs text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono"
+                className="bg-[#161920] border border-slate-800/50 rounded px-2 py-1 text-xs text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono"
               />
             </div>
           </div>
@@ -171,8 +171,8 @@ export default function CompanyCard({ company, globalSettings, onUpdate, onDelet
 
       {/* Automated Engine Controls */}
       {(company.mode === 'automated' || company.mode === 'both') && (
-        <div className="bg-[#0A0C10] border border-slate-800/80 rounded-lg p-3 flex flex-col gap-2.5">
-          <div className="flex items-center gap-1.5 border-b border-slate-800/60 pb-1.5">
+        <div className="bg-[#0A0C10] border border-slate-800/50 rounded-lg p-3 flex flex-col gap-2.5">
+          <div className="flex items-center gap-1.5 border-b border-slate-800/25 pb-1.5">
             <Cpu className="w-3.5 h-3.5 text-emerald-400" />
             <span className="text-xs font-bold text-slate-300">Automated Engine Configuration</span>
           </div>
@@ -184,7 +184,7 @@ export default function CompanyCard({ company, globalSettings, onUpdate, onDelet
                 id={`engine-level-${company.id}`}
                 value={company.engineLevel}
                 onChange={(e) => handleFieldChange('engineLevel', parseInt(e.target.value, 10))}
-                className="bg-[#161920] border border-slate-800 rounded px-2 py-1 text-xs text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer font-mono"
+                className="bg-[#161920] border border-slate-800/50 rounded px-2 py-1 text-xs text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer font-mono"
               >
                 {[1, 2, 3, 4, 5, 6, 7].map((lvl) => (
                   <option key={lvl} value={lvl}>
@@ -199,7 +199,7 @@ export default function CompanyCard({ company, globalSettings, onUpdate, onDelet
                 id={`region-override-${company.id}`}
                 value={company.regionBonus}
                 onChange={(e) => handleFieldChange('regionBonus', parseFloat(e.target.value))}
-                className="bg-[#161920] border border-slate-800 rounded px-2 py-1 text-xs text-slate-200 focus:outline-none cursor-pointer font-mono"
+                className="bg-[#161920] border border-slate-800/50 rounded px-2 py-1 text-xs text-slate-200 focus:outline-none cursor-pointer font-mono"
               >
                 <option value="0">0% Bonus</option>
                 <option value="0.25">+25% Bonus</option>
@@ -212,13 +212,13 @@ export default function CompanyCard({ company, globalSettings, onUpdate, onDelet
       )}
 
       {/* Outputs / Live Summary */}
-      <div className="mt-auto bg-[#0A0C10] border border-slate-800 rounded-lg p-3 flex flex-col gap-2.5">
+      <div className="mt-auto bg-[#0A0C10] border border-slate-800/50 rounded-lg p-3 flex flex-col gap-2.5">
         <div className="flex items-center justify-between">
           <span className="text-xs text-slate-400 font-medium">Daily Production Yield</span>
           <span className="text-xs font-mono font-bold text-indigo-400">{prodResult.productionPoints.toFixed(0)} PTS</span>
         </div>
 
-        <div className="flex items-center justify-between border-t border-slate-800 pt-2">
+        <div className="flex items-center justify-between border-t border-slate-800/25 pt-2">
           <div className="flex items-center gap-1.5">
             <Package className="w-3.5 h-3.5 text-indigo-400" />
             <span className="text-xs text-slate-300 font-bold">{itemConfig?.name}</span>
@@ -230,7 +230,7 @@ export default function CompanyCard({ company, globalSettings, onUpdate, onDelet
 
         {/* Recipe Needs */}
         {prodResult.inputsNeeded.length > 0 && (
-          <div className="border-t border-slate-800 pt-2 mt-0.5">
+          <div className="border-t border-slate-800/25 pt-2 mt-0.5">
             <div className="text-[10px] text-slate-500 font-semibold mb-1 uppercase tracking-wider">Required Inputs:</div>
             <div className="flex flex-col gap-1">
               {prodResult.inputsNeeded.map((inp) => {

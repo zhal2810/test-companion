@@ -1,0 +1,338 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft, Users, MapPin, Trophy, Coins, Swords, Landmark } from 'lucide-react';
+import { getCountries, getCountryRegions } from '../api/trackerApi';
+import { logger } from '../core/logger';
+import CountryFlag from './countries/CountryFlag';
+import TrackingPanel from './TrackingPanel';
+
+const INDONESIA_COUNTRY_ID = '6813b6d546e731854c7ac829';
+import { fmtCompact, fmtDate, fmtInt, fmtNum, slugify } from './countries/format';
+import type { CountryEntry, CountryRanking, RegionRow } from './countries/types';
+
+function StatBox({ label, value, sub, accent = 'text-slate-200' }: { label: string; value: string; sub?: string; accent?: string }) {
+  return (
+    <div className="bg-slate-900/40 border border-slate-800/50 rounded-lg px-2.5 py-2">
+      <div className="text-[8px] uppercase tracking-wider text-slate-500 font-bold">{label}</div>
+      <div className={`text-sm font-mono font-black ${accent}`}>{value}</div>
+      {sub && <div className="text-[9px] font-mono text-slate-500 mt-0.5">{sub}</div>}
+    </div>
+  );
+}
+
+function Section({ title, icon, children }: { title: string; icon: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section className="bg-[#0C0D13] border border-slate-800/50 rounded-xl p-3 md:p-4 space-y-2.5">
+      <div className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+        {icon}{title}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function refLabel(ref: { name: string | null; code: string | null; id: string } | null | undefined) {
+  if (!ref) return 'â€”';
+  return ref.name || ref.id.slice(0, 8);
+}
+
+function rankingLabel(key: string): string {
+  return key
+    .replace(/^country/, '')
+    .replace(/([A-Z])/g, ' $1')
+    .replace(/^./, (char) => char.toUpperCase())
+    .trim();
+}
+
+function RankingRow({ name, ranking }: { name: string; ranking: CountryRanking }) {
+  return (
+    <div className="flex items-center justify-between gap-2 border-b border-slate-800/25 py-1.5 last:border-0">
+      <span className="text-[11px] text-slate-300">{rankingLabel(name)}</span>
+      <span className="flex items-center gap-2 text-[10px] font-mono">
+        <span className="text-slate-200">{fmtNum(ranking.value, 2)}</span>
+        <span className="text-slate-500">rank {ranking.rank ?? 'â€”'}</span>
+        {ranking.tier && <span className="text-amber-400 uppercase text-[8px] font-bold">{ranking.tier}</span>}
+      </span>
+    </div>
+  );
+}
+
+export default function CountryDetailPanel() {
+  const { countryId } = useParams<{ countryId: string }>();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [countries, setCountries] = useState<CountryEntry[]>([]);
+  const [regions, setRegions] = useState<RegionRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+
+    (async () => {
+      const countryResult = await getCountries<{ countries?: CountryEntry[] }>();
+      if (cancelled) return;
+      if (!countryResult.success) {
+        logger.warn('API_REQUEST', 'load country detail failed', countryResult.details);
+        setError(countryResult.error || 'Gagal memuat data negara');
+        setCountries([]);
+        setLoading(false);
+        return;
+      }
+      setCountries(Array.isArray(countryResult.data.countries) ? countryResult.data.countries : []);
+
+      if (countryId) {
+        const regionResult = await getCountryRegions<{ regions?: RegionRow[] }>(countryId);
+        if (cancelled) return;
+        if (!regionResult.success) {
+          logger.warn('API_REQUEST', 'load country regions failed', regionResult.details);
+          setRegions([]);
+        } else {
+          setRegions(Array.isArray(regionResult.data.regions) ? regionResult.data.regions : []);
+        }
+      }
+      setLoading(false);
+    })().catch((loadError) => {
+      if (cancelled) return;
+      logger.error('SYS_ERROR', 'failed loading country detail', loadError);
+      setError('Gagal memuat data negara');
+      setLoading(false);
+    });
+
+    return () => { cancelled = true; };
+  }, [countryId]);
+
+  const country = useMemo(
+    () => countries.find((entry) => entry.id === countryId) || null,
+    [countries, countryId]
+  );
+
+  useEffect(() => {
+    if (loading || !country || !location.hash) return;
+    const element = document.getElementById(location.hash.slice(1));
+    if (element) element.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [loading, country, location.hash]);
+
+  if (loading) {
+    return <div className="max-w-5xl mx-auto py-16 text-center text-xs text-slate-500 animate-pulse">Memuat detail negaraâ€¦</div>;
+  }
+
+  if (error) {
+    return (
+      <div className="max-w-3xl mx-auto bg-rose-950/20 border border-rose-500/30 rounded-xl p-6 text-center space-y-3">
+        <div className="text-sm font-bold text-rose-300">{error}</div>
+        <Link to="/negara" className="inline-flex items-center gap-1 text-xs text-sky-400 hover:text-sky-300">
+          <ArrowLeft className="w-3.5 h-3.5" /> Kembali ke daftar negara
+        </Link>
+      </div>
+    );
+  }
+
+  if (!country) {
+    return (
+      <div className="max-w-3xl mx-auto bg-slate-900/40 border border-slate-800/50 rounded-xl p-6 text-center space-y-3">
+        <div className="text-sm font-bold text-white">Negara tidak ditemukan</div>
+        <div className="text-[11px] text-slate-500 font-mono">{countryId}</div>
+        <Link to="/negara" className="inline-flex items-center gap-1 text-xs text-sky-400 hover:text-sky-300">
+          <ArrowLeft className="w-3.5 h-3.5" /> Kembali ke daftar negara
+        </Link>
+      </div>
+    );
+  }
+
+  const alliance = country.alliance;
+  const allianceMembers = alliance?.members?.length ? alliance.members : country.mates;
+  const rankings = Object.entries(country.rankings || {}).sort(([a], [b]) => a.localeCompare(b));
+
+  return (
+    <div className="max-w-7xl mx-auto space-y-3">
+      <button
+        onClick={() => navigate('/negara')}
+        className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 hover:text-white cursor-pointer"
+      >
+        <ArrowLeft className="w-3.5 h-3.5" /> Daftar negara
+      </button>
+
+      <div className="bg-[#0C0D13] border border-slate-800/50 rounded-2xl p-4 md:p-5">
+        <div className="flex items-start justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-3 min-w-0">
+            <CountryFlag code={country.code} name={country.name} className="w-10 h-8" />
+            <div className="min-w-0">
+              <h1 className="text-xl md:text-2xl font-extrabold text-white truncate">{country.name}</h1>
+              <div className="text-[10px] text-slate-500 font-mono flex flex-wrap gap-x-3 gap-y-0.5">
+                <span>{country.code ? country.code.toUpperCase() : 'NO CODE'}</span>
+                <span>{country.govType || 'â€”'}</span>
+                <span>{country.id}</span>
+              </div>
+            </div>
+          </div>
+          <div className="text-right text-[10px] text-slate-500">
+            <div>Updated</div>
+            <div className="font-mono text-slate-300">{fmtDate(country.updatedAt || country.capturedAt)}</div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 mt-4">
+          <StatBox label="Wealth (money)" value={fmtCompact(country.wealth)} sub={country.wealthRank ? `rank ${country.wealthRank}` : undefined} accent="text-amber-300" />
+          <StatBox label="Dev avg" value={fmtNum(country.dev)} sub={`core ${fmtNum(country.coreDev)}`} />
+          <StatBox label="Pop" value={fmtInt(country.pop)} />
+          <StatBox label="Active" value={fmtInt(country.active)} />
+          <StatBox label="Pajak emp/Mkt/Mgr" value={`${fmtNum(country.taxIncome, 2)} / ${fmtNum(country.taxMarket, 2)} / ${fmtNum(country.taxSelf, 2)}`} />
+          <StatBox label="Wealth / capita" value={fmtCompact(country.wealthPerCapita)} />
+        </div>
+      </div>
+
+      <Section title={`Resource (${country.resources?.length || 0})`} icon={<MapPin className="w-3.5 h-3.5 text-emerald-400" />}>
+        {country.resources?.length ? (
+          <div className="space-y-2">
+            {country.resources.map((resource) => (
+              <div key={resource.name} id={`resource-${slugify(resource.name)}`} className="scroll-mt-24 bg-slate-900/40 border border-slate-800/50 rounded-lg p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-emerald-300">{resource.name}</span>
+                  <span className="text-[9px] text-slate-500 font-mono">{resource.regions.length} region</span>
+                </div>
+                <div className="flex flex-wrap gap-1 mt-1.5">
+                  {resource.regions.length ? resource.regions.map((region) => (
+                    <span key={region.id} className="text-[9px] font-mono bg-slate-950/70 border border-slate-800/50 rounded px-1.5 py-0.5 text-slate-300" title={region.id}>
+                      {region.name || region.id.slice(0, 8)}
+                    </span>
+                  )) : <span className="text-[10px] text-slate-600">Tidak ada region.</span>}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : <div className="text-[11px] text-slate-600">Tidak ada strategic resource.</div>}
+      </Section>
+
+      <Section title={`Aliansi${alliance ? ` â€” ${alliance.name}` : ''}`} icon={<Users className="w-3.5 h-3.5 text-sky-400" />}>
+        {alliance ? (
+          <>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <StatBox label="Alliance ID" value={alliance.id.slice(0, 10)} sub={alliance.id} />
+              <StatBox label="Leader" value={alliance.leader ? alliance.leader.slice(0, 10) : 'â€”'} sub={alliance.leader || undefined} />
+              <StatBox label="Dev avg" value={fmtNum(alliance.averageDevelopment)} sub={`core ${fmtNum(alliance.coreDevelopment)}`} />
+              <StatBox label="Members" value={fmtInt(alliance.memberCount)} sub={`loot ${fmtNum(alliance.lootChance)}%`} />
+            </div>
+            <div className="flex flex-wrap gap-3 text-[10px] text-slate-500 font-mono">
+              <span>scheme {alliance.scheme || 'â€”'}</span>
+              <span>map {alliance.mapAccent || 'â€”'}</span>
+              <span>created {fmtDate(alliance.createdAt)}</span>
+              <span>updated {fmtDate(alliance.updatedAt)}</span>
+            </div>
+            <div className="flex flex-wrap gap-1 mt-1">
+              {allianceMembers.length ? allianceMembers.map((member) => (
+                <span key={member.id} className="inline-flex items-center gap-1 text-[10px] bg-slate-900 border border-slate-800/50 rounded-full px-2 py-0.5 text-slate-300">
+                  <CountryFlag code={member.code} name={member.name || ''} />
+                  {member.name || member.id.slice(0, 8)}
+                  {member.averageDevelopment != null && <span className="text-slate-500 font-mono">{fmtNum(member.averageDevelopment, 1)}</span>}
+                  {member.suspended && <span className="text-rose-400 font-bold">suspend</span>}
+                </span>
+              )) : <span className="text-[11px] text-slate-600">Tidak ada anggota.</span>}
+            </div>
+          </>
+        ) : <div className="text-[11px] text-slate-600">Tanpa aliansi.</div>}
+      </Section>
+
+      <Section title="Rankings" icon={<Trophy className="w-3.5 h-3.5 text-amber-400" />}>
+        {rankings.length ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6">
+            {rankings.map(([key, ranking]) => <RankingRow key={key} name={key} ranking={ranking} />)}
+          </div>
+        ) : <div className="text-[11px] text-slate-600">Tidak ada ranking.</div>}
+      </Section>
+
+      <Section title="Income" icon={<Coins className="w-3.5 h-3.5 text-emerald-400" />}>
+        {country.income ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <StatBox label="Development" value={fmtNum(country.income.development, 4)} />
+            <StatBox label="Strategic bonus" value={fmtNum(country.income.strategicResourcesBonus, 4)} />
+            <StatBox label="Employee tax" value={fmtNum(country.income.employeeIncomeTax, 4)} />
+            <StatBox label="Manager tax" value={fmtNum(country.income.managerIncomeTax, 4)} />
+            <StatBox label="Gov type" value={fmtNum(country.income.govType, 4)} />
+            <StatBox label="Total" value={fmtNum(country.income.total, 4)} accent="text-emerald-300" />
+          </div>
+        ) : <div className="text-[11px] text-slate-600">Tidak ada data income.</div>}
+      </Section>
+
+      <Section title="Diplomasi" icon={<Swords className="w-3.5 h-3.5 text-rose-400" />}>
+        <div className="space-y-2 text-[11px]">
+          <div>
+            <span className="text-slate-500">Musuh: </span>
+            {country.enemy ? (
+              <span className="inline-flex items-center gap-1 text-rose-300 font-bold"><CountryFlag code={country.enemy.code} name={country.enemy.name || ''} />{refLabel(country.enemy)}</span>
+            ) : <span className="text-slate-600">â€”</span>}
+          </div>
+          <div>
+            <span className="text-slate-500">Defensive pacts ({country.pacts.length}): </span>
+            {country.pacts.length ? country.pacts.map((pact) => (
+              <span key={pact.id} className="inline-flex items-center gap-1 mr-1 mb-1 bg-slate-900 border border-slate-800/50 rounded-full px-2 py-0.5 text-slate-300">
+                <CountryFlag code={pact.code} name={pact.name || ''} />{refLabel(pact)}
+              </span>
+            )) : <span className="text-slate-600">â€”</span>}
+          </div>
+          <div>
+            <span className="text-slate-500">Wars with ({country.warsWith.length}): </span>
+            {country.warsWith.length ? country.warsWith.map((target) => (
+              <span key={target.id} className="inline-flex items-center gap-1 mr-1 mb-1 bg-rose-950/20 border border-rose-500/20 rounded-full px-2 py-0.5 text-rose-300">
+                <CountryFlag code={target.code} name={target.name || ''} />{refLabel(target)}
+              </span>
+            )) : <span className="text-slate-600">â€”</span>}
+          </div>
+          <div className="text-slate-500">Non-aggression until: <span className="font-mono text-slate-300">{fmtDate(country.nonAggressionUntil)}</span></div>
+        </div>
+      </Section>
+
+      <Section title="Internal" icon={<Landmark className="w-3.5 h-3.5 text-slate-400" />}>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+          <div className="bg-slate-900/40 border border-slate-800/50 rounded-lg p-2 space-y-1">
+            <div><span className="text-slate-500">Ruling party: </span><span className="font-mono text-slate-300">{country.rulingParty || 'â€”'}</span></div>
+            <div><span className="text-slate-500">Scheme: </span><span className="font-mono text-slate-300">{country.scheme || 'â€”'}</span></div>
+            <div><span className="text-slate-500">Map accent: </span><span className="font-mono text-slate-300">{country.mapAccent || 'â€”'}</span></div>
+            <div><span className="text-slate-500">Org count: </span><span className="font-mono text-slate-300">{country.orgs.length}</span></div>
+          </div>
+          <div className="bg-slate-900/40 border border-slate-800/50 rounded-lg p-2 space-y-1">
+            <div className="text-slate-500">Unrest</div>
+            <pre className="text-[9px] font-mono text-slate-300 whitespace-pre-wrap break-words">{country.unrest ? JSON.stringify(country.unrest, null, 2) : 'â€”'}</pre>
+          </div>
+        </div>
+      </Section>
+
+      {countryId === INDONESIA_COUNTRY_ID && (
+        <Section title="Kalkulator FIFO (Indonesia)" icon={<Coins className="w-3.5 h-3.5 text-emerald-400" />}>
+          <TrackingPanel countryId={countryId} />
+        </Section>
+      )}
+
+      <Section title="Regions" icon={<MapPin className="w-3.5 h-3.5 text-sky-400" />}>
+        {regions.length ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            {regions.map((region) => (
+              <div key={region.region_id} className="bg-slate-900/40 border border-slate-800/50 rounded-lg px-2 py-1.5 text-[10px] flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-slate-200 font-bold truncate">{region.name || region.region_id.slice(0, 8)}</div>
+                  <div className="text-slate-500 font-mono truncate">
+                    {region.code || 'â€”'} Â· {region.biome || 'â€”'} Â· {region.climate || 'â€”'}
+                  </div>
+                </div>
+                <div className="text-right font-mono text-slate-400 shrink-0">
+                  <div>dev {fmtNum(region.development, 1)}</div>
+                  <div>pop {fmtInt(region.current_population)}</div>
+                  <div>{region.deposit_type || 'no resource'}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : <div className="text-[11px] text-slate-600">Tidak ada data region.</div>}
+      </Section>
+
+      <details className="bg-[#0C0D13] border border-slate-800/50 rounded-xl p-3">
+        <summary className="text-[10px] font-bold text-slate-400 uppercase tracking-wider cursor-pointer">Raw data (all_countries.csv)</summary>
+        <pre className="mt-2 text-[9px] font-mono text-slate-400 overflow-x-auto whitespace-pre-wrap break-words">
+          {JSON.stringify(country.raw || country, null, 2)}
+        </pre>
+      </details>
+    </div>
+  );
+}

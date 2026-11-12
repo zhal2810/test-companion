@@ -32,6 +32,7 @@ export const ITEM_NAMES: Record<string, string> = {
 function deriveName(code: string): string {
   return code
     .replace(/([A-Z])/g, ' $1')
+    .replace(/([a-zA-Z])(\d)/g, '$1 $2')
     .replace(/^./, (c) => c.toUpperCase())
     .trim();
 }

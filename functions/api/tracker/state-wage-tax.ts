@@ -109,6 +109,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     const incomeTaxEstimate = wageBase * 0.7 * taxIncome;
     const foreignEstimate = wageBase * 0.3 * taxIncome;
     const managerEstimate = wageBase * 0.2 * taxManager; // Asumsi 20% basis
+    const nowIso = new Date().toISOString();
 
     // TODO: Simpan ke DB lewat sbUpsertNew atau langsung di RPC
     return Response.json(

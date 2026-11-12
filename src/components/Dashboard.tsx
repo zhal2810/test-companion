@@ -13,6 +13,7 @@ import CombatUnitOptimizer from './CombatUnitOptimizer';
 import PlayerLocations from './PlayerLocations';
 import Logo from './Logo';
 import { Wallet, Building2, ChartCandlestick, Settings, ChevronRight, FileText, RefreshCw, LogIn, AlertCircle, Newspaper, Calculator, Swords, Target, MapPin, Flag, User, Percent } from 'lucide-react';
+import { logger } from '../core/logger';
 import { motion, AnimatePresence } from 'motion/react';
 import { DEFAULT_TOKEN, DEFAULT_USER_ID, DEFAULT_USERNAME, SHOW_ONLY_MARKET } from '../config/appDefaults';
 
@@ -61,7 +62,9 @@ export default function Dashboard() {
       if (res.success && wealth) {
         setPlayerWealth(wealth);
       } else {
-        console.warn('[Dashboard] stats.wealth tidak ditemukan. Keys di stats:', res.data?.stats ? Object.keys(res.data.stats) : 'stats kosong/null');
+        logger.warn('API_RESPONSE', 'stats.wealth tidak ditemukan', {
+          statsKeys: res.data?.stats ? Object.keys(res.data.stats) : 'stats kosong/null',
+        });
       }
     })();
   }, [config?.userId, config?.token]);
@@ -103,8 +106,8 @@ export default function Dashboard() {
     if (Math.abs(diffX) > 90 && Math.abs(diffX) > Math.abs(diffY) * 2) {
       const isMobile = typeof window !== 'undefined' && window.matchMedia('(max-width: 639px)').matches;
       const tabs: typeof activeTab[] = isMobile
-        ? ['market', 'bonus', 'tracking', 'negara']
-        : ['company', 'transaction', 'market', 'location', 'bonus', 'optimizer', 'news', 'tracking', 'battle', 'negara', 'akun'];
+        ? ['market', 'tracking', 'negara']
+        : ['company', 'transaction', 'market', 'location', 'optimizer', 'news', 'tracking', 'battle', 'negara', 'akun'];
       const currentIndex = tabs.indexOf(activeTab);
       
       if (diffX > 0) {
@@ -180,10 +183,7 @@ export default function Dashboard() {
     setTxLoading(true);
 
     try {
-      // tradingOrder.getPlayerOrderHistory TIDAK ADA di API WarEra (404).
-      // Endpoint resmi utk riwayat transaksi/order milik user adalah
-      // transaction.getPaginatedTransactions, dengan paginasi berbasis
-      // cursor (bukan page number).
+      
       const res = await fetchWarera('transaction.getPaginatedTransactions', {
         userId: config.userId,
         limit: perPage,
@@ -276,7 +276,7 @@ export default function Dashboard() {
     <div className="h-[100dvh] md:h-auto md:min-h-screen overflow-hidden md:overflow-visible flex flex-col bg-[#07080D] text-slate-200 font-sans selection:bg-emerald-500/20 selection:text-emerald-400">
       
       {/* HEADER + NAV (satu blok tetap di mobile) */}
-      <header className="shrink-0 sticky top-0 z-40 bg-[#090A0E]/95 backdrop-blur-md border-b border-slate-800/80 pt-[env(safe-area-inset-top)] md:pt-3.5">
+      <header className="shrink-0 sticky top-0 z-40 bg-[#090A0E]/95 backdrop-blur-md border-b border-slate-800/25 pt-[env(safe-area-inset-top)] md:pt-3.5">
         <div className="px-3 md:px-8 py-2 md:pb-3.5 flex items-center justify-between gap-2">
         
         {/* LOGO */}
@@ -286,7 +286,6 @@ export default function Dashboard() {
             <h1 className="text-xs sm:text-sm font-bold tracking-tight text-white uppercase flex items-center gap-1.5 truncate">
               <span>WarEra <span className="hidden xs:inline">Companion</span></span> 
             </h1>
-            <p className="hidden sm:block text-[10px] text-slate-500 font-mono">Companion</p>
           </div>
         </div>
 
@@ -296,7 +295,7 @@ export default function Dashboard() {
             {config ? (
               <button 
                 onClick={() => setIsConfigOpen(true)}
-                className="bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 rounded-lg py-1.5 px-2.5 flex items-center gap-2 text-xs transition duration-200 cursor-pointer max-w-[150px] sm:max-w-none"
+                className="bg-slate-900 hover:bg-slate-800 border border-slate-800/50 hover:border-slate-700 rounded-lg py-1.5 px-2.5 flex items-center gap-2 text-xs transition duration-200 cursor-pointer max-w-[150px] sm:max-w-none"
               >
                 {config.user?.avatarUrl ? (
                   <img src={config.user.avatarUrl} alt="" loading="lazy" decoding="async" className="w-4 h-4 rounded-full border border-emerald-500/20 object-cover shrink-0" />
@@ -322,7 +321,7 @@ export default function Dashboard() {
         )}
         </div>
 
-        <nav className="sm:hidden flex items-stretch border-t border-slate-800/60 w-full">
+        <nav className="sm:hidden flex items-stretch border-t border-slate-800/25 w-full">
           {(
             SHOW_ONLY_MARKET ? [
               { id: 'market', label: 'Market', icon: <ChartCandlestick className="w-4 h-4" /> },
@@ -361,7 +360,7 @@ export default function Dashboard() {
       >
 
         {/* PROFILE PROMPT FOR DISCONNECTED STATES - hidden jika SHOW_ONLY_MARKET */}
-        {!SHOW_ONLY_MARKET && !config && (
+        {!SHOW_ONLY_MARKET && !config?.userId && (
           <div className="bg-gradient-to-r from-emerald-950/20 via-slate-950/20 to-slate-950/20 border border-emerald-500/25 rounded-xl p-5 md:p-6 flex items-start gap-4 animate-fade-in shadow-xl">
             <AlertCircle className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
             <div className="flex-1 space-y-1.5">
@@ -388,7 +387,7 @@ export default function Dashboard() {
             onTouchStart={handleTouchStart}
             onTouchMove={handleTouchMove}
             onTouchEnd={handleTouchEnd}
-            className="hidden sm:flex border-b border-slate-800/80 gap-1 overflow-x-auto scrollbar-none flex-nowrap touch-pan-y"
+            className="hidden sm:flex border-b border-slate-800/25 gap-1 overflow-x-auto scrollbar-none flex-nowrap touch-pan-y"
           >
             <TabButton 
               active={activeTab === 'company'} 
@@ -452,7 +451,7 @@ export default function Dashboard() {
             />
           </div>
         ) : (
-          <div className="hidden sm:flex border-b border-slate-800/80 overflow-x-auto scrollbar-none flex-nowrap">
+          <div className="hidden sm:flex border-b border-slate-800/25 overflow-x-auto scrollbar-none flex-nowrap">
             <TabButton 
               active={activeTab === 'market'} 
               onClick={() => setActiveTab('market')}
@@ -464,12 +463,6 @@ export default function Dashboard() {
               onClick={() => setActiveTab('location')}
               label="Lokasi"
               icon={<MapPin className="w-4 h-4" />}
-            />
-            <TabButton 
-              active={activeTab === 'bonus'} 
-              onClick={() => setActiveTab('bonus')}
-              label="Bonus"
-              icon={<Percent className="w-4 h-4" />}
             />
             <TabButton 
               active={activeTab === 'tracking'} 
@@ -586,8 +579,9 @@ export default function Dashboard() {
   >
               {activeTab === 'company' && (
                 <CompanyAnalysis 
-                  userId={config?.userId} 
+                  userId={akunSearchId ?? config?.userId} 
                   token={config?.token} 
+                  isSelf={!akunSearchId || akunSearchId === config?.userId}
                 />
               )}
 
@@ -598,7 +592,7 @@ export default function Dashboard() {
                   <WealthSummary wealth={playerWealth} />
 
                   {!config?.token ? (
-                    <div className="bg-[#12141C] border border-dashed border-slate-800 rounded-xl p-8 text-center">
+                    <div className="bg-[#12141C] border border-dashed border-slate-800/50 rounded-xl p-8 text-center">
                       <Wallet className="w-10 h-10 text-slate-600 mx-auto mb-2.5" />
                       <h3 className="text-sm font-bold text-slate-300">Rincian Buku Besar butuh API Token</h3>
                       <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
@@ -618,13 +612,13 @@ export default function Dashboard() {
                     <>
                       {/* LEDGER PAGINATION CONTROLS */}
                       {config?.userId && transactions.length > 0 && (
-                        <div className="flex justify-between items-center bg-[#0C0D13] p-3 border border-slate-800/60 rounded-xl flex-wrap gap-2">
+                        <div className="flex justify-between items-center bg-[#0C0D13] p-3 border border-slate-800/50 rounded-xl flex-wrap gap-2">
                           <div className="flex gap-2 items-center">
                             <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Periode:</span>
                             <select
                               value={weekOffset}
                               onChange={(e) => setWeekOffset(Number(e.target.value))}
-                              className="bg-[#08090C] text-slate-300 border border-slate-800 hover:border-slate-700 rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer outline-none"
+                              className="bg-[#08090C] text-slate-300 border border-slate-800/50 hover:border-slate-700 rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer outline-none"
                             >
                               <option value={0}>7 Hari Terakhir</option>
                               <option value={1}>Minggu Lalu (7–14 hr)</option>
@@ -638,7 +632,7 @@ export default function Dashboard() {
                             <select
                               value={txTypeFilter}
                               onChange={(e) => setTxTypeFilter(e.target.value)}
-                              className="bg-[#08090C] text-slate-300 border border-slate-800 hover:border-slate-700 rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer outline-none"
+                              className="bg-[#08090C] text-slate-300 border border-slate-800/50 hover:border-slate-700 rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer outline-none"
                             >
                               <option value="all">Semua Tipe</option>
                               <option value="trade">Trading (Beli/Jual)</option>
@@ -674,7 +668,7 @@ export default function Dashboard() {
                           <button
                             onClick={handleLoadMore}
                             disabled={txLoading}
-                            className="inline-flex items-center gap-1.5 bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800/80 text-slate-300 font-semibold px-5 py-2.5 rounded-xl transition duration-200 text-xs cursor-pointer shadow-md"
+                            className="inline-flex items-center gap-1.5 bg-slate-900 border border-slate-800/50 hover:border-slate-700 hover:bg-slate-800/80 text-slate-300 font-semibold px-5 py-2.5 rounded-xl transition duration-200 text-xs cursor-pointer shadow-md"
                           >
                             {txLoading ? (
                               <>
@@ -696,10 +690,6 @@ export default function Dashboard() {
 
               {activeTab === 'location' && (
                 <PlayerLocations token={config?.token} />
-              )}
-
-              {activeTab === 'bonus' && (
-                <ProductionBonusMap token={config?.token} />
               )}
 
               {activeTab === 'optimizer' && (
@@ -758,7 +748,7 @@ interface TabButtonProps {
 }
 
 function TabButton({ active, onClick, label, icon }: TabButtonProps) {
-  const borderClass = active ? 'border-emerald-500 text-emerald-400 font-bold bg-[#0D1016]' : 'border-transparent text-slate-400 hover:text-slate-200 hover:border-slate-800';
+  const borderClass = active ? 'border-emerald-500 text-emerald-400 font-bold bg-[#0D1016]' : 'border-transparent text-slate-400 hover:text-slate-200 hover:border-slate-800/25';
   const ref = React.useRef<HTMLButtonElement>(null);
 
   // Tab aktif selalu di-scroll ke area terlihat (penting di mobile sempit).

@@ -49,7 +49,7 @@ interface CandleChartProps {
   errorMsg: string;
   tf: string;
   setTf: (tf: string) => void;
-  source?: 'own' | 'pulse' | 'series' | null;
+  source?: 'own' | 'pulse' | 'series' | 'dummy' | null;
   buyLevels?: OrderBookLevel[];
   sellLevels?: OrderBookLevel[];
 }
@@ -130,7 +130,7 @@ export default function CandleChart({
       timeScale: {
         timeVisible: true,
         secondsVisible: false,
-        tickMarkFormatter: (time) => {
+        tickMarkFormatter: (time: any) => {
           if (typeof time !== 'number') return null;
           return formatWIB(time);
         },
@@ -291,7 +291,7 @@ export default function CandleChart({
           <button
             onClick={() => setShowMA(v=>!v)}
             title="Toggle MA9/21/20 overlay"
-            className={`text-[10px] font-bold px-2 py-1 rounded border transition cursor-pointer ${showMA ? 'bg-amber-500/15 text-amber-400 border-amber-500/30' : 'bg-slate-900 text-slate-500 border-slate-800'}`}
+            className={`text-[10px] font-bold px-2 py-1 rounded border transition cursor-pointer ${showMA ? 'bg-amber-500/15 text-amber-400 border-amber-500/30' : 'bg-slate-900 text-slate-500 border-slate-800/50'}`}
           >
             MA
           </button>
@@ -311,74 +311,10 @@ export default function CandleChart({
             {errorMsg}
           </div>
         ) : (
-          <>
-            <div
-              ref={containerRef}
-              className="w-full"
-            />
-            {!loading && !errorMsg && (
-              <div className="mt-2 border-t border-slate-800/50 pt-2">
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Daftar Order</span>
-                  <span className="text-[8px] text-slate-600 font-mono">5 level / sisi</span>
-                </div>
-
-                {/* PERCENTAGE BAR */}
-                <div className="flex items-center gap-2 mb-1.5">
-                  <div className="flex-1 h-2 rounded-full overflow-hidden flex bg-[#0A0C10] border border-slate-800">
-                    <div className="bg-emerald-500/80 transition-all duration-500" style={{ width: `${bidPct}%` }} />
-                    <div className="bg-rose-500/80 transition-all duration-500" style={{ width: `${offerPct}%` }} />
-                  </div>
-                  <span className="text-[9px] font-mono font-bold whitespace-nowrap">
-                    <span className="text-emerald-400">{bidPct.toFixed(0)}%</span>
-                    <span className="text-slate-600"> · </span>
-                    <span className="text-rose-400">{offerPct.toFixed(0)}%</span>
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4 font-mono">
-                  {/* BUY SIDE */}
-                  <div>
-                    <div className="text-[8px] uppercase text-emerald-500/80 font-bold mb-0.5">Buy (Bid)</div>
-                    {bidLevels.length === 0 && <div className="text-[8.5px] text-slate-600">—</div>}
-                    {bidLevels.map((level, i) => (
-                      <div key={i} className="relative flex items-center justify-between text-[9.5px] leading-[1.45] text-emerald-400">
-                        <div className="absolute inset-y-0 right-0 bg-emerald-500/10" style={{ width: `${(level.quantity / maxBidQty) * 100}%` }} />
-                        <span className="relative">{formatPrice(level.price)}</span>
-                        <span className="relative text-[8.5px] text-emerald-500/80">{formatCompactQty(level.quantity)}</span>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* SELL SIDE */}
-                  <div>
-                    <div className="text-[8px] uppercase text-rose-500/80 font-bold mb-0.5">Sell (Offer)</div>
-                    {offerLevels.length === 0 && <div className="text-[8.5px] text-slate-600">—</div>}
-                    {offerLevels.map((level, i) => (
-                      <div key={i} className="relative flex items-center justify-between text-[9.5px] leading-[1.45] text-rose-400">
-                        <div className="absolute inset-y-0 right-0 bg-rose-500/10" style={{ width: `${(level.quantity / maxOfferQty) * 100}%` }} />
-                        <span className="relative">{formatPrice(level.price)}</span>
-                        <span className="relative text-[8.5px] text-rose-500/80">{formatCompactQty(level.quantity)}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* TOTALS */}
-                <div className="flex justify-between mt-1 pt-1 border-t border-slate-800/50 text-[9px] font-mono">
-                  <span className="text-slate-500">Bid vol <span className="text-emerald-400 font-bold">{formatCompactQty(bidVolume)}</span></span>
-                  <span className="text-slate-500">Offer vol <span className="text-rose-400 font-bold">{formatCompactQty(offerVolume)}</span></span>
-                </div>
-              </div>
-            )}
-            {showMA && (
-              <div className="flex gap-3 mt-1.5 text-[9px] font-mono">
-                <span className="flex items-center gap-1"><span className="w-3 h-0.5 bg-amber-400 inline-block"/> MA9</span>
-                <span className="flex items-center gap-1"><span className="w-3 h-0.5 bg-blue-400 inline-block"/> MA21</span>
-                <span className="flex items-center gap-1"><span className="w-3 h-0.5 bg-slate-300 inline-block border-dashed"/> MA20</span>
-              </div>
-            )}
-          </>
+          <div
+            ref={containerRef}
+            className="w-full"
+          />
         )}
       </div>
 

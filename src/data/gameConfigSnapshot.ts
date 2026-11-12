@@ -1,4 +1,4 @@
-// Snapshot otoritatif dari gameConfig.getGameConfig -> items (diambil 2026-08-14).
+// Snapshot otoritatif dari gameConfig.getGameConfig -> items (diverifikasi ulang 2026-11-07).
 // Dipakai sebagai data bawaan aplikasi; bisa di-refresh runtime lewat refreshGameConfig().
 // IconComponent (ref React) sengaja dibuang karena tidak bisa diserialisasi.
 

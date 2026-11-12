@@ -1,4 +1,5 @@
 import React from 'react';
+import { logger } from '../core/logger';
 
 interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -22,8 +23,7 @@ export default class ErrorBoundary extends React.Component<ErrorBoundaryProps, E
   }
 
   componentDidCatch(error: Error): void {
-    // eslint-disable-next-line no-console
-    console.error(`[ErrorBoundary:${this.props.label || 'section'}]`, error);
+    logger.error('SYS_ERROR', `ErrorBoundary:${this.props.label || 'section'}`, error);
   }
 
   render(): React.ReactNode {

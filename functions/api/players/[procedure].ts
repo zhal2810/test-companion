@@ -1,16 +1,30 @@
 // functions/api/players/[procedure].ts
-// Cloudflare Pages Function: proxy ke API WarEra.
-// Utama: api2.warera.io LANGSUNG (key user via X-API-Key, fallback
-// OWNER_API_TOKEN server agar gov tanpa token tetap bisa). Gagal ->
-// community proxy warera.realmarijn.nl (cadangan, tanpa key).
-import { callCommunity } from '../_shared/community';
+// Cloudflare Pages Function: proxy ke API resmi WarEra (api2.warera.io).
+// Strategi autentikasi:
+//   1. X-API-Key dari klien (user token) — didahulukan.
+//   2. OWNER_API_TOKEN dari env server — fallback jika klien tidak bawa key.
+//   3. Tanpa key (prosedur publik) — jika kedua di atas tidak ada.
+// TIDAK ada fallback ke community (realmarijn.nl). 100% Official API.
+
 import { callApi2, getOwnerToken } from '../_shared/api2';
+
+// ─── Konstanta ────────────────────────────────────────────────────────────────
 
 const ALLOWED_ORIGINS = [
   'https://test-companion.pages.dev',
   'http://localhost:5173',
   'http://localhost:3000',
 ];
+
+// Prosedur yang WAJIB punya token (private endpoint) — 401 tanpa key.
+// Jangan coba-coba tanpa key agar tidak spam 401.
+const PRIVATE_PROCEDURES = new Set([
+  'transaction.getPaginatedTransactions',
+  'inventoryAccount.getInventoryAccounts',
+  'userAccount.getAccount',
+]);
+
+// ─── Helper CORS ──────────────────────────────────────────────────────────────
 
 function getCorsHeaders(request: Request): Record<string, string> {
   const origin = request.headers.get('origin') || '';
@@ -22,68 +36,134 @@ function getCorsHeaders(request: Request): Record<string, string> {
   };
 }
 
+// ─── Helper: parse input dari GET / POST ─────────────────────────────────────
+
+function parseQueryStringInput(url: URL): Record<string, unknown> {
+  const raw = Object.fromEntries(url.searchParams.entries());
+  const result: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const trimmed = v.trim();
+    if (trimmed === 'true' || trimmed === 'false') {
+      result[k] = trimmed === 'true';
+    } else {
+      const n = Number(trimmed);
+      result[k] = Number.isNaN(n) || trimmed === '' ? trimmed : n;
+    }
+  }
+  return result;
+}
+
+async function parseBodyInput(request: Request): Promise<Record<string, unknown>> {
+  try {
+    const body: unknown = await request.json();
+    if (body && typeof body === 'object' && !Array.isArray(body)) {
+      const b = body as Record<string, unknown>;
+      return (b.input && typeof b.input === 'object') ? b.input as Record<string, unknown> : b;
+    }
+  } catch {
+    // Body kosong atau bukan JSON — abaikan, kembalikan objek kosong.
+  }
+  return {};
+}
+
+// ─── Helper: validasi procedure name ─────────────────────────────────────────
+
+function validateProcedure(procedure: string): boolean {
+  // Format valid: "namespace.methodName" (alfanumerik + titik + camelCase)
+  return /^[a-zA-Z][a-zA-Z0-9]*\.[a-zA-Z][a-zA-Z0-9]*$/.test(procedure);
+}
+
+// ─── Handler: OPTIONS (CORS preflight) ───────────────────────────────────────
+
+function handleOptions(request: Request): Response {
+  return new Response(null, { status: 204, headers: getCorsHeaders(request) });
+}
+
+// ─── Handler: panggil API dengan strategi key ─────────────────────────────────
+
+async function callWithKeyStrategy(
+  procedure: string,
+  input: Record<string, unknown>,
+  callerKey: string,
+  ownerKey: string,
+): Promise<{ result: unknown } | null> {
+  const isPrivate = PRIVATE_PROCEDURES.has(procedure);
+  const effectiveKey = callerKey || ownerKey;
+
+  // [AUTH_REFUSED] — Blok awal jika prosedur privat tanpa key apapun.
+  if (isPrivate && !effectiveKey) {
+    console.warn(`[AUTH_REFUSED] [players] ${procedure} — private endpoint, no key`);
+    return null;
+  }
+
+  console.log(`[API_REQUEST] [players] ${procedure} key:${callerKey ? 'user' : effectiveKey ? 'owner' : 'none'}`);
+  const result = await callApi2(procedure, input, effectiveKey || null);
+  if (result) return result;
+
+  // Jika key user ditolak, coba owner key sebagai fallback internal.
+  if (callerKey && ownerKey && ownerKey !== callerKey) {
+    console.log(`[API_REQUEST] [players] ${procedure} retry dgn owner key`);
+    const retried = await callApi2(procedure, input, ownerKey, 12000);
+    if (retried) return retried;
+  }
+
+  return null;
+}
+
+// ─── Main Handler ─────────────────────────────────────────────────────────────
+
 export const onRequest: PagesFunction = async (context) => {
   const { request, params } = context;
+  const env = (context as any)?.env || {};
   const procedure = params.procedure as string;
   const url = new URL(request.url);
+  const headers = getCorsHeaders(request);
 
-  if (request.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: getCorsHeaders(request) });
+  if (request.method === 'OPTIONS') return handleOptions(request);
+
+  // [VALIDATION_ERR] — Tolak procedure name yang tidak valid.
+  if (!validateProcedure(procedure)) {
+    console.warn(`[VALIDATION_ERR] [players] procedure tidak valid: "${procedure}"`);
+    return Response.json(
+      { success: false, error: `Nama prosedur tidak valid: ${procedure}`, code: 400 },
+      { status: 400, headers },
+    );
   }
 
-  console.log(`[CF Proxy players] ${request.method} procedure: ${procedure}`);
+  const input = request.method === 'GET'
+    ? parseQueryStringInput(url)
+    : await parseBodyInput(request);
 
-  let rawInput: Record<string, any> = {};
-  if (request.method === 'GET') {
-    rawInput = Object.fromEntries(url.searchParams.entries());
-  } else {
-    try {
-      const body = await request.json().catch(() => ({}));
-      rawInput = (body as any)?.input ?? body ?? {};
-    } catch { rawInput = {}; }
-  }
-
-  const input: Record<string, any> = { ...rawInput };
-  for (const key in input) {
-    if (typeof input[key] === 'string' && input[key].trim() !== '') {
-      const v = input[key].trim().toLowerCase();
-      if (v === 'true' || v === 'false') {
-        input[key] = v === 'true';
-      } else {
-        const num = Number(input[key]);
-        if (!Number.isNaN(num)) input[key] = num;
-      }
-    }
-  }
+  const callerKey = request.headers.get('X-API-Key') || '';
+  const ownerKey = getOwnerToken(env) || '';
 
   try {
-    // Key user didahulukan; kalau pengunjung tidak bawa, pakai owner token.
-    const callerKey = request.headers.get('X-API-Key') || '';
-    const ownerKey = getOwnerToken((context as any)?.env || {}) || '';
-    const key = callerKey || ownerKey;
-    console.log(`[CF Proxy players] ${procedure} key: ${callerKey ? 'user' : key ? 'owner' : 'NONE'}`);
-    let direct = await callApi2(procedure, input, key);
-    // Key user ditolak auth (401/403) -> coba owner key sebelum community.
-    if (!direct && callerKey && ownerKey && ownerKey !== callerKey) {
-      console.log(`[CF Proxy players] ${procedure} retry dgn owner key`);
-      direct = await callApi2(procedure, input, ownerKey, 12000);
+    const result = await callWithKeyStrategy(procedure, input, callerKey, ownerKey);
+
+    if (result) {
+      return Response.json(result, { status: 200, headers });
     }
-    if (direct) {
-      return Response.json(direct, { status: 200, headers: getCorsHeaders(request) });
+
+    // Prosedur privat tanpa key → 401 (bukan 502) supaya klien tahu harus login.
+    if (PRIVATE_PROCEDURES.has(procedure) && !callerKey && !ownerKey) {
+      console.warn(`[AUTH_REFUSED] [players] ${procedure} — kembalikan 401 ke klien`);
+      return Response.json(
+        { success: false, error: 'Endpoint ini memerlukan token API. Hubungkan akun terlebih dahulu.', code: 401 },
+        { status: 401, headers },
+      );
     }
-    const json = await callCommunity(procedure, input);
-    if (json) {
-      return Response.json(json, { status: 200, headers: getCorsHeaders(request) });
-    }
+
+    console.error(`[SYS_ERROR] [players] ${procedure} — semua strategi gagal`);
     return Response.json(
-      { error: `Failed to call WarEra API via community (${procedure})` },
-      { status: 502, headers: getCorsHeaders(request) },
+      { success: false, error: `Gagal memanggil prosedur WarEra: ${procedure}`, code: 502 },
+      { status: 502, headers },
     );
-  } catch (err: any) {
-    console.error(`[CF Proxy Error] ${procedure}:`, err);
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(`[SYS_ERROR] [players] ${procedure} — exception: ${msg}`);
     return Response.json(
-      { error: 'Failed to call WarEra API' },
-      { status: 502, headers: getCorsHeaders(request) }
+      { success: false, error: 'Kesalahan internal server', code: 500 },
+      { status: 500, headers },
     );
   }
 };

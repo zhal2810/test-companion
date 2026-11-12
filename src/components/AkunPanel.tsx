@@ -1,6 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, User as UserIcon, TrendingUp, Wallet, Package } from 'lucide-react';
 import { fetchWarera } from '../api/apiClient';
+import { executeOfficialBatch } from '../api/wareraOfficial';
+import {
+  getAccountIngest,
+  getAccountTxs,
+  getCountries,
+  getTradingTxs,
+  getUserOrders,
+  getWealthHistory,
+  postWealthSnapshot,
+} from '../api/trackerApi';
+import { logger } from '../core/logger';
+import { type Result } from '../core/result';
 import TransactionLedger from './TransactionLedger';
 import ItemIcon from './ItemIcon';
 import CurrencyIcon from './CurrencyIcon';
@@ -19,6 +31,12 @@ interface AkunPanelProps {
 
 type PeriodKey = '1d' | '7d' | '30d' | 'today';
 type DirFilter = 'all' | 'buy' | 'sell' | 'other';
+
+interface AccountIngestPage {
+  nextCursor?: string | null;
+  done?: boolean;
+  newRows?: number;
+}
 
 // Kepemilikan tx: HANYA trade yang di-split (stok pribadi vs stok negara via
 // penanda sellerCountryId/buyerCountryId). Tipe lain (donasi, wage, case…)
@@ -54,47 +72,33 @@ function fmtCompact(v: number): string {
 // Menggantikan N x getUserById sequential yang gampang gantung.
 async function batchUserLite(ids: string[]): Promise<{ id: string; name: string; avatar: string }[]> {
   if (ids.length === 0) return [];
-  const procs = ids.map(() => 'user.getUserById').join(',');
-  const body: Record<string, unknown> = {};
-  ids.forEach((id, i) => {
-    body[String(i)] = { userId: id };
-  });
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 12000);
+
+  const calls = ids.map((id) => ({
+    procedure: 'user.getUserById',
+    input: { userId: id },
+  }));
+  const result = await executeOfficialBatch(calls);
   const out: Record<string, { id: string; name: string; avatar: string }> = {};
-  try {
-    // api2 dulu, api4 cadangan (host game client langsung).
-    for (const base of ['https://api2.warera.io', 'https://api4.warera.io']) {
-      try {
-        const r = await fetch(`${base}/trpc/${procs}?batch=1`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-          signal: ctrl.signal,
-        });
-        if (!r.ok) continue;
-        const j: any = await r.json();
-        if (!Array.isArray(j)) continue;
-        j.forEach((entry: any, i: number) => {
-          const u = entry?.result?.data;
-          out[ids[i]] = {
-            id: ids[i],
-            name: String(u?.username || u?.name || ids[i].slice(0, 8)),
-            avatar: String(u?.avatarUrl || u?.avatar || ''),
-          };
-        });
-        break;
-      } catch {
-        // coba base berikut
-      }
-    }
-    for (const id of ids) {
-      if (!out[id]) out[id] = { id, name: id.slice(0, 8), avatar: '' };
-    }
-    return ids.map((id) => out[id]);
-  } finally {
-    clearTimeout(timer);
+
+  if (result.success) {
+    ids.forEach((id, index) => {
+      const entry = result.data[index] as { result?: { data?: any } } | undefined;
+      const user = entry?.result?.data;
+      out[id] = {
+        id,
+        name: String(user?.username || user?.name || id.slice(0, 8)),
+        avatar: String(user?.avatarUrl || user?.avatar || ''),
+      };
+    });
+  } else {
+    logger.warn('API_REQUEST', 'batch user lookup failed', result.details);
   }
+
+  for (const id of ids) {
+    if (!out[id]) out[id] = { id, name: id.slice(0, 8), avatar: '' };
+  }
+
+  return ids.map((id) => out[id]);
 }
 
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
@@ -204,7 +208,8 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
       const seen = new Set<string>();
       const ids: string[] = [];
       for (const r of settled) {
-        const list: string[] = Array.isArray((r?.data as any)?.userIds) ? (r.data as any).userIds : [];
+        const userData = r?.data as any;
+        const list: string[] = Array.isArray(userData?.userIds) ? userData.userIds : [];
         for (const id of list) {
           if (id && !seen.has(id)) {
             seen.add(id);
@@ -249,20 +254,26 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
     let cancelled = false;
     (async () => {
       try {
-        await fetch('/api/tracker/wealth-snapshot', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, wealth }),
-        }).catch(() => null);
-        const r = await fetch(`/api/tracker/wealth-history?userId=${encodeURIComponent(userId)}`);
-        const j = await r.json().catch(() => null);
+        const snapshot = await postWealthSnapshot<unknown>({ userId, wealth });
+        if (!snapshot.success) {
+          logger.warn('API_REQUEST', 'save wealth snapshot failed', snapshot.details);
+        }
+
+        const history = await getWealthHistory<{ snapshots?: any[] }>(userId);
+        if (!history.success) {
+          logger.warn('API_REQUEST', 'load wealth history failed', history.details);
+          return;
+        }
         if (cancelled) return;
-        const snaps = Array.isArray(j?.data?.snapshots) ? j.data.snapshots : [];
+
+        const snaps = Array.isArray(history.data.snapshots) ? history.data.snapshots : [];
         const today = new Date().toISOString().slice(0, 10);
         const prev = snaps.find((s: any) => String(s.captured_at || '').slice(0, 10) < today) || null;
         setWealthPrev(prev);
         setWealthPrevDay(prev ? String(prev.captured_at).slice(0, 10) : null);
-      } catch { /* histori opsional */ }
+      } catch (error) {
+        logger.error('SYS_ERROR', 'failed loading wealth history', error);
+      }
     })();
     return () => { cancelled = true; };
   }, [userId, wealth]);
@@ -280,12 +291,16 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
   useEffect(() => {
     if (!userId) { setUserOrders(null); return; }
     let cancelled = false;
-    fetch(`/api/tracker/user-orders?userId=${encodeURIComponent(userId)}`)
-      .then((r) => r.json().catch(() => null))
-      .then((j) => {
-        if (!cancelled && j?.success && j?.data) setUserOrders(j.data);
-      })
-      .catch(() => {});
+    (async () => {
+      const result = await getUserOrders<{ buys: any[]; sells: any[]; buyTotal: number; sellTotal: number }>(userId);
+      if (!result.success) {
+        logger.warn('API_REQUEST', 'load user orders failed', result.details);
+        return;
+      }
+      if (!cancelled) setUserOrders(result.data);
+    })().catch((error) => {
+      logger.error('SYS_ERROR', 'failed loading user orders', error);
+    });
     return () => { cancelled = true; };
   }, [userId]);
 
@@ -324,12 +339,19 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
       });
       setWealth(d?.stats?.wealth || null);
     }).catch(() => { setProfile(null); setWealth(null); });
-    fetch('/api/tracker/countries').then((r) => r.json()).then((j) => {
-      const list = Array.isArray(j?.data?.countries) ? j.data.countries : [];
+    (async () => {
+      const result = await getCountries<{ countries?: any[] }>();
+      if (!result.success) {
+        logger.warn('API_REQUEST', 'load countries failed', result.details);
+        return;
+      }
+      const list = Array.isArray(result.data.countries) ? result.data.countries : [];
       const m: Record<string, { name: string; code: string | null }> = {};
       for (const c of list) m[c.id] = { name: c.name, code: c.code || null };
       setCountryMap(m);
-    }).catch(() => {});
+    })().catch((error) => {
+      logger.error('SYS_ERROR', 'failed loading country map', error);
+    });
   }, [userId, token]);
 
   // Batas tarikan sesuai tombol periode — JANGKAR KALENDER UTC (reset game 00:00 UTC).
@@ -361,11 +383,14 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
     if (!userId) return null;
     try {
       const from = fromDate || '2026-10-01';
-      const r = await fetch(`/api/tracker/account-txs?userId=${encodeURIComponent(userId)}&from=${from}&limit=20000`);
-      const j = await r.json().catch(() => null);
-      const list = Array.isArray(j?.data?.txs) ? j.data.txs : null;
-      return list;
-    } catch {
+      const result = await getAccountTxs<{ txs?: any[] }>(userId, from, 20000);
+      if (!result.success) {
+        logger.warn('API_REQUEST', 'load account transactions failed', result.details);
+        return null;
+      }
+      return Array.isArray(result.data.txs) ? result.data.txs : null;
+    } catch (error) {
+      logger.error('SYS_ERROR', 'failed loading account transactions', error);
       return null;
     }
   };
@@ -384,11 +409,15 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
           setTxs(cached);
           setHasMore(true);
           try {
-            const stopQ = cut > 0 ? `&stopAt=${cut}` : '';
-            const ir = await fetch(`/api/tracker/account-ingest?userId=${encodeURIComponent(userId)}&pages=25${stopQ}`);
-            const ij = await ir.json().catch(() => null);
-            const d = ij?.data;
-            if (d) {
+            const result = await getAccountIngest<{
+              nextCursor?: string | null;
+              done?: boolean;
+              newRows?: number;
+            }>(userId, { pages: 25, stopAt: cut > 0 ? cut : undefined });
+            if (!result.success) {
+              logger.warn('API_REQUEST', 'account ingest delta failed', result.details);
+            } else {
+              const d = result.data;
               setIngestCursor(d.nextCursor || null);
               // done + masih ada cursor + periode berbatas = lanjut ke lebih tua.
               setHasMore(!d.done || (cut > 0 && !!d.nextCursor));
@@ -397,7 +426,9 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
                 if (fresh && fresh.length > 0) setTxs(fresh);
               }
             }
-          } catch { /* ingest opsional, data cache tetap tampil */ }
+          } catch (error) {
+            logger.error('SYS_ERROR', 'failed ingesting account transactions', error);
+          }
           return;
         }
         // Tabel kosong / player baru: backfill server-side sampai batas periode
@@ -408,12 +439,16 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
           let cursorParam: string | null = null;
           let ingestDone = false;
           for (let round = 0; round < 8; round++) {
-            const stopQ = cut > 0 ? `&stopAt=${cut}` : '';
-            const curQ = cursorParam ? `&cursor=${encodeURIComponent(cursorParam)}` : '';
-            const ir = await fetch(`/api/tracker/account-ingest?userId=${encodeURIComponent(userId)}&pages=40${stopQ}${curQ}`);
-            const ij = await ir.json().catch(() => null);
-            const d = ij?.data;
-            if (!d) break;
+            const ingestResult: Result<AccountIngestPage> = await getAccountIngest<AccountIngestPage>(
+              userId,
+              { pages: 40, cursor: cursorParam, stopAt: cut > 0 ? cut : undefined }
+            );
+            if (!ingestResult.success) {
+              logger.warn('API_REQUEST', 'account ingest backfill failed', ingestResult.details);
+              break;
+            }
+
+            const d: AccountIngestPage = ingestResult.data;
             cursorParam = d.nextCursor || null;
             setIngestCursor(cursorParam);
             ingestDone = !!d.done;
@@ -427,22 +462,29 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
             setHasMore(!ingestDone);
             return;
           }
-        } catch { /* jatuh ke fetch langsung di bawah */ }
+        } catch (error) {
+          logger.error('SYS_ERROR', 'failed backfilling account transactions', error);
+        }
       } else if (ingestCursor) {
         // Lanjutan backfill via ingest server-side (cursor komunitas).
         try {
-          const stopQ = cut > 0 ? `&stopAt=${cut}` : '';
-          const ir = await fetch(`/api/tracker/account-ingest?userId=${encodeURIComponent(userId)}&pages=10&cursor=${encodeURIComponent(ingestCursor)}${stopQ}`);
-          const ij = await ir.json().catch(() => null);
-          const d = ij?.data;
-          if (d) {
+          const result = await getAccountIngest<{
+            nextCursor?: string | null;
+            done?: boolean;
+          }>(userId, { pages: 10, cursor: ingestCursor, stopAt: cut > 0 ? cut : undefined });
+          if (!result.success) {
+            logger.warn('API_REQUEST', 'account ingest continuation failed', result.details);
+          } else {
+            const d = result.data;
             setIngestCursor(d.nextCursor || null);
             setHasMore(!d.done || (cut > 0 && !!d.nextCursor));
             const fresh = await loadFromSupabase(cutDate);
             if (fresh && fresh.length > 0) setTxs(fresh);
             return;
           }
-        } catch { /* jatuh ke fetch langsung di bawah */ }
+        } catch (error) {
+          logger.error('SYS_ERROR', 'failed continuing account ingest', error);
+        }
       }
       const res = await fetchWarera('transaction.getPaginatedTransactions', {
         userId,
@@ -570,15 +612,22 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
       if (loadingRef.current || document.hidden) return;
       try {
         const cut = cutoffRef.current;
-        const stopQ = cut > 0 ? `&stopAt=${cut}` : '';
-        const ir = await fetch(`/api/tracker/account-ingest?userId=${encodeURIComponent(userId)}&pages=5${stopQ}`);
-        const d = (await ir.json().catch(() => null))?.data;
-        if (d && (d.newRows || 0) > 0) {
+        const result = await getAccountIngest<{ newRows?: number }>(userId, {
+          pages: 5,
+          stopAt: cut > 0 ? cut : undefined,
+        });
+        if (!result.success) {
+          logger.warn('API_REQUEST', 'account refresh ingest failed', result.details);
+          return;
+        }
+        if ((result.data.newRows || 0) > 0) {
           const from = cut > 0 ? new Date(cut).toISOString().slice(0, 10) : undefined;
           const fresh = await loadFromSupabase(from);
           if (fresh && fresh.length > 0) setTxs(fresh);
         }
-      } catch { /* abaikan, coba lagi 60 dtk berikut */ }
+      } catch (error) {
+        logger.warn('SYS_ERROR', 'account refresh tick failed', error);
+      }
     }, 60000);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -651,20 +700,26 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
     const monday = new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), ref.getUTCDate() - diff));
     const weekStart = monday.toISOString().slice(0, 10);
     setCountryVolLoading(true);
-    fetch(`/api/tracker/trading-txs?countryId=${encodeURIComponent(cid)}&weekStart=${weekStart}`)
-      .then((r) => r.json())
-      .then((j) => {
-        const list = Array.isArray(j?.data?.txs) ? j.data.txs : [];
-        let vol = 0;
-        for (const t of list) {
-          const m = Number(t?.money || 0);
-          const q = Number(t?.quantity || 0);
-          if (m > 0 && q > 0) vol += m;
-        }
-        setCountryVol(vol > 0 ? vol : null);
-      })
-      .catch(() => setCountryVol(null))
-      .finally(() => setCountryVolLoading(false));
+    (async () => {
+      const result = await getTradingTxs<{ txs?: any[] }>(cid, weekStart);
+      if (!result.success) {
+        logger.warn('API_REQUEST', 'load country trading volume failed', result.details);
+        setCountryVol(null);
+        return;
+      }
+
+      const list = Array.isArray(result.data.txs) ? result.data.txs : [];
+      let vol = 0;
+      for (const t of list) {
+        const m = Number(t?.money || 0);
+        const q = Number(t?.quantity || 0);
+        if (m > 0 && q > 0) vol += m;
+      }
+      setCountryVol(vol > 0 ? vol : null);
+    })().catch((error) => {
+      logger.error('SYS_ERROR', 'failed loading country trading volume', error);
+      setCountryVol(null);
+    }).finally(() => setCountryVolLoading(false));
   }, [profile?.countryId, period, summary !== null]);
 
   // Tx yang diteruskan ke ledger (filter kepemilikan + arah + kategori).
@@ -705,7 +760,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
           onChange={(e) => setSearchQ(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') doSearchPlayer(); if (e.key === 'Escape') setSearchResults([]); }}
           placeholder="Username Player"
-          className="flex-1 min-w-0 bg-[#08090C] border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-emerald-500"
+          className="flex-1 min-w-0 bg-[#08090C] border border-slate-800/50 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-emerald-500"
         />
         <button
           onClick={() => doSearchPlayer(true)}
@@ -744,12 +799,12 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
         </div>
       )}
       {autoBusy && searchResults.length === 0 && searchQ.trim() && (
-        <div className="absolute top-full left-0 right-0 z-20 mt-1 border border-slate-800 rounded-lg bg-[#0C0D13] px-2.5 py-2 text-[11px] text-slate-500">
+        <div className="absolute top-full left-0 right-0 z-20 mt-1 border border-slate-800/50 rounded-lg bg-[#0C0D13] px-2.5 py-2 text-[11px] text-slate-500">
           Mencari…
         </div>
       )}
       {!autoBusy && !searching && noResult && searchResults.length === 0 && searchQ.trim() && (
-        <div className="absolute top-full left-0 right-0 z-20 mt-1 border border-slate-800 rounded-lg bg-[#0C0D13] px-2.5 py-2 text-[11px] text-slate-500">
+        <div className="absolute top-full left-0 right-0 z-20 mt-1 border border-slate-800/50 rounded-lg bg-[#0C0D13] px-2.5 py-2 text-[11px] text-slate-500">
           Tidak ada player cocok “{searchQ.trim()}”. Coba kata kunci lain (min. 3 huruf).
         </div>
       )}
@@ -758,9 +813,9 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
 
   if (!userId) {
     return (
-      <div className="bg-[#10121A]/80 backdrop-blur-md border border-slate-800/80 rounded-xl p-3 md:p-4 text-slate-100 shadow-xl space-y-4">
+      <div className="bg-[#10121A]/80 backdrop-blur-md border border-slate-800/50 rounded-xl p-3 md:p-4 text-slate-100 shadow-xl space-y-4">
         {renderSearch()}
-        <div className="border border-dashed border-slate-800 rounded-xl p-8 text-center">
+        <div className="border border-dashed border-slate-800/50 rounded-xl p-8 text-center">
           <UserIcon className="w-10 h-10 text-slate-600 mx-auto mb-2.5" />
           <h3 className="text-sm font-bold text-slate-300">Cari player untuk melihat akunnya</h3>
           <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
@@ -839,10 +894,10 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
   const itemRows = summary ? Object.values(summary.perItem).sort((a, b) => (b.buy + b.sell) - (a.buy + a.sell)).slice(0, 15) : [];
 
   return (
-    <div className="bg-[#10121A]/80 backdrop-blur-md border border-slate-800/80 rounded-xl p-3 md:p-4 text-slate-100 shadow-xl space-y-4">
+    <div className="bg-[#10121A]/80 backdrop-blur-md border border-slate-800/50 rounded-xl p-3 md:p-4 text-slate-100 shadow-xl space-y-4">
       {renderSearch()}
       {/* PROFIL + PERIODE */}
-      <div className="flex items-center justify-between gap-3 flex-wrap border-b border-slate-800/80 pb-3">
+      <div className="flex items-center justify-between gap-3 flex-wrap border-b border-slate-800/25 pb-3">
         <div className="flex items-center gap-2.5">
           {profile?.avatarUrl ? (
             <img src={profile.avatarUrl} alt="" loading="lazy" decoding="async" className="w-9 h-9 rounded-full border border-emerald-500/20 object-cover" />
@@ -900,7 +955,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
 
       {/* STATUS LOADING di dalam konten */}
       {loading && txs.length === 0 && (
-        <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-8 flex flex-col items-center gap-2 text-center">
+        <div className="bg-[#12141C] border border-slate-800/50 rounded-2xl p-8 flex flex-col items-center gap-2 text-center">
           <RefreshCw className="w-6 h-6 animate-spin text-emerald-400" />
           <div className="text-xs font-bold text-slate-200">Memuat riwayat transaksi…</div>
           <div className="text-[10px] text-slate-500">Menarik data dari API (akun lama bisa beberapa menit)</div>
@@ -922,7 +977,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
 
       {/* RINGKASAN — layout sama kayak P&L Trading negara */}
       <div className="grid grid-cols-3 gap-2.5">
-        <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+        <div className="bg-[#12141C] border border-slate-800/50 rounded-2xl p-3">
           <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
             <Wallet className="w-3 h-3" /> Belanja
           </div>
@@ -931,7 +986,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
           </div>
           <div className="text-[10px] text-slate-500 mt-0.5">{(summary?.buyTx || 0).toLocaleString('id-ID')}× beli</div>
         </div>
-        <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+        <div className="bg-[#12141C] border border-slate-800/50 rounded-2xl p-3">
           <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
             <TrendingUp className="w-3 h-3" /> Pendapatan
           </div>
@@ -940,7 +995,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
           </div>
           <div className="text-[10px] text-slate-500 mt-0.5">{(summary?.sellTx || 0).toLocaleString('id-ID')}× jual</div>
         </div>
-        <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+        <div className="bg-[#12141C] border border-slate-800/50 rounded-2xl p-3">
           <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
             <Package className="w-3 h-3" /> Net
           </div>
@@ -978,10 +1033,10 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
         {fifoNet.length > 0 && (
           <div className="mt-2">
             <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Flip selesai (FIFO)</div>
-            <div className="overflow-x-auto max-h-44 overflow-y-auto rounded-xl border border-slate-800/60">
+            <div className="overflow-x-auto max-h-44 overflow-y-auto rounded-xl border border-slate-800/50">
               <table className="w-full text-left text-[11px] min-w-0">
                 <thead className="sticky top-0 bg-[#12141C]">
-                  <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
+                  <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/25">
                     <th className="px-2 py-1.5 font-bold">Item</th>
                     <th className="px-2 py-1.5 font-bold text-right">Flip</th>
                     <th className="px-2 py-1.5 font-bold text-right">Total</th>
@@ -998,7 +1053,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
                     return [...byItem.entries()].sort((a, b) => b[1].net - a[1].net).map(([code, e]) => {
                       const nm = (GAME_ITEMS[code] || GAME_ITEMS[code.toLowerCase()])?.name || code;
                       return (
-                        <tr key={code} className="border-b border-slate-800/40 hover:bg-slate-800/20">
+                        <tr key={code} className="border-b border-slate-800/25 hover:bg-slate-800/20">
                           <td className="px-2 py-1.5">
                             <div className="flex items-center gap-1.5">
                               <ItemIcon itemCode={code} size="sm" className="w-5 h-5 object-contain shrink-0" />
@@ -1033,7 +1088,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
           return (
             <button
               onClick={() => setCashOpen((v) => !v)}
-              className="w-full text-left border border-slate-800/70 bg-[#07080C] hover:border-slate-700 rounded-lg px-2.5 py-1.5 transition cursor-pointer"
+              className="w-full text-left border border-slate-800/50 bg-[#07080C] hover:border-slate-700 rounded-lg px-2.5 py-1.5 transition cursor-pointer"
             >
               <div className="flex items-center justify-between text-[11px] mb-1">
                 <span className="font-bold text-slate-200">
@@ -1083,7 +1138,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
                 <button
                   key={cat}
                   onClick={() => setCatFilter((f) => (f === cat ? null : cat))}
-                  className={`w-full text-left border rounded-lg px-2.5 py-1.5 transition cursor-pointer ${catFilter === cat ? 'border-amber-500/50 bg-amber-500/5' : 'border-slate-800/70 bg-[#07080C] hover:border-slate-700'}`}
+                  className={`w-full text-left border rounded-lg px-2.5 py-1.5 transition cursor-pointer ${catFilter === cat ? 'border-amber-500/50 bg-amber-500/5' : 'border-slate-800/50 bg-[#07080C] hover:border-slate-700'}`}
                 >
                   <div className="flex items-center justify-between text-[11px] mb-1">
                     <span className="font-bold text-slate-200">{c.label} <span className="text-slate-600 font-normal">({c.n})</span></span>
@@ -1111,10 +1166,10 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
         return (
           <section>
             <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Per Item (15 teratas)</div>
-            <div className="overflow-x-auto max-h-56 overflow-y-auto rounded-xl border border-slate-800/60">
+            <div className="overflow-x-auto max-h-56 overflow-y-auto rounded-xl border border-slate-800/50">
               <table className="w-full text-left text-[11px] min-w-0">
                 <thead className="sticky top-0 bg-[#12141C]">
-                  <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/60">
+                  <tr className="text-[9px] uppercase tracking-wider text-slate-500 border-b border-slate-800/25">
                     <th className="px-2 py-1.5 font-bold">Item</th>
                     <th className="px-2 py-1.5 font-bold text-right">Beli</th>
                     <th className="px-2 py-1.5 font-bold text-right">Jual</th>
@@ -1129,7 +1184,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
                     const profit = fifoProfitByItem.get(String(it.code || '').toLowerCase());
                     const nm = (GAME_ITEMS[it.code] || GAME_ITEMS[it.code.toLowerCase()])?.name || it.code;
                     return (
-                      <tr key={it.code} className="border-b border-slate-800/40 hover:bg-slate-800/20">
+                      <tr key={it.code} className="border-b border-slate-800/25 hover:bg-slate-800/20">
                         <td className="px-2 py-1.5 font-bold text-slate-200 truncate max-w-[130px]" title={it.code}>{nm}</td>
                         <td className="px-2 py-1.5 text-right font-mono text-rose-400 whitespace-nowrap">{fmtCompact(it.buy)}</td>
                         <td className="px-2 py-1.5 text-right font-mono text-emerald-400 whitespace-nowrap">{fmtCompact(it.sell)}</td>
@@ -1143,7 +1198,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
                   })}
                 </tbody>
                 <tfoot className="sticky bottom-0 bg-[#12141C]">
-                  <tr className="text-[11px] border-t border-slate-800/60">
+                  <tr className="text-[11px] border-t border-slate-800/25">
                     <td className="px-2 py-1.5 font-bold text-slate-400">Total</td>
                     <td className="px-2 py-1.5 text-right font-mono font-bold text-rose-400 whitespace-nowrap">{fmtCompact(tBuy)}</td>
                     <td className="px-2 py-1.5 text-right font-mono font-bold text-emerald-400 whitespace-nowrap">{fmtCompact(tSell)}</td>
@@ -1162,12 +1217,12 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
       {(userOrders && (userOrders.buys.length > 0 || userOrders.sells.length > 0)) && (() => {
         const fmtID = (v: number) => Number(v || 0).toLocaleString('id-ID', { maximumFractionDigits: 4 });
         const orderTable = (title: string, rows: { id: string; itemCode: string; price: number; quantity: number }[], color: string) => (
-          <div className="border border-slate-800/70 rounded-xl overflow-hidden bg-[#07080C]">
-            <div className="px-2.5 py-1.5 border-b border-slate-800/60 bg-slate-900/30 text-[9px] font-black uppercase tracking-wider">
+          <div className="border border-slate-800/50 rounded-xl overflow-hidden bg-[#07080C]">
+            <div className="px-2.5 py-1.5 border-b border-slate-800/25 bg-slate-900/30 text-[9px] font-black uppercase tracking-wider">
               <span className={color}>{title}</span>
               <span className="text-slate-600 font-bold"> · {rows.length}</span>
             </div>
-            <div className="grid grid-cols-3 px-2 py-1 border-b border-slate-800/40 text-[7.5px] uppercase tracking-wider font-bold text-slate-600">
+            <div className="grid grid-cols-3 px-2 py-1 border-b border-slate-800/25 text-[7.5px] uppercase tracking-wider font-bold text-slate-600">
               <div>Item</div><div className="text-right">Harga/U</div><div className="text-right">Qty</div>
             </div>
             <div className="divide-y divide-slate-800/30 max-h-44 overflow-y-auto">
@@ -1211,11 +1266,11 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
           <section className="space-y-2">
             <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Antrian Order</div>
             <div className="grid grid-cols-2 gap-2.5">
-              <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+              <div className="bg-[#12141C] border border-slate-800/50 rounded-2xl p-3">
                 <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Buy Orders Total</div>
                 <div className="text-lg font-black font-mono text-sky-400 mt-0.5">{fmtID(userOrders.buyTotal)}</div>
               </div>
-              <div className="bg-[#12141C] border border-slate-800 rounded-2xl p-3">
+              <div className="bg-[#12141C] border border-slate-800/50 rounded-2xl p-3">
                 <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Sell Orders Total</div>
                 <div className="text-lg font-black font-mono text-slate-200 mt-0.5 text-right">{fmtID(userOrders.sellTotal)}</div>
               </div>
@@ -1245,9 +1300,15 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
             ))}
           </div>
         </div>
-        <TransactionLedger transactions={visibleTx} userId={userId || ''} filterActive={dirFilter !== 'all' || !!catFilter} hidePnl />
+        <TransactionLedger
+          transactions={visibleTx}
+          userId={userId || ''}
+          filterActive={dirFilter !== 'all' || !!catFilter}
+          period={period}
+          onPeriodChange={setPeriod}
+        />
         {loading && visibleTx.length === 0 && (
-          <div className="border border-slate-800/60 rounded-xl py-6 flex flex-col items-center gap-2 text-center">
+          <div className="border border-slate-800/50 rounded-xl py-6 flex flex-col items-center gap-2 text-center">
             <RefreshCw className="w-5 h-5 animate-spin text-emerald-400" />
             <div className="text-[11px] font-bold text-slate-300">Memuat detail transaksi…</div>
           </div>
@@ -1263,7 +1324,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
             <button
               onClick={() => loadTx(false)}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 bg-slate-900 border border-slate-800 hover:border-slate-700 text-slate-300 font-semibold px-5 py-2 rounded-xl text-xs cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 bg-slate-900 border border-slate-800/50 hover:border-slate-700 text-slate-300 font-semibold px-5 py-2 rounded-xl text-xs cursor-pointer disabled:opacity-50"
             >
               {loading ? 'Mengunduh…' : 'Load More History'}
             </button>

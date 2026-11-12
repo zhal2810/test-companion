@@ -3,10 +3,12 @@ import type { MarketOrder } from '../api/apiClient';
 import { formatPrice } from '../utils/priceHelper';
 import CurrencyIcon from './CurrencyIcon';
 import { getCountryMap, isoForCountry, flagImgUrl, type CountryInfo } from '../utils/countryFlag';
+import { getMuById } from '../api/trackerApi';
+import { logger } from '../core/logger';
 
 interface OrderBookProps {
-  buyOrders: MarketOrder[];
-  sellOrders: MarketOrder[];
+  buyOrders?: MarketOrder[];
+  sellOrders?: MarketOrder[];
   loading?: boolean;
   error?: string;
 }
@@ -79,11 +81,17 @@ function OrderTable({
       const got: Record<string, string> = {};
       await Promise.all(missing.map(async (id) => {
         try {
-          const r = await fetch(`/api/players/mu.getById?muId=${encodeURIComponent(id)}`);
-          const j = await r.json().catch(() => null);
-          const nm = j?.result?.data?.name || j?.result?.data?.title;
-          if (nm) got[id] = String(nm);
-        } catch { /* fallback id pendek */ }
+          const result = await getMuById<{ name?: string; title?: string }>(id);
+          if (result.success) {
+            const data = result.data;
+            const nm = data?.name || data?.title;
+            if (nm) got[id] = String(nm);
+          } else {
+            logger.warn('API_REQUEST', `load MU detail failed: ${id}`, result.details);
+          }
+        } catch (error) {
+          logger.error('SYS_ERROR', `failed loading MU detail: ${id}`, error);
+        }
       }));
       if (Object.keys(got).length > 0) {
         setMuNames((p) => ({ ...p, ...got }));
@@ -95,8 +103,8 @@ function OrderTable({
   }, [orders]);
 
   return (
-    <div className="border border-slate-800/70 rounded-xl overflow-hidden bg-[#07080C]">
-      <div className="flex items-center justify-between px-3 py-2.5 border-b border-slate-800/60 bg-slate-900/30">
+    <div className="border border-slate-800/50 rounded-xl overflow-hidden bg-[#07080C]">
+      <div className="flex items-center justify-between px-3 py-2.5 border-b border-slate-800/25 bg-slate-900/30">
         <div className="flex items-center gap-2">
           <span
             className={`w-1.5 h-1.5 rounded-full ${
@@ -117,7 +125,7 @@ function OrderTable({
         </span>
       </div>
 
-      <div className="grid grid-cols-12 px-2 py-1.5 border-b border-slate-800/40 text-[7.5px] uppercase tracking-wider font-bold text-slate-600 gap-1">
+      <div className="grid grid-cols-12 px-2 py-1.5 border-b border-slate-800/25 text-[7.5px] uppercase tracking-wider font-bold text-slate-600 gap-1">
         <div className="col-span-4">Pemain</div>
         <div className="col-span-2 text-right">Harga</div>
         <div className="col-span-2 text-right">Jumlah</div>
@@ -150,7 +158,7 @@ function OrderTable({
                       <img
                         src={order.avatarUrl}
                         alt=""
-                        className="w-4 h-4 rounded-full object-cover border border-slate-800 shrink-0"
+                        className="w-4 h-4 rounded-full object-cover border border-slate-800/50 shrink-0"
                         loading="lazy"
                         decoding="async"
                       />
@@ -217,8 +225,8 @@ function OrderTable({
 }
 
 export default function OrderBook({
-  buyOrders,
-  sellOrders,
+  buyOrders = [],
+  sellOrders = [],
   loading = false,
   error = '',
 }: OrderBookProps) {

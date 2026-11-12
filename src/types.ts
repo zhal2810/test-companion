@@ -66,6 +66,78 @@ export interface MaterialCostLine {
   cost: number;          // marketQty * price
 }
 
+// ── Workforce v0.27 (karyawan NPC) ────────────────────────────────────────────
+
+export interface WorkforceStatBreakdown {
+  base?: number;
+  trained?: number;
+  contributions?: { code?: string; delta?: number; percent?: boolean }[];
+  total?: number;
+}
+
+export interface WorkforceEmployee {
+  _id: string;
+  owner?: string;
+  company?: string;
+  name?: string;
+  gender?: string;
+  age?: number;
+  base?: { production?: number; luck?: number; responsibility?: number };
+  trained?: { production?: number; luck?: number; responsibility?: number };
+  traits?: { code?: string }[];
+  potential?: number;
+  potentialMax?: number;
+  wage?: number; // per jam, dibayar otomatis tiap jam oleh company
+  wageExpectation?: number; // 0.7 .. 1.3 (bisa sampai 1.6 via event)
+  nationality?: string;
+  retireInDays?: number;
+  specializations?: Record<string, number>;
+  estimate?: { production?: number; wage?: number; itemCode?: string };
+  breakdown?: Record<string, WorkforceStatBreakdown>;
+  happinessBreakdown?: {
+    base?: number;
+    contributions?: { reason?: string; delta?: number }[];
+    mitigated?: number;
+    value?: number;
+    quitChance?: number;
+  };
+  productionBonus?: { total?: number; contributions?: { source?: string; percent?: number }[] };
+  toolItem?: {
+    _id?: string;
+    code?: string;
+    state?: number;
+    maxState?: number;
+    skills?: Record<string, number>;
+    [key: string]: unknown;
+  } | null;
+  toolStatus?: {
+    isUsable?: boolean;
+    isBroken?: boolean;
+    bonusPercent?: number;
+    rolledPercent?: number;
+    [key: string]: unknown;
+  } | null;
+  trainingsPerDay?: number;
+  trainingsToday?: number;
+  companyDisabled?: boolean;
+  [key: string]: unknown;
+}
+
+export interface CompanyRosterHourly {
+  itemCode?: string;
+  production?: number;    // total PP/jam seluruh karyawan (sudah termasuk semua boost)
+  toolboxes?: number;     // toolbox ditemukan per jam
+  wageCost?: number;      // biaya upah karyawan per jam
+  managerCost?: number;   // biaya manager per jam
+  cap?: number;           // kursi Break Room (level Break Room)
+  engineMultiplier?: number; // 1 normal, 2 dengan trait Talks to Machines
+}
+
+export interface CompanyRoster {
+  employees: WorkforceEmployee[];
+  hourly?: CompanyRosterHourly | null;
+}
+
 export interface CompanyFinancials {
   companyId: string;
   itemCode: string;

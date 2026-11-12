@@ -1,15 +1,27 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { getCompaniesByUserId, getProductionBonus, getWorkersByUserId, getUserEcoSkills, refreshGameConfig, fetchWarera } from '../api/apiClient';
+import { getCompaniesByUserId, getCompanyRoster, getManagerByCompanyId, getMyWorkforceSummary, getUserEcoSkills, refreshGameConfig, fetchWarera } from '../api/apiClient';
 import { getGameItems } from '../data/gameConfigStore';
-import { AE_PP_PER_DAY, calculateWorkerDailyOutput, computeCompanyDailyProduction } from './production';
-import { Cpu, Users, Percent, MapPin, Coins, Building2, TrendingUp, ChevronDown, RefreshCw, AlertCircle, Package, Wallet, Landmark, Sword, Shirt, PowerOff } from 'lucide-react';
+import { AE_PP_PER_DAY, computeCompanyDailyProduction, employeeDailyPP, traitLabel, traitColor, getTraitIconName, itemNameId, MANAGEMENT_PERCENT_PER_POINT } from './production';
+
+// Icon lucide per nama — dipakai trait chip (lihat TRAIT_ICONS di production.ts).
+const TRAIT_ICON_COMPONENTS: Record<string, React.ElementType> = {
+  Ban, Angry, Frown, Skull, UserX, Shrink, Repeat, Flame, BatteryLow, Home, Receipt,
+  Coins, TrendingUp, Wind, CloudRain, Wrench, Lightbulb, Flag, Globe, User, Users,
+  Swords, Star, Link, Heart, Handshake, BookOpen, Package, Bot, Medal, Gem, Sunrise,
+  Sprout, Feather, Recycle, Clover, UserPlus, GraduationCap, Shield, Anchor, Search,
+  Dices, Award, Sparkles,
+};
+import { Cpu, Users, Percent, MapPin, Coins, Building2, TrendingUp, ChevronDown, RefreshCw, AlertCircle, Package, Wallet, Landmark, Sword, Shirt, PowerOff, Heart, Sparkles, Ban, Angry, Frown, Skull, UserX, User, Shrink, Repeat, Flame, BatteryLow, Home, Receipt, Wind, CloudRain, Wrench, Lightbulb, Globe, Swords, Star, Link, Handshake, BookOpen, Bot, Medal, Gem, Sunrise, Sprout, Feather, Recycle, Clover, UserPlus, GraduationCap, Flag, Shield, Anchor, Search, Dices, Award } from 'lucide-react';
 import ItemIcon from './ItemIcon';
 import CurrencyIcon from './CurrencyIcon';
 import { GAME_ITEMS } from '../data/gameConfig';
+import { logger } from '../core/logger';
 
 interface CompanyAnalysisProps {
   userId: string;
   token: string | null;
+  /** true = akun sendiri (roster/manager/workforce owner-only bisa diambil). */
+  isSelf?: boolean;
 }
 
 function formatMoney(value: number): string {
@@ -39,7 +51,7 @@ export function WealthSummary({ wealth }: { wealth: any }) {
     : rows.reduce((sum, r) => sum + (r.value || 0), 0);
 
   return (
-    <div className="bg-[#12141C] border border-slate-800 rounded-xl p-4 mb-4">
+    <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-4 mb-4">
       <div className="flex items-center gap-2 mb-3 text-[10px] uppercase tracking-widest font-bold text-slate-500">
         <Landmark className="w-3.5 h-3.5" />
         Wealth
@@ -55,7 +67,7 @@ export function WealthSummary({ wealth }: { wealth: any }) {
           </div>
         ))}
       </div>
-      <div className="border-t border-slate-800 mt-3 pt-3 flex items-center justify-between">
+      <div className="border-t border-slate-800/25 mt-3 pt-3 flex items-center justify-between">
         <div className="flex items-center gap-1.5 text-xs font-bold text-slate-400">
           <Wallet className="w-3.5 h-3.5" />
           Total Wealth
@@ -66,28 +78,40 @@ export function WealthSummary({ wealth }: { wealth: any }) {
   );
 }
 
-export default function CompanyAnalysis({ userId, token }: CompanyAnalysisProps) {
+export default function CompanyAnalysis({ userId, token, isSelf = true }: CompanyAnalysisProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [data, setData] = useState<any>(null);
 
   const [regionsDict, setRegionsDict] = useState<Record<string, any>>({});
-  const [productionBonusDict, setProductionBonusDict] = useState<Record<string, any>>({});
-  const [workersByCompanyId, setWorkersByCompanyId] = useState<Record<string, any[]>>({});
-  const [entrepreneurshipByCompany, setEntrepreneurshipByCompany] = useState<Record<string, number>>(() => {
+  // Roster karyawan NPC per company (v0.27) — hanya terbaca untuk company milik
+  // sendiri (owner token). Company orang lain → null (tidak punya akses).
+  const [rosterByCompanyId, setRosterByCompanyId] = useState<Record<string, any>>({});
+  // Manager per company (v0.27, satu slot per company, unlock Lv 10) — null = belum dihire.
+  const [managerByCompanyId, setManagerByCompanyId] = useState<Record<string, any>>({});
+  // Skill eco user (v0.27): PP/sesi = production value (30..60), regen energi = maxEnergy/10.
+  const [userEco, setUserEco] = useState<{
+    productionPPPerSession: number;
+    productionLevel: number;
+    energyRegenPerHour: number;
+    energyMax: number;
+  } | null>(null);
+  // Self-work PP/hari per company (10 energi = 30 PP +3/skill lvl per sesi).
+  // Entrepreneurship & Leadership sudah dihapus game v0.27 — input ini menggantikan
+  // input "Entrepreneurship PP" lama.
+  const [selfWorkByCompany, setSelfWorkByCompany] = useState<Record<string, number>>(() => {
     try {
-      const raw = localStorage.getItem(`warera_entrepreneurship_by_company_${userId || 'anon'}`);
+      const raw = localStorage.getItem(`warera_selfwork_by_company_${userId || 'anon'}`);
       if (raw) return JSON.parse(raw);
-    } catch {}
-    // migrasi dari global lama
-    try {
-      const old = localStorage.getItem('warera_entrepreneurship');
-      const n = Number(old);
-      if (Number.isFinite(n) && n>0) return {};
-    } catch {}
+    } catch (error) {
+      logger.warn('SYS_ERROR', 'failed parsing self-work cache', error);
+    }
     return {};
   });
   const [expandedId, setExpandedId] = useState<string | number | null>(null);
+  // Ringkasan workforce owner (employee.getMyWorkforceSummary) — total PP/upah/jam
+  // semua company. Dipakai untuk validasi silang angka payroll & produksi.
+  const [workforceSummary, setWorkforceSummary] = useState<any | null>(null);
   const [marketPrices, setMarketPrices] = useState<Record<string, any>>({});
   const [itemsConfig, setItemsConfig] = useState<Record<string, any>>(() => ({ ...GAME_ITEMS }));
 
@@ -139,23 +163,52 @@ export default function CompanyAnalysis({ userId, token }: CompanyAnalysisProps)
     setExcludedIds((prev) => ({ ...prev, [companyId]: !prev[companyId] }));
   };
 
-  const loadProductionBonuses = async (companies: any[] = []) => {
-    const ids = companies.map((c) => c?._id).filter(Boolean);
-    if (ids.length === 0) return;
+  // Update Game v0.27 (26 Okt 2026): Deposit & bonus sumber daya strategis dihapus (selalu 0).
+  // Bonus produksi negara juga hilang — diganti core region +5% per karyawan
+  // (sudah dihitung server, tercermin di employee estimate.production).
 
-    const results = await Promise.all(
-      ids.map((companyId) => getProductionBonus(companyId, token))
+  // Ambil roster karyawan NPC + manager semua company paralel. Company yang bukan
+  // milik owner token balas 404 → simpan null (UI menampilkan placeholder).
+  const loadRosters = async (companies: any[] = []) => {
+    // Owner-only: company milik orang lain tidak bisa dibaca roster/manager.
+    if (!isSelf) {
+      setRosterByCompanyId({});
+      setManagerByCompanyId({});
+      return {};
+    }
+    const ids = companies.map((c) => c?._id).filter(Boolean) as string[];
+    if (ids.length === 0) return {};
+    const results = await Promise.all(ids.map((id) => getCompanyRoster(id, token)));
+    const managerResults = await Promise.all(ids.map((id) => getManagerByCompanyId(id, token)));
+    const rosters: Record<string, any> = {};
+    const managers: Record<string, any> = {};
+    ids.forEach((id, index) => {
+      rosters[id] = results[index]?.success ? results[index].data : null;
+      managers[id] = managerResults[index]?.success ? (managerResults[index].data ?? null) : null;
+    });
+
+    // Manager hanya bawa user ID — resolve username/avatar untuk display.
+    await Promise.all(
+      Object.entries(managers).map(async ([companyId, manager]) => {
+        if (!manager?.user) return;
+        try {
+          const userRes = await fetchWarera('user.getUserById', { userId: manager.user }, token);
+          if (userRes.success && userRes.data) {
+            managers[companyId] = {
+              ...manager,
+              __username: userRes.data?.username || userRes.data?.name || '',
+              __avatarUrl: userRes.data?.avatarUrl || userRes.data?.avatar || '',
+            };
+          }
+        } catch {
+          /* biarkan manager tampil tanpa nama */
+        }
+      })
     );
 
-    setProductionBonusDict((prev) => {
-      const next = { ...prev };
-      ids.forEach((companyId, index) => {
-        if (results[index]?.success) {
-          next[companyId] = results[index].data;
-        }
-      });
-      return next;
-    });
+    setRosterByCompanyId(rosters);
+    setManagerByCompanyId(managers);
+    return { rosters, managers };
   };
 
   const loadGeographyContext = async () => {
@@ -198,7 +251,7 @@ export default function CompanyAnalysis({ userId, token }: CompanyAnalysisProps)
       return;
     }
     handleAnalyse();
-  }, [userId, token]);
+  }, [userId, token, isSelf]);
 
   const handleAnalyse = async (force=false) => {
     const cacheKey = `warera_company_cache_${userId}`;
@@ -208,49 +261,57 @@ export default function CompanyAnalysis({ userId, token }: CompanyAnalysisProps)
         if (raw) {
           const c = JSON.parse(raw);
           if (c.timestamp && Date.now() - c.timestamp < 5*60*1000 && c.userId===userId) {
-            setData(c.data); setMarketPrices(c.marketPrices||{}); setWorkersByCompanyId(c.workersByCompanyId||{});
-            // bonus tetap fresh 5 menit juga, tapi fetch di background biar tidak blank
-            loadProductionBonuses(c.data?.companies || []);
+            setData(c.data); setMarketPrices(c.marketPrices||{});
+            setRosterByCompanyId(isSelf ? (c.rosterByCompanyId?.rosters||{}) : {});
+            setManagerByCompanyId(isSelf ? (c.rosterByCompanyId?.managers||{}) : {});
+            if (c.userEco) setUserEco(c.userEco);
+            setWorkforceSummary(isSelf && c.workforceSummary !== undefined ? c.workforceSummary : null);
             return;
           }
         }
-      } catch {}
+      } catch (error) {
+        logger.warn('SYS_ERROR', 'failed reading company analysis cache', error);
+      }
     }
     setIsLoading(true);
     setErrorMsg('');
+    // Reset data akun sebelumnya: roster/workforce/manager itu milik pemain yang
+    // sedang dilihat, jangan sampai angka akun lain nyangkut (owner-only API).
+    setWorkforceSummary(null);
+    setRosterByCompanyId({});
+    setManagerByCompanyId({});
+    setData(null);
     const result = await getCompaniesByUserId(userId, token);
     if (result.success) {
       setData(result);
       const priceRes = await fetchWarera('itemTrading.getPrices', {}, token);
       if (priceRes.success && priceRes.data) setMarketPrices(priceRes.data);
-      await loadProductionBonuses(result.companies || []);
 
-      const workersRes = await getWorkersByUserId(userId, token);
-      if (workersRes.success) {
-        const workersByCompany = workersRes.data;
+      // Skill user (self-work): PP/sesi & regen energi. Gagal → fallback default.
+      const ecoRes = await getUserEcoSkills(userId, token);
+      const eco = ecoRes.success
+        ? {
+            productionPPPerSession: ecoRes.data.productionPPPerSession,
+            productionLevel: ecoRes.data.productionLevel,
+            energyRegenPerHour: ecoRes.data.energyRegenPerHour,
+            energyMax: ecoRes.data.energyMax,
+          }
+        : null;
+      if (eco) setUserEco(eco);
 
-        const uniqueUserIds = [...new Set(
-          Object.values(workersByCompany).flat().map((w) => w?.user).filter(Boolean)
-        )] as string[];
+      const rosters = await loadRosters(result.companies || []);
 
-        const skillsResults = await Promise.all(
-          uniqueUserIds.map((uid) => getUserEcoSkills(uid, token))
-        );
-        const skillsByUserId = uniqueUserIds.reduce((acc: any, uid, index) => {
-          acc[uid] = skillsResults[index]?.data || { energyValue: 0, productionValue: 0, entrepreneurshipValue: 0, username: '', avatarUrl: '' };
-          return acc;
-        }, {});
+      // Ringkasan workforce akun (otoritatif): total karyawan, PP/jam, upah/jam.
+      // Owner-only → hanya untuk akun sendiri.
+      const wfRes = isSelf ? await getMyWorkforceSummary(token) : { success: false as const, data: null };
+      const workforceSummary = wfRes.success ? (wfRes.data ?? null) : null;
+      setWorkforceSummary(workforceSummary);
 
-        const enrichedWorkersByCompany = Object.fromEntries(
-          Object.entries(workersByCompany).map(([companyId, workerList]) => [
-            companyId,
-            workerList.map((w) => ({ ...w, ...(skillsByUserId[w?.user] || {}) })),
-          ])
-        );
-
-        setWorkersByCompanyId(enrichedWorkersByCompany);
-        // cache 5 menit biar pindah nav tidak loading lagi
-        try { localStorage.setItem(cacheKey, JSON.stringify({ timestamp: Date.now(), userId, data: result, marketPrices: priceRes.success?priceRes.data:{}, workersByCompanyId: enrichedWorkersByCompany })); } catch {}
+      // cache 5 menit biar pindah nav tidak loading lagi
+      try {
+        localStorage.setItem(cacheKey, JSON.stringify({ timestamp: Date.now(), userId, data: result, marketPrices: priceRes.success?priceRes.data:{}, rosterByCompanyId: rosters, userEco: eco, workforceSummary }));
+      } catch (error) {
+        logger.warn('SYS_ERROR', 'failed saving company analysis cache', error);
       }
     } else {
       setErrorMsg(result.error || 'Gagal memuat profil atau perusahaan');
@@ -267,18 +328,42 @@ export default function CompanyAnalysis({ userId, token }: CompanyAnalysisProps)
   const financialsByCompanyId = useMemo(() => {
     type CompanyProdResult = { companyId: string } & ReturnType<typeof computeCompanyDailyProduction>;
 
-    const results: CompanyProdResult[] = companies
-      .filter((c: any) => c?._id)
-      .map((c: any) => ({
+    // v0.27 recipes: Item -> { [rawCode]: qtyPerUnit }
+  const RECIPES_V27: Record<string, Record<string, number>> = {
+    steel: { iron: 10 },
+    concrete: { limestone: 10 },
+    oil: { petroleum: 1 },
+    lightAmmo: { lead: 1 },
+    ammo: { lead: 4 },
+    heavyAmmo: { lead: 16 },
+    bread: { grain: 10 },
+    steak: { livestock: 1 },
+    cookedFish: { fish: 1 },
+    pill: { coca: 200 },
+    cocain: { coca: 200 },
+    paper: { wood: 1 },
+  };
+
+  const results: CompanyProdResult[] = companies
+    .filter((c: any) => c?._id)
+    .map((c: any) => {
+      const itemCode = c.itemCode;
+      const meta = itemsConfig?.[itemCode] || GAME_ITEMS[itemCode];
+      const customNeeds = RECIPES_V27[itemCode] || meta?.productionNeeds;
+
+      return {
         companyId: c._id as string,
         ...computeCompanyDailyProduction({
           comp: c,
-          productionBonus: productionBonusDict[c._id],
-          workers: workersByCompanyId[c._id] || [],
-          itemsConfig,
-          entrepreneurshipPP: entrepreneurshipByCompany[c._id] || 0,
+          roster: rosterByCompanyId[c._id] ?? null,
+          itemsConfig: itemsConfig ? {
+            ...itemsConfig,
+            [itemCode]: { ...meta, productionNeeds: customNeeds }
+          } : undefined,
+          selfWorkPP: selfWorkByCompany[c._id] || 0,
         }),
-      }));
+      };
+    });
 
     // Hanya item yang menjadi input (rawCode) di productionNeeds perusahaan lain
     // yang boleh menampilkan checkbox Supply Internal MFG.
@@ -301,7 +386,7 @@ export default function CompanyAnalysis({ userId, token }: CompanyAnalysisProps)
       }
 
       const isUsedAsInput = inputItemCodes.has(r.itemCode);
-      if (isUsedAsInput && internalSupplyIds[r.companyId] !== false && r.productionNeeds) {
+      if (internalSupplyIds[r.companyId] !== false && r.productionNeeds) {
         Object.entries(r.productionNeeds as Record<string, number>).forEach(([rawCode, ratio]) => {
           consumedTotal[rawCode] = (consumedTotal[rawCode] || 0) + r.dailyProduction * ratio;
         });
@@ -344,7 +429,7 @@ export default function CompanyAnalysis({ userId, token }: CompanyAnalysisProps)
           });
         }
 
-        const totalCost = (r.workersWagePerDay || 0) + materialCost;
+        const totalCost = (r.wagesPerDay || 0) + materialCost;
         const bucket = weighted[r.itemCode] || { qty: 0, cost: 0 };
         bucket.qty += r.dailyProduction;
         bucket.cost += totalCost;
@@ -375,10 +460,9 @@ export default function CompanyAnalysis({ userId, token }: CompanyAnalysisProps)
         marketPrice: number;
       }[] = [];
 
-      // Hanya tampilkan material breakdown (dan checkbox Supply Internal MFG)
-      // untuk perusahaan yang produknya memang dipakai sebagai input pabrik lain.
-      const isUsedAsInput = inputItemCodes.has(r.itemCode);
-      if (isUsedAsInput && r.productionNeeds) {
+      // Material breakdown dihitung untuk SEMUA pabrik yang punya resep.
+      // (Sebelumnya salah digate `isUsedAsInput` → bahan mentah tak pernah dipotong.)
+      if (r.productionNeeds) {
         materialBreakdown = Object.entries(r.productionNeeds as Record<string, number>).map(([rawCode, ratio]) => {
           const qty = r.dailyProduction * ratio;
           const marketPrice = priceOf(rawCode);
@@ -424,19 +508,228 @@ export default function CompanyAnalysis({ userId, token }: CompanyAnalysisProps)
     return byId;
   }, [
     companies,
-    productionBonusDict,
-    workersByCompanyId,
+    rosterByCompanyId,
+    selfWorkByCompany,
     itemsConfig,
     excludedIds,
     internalSupplyIds,
     marketPrices,
   ]);
 
+  // Ringkasan workforce API (bentuk pasti):
+  // { employeeCount, trainableCount, managerCount, foundToolboxes,
+  //   production (PP/jam), productionByItem { itemCode: PP/jam },
+  //   toolboxesPerHour, wageCost (upah karyawan/jam), managerCost (upah manager/jam) }
+  const wfMetrics = useMemo(() => {
+    if (!workforceSummary) return null;
+    const num = (v: any) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+    const byItem: Record<string, number> = {};
+    const rawByItem = workforceSummary?.productionByItem;
+    if (rawByItem && typeof rawByItem === 'object') {
+      Object.entries(rawByItem).forEach(([code, v]) => {
+        const n = num(v);
+        if (n != null) byItem[code] = n;
+      });
+    }
+    return {
+      productionPerHour: num(workforceSummary?.production),
+      wagePerHour: num(workforceSummary?.wageCost),
+      managerCostPerHour: num(workforceSummary?.managerCost),
+      toolboxesPerHour: num(workforceSummary?.toolboxesPerHour),
+      employeeCount: num(workforceSummary?.employeeCount),
+      managerCount: num(workforceSummary?.managerCount),
+      trainableCount: num(workforceSummary?.trainableCount),
+      productionByItem: byItem,
+    };
+  }, [workforceSummary]);
+
+  // ── Estimasi Keuntungan (agregat semua pabrik) ─────────────────────────────
+  // Per item: jumlah produksi × harga = bruto; manufaktur dikurangi biaya bahan.
+  // Profit bersih = Σ untung − payroll (gaji karyawan + manager).
+  const profitSummary = useMemo(() => {
+    const priceOf = (code: string) => {
+      const raw = marketPrices[code];
+      return typeof raw === 'number' ? raw : (raw?.avg ?? raw?.price ?? raw?.value ?? 0);
+    };
+
+    const itemCodes = new Set<string>();
+    const ppByItem: Record<string, number> = {};
+    const recipeByItem: Record<string, Record<string, number>> = {};
+    // Kontribusi pabrik NONAKTIF — dikurangkan dari angka API (API bisa masih
+    // menghitung company disabled, sementara daftar/UI sudah menandainya mati).
+    const disabledPPByItem: Record<string, number> = {};
+    let disabledPPPerDay = 0;
+    let disabledWagesPerDay = 0;
+    let disabledToolboxesPerDay = 0;
+    let disabledCount = 0;
+    let disabledEmployeeCount = 0;
+    let payroll = 0;
+    let toolboxPerDay = 0;
+    let employeeCount = 0;
+    let companyCount = 0;
+    // Jumlah aktual dari roster (v0.27): dipakai kalau semua pabrik aktif punya
+    // roster terbaca — API workforce bisa masih menghitung pabrik nonaktif.
+    let rosterEmployeeCount = 0;
+    let rosterCompanyCount = 0;
+    let activeCompanySeen = 0;
+    let employeePPPerDay = 0;
+
+    companies.forEach((c: any) => {
+      if (!c?._id) return;
+      const prod = computeCompanyDailyProduction({
+        comp: c,
+        roster: rosterByCompanyId[c._id] ?? null,
+        itemsConfig,
+        selfWorkPP: 0,
+      });
+      const itemCode = c.itemCode;
+      if (prod.isDisabled) {
+        // PP/upah pabrik nonaktif TIDAK boleh dihitung, tapi API workforce tetap
+        // bisa memasukkannya. Hitung langsung dari roster (guard disabled di
+        // computeCompanyDailyProduction membuat angkanya 0).
+        const roster = rosterByCompanyId[c._id] ?? null;
+        const dEmployees = Array.isArray(roster?.employees) ? roster.employees : [];
+        const dHourly = roster?.hourly ?? null;
+        const dPPPerDay = dEmployees.reduce((s: number, e: any) => s + employeeDailyPP(e), 0);
+        const dWagePerDay =
+          (Number(dHourly?.wageCost) || 0) * 24 + (Number(dHourly?.managerCost) || 0) * 24;
+
+        disabledCount += 1;
+        disabledPPPerDay += dPPPerDay;
+        disabledWagesPerDay += dWagePerDay;
+        disabledToolboxesPerDay += (Number(dHourly?.toolboxes) || 0) * 24;
+        disabledEmployeeCount += dEmployees.length;
+        if (itemCode) {
+          disabledPPByItem[itemCode] = (disabledPPByItem[itemCode] || 0) + dPPPerDay;
+        }
+        return;
+      }
+
+      // Roster aktif dihitung terlepas dari ada/tidaknya produksi hari ini.
+      activeCompanySeen += 1;
+      const activeRoster = rosterByCompanyId[c._id] ?? null;
+      if (activeRoster) {
+        rosterCompanyCount += 1;
+        rosterEmployeeCount += Array.isArray(activeRoster.employees) ? activeRoster.employees.length : 0;
+      }
+
+      const qty = prod.dailyProduction;
+      if (qty <= 0 && (prod.wagesPerDay || 0) <= 0) return;
+      companyCount += 1;
+      payroll += prod.wagesPerDay || 0;
+      toolboxPerDay += (prod.toolboxesPerHour || 0) * 24;
+      employeeCount += prod.employeeCount || 0;
+      employeePPPerDay += prod.employeesPPPerDay || 0;
+
+      itemCodes.add(itemCode);
+      if (prod.productionNeeds) {
+        recipeByItem[itemCode] = prod.productionNeeds as Record<string, number>;
+      }
+      ppByItem[itemCode] = (ppByItem[itemCode] || 0) + (prod.employeesPPPerDay || 0);
+    });
+
+    // Kalau SEMUA pabrik aktif punya roster terbaca, angka roster (daftar yang
+    // benar-benar tampil) lebih dipercaya daripada ringkasan API. Ringkasan API
+    // bisa milik token lain / masih menghitung pabrik nonaktif → item mismatch.
+    const useRosterTotals = activeCompanySeen > 0 && rosterCompanyCount === activeCompanySeen;
+    // Semua pabrik aktif tapi roster sama sekali tidak terbaca → token tidak
+    // cocok dengan akun yang dilihat (owner-only API).
+    const rosterMissing = activeCompanySeen > 0 && rosterCompanyCount === 0;
+
+    // PP karyawan otoritatif dari API (productionByItem). Ringkasan in-game:
+    // karyawan saja (tanpa engine/self-work). Hanya dipakai kalau roster tidak
+    // lengkap.
+    const apiByItem = (useRosterTotals || rosterMissing) ? {} : (wfMetrics?.productionByItem ?? {});
+    const hasApiByItem = Object.keys(apiByItem).length > 0;
+    Object.keys(apiByItem).forEach((code) => itemCodes.add(code));
+
+    const rows = Array.from(itemCodes)
+      .map((itemCode) => {
+        const itemMeta = itemsConfig?.[itemCode] || GAME_ITEMS[itemCode];
+        const ppPerUnit = itemMeta?.productionPoints || 1;
+        const recipe = recipeByItem[itemCode];
+
+        let totalItemPP = ppByItem[itemCode] ?? 0;
+        if (hasApiByItem) {
+          totalItemPP = Math.max(0, (apiByItem[itemCode] ?? 0) * 24 - (disabledPPByItem[itemCode] ?? 0));
+        }
+
+        const qty = ppPerUnit > 0 ? totalItemPP / ppPerUnit : 0;
+        const price = priceOf(itemCode);
+
+        // Bahan resep × qty × harga pasar bahan.
+        let material = 0;
+        if (recipe) {
+          Object.entries(recipe).forEach(([rawCode, ratio]) => {
+            material += qty * ratio * priceOf(rawCode);
+          });
+        }
+
+        return {
+          itemCode,
+          name: itemMeta?.name || itemCode,
+          nameId: itemNameId(itemCode, itemMeta?.name),
+          qty,
+          price,
+          profit: qty * price - material,
+          ppPerUnit,
+          totalPP: totalItemPP,
+        };
+      })
+      .filter((r) => r.qty > 0)
+      .sort((a, b) => b.profit - a.profit);
+
+    // Total payroll/toolbox/karyawan: API workforce lebih otoritatif (mencakup
+    // semua company termasuk yang roster-nya tidak terbaca) — lalu dikurangi
+    // kontribusi pabrik yang sedang nonaktif.
+    if (wfMetrics && !useRosterTotals && !rosterMissing) {
+      if (wfMetrics.productionPerHour != null) employeePPPerDay = wfMetrics.productionPerHour * 24;
+      if (wfMetrics.wagePerHour != null) {
+        payroll = (wfMetrics.wagePerHour + (wfMetrics.managerCostPerHour ?? 0)) * 24;
+      }
+      if (wfMetrics.toolboxesPerHour != null) toolboxPerDay = wfMetrics.toolboxesPerHour * 24;
+
+      payroll = Math.max(0, payroll - disabledWagesPerDay);
+      toolboxPerDay = Math.max(0, toolboxPerDay - disabledToolboxesPerDay);
+      employeePPPerDay = Math.max(0, employeePPPerDay - disabledPPPerDay);
+
+      // Jumlah karyawan: API menghitung SEMUA company (termasuk yang nonaktif).
+      // Utamakan roster pabrik aktif kalau semuanya terbaca; kalau tidak,
+      // kurangi jumlah karyawan pabrik nonaktif dari angka API.
+      if (wfMetrics.employeeCount != null) {
+        employeeCount = rosterCompanyCount === activeCompanySeen && activeCompanySeen > 0
+          ? rosterEmployeeCount
+          : Math.max(0, wfMetrics.employeeCount - disabledEmployeeCount);
+      }
+    }
+    // Sama seperti ringkasan in-game: hanya karyawan.
+    const totalPP = employeePPPerDay;
+
+    const grossTotal = rows.reduce((s, r) => s + r.profit, 0);
+    const netProfit = grossTotal - payroll;
+
+    return {
+      rows,
+      grossTotal,
+      payroll,
+      netProfit,
+      totalPP,
+      toolboxPerDay,
+      employeeCount,
+      companyCount,
+      disabledCount,
+      disabledPPPerDay,
+      disabledEmployeeCount,
+      rosterMissing,
+      costPerPP: totalPP > 0 ? payroll / totalPP : 0,
+    };
+  }, [companies, financialsByCompanyId, rosterByCompanyId, selfWorkByCompany, itemsConfig, marketPrices, wfMetrics]);
+
   return (
-    <div className="animate-fade-in text-slate-200">
+    <div className="animate-fade-in text-slate-200 max-w-7xl mx-auto">
       
       {/* HEADER CONTROLS */}
-      <div className="flex justify-between items-center gap-3 mb-4 pb-2 border-b border-slate-800 flex-wrap">
+      <div className="flex justify-between items-center gap-3 mb-4 pb-2 border-b border-slate-800/25 flex-wrap">
         <div className="text-[10px] uppercase tracking-widest font-bold text-slate-500">
           {data?.playerData?.username ? `Pemain: ${data.playerData.username}` : 'Company Analysis'}
         </div>
@@ -444,13 +737,90 @@ export default function CompanyAnalysis({ userId, token }: CompanyAnalysisProps)
           <button 
             onClick={()=>handleAnalyse(true)} 
             disabled={isLoading} 
-            className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 text-[#e67e22] hover:text-[#f39c12] text-xs font-bold px-3 py-1.5 rounded-lg transition duration-200 cursor-pointer"
+            className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-800/50 hover:border-slate-700 text-[#e67e22] hover:text-[#f39c12] text-xs font-bold px-3 py-1.5 rounded-lg transition duration-200 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             {isLoading ? 'MEMUAT...' : 'Refresh'}
           </button>
         </div>
       </div>
+
+      {/* ESTIMASI KEUNTUNGAN (agregat semua pabrik) — owner-only */}
+      {!isLoading && !isSelf && (
+        <div className="bg-slate-900/40 border border-slate-800/50 rounded-xl mb-4 px-3 py-2 text-[10px] text-slate-400 font-mono">
+          Melihat pabrik pemain lain — roster karyawan & estimasi keuntungan hanya tersedia untuk akun sendiri.
+        </div>
+      )}
+      {!isLoading && isSelf && profitSummary.companyCount > 0 && (
+        <div className="bg-[#0B0C10] border border-slate-800/50 rounded-xl mb-4 overflow-hidden">
+          <div className="px-3 py-2 border-b border-slate-800/25 flex items-center justify-between flex-wrap gap-2">
+            <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+              <Coins className="w-3.5 h-3.5 text-[#e67e22]" />
+              Estimasi Keuntungan
+            </span>
+            <span className="text-[9px] text-slate-500 font-mono">
+              {profitSummary.employeeCount} karyawan · {profitSummary.totalPP.toFixed(1)} PP/hari · toolbox {profitSummary.toolboxPerDay.toFixed(2)}/hari · cost {profitSummary.costPerPP.toFixed(4)}/PP
+              {profitSummary.disabledCount > 0 && (
+                <span className="text-rose-400/80"> · {profitSummary.disabledCount} pabrik nonaktif (−{profitSummary.disabledPPPerDay.toFixed(1)} PP, {profitSummary.disabledEmployeeCount} karyawan, tidak dihitung)</span>
+              )}
+            </span>
+          </div>
+
+          {profitSummary.rosterMissing && (
+            <div className="px-3 py-2 border-b border-amber-900/40 bg-amber-950/20 text-[10px] text-amber-300 font-mono">
+              Roster pabrik tidak terbaca — token API kemungkinan bukan milik akun ini. Login ulang supaya angka workforce valid.
+            </div>
+          )}
+
+          <div className="px-3 py-2 overflow-x-auto">
+            <table className="w-full text-[10px] font-mono">
+              <thead>
+                <tr className="text-slate-500 text-left border-b border-slate-900">
+                  <th className="py-1 pr-2 font-normal">Item</th>
+                  <th className="py-1 pr-2 font-normal text-right">Jumlah (PP)</th>
+                  <th className="py-1 pr-2 font-normal text-right">Harga</th>
+                  <th className="py-1 font-normal text-right">Untung</th>
+                </tr>
+              </thead>
+              <tbody>
+                {profitSummary.rows.map((r) => (
+                  <tr key={r.itemCode} className="border-b border-slate-900/50 last:border-0">
+                    <td className="py-0.5 pr-2 text-slate-300 truncate max-w-[150px]">
+                      {r.nameId} <span className="text-[8px] text-slate-600 uppercase">({r.itemCode})</span>
+                    </td>
+                    <td className="py-0.5 pr-2 text-right text-slate-300">{r.totalPP.toFixed(1)}</td>
+                    <td className="py-0.5 pr-2 text-right text-slate-500">{r.price.toFixed(4)}</td>
+                    <td className={`py-0.5 text-right font-bold ${r.profit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      {r.profit >= 0 ? '+' : ''}{r.profit.toFixed(2)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colSpan={3} className="pt-2 text-slate-500">Total nilai semua barang</td>
+                  <td className="pt-2 text-right text-emerald-400 font-bold">{profitSummary.grossTotal.toFixed(2)}</td>
+                </tr>
+                <tr>
+                  <td colSpan={3} className="text-slate-500">Payroll (gaji karyawan + manager)</td>
+                  <td className="text-right text-rose-400 font-bold">−{profitSummary.payroll.toFixed(2)}</td>
+                </tr>
+                <tr className="border-t border-slate-800/25">
+                  <td colSpan={3} className="pt-1 text-slate-200 font-bold uppercase text-[10px]">Profit (keuntungan bersih)</td>
+                  <td className={`pt-1 text-right font-bold ${profitSummary.netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {profitSummary.netProfit >= 0 ? '+' : ''}{profitSummary.netProfit.toFixed(2)}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          {profitSummary.netProfit < 0 && (
+            <div className="px-3 pb-2 text-[9px] text-amber-400/80">
+              ⚠ Hasil di bawah nol — lebih menguntungkan menjual bahan mentah langsung daripada memproduksi.
+            </div>
+          )}
+        </div>
+      )}
 
       {/* COMPANIES LIST */}
       {!isLoading && companies.length > 0 ? (
@@ -462,10 +832,13 @@ export default function CompanyAnalysis({ userId, token }: CompanyAnalysisProps)
                 key={id}
                 comp={comp}
                 regionsDict={regionsDict}
-                productionBonus={comp?._id ? productionBonusDict[comp._id] : undefined}
-                entrepreneurshipLevel={comp?._id ? (entrepreneurshipByCompany[comp._id] || 0) : 0}
-                onEntrepreneurshipChange={(val:number)=> comp?._id && setEntrepreneurshipByCompany(prev=>{ const next={...prev, [comp._id]: val}; localStorage.setItem(`warera_entrepreneurship_by_company_${userId||'anon'}`, JSON.stringify(next)); return next; })}
-                workers={comp?._id ? (workersByCompanyId[comp._id] || []) : []}
+                roster={comp?._id ? (rosterByCompanyId[comp._id] ?? null) : null}
+                managerData={comp?._id ? (managerByCompanyId[comp._id] ?? null) : null}
+                ppPerSession={userEco?.productionPPPerSession ?? 42}
+                productionLevel={userEco?.productionLevel ?? 4}
+                energyRegenPerHour={userEco?.energyRegenPerHour ?? 20}
+                selfWorkPP={comp?._id ? (selfWorkByCompany[comp._id] || 0) : 0}
+                onSelfWorkChange={(val:number)=> comp?._id && setSelfWorkByCompany(prev=>{ const next={...prev, [comp._id]: val}; localStorage.setItem(`warera_selfwork_by_company_${userId||'anon'}`, JSON.stringify(next)); return next; })}
                 isExpanded={expandedId === id}
                 onToggle={() => setExpandedId(prev => prev === id ? null : id)}
                 marketPrices={marketPrices}
@@ -480,7 +853,7 @@ export default function CompanyAnalysis({ userId, token }: CompanyAnalysisProps)
           })}
         </div>
       ) : !isLoading ? (
-        <div className="bg-[#12141C] border border-dashed border-slate-800 rounded-xl p-8 text-center">
+        <div className="bg-[#12141C] border border-dashed border-slate-800/50 rounded-xl p-8 text-center">
           <Building2 className="w-10 h-10 text-slate-600 mx-auto mb-2.5" />
           <h3 className="text-sm font-bold text-slate-300">Belum ada data perusahaan</h3>
           <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto">
@@ -500,13 +873,16 @@ export default function CompanyAnalysis({ userId, token }: CompanyAnalysisProps)
 function CompanyListItem({
   comp,
   regionsDict,
-  productionBonus,
-  entrepreneurshipLevel = 0,
-  onEntrepreneurshipChange,
+  roster,
+  managerData,
+  selfWorkPP = 0,
+  onSelfWorkChange,
+  ppPerSession = 30,
+  productionLevel = 0,
+  energyRegenPerHour = 0,
   isExpanded,
   onToggle,
   marketPrices,
-  workers = [],
   itemsConfig = {},
   companyFinancials,
   excludedFromInternal,
@@ -522,16 +898,6 @@ function CompanyListItem({
   const storageLevel = Number(comp?.activeUpgradeLevels?.storage ?? comp?.storageLevel ?? comp?.storage?.level ?? 0);
   const maxStorage = storageLevel * 200;
 
-  const pickNumeric = (source: any, keys: string[]) => {
-    for (const key of keys) {
-      const value = key.split('.').reduce((acc, part) => acc?.[part], source);
-      if (typeof value === 'number' && Number.isFinite(value)) return value;
-    }
-    return null;
-  };
-
-  const productionValue = pickNumeric(comp, ['production', 'dailyProduction', 'output', 'generatedProduction']);
-  const productionBonusValue = pickNumeric(productionBonus, ['total', 'efficiency', 'productionBonus', 'bonus']);
   const currentProduction = Number(comp?.production ?? 0);
 
   const progressPercent = maxStorage > 0 ? Math.min((currentProduction / maxStorage) * 100, 100) : 0;
@@ -541,67 +907,20 @@ function CompanyListItem({
   const regionData = regionsDict[regionId];
   const countryData = regionData?.countryData;
 
-  const totalEfficiency = productionBonusValue !== null ? 100 + productionBonusValue : null;
-
-  const breakdownNotes = (() => {
-    if (!productionBonus) {
-      return ['⏳ Memuat bonus regional dan upah buruh...'];
-    }
-    const notes = [];
-    const { strategicBonus = 0, depositBonus = 0, ethicSpecializationBonus = 0, ethicDepositBonus = 0, total = 0 } = productionBonus;
-    const nationBonus = strategicBonus + depositBonus;
-    const partyBonus = ethicSpecializationBonus + ethicDepositBonus;
-
-    notes.push(`+${total.toFixed(2)}% Total Bonus`);
-    if (nationBonus !== 0 || partyBonus !== 0) {
-      notes.push(`├─ ${nationBonus.toFixed(2)}% Negara (Nation)`);
-      notes.push(`└─ ${partyBonus.toFixed(2)}% Partai (Party/Ethic)`);
-    }
-    if (countryData?.taxes?.income !== undefined && countryData?.taxes?.income !== null) {
-      notes.push(`ℹ️ Pajak Penghasilan Negara: ${countryData.taxes.income}%`);
-    }
-    return notes;
-  })();
-
-  const productionDisplay = isDisabled ? '0 (DIMATIKAN)' : productionValue !== null ? `${productionValue.toFixed(2)} di gudang` : '—';
-  
-  const locationText = (() => {
-    const regionLabel = regionData?.displayName || regionData?.name || regionData?.code || regionData?.regionName || null;
-    const regionCode = regionData?.code || regionLabel || comp?.region || null;
-    const countryName = countryData?.name || regionData?.countryData?.name || regionData?.countryName || null;
-    const countryCode = countryData?.code?.toUpperCase?.() || regionData?.countryData?.code?.toUpperCase?.() || null;
-    const depositType = regionData?.deposit?.type || regionData?.depositType || null;
-    const depositBonus = regionData?.deposit?.bonusPercent ?? regionData?.bonusPercent ?? null;
-    const taxRate = countryData?.taxes?.income ?? countryData?.incomeTax ?? null;
-
-    const parts = [];
-    if (regionCode) parts.push(regionCode);
-    if (countryName) parts.push(countryName);
-    if (countryCode) parts.push(`(${countryCode})`);
-
-    const summary = parts.join(' · ');
-    const detailParts = [];
-    if (taxRate !== undefined && taxRate !== null) detailParts.push(`${Number(taxRate).toFixed(0)}% Income Tax`);
-    if (depositType) {
-      const bonusText = depositBonus !== undefined && depositBonus !== null ? `${Number(depositBonus).toFixed(0)}%` : 'bonus';
-      detailParts.push(`Bonus +${bonusText} deposit (${depositType})`);
-    }
-
-    if (summary) {
-      return detailParts.length ? `${summary}\n${detailParts.join(' · ')}` : summary;
-    }
-    return comp?.region ? 'Membaca detail lokasi...' : '—';
-  })();
+  // ── Info workforce v0.27 ──
+  const breakRoomLevel = Number(comp?.activeUpgradeLevels?.breakRoom ?? comp?.breakRoom ?? 0);
+  const employees = Array.isArray(roster?.employees) ? roster.employees : [];
+  const employeeCap = typeof roster?.hourly?.cap === 'number' ? roster.hourly.cap : breakRoomLevel;
 
   return (
-    <div className={`border rounded-xl overflow-hidden transition duration-200 ${isDisabled ? 'bg-[#10121A]/50 border-rose-900/30 opacity-80' : 'bg-[#10121A]/80 border-slate-800 hover:border-slate-700/80'}`}>
+    <div className={`border rounded-xl overflow-hidden transition duration-200 ${isDisabled ? 'bg-[#10121A]/50 border-rose-900/30 opacity-80' : 'bg-[#10121A]/80 border-slate-800/50 hover:border-slate-700/80'}`}>
       
       {/* CLICKABLE HEADER */}
       <div 
         onClick={onToggle} 
         className="flex items-center gap-4.5 p-4 cursor-pointer select-none"
       >
-        <div className="bg-slate-900/60 p-2.5 rounded-lg border border-slate-800 flex items-center justify-center shrink-0">
+        <div className="bg-slate-900/60 p-2.5 rounded-lg border border-slate-800/50 flex items-center justify-center shrink-0">
           <ItemIcon itemCode={comp?.itemCode} size="md" />
         </div>
 
@@ -610,9 +929,9 @@ function CompanyListItem({
             <span className="font-bold text-sm text-white truncate flex items-center gap-2">
               {comp?.name || 'Pabrik Tanpa Nama'}
             </span>
-            <span className={`text-xs font-bold font-mono shrink-0 ${isDisabled ? 'text-rose-400' : totalEfficiency === null ? 'text-slate-500' : totalEfficiency >= 100 ? 'text-emerald-400' : 'text-rose-400'}`}>
-              {productionDisplay}
-            </span>
+            {isDisabled && (
+              <span className="text-xs font-bold font-mono shrink-0 text-rose-400">DIMATIKAN</span>
+            )}
           </div>
           <div className="text-[11px] text-slate-500 mt-1 flex items-center gap-2 flex-wrap">
             <span className="uppercase font-bold text-slate-400">
@@ -623,25 +942,47 @@ function CompanyListItem({
               <Cpu className="w-3 h-3 text-slate-600" />
               Engine Lv {aeLevel} {ppPerDay ? `(${ppPerDay} PP)` : ''}
             </span>
+            <span>•</span>
+            <span className="font-mono" title="Stok gudang / kapasitas">
+              {currentProduction.toFixed(0)}/{maxStorage}
+            </span>
           </div>
         </div>
 
-        {isDisabled ? (
-          <span className="text-[10px] font-bold text-rose-400 bg-rose-950/40 px-2 py-0.5 border border-rose-900/50 rounded flex items-center gap-1 shrink-0">
-            <PowerOff className="w-3 h-3" /> DIMATIKAN
-          </span>
-        ) : comp?.isFull ? (
+        {comp?.isFull ? (
           <span className="text-[10px] font-bold text-rose-400 bg-rose-950/20 px-2 py-0.5 border border-rose-900/30 rounded shrink-0">
             FULL
           </span>
         ) : null}
 
+        {/* ESTIMATE (employee.getCompanyEstimate — via roster.hourly, data identik):
+            PP/jam, upah/jam, toolbox/jam — sejajar nama company. */}
+        {(() => {
+          const est = roster?.hourly;
+          if (!est || isDisabled) return null;
+          const hourlyWage = (Number(est.wageCost) || 0) + (Number(est.managerCost) || 0);
+          return (
+            <span className="flex items-center gap-2.5 text-[10px] font-mono shrink-0">
+              <span className="text-emerald-400" title="Estimasi produksi karyawan (PP per jam, semua boost termasuk)">
+                {Number(est.production ?? 0).toFixed(2)} PP/h
+              </span>
+              <span className="text-rose-400" title="Estimasi upah per jam (karyawan + manager)">
+                −{hourlyWage.toFixed(3)}/h
+              </span>
+              {Number(est.toolboxes) > 0 && (
+                <span className="hidden sm:flex items-center gap-0.5 text-amber-400" title="Toolbox ditemukan per jam">
+                  <Package className="w-2.5 h-2.5" />{Number(est.toolboxes).toFixed(3)}/h
+                </span>
+              )}
+            </span>
+          );
+        })()}
         <ChevronDown className={`w-4 h-4 text-slate-500 transition duration-200 shrink-0 ${isExpanded ? 'rotate-180' : ''}`} />
       </div>
 
       {/* DROPDOWN DETAILS */}
       {isExpanded && (
-        <div className="px-4 pb-4 border-t border-slate-800/60 pt-4 bg-[#0a0c10]/40 space-y-4">
+        <div className="px-4 pb-4 border-t border-slate-800/25 pt-4 bg-[#0a0c10]/40 space-y-4">
           
           {isDisabled && (
             <div className="bg-rose-950/30 border border-rose-900/50 text-rose-300 text-xs p-3 rounded-lg flex items-center gap-2.5">
@@ -655,91 +996,54 @@ function CompanyListItem({
             </div>
           )}
           
-          {/* LOKASI & STORAGE BAR */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            
-            {/* LOKASI - Region dengan bendera LV -> 🇱🇻 Kurzeme */}
-            <div className="bg-[#090A0E] border border-slate-800/80 p-3.5 rounded-lg flex items-start gap-3">
-              <MapPin className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
-              <div>
-                <span className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                  Region
-                </span>
-                <p className="text-xs text-slate-300 font-medium whitespace-pre-line leading-relaxed flex items-center gap-1.5">
-                  {(() => {
-                    const code = (countryData?.code || regionData?.countryData?.code || '').toUpperCase();
-                    const flag = code.length===2 ? String.fromCodePoint(0x1F1E6 + code.charCodeAt(0)-65, 0x1F1E6 + code.charCodeAt(1)-65) : '';
-                    const regionName = regionData?.displayName || regionData?.name || regionData?.code || '—';
-                    return <><span>{flag}</span><span>{regionName}</span><span className="text-slate-500 text-[10px]">{code ? `(${code})` : ''}</span></>;
-                  })()}
-                </p>
-                <p className="text-[10px] text-slate-500 whitespace-pre-line leading-relaxed">
-                  {locationText.split('\n').slice(1).join('\n')}
-                </p>
-                {productionBonus && (
-                  <div className="text-[10px] text-emerald-500 mt-2 space-y-0.5 border-t border-slate-900 pt-2 font-mono">
-                    {breakdownNotes.map((note, i) => <div key={i}>{note}</div>)}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* STORAGE */}
-            <div className="bg-[#090A0E] border border-slate-800/80 p-3.5 rounded-lg flex flex-col justify-between">
-              <div>
-                <div className="flex justify-between items-center text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">
-                  <span>Penyimpanan (Storage Lv {storageLevel})</span>
-                  <span className="font-mono text-slate-400">{currentProduction.toFixed(2)} / {maxStorage}</span>
-                </div>
-                
-                {/* Progress bar container */}
-                <div className="w-full bg-[#1e293b]/30 h-2.5 rounded-full overflow-hidden border border-slate-900">
-                  <div 
-                    className={`${barColor} h-full transition-all duration-300 rounded-full`} 
-                    style={{ width: `${progressPercent}%` }}
-                  ></div>
-                </div>
-              </div>
-              
-              <div className="text-[10px] text-slate-500 flex justify-between items-center mt-3">
-                <span>Stok Gudang saat ini</span>
-                <span>{progressPercent.toFixed(1)}% Terisi</span>
-              </div>
-            </div>
-
+          {/* STRIP INFO RINGKAS: region · pajak · break room · storage */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[10px] font-mono text-slate-500 bg-[#090A0E] border border-slate-800/50 rounded-lg px-3 py-2">
+            <span className="flex items-center gap-1">
+              <MapPin className="w-3 h-3 text-slate-600" />
+              {(() => {
+                const code = (countryData?.code || regionData?.countryData?.code || '').toUpperCase();
+                const flag = code.length === 2 ? String.fromCodePoint(0x1F1E6 + code.charCodeAt(0)-65, 0x1F1E6 + code.charCodeAt(1)-65) : '';
+                const regionName = regionData?.displayName || regionData?.name || regionData?.code || comp?.region || '—';
+                return <span className="text-slate-400 not-italic">{flag} {regionName}</span>;
+              })()}
+            </span>
+            {countryData?.taxes?.income != null && (
+              <span title="Income tax negara">Tax {countryData.taxes.income}%</span>
+            )}
+            <span title="Kursi Break Room">Break Room Lv {breakRoomLevel}</span>
+            <span title="Core region: +5% per karyawan apapun kewarganegaraannya">
+              {employees.length}/{employeeCap} karyawan · core +{employees.length * 5}%
+            </span>
+            <span className="flex items-center gap-2 flex-1 min-w-[140px]" title="Stok gudang">
+              <span className="shrink-0">{currentProduction.toFixed(0)}/{maxStorage}</span>
+              <span className="flex-1 h-1 bg-slate-800 rounded-full overflow-hidden">
+                <span className={`block h-full ${barColor}`} style={{ width: `${progressPercent}%` }} />
+              </span>
+              <span className="shrink-0">{progressPercent.toFixed(0)}%</span>
+            </span>
           </div>
 
-          {/* ENGINE, WORKERS, SUMMARY (DYNAMIC CALC) */}
+          {/* ENGINE, EMPLOYEES, SUMMARY (DYNAMIC CALC — mekanik v0.27) */}
           {(() => {
             const rawMarketData = marketPrices[comp?.itemCode];
             const realPrice = typeof rawMarketData === 'number'
               ? rawMarketData
               : (rawMarketData?.avg ?? rawMarketData?.price ?? rawMarketData?.value ?? 0);
 
-            const basePP = ppPerDay || 0;
-            const bonusPercent = productionBonus?.total || 0;
-            const enginePPWithBonus = basePP * (1 + (bonusPercent / 100));
+            const prod = computeCompanyDailyProduction({
+              comp,
+              roster,
+              itemsConfig,
+              selfWorkPP,
+            });
 
-            const activeWorkers = Array.isArray(workers) ? workers : [];
-            const workerCount = activeWorkers.length || comp?.workerCount || 0;
-            const workerBreakdowns = activeWorkers.map((w) => ({
-              ...w,
-              ...calculateWorkerDailyOutput({
-                energyMax: w?.energyValue || 0,
-                productionValue: w?.productionValue || 0,
-                wagePerPP: w?.wage || 0,
-                fidelity: w?.fidelity || 0,
-                companyBonusPercent: bonusPercent,
-              }),
-            }));
-
-            const workersBoostedPPPerDay = workerBreakdowns.reduce((sum, w) => sum + w.boostedPPPerDay, 0);
-            const workersWagePerDay = workerBreakdowns.reduce((sum, w) => sum + w.wagePerDay, 0);
-            const entPP = isDisabled ? 0 : (Number(entrepreneurshipLevel) || 0);
-            const totalPP = enginePPWithBonus + workersBoostedPPPerDay + entPP;
+            const {
+              enginePPPerDay, engineMultiplier, employeeBreakdowns,
+              employeesPPPerDay, wagesPerDay, employeeWagesPerDay, managerWagesPerDay,
+              totalPP, employeeCount, employeeCap, toolboxesPerHour, dailyProduction,
+            } = prod;
 
             const ppPerUnit = itemsConfig?.[comp?.itemCode]?.productionPoints || 1;
-            const dailyProduction = ppPerUnit > 0 ? (totalPP || 0) / ppPerUnit : 0;
 
             const itemPrice = realPrice > 0
               ? realPrice
@@ -756,7 +1060,7 @@ function CompanyListItem({
             const materialCost = companyFinancials?.materialCost ?? 0;
 
             const grossRevenue = soldQty * itemPrice;
-            const upkeep = workersWagePerDay + materialCost;
+            const upkeep = wagesPerDay + materialCost;
             const netProfit = grossRevenue - upkeep;
 
             // Tampilkan jumlah unit dengan pembulatan ke bawah supaya konsisten
@@ -770,7 +1074,7 @@ function CompanyListItem({
             // At-cost refund dari pabrik: unit yang dipasok internal dibayar sebesar
             // biaya produksinya (upah per unit), bukan harga market. Jadi saat produksi
             // dijadikan bahan baku pabrik, uang tidak "hilang" dan net profit berubah.
-            const rawUnitCost = dailyProduction > 0 ? workersWagePerDay / dailyProduction : 0;
+            const rawUnitCost = dailyProduction > 0 ? wagesPerDay / dailyProduction : 0;
             const mfgRefund = shownUsedInternallyQty > 0 ? shownUsedInternallyQty * rawUnitCost : 0;
             const shownNetProfit = shownGrossRevenue - upkeep + mfgRefund;
 
@@ -779,90 +1083,232 @@ function CompanyListItem({
             const itemName = itemConfig?.name || comp?.itemCode || '';
 
             return (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                
-                {/* COLUMN 1: AUTOMATED ENGINE */}
-                <div className="bg-[#090A0E] border border-slate-800/60 p-3.5 rounded-lg">
-                  <div className="text-xs font-bold text-slate-300 mb-3 flex items-center gap-1.5 border-b border-slate-900 pb-2">
-                    <Cpu className="w-3.5 h-3.5 text-cyan-400" />
-                    Automated Engine (Lv {aeLevel})
-                  </div>
-                  <DetailRow label="Base Engine PP" value={`${basePP.toFixed(1)} PP`} />
-                  <DetailRow label="Region Bonus" value={`+${bonusPercent.toFixed(1)}%`} valueColor="text-emerald-400" />
-                  <div className="border-t border-slate-900 my-2"></div>
-                  <DetailRow label="Engine Output" value={`${enginePPWithBonus.toFixed(1)} PP/day`} isBold={true} />
-                </div>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
 
-                {/* COLUMN 2: WORKERS */}
-                <div className="bg-[#090A0E] border border-slate-800/60 p-3.5 rounded-lg flex flex-col justify-between">
+                {/* COLUMN 1: WORKFORCE (karyawan NPC v0.27) */}
+                <div className="bg-[#090A0E] border border-slate-800/50 p-3 rounded-lg">
                   <div>
-                    <div className="text-xs font-bold text-slate-300 mb-3 flex items-center gap-1.5 border-b border-slate-900 pb-2">
-                      <Users className="w-3.5 h-3.5 text-indigo-400" />
-                      Workers Hired ({workerCount})
+                    <div className="text-xs font-bold text-slate-300 mb-2 flex items-center justify-between border-b border-slate-900 pb-2">
+                      <span className="flex items-center gap-1.5">
+                        <Users className="w-3.5 h-3.5 text-indigo-400" />
+                        Karyawan ({employeeCount}{employeeCap !== null ? `/${employeeCap}` : ''})
+                      </span>
+                      <span className="flex items-center gap-1 text-[10px] font-mono font-normal text-slate-500" title={`Automated Engine Lv ${prod.aeLevel}${engineMultiplier !== 1 ? ` × ${engineMultiplier} (Talks to Machines)` : ''}`}>
+                        <Cpu className="w-3 h-3 text-cyan-400" />
+                        Engine Lv {prod.aeLevel} · +{enginePPPerDay.toFixed(0)} PP/hari
+                      </span>
                     </div>
-                    {workerBreakdowns.length === 0 ? (
+                    {(() => {
+                      // Manager (v0.27): satu slot per company, unlock Lv 10.
+                      // +2% output per poin Management (cap +22% manager, +44% gabung owner).
+                      // Upah per poin Management, wajib 80-120% dari rata-rata pasar.
+                      // Field name belum terdokumentasi → mapping defensif.
+                      const hasManager = managerData && typeof managerData === 'object' && managerData._id;
+                      const mgrName = hasManager
+                        ? (managerData.__username || managerData.name || managerData.username || managerData.user?.username || 'Manager Terdaftar')
+                        : null;
+                      const mgrAvatar = hasManager ? (managerData.__avatarUrl || '') : '';
+                      const mgrPoints = hasManager
+                        ? (Number(managerData.managementLevel) || Number(managerData.points) || 0)
+                        : 0;
+                      // v0.27: +2% per poin, Top Lv 10 punya 11 poin = +22%.
+                      const mgrBoost = hasManager 
+                        ? (Number(managerData.productionBonusPercent) || Math.min(mgrPoints * MANAGEMENT_PERCENT_PER_POINT, 22))
+                        : 0;
+                      const mgrWageHourly = Number(managerData?.hourlyWage) || roster?.hourly?.managerCost || 0;
+                      if (roster == null && !hasManager) return null;
+                      return (
+                        <div className={`mb-2 rounded px-2 py-1.5 border ${hasManager ? 'bg-indigo-950/30 border-indigo-900/60' : 'bg-slate-900/30 border-slate-900/70'}`}>
+                          <div className="flex justify-between gap-2 items-center">
+                            <span className="text-[10px] font-bold uppercase tracking-wide flex items-center gap-1 text-indigo-300 min-w-0">
+                              {mgrAvatar ? (
+                                <img src={mgrAvatar} alt="" className="w-4 h-4 rounded-full border border-indigo-800 object-cover shrink-0" loading="lazy" />
+                              ) : (
+                                <Percent className="w-3 h-3 shrink-0" />
+                              )}
+                              <span className="truncate">{hasManager ? `Manager: ${mgrName}` : 'Manager: —'}</span>
+                            </span>
+                            {hasManager && mgrPoints > 0 && (
+                              <span className="text-[9px] font-mono text-emerald-400 whitespace-nowrap">+{mgrBoost}% output</span>
+                            )}
+                          </div>
+                          <div className="text-[8.5px] text-slate-500 mt-0.5 font-mono">
+                            {hasManager ? (
+                              <>
+                                <span>Management {mgrPoints} poin · boost +{mgrBoost}%</span>
+                                <span> · wage −{(mgrWageHourly * 24).toFixed(3)}/hari</span>
+                                {(Number(managerData.unpaidHours) || 0) > 0 && (
+                                  <span className="text-rose-400"> · unpaid {managerData.unpaidHours} jam!</span>
+                                )}
+                                <span> · care 1 karyawan/hari</span>
+                                {managerData.hasPendingRateReduction === true && <span className="text-amber-400"> · rate cut pending</span>}
+                              </>
+                            ) : (
+                              'Belum ada manager — hire di Manager Market (unlock Lv 10), +2% output per poin'
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
+                    {roster == null ? (
                       <span className="block text-[11px] text-slate-500 italic mt-2">
-                        Butuh API Token untuk memetakan pekerja aktif dan menghitung upah.
+                        Roster karyawan tidak terbaca — hanya company milik sendiri (owner token) yang menampilkan detail karyawan NPC.
+                      </span>
+                    ) : employeeBreakdowns.length === 0 ? (
+                      <span className="block text-[11px] text-slate-500 italic mt-2">
+                        Belum ada karyawan. Break Room Lv {breakRoomLevel} menampung {employeeCap ?? breakRoomLevel} karyawan.
                       </span>
                     ) : (
-                      <div className="space-y-2 max-h-[180px] overflow-y-auto pr-1">
-                        {workerBreakdowns.map((w, i) => {
-                          const workerName = w?.username || w?.user?.username || w?.user?.name || `Buruh #${i + 1}`;
-                          const avatarUrl = w?.avatarUrl || w?.user?.avatarUrl || w?.user?.avatar || '';
+                      <div className="space-y-1.5 max-h-[260px] overflow-y-auto pr-1">
+                        {employeeBreakdowns.map((e: any, i: number) => {
+                          const empName = e?.name || `Karyawan #${i + 1}`;
+                          const happyColor = e.happiness >= 50 ? 'text-emerald-400' : e.happiness >= 30 ? 'text-amber-400' : 'text-rose-400';
+                          const bonusSources = (e?.productionBonus?.contributions || [])
+                            .map((c: any) => `${c.source} ${c.percent >= 0 ? '+' : ''}${Number(c.percent).toFixed(1)}%`)
+                            .join(' · ');
+                          const warn = [];
+                          if (e.happiness < 30 || (e.quitChance ?? 0) > 0) warn.push(`⚠ resign risk (happy ${e.happiness.toFixed(0)}${e.quitChance > 0 ? ` · ${e.quitChance}%/cek` : ''})`);
+                          if ((e?.retireInDays ?? 999) <= 10) warn.push(`⚠ pensiun ${e.retireInDays} hari`);
                           return (
-                            <div key={w._id || i} className="flex items-center gap-2.5 border-b border-slate-900/55 pb-2 last:border-0">
-                              {avatarUrl ? (
-                                <img src={avatarUrl} alt="" className="w-9 h-9 rounded-full border border-slate-700 object-cover shrink-0" loading="lazy" />
-                              ) : (
-                                <div className="w-9 h-9 rounded-full border border-slate-700 bg-slate-800 flex items-center justify-center text-[10px] font-bold text-slate-400 shrink-0">
-                                  {workerName.slice(0, 1).toUpperCase()}
+                            <div key={e._id || i} className="border-b border-slate-900/55 pb-1.5 last:border-0">
+                              <div className="flex justify-between gap-2 items-center" title={bonusSources || undefined}>
+                                <div className="flex flex-col min-w-0">
+                                  <span className="text-slate-200 font-medium truncate text-[11px]">{empName}</span>
+                                  {(() => {
+                                    const tool = e?.toolItem;
+                                    const toolStatus = e?.toolStatus;
+                                    if (!tool) return null;
+                                    const meta = tool.code ? (GAME_ITEMS[tool.code] || GAME_ITEMS[tool.code.toLowerCase()]) : null;
+                                    const toolName = meta?.name || tool.code || 'Tool';
+                                    const rarity = String(meta?.rarity || '').toLowerCase();
+                                    const rarityColors: Record<string, string> = {
+                                      common: 'text-slate-500',
+                                      uncommon: 'text-emerald-500',
+                                      rare: 'text-blue-500',
+                                      epic: 'text-purple-500',
+                                      legendary: 'text-orange-500',
+                                      mythic: 'text-pink-500'
+                                    };
+                                    const color = rarityColors[rarity] || 'text-slate-500';
+                                    return (
+                                      <div className={`flex items-center gap-1 text-[8.5px] ${color}`} title={`${toolName}${rarity ? ` (${rarity})` : ''} · bonus +${toolStatus?.bonusPercent ?? 0}% · state ${tool.state?.toFixed(1)}%`}>
+                                        <Wrench className="w-2.5 h-2.5" />
+                                        <span className="truncate max-w-[120px]">{toolName}</span>
+                                        <span className="text-emerald-500 font-mono">+{toolStatus?.bonusPercent ?? 0}%</span>
+                                        <span className="opacity-60">{tool.state?.toFixed(1)}%</span>
+                                      </div>
+                                    );
+                                  })()}
+                                </div>
+                                <span className="text-emerald-400 font-bold font-mono whitespace-nowrap text-[10px]">+{e.dailyPP.toFixed(1)} PP/hari</span>
+                              </div>
+                              <div className="flex justify-between gap-2 text-[9px] text-slate-500">
+                                <span className="font-mono">
+                                  P{e.statProduction} L{e.statLuck} R{e.statResponsibility} · {e?.age ?? '—'}th
+                                  {(e?.potentialMax ?? 0) > 0 && <span className="text-slate-600"> · pot {e?.potential ?? 0}/{e.potentialMax}</span>}
+                                  <span className="text-slate-600"> · exp {(e?.wageExpectation ?? 0).toFixed(2)}</span>
+                                </span>
+                                <span className="font-mono whitespace-nowrap">
+                                  <span className="text-rose-400">−{e.dailyWage.toFixed(3)}/hari</span>
+                                  {' '}<Heart className={`inline w-2.5 h-2.5 ${happyColor}`} />
+                                  <span className={happyColor}>{e.happiness.toFixed(0)}</span>
+                                </span>
+                              </div>
+                              {(e?.productionBonus?.contributions?.length ?? 0) > 0 && (
+                                <div className="text-[8px] font-mono text-slate-600 mt-0.5 truncate" title={bonusSources}>
+                                  {e.productionBonus.contributions.map((c: any, ci: number) => (
+                                    <span key={ci} className="mr-1.5">
+                                      {c.source} <span className={c.percent >= 0 ? 'text-emerald-600' : 'text-rose-500'}>{c.percent >= 0 ? '+' : ''}{Number(c.percent).toFixed(0)}%</span>
+                                    </span>
+                                  ))}
                                 </div>
                               )}
-                              <div className="min-w-0 flex-1">
-                                <div className="flex justify-between gap-2 items-center">
-                                  <span className="text-slate-200 font-medium truncate">{workerName}</span>
-                                  <span className="text-emerald-400 font-bold font-mono whitespace-nowrap">+{w.boostedPPPerDay.toFixed(1)} PP</span>
+                              {(Array.isArray(e?.traits) && e.traits.length > 0) && (
+                                <div className="flex flex-wrap gap-1 mt-1">
+                                  {e.traits.map((t: any, ti: number) => {
+                                    const code = String(t?.code || t);
+                                    const TraitIcon = TRAIT_ICON_COMPONENTS[getTraitIconName(code)] ?? Sparkles;
+                                    return (
+                                      <span key={ti} className={`flex items-center gap-0.5 text-[8.5px] font-medium border rounded px-1 py-[1px] cursor-help ${traitColor(code)}`} title={traitLabel(code)}>
+                                        <TraitIcon className="w-2.5 h-2.5" />
+                                        {traitLabel(code)}
+                                      </span>
+                                    );
+                                  })}
                                 </div>
-                                <div className="flex justify-between text-[9px] text-slate-500 mt-0.5">
-                                  <span>Wage/day</span>
-                                  <span className="text-rose-400 font-mono">-${w.wagePerDay.toFixed(3)}</span>
-                                </div>
-                              </div>
+                              )}
+                              {warn.length > 0 && (
+                                <div className="text-[8.5px] text-rose-400 font-bold mt-0.5">{warn.join(' · ')}</div>
+                              )}
                             </div>
                           );
                         })}
                       </div>
                     )}
                   </div>
-                  {workerBreakdowns.length > 0 && (
-                    <div className="pt-2 border-t border-slate-900 mt-2">
-                      <DetailRow label="Total Worker PP" value={`${workersBoostedPPPerDay.toFixed(1)} PP`} isBold={true} />
-                      <DetailRow label="Total Wage/day" value={<>-${workersWagePerDay.toFixed(3)}</>} valueColor="text-rose-400" />
+                  {employeeBreakdowns.length > 0 && (
+                    <div className="pt-1.5 border-t border-slate-900 mt-1.5 text-[9px] font-mono text-slate-500 flex flex-wrap gap-x-3">
+                      <span>Σ karyawan <span className="text-emerald-400">+{employeesPPPerDay.toFixed(1)} PP/hari</span></span>
+                      {toolboxesPerHour > 0 && <span>toolbox {(toolboxesPerHour * 24).toFixed(1)}/hari</span>}
+                      <span>upah <span className="text-rose-400">−{(employeeWagesPerDay + managerWagesPerDay).toFixed(3)}/hari</span></span>
                     </div>
                   )}
                 </div>
 
-                {/* COLUMN 3: DAILY SUMMARY */}
-                <div className="bg-[#090A0E] border border-slate-800/60 p-3.5 rounded-lg">
-                  <div className="text-xs font-bold text-slate-300 mb-3 flex items-center justify-between border-b border-slate-900 pb-2">
+                {/* COLUMN 2: DAILY SUMMARY */}
+                <div className="bg-[#090A0E] border border-slate-800/50 p-3 rounded-lg">
+                  <div className="text-xs font-bold text-slate-300 mb-2 flex items-center justify-between border-b border-slate-900 pb-2">
                     <span className="flex items-center gap-1.5">
                       <TrendingUp className="w-3.5 h-3.5 text-[#e67e22]" />
-                      Ringkasan Finansial Harian
+                      Ringkasan Harian
                     </span>
+                    <span className="text-[10px] font-mono font-normal text-slate-500">
+                      Σ {totalPP.toFixed(1)} PP/hari
+                    </span>
+                  </div>
+                  {/* Breakdown PP: engine + karyawan + self-work */}
+                  <div className="text-[9px] font-mono text-slate-500 flex flex-wrap gap-x-2.5 gap-y-0.5 mb-2" title="Sumber PP per hari">
+                    <span>Engine <span className="text-cyan-400">+{enginePPPerDay.toFixed(0)}</span></span>
+                    <span>Karyawan <span className="text-indigo-400">+{employeesPPPerDay.toFixed(1)}</span></span>
+                    <span>Self-work <span className="text-[#f5c542]">+{(Number(selfWorkPP) || 0).toFixed(0)}</span></span>
+                  </div>
+                  <div className="flex flex-col gap-1.5 mb-2 p-1.5 rounded bg-slate-900/40 border border-slate-800/50">
+                    <div className="flex items-center justify-between text-[9px] font-mono text-slate-500">
+                      <span title="PP per sesi kerja = skill Production value (30 lv0 → 60 lv10)">
+                        PP/sesi <span className="text-emerald-400">{ppPerSession}</span>
+                        <span className="text-slate-600"> (Prod Lv {productionLevel})</span>
+                      </span>
+                      <span title="Regen energi per jam × 24 = energi maksimum per hari">
+                        regen <span className="text-slate-300">{energyRegenPerHour}/jam</span>
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <label className="flex flex-col gap-0.5 flex-1" title="Energi yang dipakai self-work per hari (10 energi = 1 sesi).">
+                        <span className="text-[9px] text-[#f5c542] uppercase font-bold">Energy/hari</span>
+                        <input 
+                          type="number" min={0} step={10}
+                          value={ppPerSession > 0 ? Math.round(((Number(selfWorkPP) || 0) / ppPerSession) * 10) : 0}
+                          onChange={e => { 
+                            const eVal = Math.max(0, Number(e.target.value));
+                            if(onSelfWorkChange) onSelfWorkChange((eVal / 10) * ppPerSession); 
+                          }} 
+                          className="w-full bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-xs font-mono text-white" 
+                        />
+                      </label>
+                      <div className="text-[9px] font-mono text-slate-500 pt-3 whitespace-nowrap">
+                        {ppPerSession > 0 ? Math.floor((Number(selfWorkPP) || 0) / ppPerSession) : 0} sesi
+                        {' = '}<span className="text-emerald-400">+{Number(selfWorkPP || 0).toFixed(0)} PP</span>
+                      </div>
+                    </div>
                   </div>
                   {isRawCompany ? (
                     <>
                       <label
-                        className="flex items-center justify-between gap-2 mb-2 py-1.5 px-2 bg-slate-900/40 border border-slate-800/60 rounded cursor-pointer select-none"
+                        className="flex items-center justify-between gap-2 mb-2 py-1 px-2 bg-slate-900/40 border border-slate-800/50 rounded cursor-pointer select-none text-[10px]"
                         title="Centang: hasil produksi dipakai sebagai bahan baku pabrik internal (supply ke pabrik). Tidak dicentang: seluruh produksi dihitung terjual ke market."
                       >
-                        <span className="leading-tight">
-                          <span className="block text-[10px] text-slate-300 font-medium">Supply ke pabrik</span>
-                          <span className="block text-[8.5px] text-slate-500 mt-0.5">
-                            {excludedFromInternal
-                              ? 'Seluruh produksi dihitung terjual ke market'
-                              : 'Produksi dipakai untuk bahan baku pabrik internal'}
-                          </span>
+                        <span className="text-slate-300 font-medium">Supply ke pabrik
+                          <span className="text-slate-500 font-normal"> · {excludedFromInternal ? 'jual ke market' : 'bahan internal'}</span>
                         </span>
                         <input
                           type="checkbox"
@@ -871,15 +1317,6 @@ function CompanyListItem({
                           onClick={(e) => e.stopPropagation()}
                           className="accent-indigo-500 w-3.5 h-3.5 cursor-pointer shrink-0"
                         />
-                      </label>
-
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] text-slate-500">Total PP / day</span>
-                        <span className="text-xs font-mono text-slate-300">{totalPP.toFixed(2)} PP</span>
-                      </div>
-                      <label className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] text-[#f5c542]">Entrepreneurship PP (per pabrik)</span>
-                        <input type="number" min={0} value={entrepreneurshipLevel} onChange={e=>{ const n=Number(e.target.value); if(onEntrepreneurshipChange) onEntrepreneurshipChange(Number.isFinite(n)&&n>=0?n:0); }} className="w-16 bg-slate-900 border border-slate-800 rounded px-1 py-0.5 text-xs font-mono text-center text-white" />
                       </label>
 
                       {excludedFromInternal ? (
@@ -914,7 +1351,7 @@ function CompanyListItem({
                         </>
                       )}
 
-                      <DetailRow label="Wage Costs" value={<>-{workersWagePerDay.toFixed(3)} <CurrencyIcon /></>} valueColor="text-rose-400" />
+                      <DetailRow label="Wage Costs" value={<>-{wagesPerDay.toFixed(3)} <CurrencyIcon /></>} valueColor="text-rose-400" />
                       <div className="border-t border-slate-900 my-1.5"></div>
                       <DetailRow
                         label="Net Profit / day"
@@ -925,28 +1362,17 @@ function CompanyListItem({
                     </>
                   ) : (
                     <>
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] text-slate-500">Total PP / day</span>
-                        <span className="text-xs font-mono text-slate-300">{totalPP.toFixed(1)} PP</span>
-                      </div>
-                      <label className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] text-[#f5c542]">Entrepreneurship PP (per pabrik)</span>
-                        <input type="number" min={0} value={entrepreneurshipLevel} onChange={e=>{ const n=Number(e.target.value); if(onEntrepreneurshipChange) onEntrepreneurshipChange(Number.isFinite(n)&&n>=0?n:0); }} className="w-16 bg-slate-900 border border-slate-800 rounded px-1 py-0.5 text-xs font-mono text-center text-white" />
-                      </label>
                       <DetailRow label="Units produced" value={`${shownDailyProduction} ${itemName}`} />
                       <DetailRow label="Market price / unit" value={<>{itemPrice.toFixed(3)} <CurrencyIcon /></>} />
 
                       {/* Finished goods: pilih supply internal atau market. */}
                       {Array.isArray(materialBreakdown) && materialBreakdown.length > 0 && (
                         <label
-                          className="flex items-center justify-between gap-2 mt-2 py-1.5 px-2 bg-slate-900/40 border border-slate-800/60 rounded cursor-pointer select-none"
+                          className="flex items-center justify-between gap-2 mt-1 mb-2 py-1 px-2 bg-slate-900/40 border border-slate-800/50 rounded cursor-pointer select-none text-[10px]"
                           title="ON: gunakan hasil produksi bahan mentah sendiri sebagai input bila tersedia. OFF: seluruh bahan mentah dihitung memakai harga market."
                         >
-                          <span className="leading-tight">
-                            <span className="block text-[10px] text-slate-300 font-medium">Supply Internal MFG</span>
-                            <span className="block text-[8.5px] text-slate-500 mt-0.5">
-                              {supplyInternalMfg ? 'Gunakan bahan mentah internal bila tersedia' : 'Beli bahan mentah dari market'}
-                            </span>
+                          <span className="text-slate-300 font-medium">Supply Internal MFG
+                            <span className="text-slate-500 font-normal"> · {supplyInternalMfg ? 'pakai internal' : 'beli market'}</span>
                           </span>
                           <input
                             type="checkbox"
@@ -964,37 +1390,31 @@ function CompanyListItem({
 
                       <div className="border-t border-slate-900 my-2"></div>
                       <DetailRow label="Revenue" value={<>+{shownGrossRevenue.toFixed(3)} <CurrencyIcon /></>} valueColor="text-emerald-400" />
-                      <DetailRow label="Wage costs" value={<>-{workersWagePerDay.toFixed(3)} <CurrencyIcon /></>} valueColor="text-rose-400" />
+                      <DetailRow label="Wage costs" value={<>-{wagesPerDay.toFixed(3)} <CurrencyIcon /></>} valueColor="text-rose-400" />
 
                       {materialBreakdown.length > 0 && (
-                        <>
-                          <DetailRow label="Material Costs" value={<>-{materialCost.toFixed(3)} <CurrencyIcon /></>} valueColor="text-rose-400" />
-                          <div className="mt-1 mb-1 px-2 py-1.5 rounded bg-slate-900/30 border border-slate-900/70">
-                            <div className="text-[9px] uppercase tracking-wide text-slate-600 mb-1">Raw Material</div>
-                            {materialBreakdown.map((m: any) => (
-                              <div key={m.itemCode} className="py-1 border-b border-slate-900/60 last:border-0">
-                                <div className="flex justify-between gap-2 text-[10px]">
-                                  <span className="text-slate-400 truncate">
-                                    {(m.itemCode ? (GAME_ITEMS[m.itemCode] || GAME_ITEMS[m.itemCode.toLowerCase()])?.name : null) || m.itemCode}
-                                  </span>
-                                  <span className="text-slate-500 font-mono whitespace-nowrap">{m.qty.toFixed(1)}u</span>
-                                </div>
-                                <div className="flex flex-wrap gap-x-2 text-[8.5px] text-slate-600 mt-0.5">
-                                  <span>Market: {m.marketPrice.toFixed(3)}</span>
-                                  <span>Internal cost: {m.internalPrice.toFixed(3)}</span>
-                                  <span>Internal qty: {m.internalQty.toFixed(1)}</span>
-                                  <span>Market qty: {m.marketQty.toFixed(1)}</span>
-                                  {m.internalQty > 0.001 && <span className="text-emerald-500">✓ Using Internal Supply</span>}
-                                </div>
-                                <div className="flex justify-end text-[9px]">
-                                  <span className={m.cost > 0.001 ? 'text-rose-400 font-mono' : 'text-emerald-400 font-mono'}>
-                                    {m.cost > 0.001 ? `-${m.cost.toFixed(3)}` : 'Free'}
-                                  </span>
-                                </div>
-                              </div>
-                            ))}
+                        <div className="mt-1 mb-1 px-2 py-1 rounded bg-slate-900/30 border border-slate-900/70">
+                          <div className="flex justify-between text-[9px] font-mono text-slate-500 border-b border-slate-900/70 pb-0.5 mb-0.5">
+                            <span className="uppercase tracking-wide">Material</span>
+                            <span className="text-rose-400">Σ −{materialCost.toFixed(3)}</span>
                           </div>
-                        </>
+                          {materialBreakdown.map((m: any) => (
+                            <div
+                              key={m.itemCode}
+                              className="flex justify-between gap-2 items-center text-[9px] py-0.5 border-b border-slate-900/60 last:border-0"
+                              title={`Market: ${m.marketPrice.toFixed(3)} · Internal: ${m.internalPrice.toFixed(3)} · Internal qty: ${m.internalQty.toFixed(1)} · Market qty: ${m.marketQty.toFixed(1)}`}
+                            >
+                              <span className="text-slate-400 truncate">
+                                {(m.itemCode ? (GAME_ITEMS[m.itemCode] || GAME_ITEMS[m.itemCode.toLowerCase()])?.name : null) || m.itemCode}
+                                <span className="text-slate-600 font-mono"> ×{m.qty.toFixed(1)}u</span>
+                                {m.internalQty > 0.001 && <span className="text-emerald-600"> ✓int</span>}
+                              </span>
+                              <span className={m.cost > 0.001 ? 'text-rose-400 font-mono' : 'text-emerald-400 font-mono'}>
+                                {m.cost > 0.001 ? `−${m.cost.toFixed(3)}` : 'Free'}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
                       )}
 
                       <div className="border-t border-slate-900 my-1.5"></div>

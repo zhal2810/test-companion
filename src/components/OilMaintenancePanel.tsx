@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, Droplet, RefreshCw, AlertCircle, Shield, MapPin } from 'lucide-react';
 import ItemIcon from './ItemIcon';
 import { getCached, setCache, clearCache } from '../utils/trackerCache';
+import { getOilMaintenance } from '../api/trackerApi';
+import { logger } from '../core/logger';
 
 type UpgradeStatus = 'active' | 'activating' | 'off';
 
@@ -74,20 +76,20 @@ export default function OilMaintenancePanel({ countryId, token }: OilMaintenance
       setLoading(true);
       setError(null);
       try {
-        const params = new URLSearchParams({ countryId });
-        if (force) {
-          params.set('_', String(Date.now()));
-          clearCache(cacheKey);
+        if (force) clearCache(cacheKey);
+
+        const result = await getOilMaintenance<OilMaintenanceData>(countryId, force);
+        if (!result.success) {
+          logger.warn('API_REQUEST', 'load oil maintenance failed', result.details);
+          setError(result.error);
+          return;
         }
-        const headers: Record<string, string> = {};
-        if (token) headers['X-API-Key'] = token;
-        const res = await fetch(`/api/tracker/oil-maintenance?${params.toString()}`, { headers });
-        const json = await res.json();
-        if (!json.success || !json.data) throw new Error(json.error || 'Gagal memuat data oil maintenance');
-        setData(json.data);
-        setCache(cacheKey, json.data, OIL_CACHE_TTL);
-      } catch (err: any) {
-        setError(err.message || 'Terjadi kesalahan');
+
+        setData(result.data);
+        setCache(cacheKey, result.data, OIL_CACHE_TTL);
+      } catch (error) {
+        logger.error('SYS_ERROR', 'failed loading oil maintenance', error);
+        setError('Terjadi kesalahan');
       } finally {
         setLoading(false);
       }
@@ -121,7 +123,7 @@ export default function OilMaintenancePanel({ countryId, token }: OilMaintenance
   const renderRegionRow = (r: RegionOil) => (
     <div
       key={r.regionId}
-      className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-800/40 last:border-b-0 hover:bg-slate-800/20 transition-colors"
+      className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-800/25 last:border-b-0 hover:bg-slate-800/20 transition-colors"
     >
       <div className="flex items-center gap-2 min-w-0">
         <MapPin className="w-3.5 h-3.5 text-slate-600 shrink-0" />
@@ -163,7 +165,7 @@ export default function OilMaintenancePanel({ countryId, token }: OilMaintenance
   );
 
   return (
-    <div className="bg-[#0C0D13] border border-slate-800 rounded-2xl overflow-hidden">
+    <div className="bg-[#0C0D13] border border-slate-800/50 rounded-2xl overflow-hidden">
       {/* Header / toggle */}
       <button
         onClick={() => setExpanded((v) => !v)}
@@ -191,7 +193,7 @@ export default function OilMaintenancePanel({ countryId, token }: OilMaintenance
               <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-400">
                 Aktifkan {data.counts.activating}
               </span>
-              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-800/40 border border-slate-800 text-slate-500">
+              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-800/40 border border-slate-800/50 text-slate-500">
                 Off {data.counts.off}
               </span>
             </div>
@@ -206,7 +208,7 @@ export default function OilMaintenancePanel({ countryId, token }: OilMaintenance
 
       {/* Body */}
       {expanded && (
-        <div className="border-t border-slate-800">
+        <div className="border-t border-slate-800/25">
           {loading && (
             <div className="p-6 flex flex-col items-center justify-center gap-2">
               <RefreshCw className="w-5 h-5 animate-spin text-sky-500" />
@@ -233,7 +235,7 @@ export default function OilMaintenancePanel({ countryId, token }: OilMaintenance
           {!loading && !error && data && (
             <>
               {/* Total bar */}
-              <div className="flex items-center justify-between px-3 py-2 bg-[#12141C] border-b border-slate-800">
+              <div className="flex items-center justify-between px-3 py-2 bg-[#12141C] border-b border-slate-800/25">
                 <div className="flex items-center gap-2">
                   <Droplet className="w-3.5 h-3.5 text-amber-400" />
                   <span className="text-[10px] text-slate-400 font-semibold">Total Maintenance</span>
@@ -249,14 +251,14 @@ export default function OilMaintenancePanel({ countryId, token }: OilMaintenance
               </div>
 
               {/* Mobile status chips */}
-              <div className="sm:hidden flex items-center gap-1.5 px-3 py-2 border-b border-slate-800/60">
+              <div className="sm:hidden flex items-center gap-1.5 px-3 py-2 border-b border-slate-800/25">
                 <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
                   Aktif {data.counts.active}
                 </span>
                 <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-400">
                   Aktifkan {data.counts.activating}
                 </span>
-                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-800/40 border border-slate-800 text-slate-500">
+                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-800/40 border border-slate-800/50 text-slate-500">
                   Off {data.counts.off}
                 </span>
               </div>
@@ -267,7 +269,7 @@ export default function OilMaintenancePanel({ countryId, token }: OilMaintenance
                 {renderGroup('Off', offList.length, offList, 'off')}
               </div>
 
-              <div className="px-3 py-2 border-t border-slate-800 flex items-center gap-1.5 text-[10px] text-slate-600">
+              <div className="px-3 py-2 border-t border-slate-800/25 flex items-center gap-1.5 text-[10px] text-slate-600">
                 <Shield className="w-3 h-3" />
                 Hanya upgrade berstatus aktif yang mengonsumsi Oil. Diperbarui {data.fetchedAt ? new Date(data.fetchedAt).toLocaleString('id-ID') : 'baru saja'}.
               </div>

@@ -25,7 +25,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def load_env():
     # Prioritas: environment variable (GitHub Secrets) > file .env lokal.
-    env = {k: v for k, v in os.environ.items() if k in ("SUPABASE_URL", "SUPABASE_SERVICE_KEY", "DEV_BASE", "WARERA_API_KEY")}
+    env = {k: v for k, v in os.environ.items() if k in ("SUPABASE_CORE_URL", "SUPABASE_CORE_SERVICE_KEY", "DEV_BASE", "WARERA_API_KEY")}
     try:
         with open(os.path.join(REPO_ROOT, ".env"), encoding="utf-8") as f:
             for line in f:
@@ -39,10 +39,10 @@ def load_env():
 
 
 ENV = load_env()
-SB = ENV["SUPABASE_URL"].rstrip("/") + "/rest/v1"
+SB = ENV["SUPABASE_CORE_URL"].rstrip("/") + "/rest/v1"
 SB_H = {
-    "apikey": ENV["SUPABASE_SERVICE_KEY"],
-    "Authorization": "Bearer " + ENV["SUPABASE_SERVICE_KEY"],
+    "apikey": ENV["SUPABASE_CORE_SERVICE_KEY"],
+    "Authorization": "Bearer " + ENV["SUPABASE_CORE_SERVICE_KEY"],
     "Content-Type": "application/json",
     "Prefer": "resolution=merge-duplicates",
 }

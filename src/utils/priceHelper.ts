@@ -1,4 +1,5 @@
 import { getCandleHistory } from '../api/apiClient';
+import { logger } from '../core/logger';
 
 /**
  * Format harga item: item kecil (di bawah 1) 4 digit (0.0805),
@@ -114,7 +115,9 @@ export async function getConsistentPrice(
         }
       }
     }
-  } catch {}
+  } catch (error) {
+    logger.warn('SYS_ERROR', `live price lookup failed: ${itemCode}`, error);
+  }
 
   // 2. Coba snapshot harga milik sendiri (real-time avg) - /api/tracker/prices
   try {
@@ -135,7 +138,9 @@ export async function getConsistentPrice(
         }
       }
     }
-  } catch {}
+  } catch (error) {
+    logger.warn('SYS_ERROR', `snapshot price lookup failed: ${itemCode}`, error);
+  }
 
   // 3. Fallback ke candle (week) - agregat 1H, bisa telat
   try {
@@ -147,7 +152,9 @@ export async function getConsistentPrice(
       setCachedPrice(itemCode, candlePrice, 'candle');
       return { price: candlePrice, source: 'candle' };
     }
-  } catch {}
+  } catch (error) {
+    logger.warn('SYS_ERROR', `candle price lookup failed: ${itemCode}`, error);
+  }
 
   // 4. Final fallback
   setCachedPrice(itemCode, fallbackPrice, 'api');

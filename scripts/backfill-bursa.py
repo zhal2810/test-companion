@@ -58,10 +58,10 @@ def load_env():
 
 
 ENV = load_env()
-SB = ENV["SUPABASE_URL"].rstrip("/") + "/rest/v1"
+SB = ENV["SUPABASE_BIGDATA_URL"].rstrip("/") + "/rest/v1"
 SB_H = {
-    "apikey": ENV["SUPABASE_SERVICE_KEY"],
-    "Authorization": "Bearer " + ENV["SUPABASE_SERVICE_KEY"],
+    "apikey": ENV["SUPABASE_BIGDATA_SERVICE_KEY"],
+    "Authorization": "Bearer " + ENV["SUPABASE_BIGDATA_SERVICE_KEY"],
 }
 
 

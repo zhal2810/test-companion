@@ -7,12 +7,93 @@ export interface SbCreds {
   key: string;
 }
 
-export function getSupabaseCreds(env: Record<string, any> | undefined | null): SbCreds | null {
-  const url = env?.SUPABASE_URL || (typeof process !== 'undefined' ? process.env?.SUPABASE_URL : '');
-  const key =
-    env?.SUPABASE_SERVICE_KEY || (typeof process !== 'undefined' ? process.env?.SUPABASE_SERVICE_KEY : '');
+type SbProject = 'core' | 'bigdata' | 'legacy';
+
+function pickCreds(
+  env: Record<string, any> | undefined | null,
+  urlKey: string,
+  keyKey: string,
+  legacyUrlKey = 'SUPABASE_URL',
+  legacyKeyKey = 'SUPABASE_SERVICE_KEY',
+): SbCreds | null {
+  const url = env?.[urlKey] || (typeof process !== 'undefined' ? process.env?.[urlKey] : '') ||
+    env?.[legacyUrlKey] || (typeof process !== 'undefined' ? process.env?.[legacyUrlKey] : '');
+  const key = env?.[keyKey] || (typeof process !== 'undefined' ? process.env?.[keyKey] : '') ||
+    env?.[legacyKeyKey] || (typeof process !== 'undefined' ? process.env?.[legacyKeyKey] : '');
   if (!url || !key) return null;
   return { url: String(url).replace(/\/$/, ''), key: String(key) };
+}
+
+/**
+ * Kredensial per project (migrasi 2 Supabase):
+ * - 'core'    → SUPABASE_CORE_URL / SUPABASE_CORE_SERVICE_KEY
+ * - 'bigdata' → SUPABASE_BIGDATA_URL / SUPABASE_BIGDATA_SERVICE_KEY
+ * - 'legacy'  → SUPABASE_URL / SUPABASE_SERVICE_KEY (project lama "full")
+ * Semua varian fallback ke legacy selama migrasi belum selesai.
+ */
+export function getSupabaseCreds(
+  env: Record<string, any> | undefined | null,
+  project: SbProject = 'legacy',
+): SbCreds | null {
+  switch (project) {
+    case 'core':
+      return pickCreds(env, 'SUPABASE_CORE_URL', 'SUPABASE_CORE_SERVICE_KEY');
+    case 'bigdata':
+      return pickCreds(env, 'SUPABASE_BIGDATA_URL', 'SUPABASE_BIGDATA_SERVICE_KEY');
+    default:
+      // Project "legacy" sudah dihapus → default ke CORE bila var lama kosong.
+      return pickCreds(env, '', '') ?? pickCreds(env, 'SUPABASE_CORE_URL', 'SUPABASE_CORE_SERVICE_KEY');
+  }
+}
+
+/**
+ * Pilih project berdasarkan nama tabel (peta migrasi 2 Supabase).
+ * Endpoint tinggal ganti getSupabaseCreds(env) → getTableCreds(env, 'wage_tx') dst.
+ */
+const TABLE_PROJECT_MAP: Record<string, SbProject> = {
+  // CORE — negara, kas, pajak, perang
+  countries: 'core',
+  country_snapshots: 'core',
+  country_flow: 'core',
+  country_players: 'bigdata',
+  weekly_country_flow: 'core',
+  wage_tx: 'core',
+  wage_tax: 'core',
+  work_daily: 'bigdata',
+  donation_tx: 'core',
+  donation_ingest_state: 'core',
+  mercenary_contracts: 'core',
+  battle_bounty: 'core',
+  money_transfers: 'core',
+  wealth_snapshots: 'core',
+  // BIGDATA — pabrik, roster, sensus, transaksi, cache
+  factories: 'bigdata',
+  active_roster: 'bigdata',
+  user_profiles: 'bigdata',
+  trading_search_cache: 'bigdata',
+  account_tx: 'bigdata',
+  seller_country: 'bigdata',
+  market_tx: 'bigdata',
+  trading_tx: 'bigdata',
+  weekly_tax: 'bigdata',
+  ingest_state: 'bigdata',
+  battle_orders: 'bigdata',
+  law_spend: 'bigdata',
+  bursa_candles: 'bigdata',
+  bursa_frontier: 'bigdata',
+  alliances: 'bigdata',
+  alliance_members: 'bigdata',
+  market_history: 'bigdata',
+  market_prices: 'bigdata',
+  regions: 'bigdata',
+  item_turnover: 'bigdata',
+};
+
+export function getTableCreds(
+  env: Record<string, any> | undefined | null,
+  table: string,
+): SbCreds | null {
+  return getSupabaseCreds(env, TABLE_PROJECT_MAP[table] ?? 'legacy');
 }
 
 async function sbFetch(

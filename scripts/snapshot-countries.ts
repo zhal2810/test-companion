@@ -1,79 +1,202 @@
-// scripts/snapshot-countries.ts
-// Salin isi tabel countries saat ini -> country_snapshots (1 row/negara).
-// Idempoten: snapshot hari ini (UTC) dihapus dulu sebelum insert.
-// Jalankan harian: npx tsx scripts/snapshot-countries.ts
 import 'dotenv/config';
+import { Err, Ok, Result } from '../src/core/result';
+import { logger } from '../src/core/logger';
+import { validateHex24, validateIntegerInRange } from '../src/core/validators';
+import {
+  readSupabaseConfig,
+  requestSupabase,
+  selectRows,
+  type SupabaseConfig,
+} from './_shared/supabase';
+import { runScript } from './_shared/run';
 
-const SB_URL = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
-const SB_KEY = process.env.SUPABASE_SERVICE_KEY || '';
-if (!SB_URL || !SB_KEY) {
-  console.error('SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)');
-  process.exit(1);
+const TAG = 'SNAPSHOT_COUNTRIES' as const;
+const BATCH_SIZE = 200;
+const RETENTION_DAYS = validateIntegerInRange(process.env.SNAPSHOT_RETENTION_DAYS, 1, 365, 7);
+const COUNTRIES_QUERY =
+  'select=country_id,country_wealth,current_population,active_population,average_development,specialized_item,production_bonus&limit=250';
+
+interface SnapshotRow {
+  readonly country_id: string;
+  readonly captured_at: string;
+  readonly wealth: number | null;
+  readonly current_population: number | null;
+  readonly active_population: number | null;
+  readonly average_development: number | null;
+  readonly specialized_item: string | null;
+  readonly production_bonus: number | null;
 }
 
-const H = {
-  apikey: SB_KEY,
-  Authorization: `Bearer ${SB_KEY}`,
-  'Content-Type': 'application/json',
-};
+interface SnapshotSummary {
+  readonly capturedAt: string;
+  readonly inserted: number;
+  readonly pruned: boolean;
+}
 
-async function main() {
-  const nowIso = new Date().toISOString();
-  const todayStart = nowIso.slice(0, 10) + 'T00:00:00.000Z';
+function toNullableNumber(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
 
-  const res = await fetch(
-    `${SB_URL}/rest/v1/countries?select=country_id,country_wealth,current_population,active_population,average_development,specialized_item,production_bonus&limit=250`,
-    { headers: H },
+function toNullableString(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const text = String(value).trim();
+  return text.length > 0 ? text : null;
+}
+
+function toSnapshotRow(raw: unknown, capturedAt: string): Result<SnapshotRow> {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return Err('Country row must be an object', 502, raw);
+  }
+
+  const row = raw as Record<string, unknown>;
+  const countryId = validateHex24(row.country_id, 'country_id');
+  if (!countryId.success) {
+    return Err(countryId.error, countryId.code, countryId.details);
+  }
+
+  return Ok({
+    country_id: countryId.data,
+    captured_at: capturedAt,
+    wealth: toNullableNumber(row.country_wealth),
+    current_population: toNullableNumber(row.current_population),
+    active_population: toNullableNumber(row.active_population),
+    average_development: toNullableNumber(row.average_development),
+    specialized_item: toNullableString(row.specialized_item),
+    production_bonus: toNullableNumber(row.production_bonus),
+  });
+}
+
+function buildSnapshotRows(rawRows: unknown[], capturedAt: string): Result<SnapshotRow[]> {
+  const rows: SnapshotRow[] = [];
+  let skipped = 0;
+
+  for (const raw of rawRows) {
+    const row = toSnapshotRow(raw, capturedAt);
+    if (!row.success) {
+      skipped += 1;
+      logger.warn(TAG, `skip invalid country row: ${row.error}`, row.details);
+      continue;
+    }
+    rows.push(row.data);
+  }
+
+  if (skipped > 0) {
+    logger.warn(TAG, `skipped ${skipped} invalid country row(s)`);
+  }
+  if (rows.length === 0) {
+    return Err('No valid country rows to snapshot', 422);
+  }
+
+  return Ok(rows);
+}
+
+async function readCountries(config: SupabaseConfig): Promise<Result<unknown[]>> {
+  return selectRows<unknown>(config, 'countries', COUNTRIES_QUERY, 'read countries');
+}
+
+async function deleteTodaySnapshots(
+  config: SupabaseConfig,
+  todayStart: string
+): Promise<Result<null>> {
+  const path = `country_snapshots?captured_at=gte.${encodeURIComponent(todayStart)}`;
+  const response = await requestSupabase(
+    config,
+    path,
+    { method: 'DELETE', headers: { Prefer: 'return=minimal' } },
+    'delete today snapshots'
   );
-  if (!res.ok) throw new Error(`baca countries gagal: ${res.status}`);
-  const countries: any = await res.json();
-  if (!Array.isArray(countries) || countries.length === 0) {
-    console.log('countries kosong, snapshot dibatalkan');
-    return;
-  }
+  if (!response.success) return Err(response.error, response.code, response.details);
 
-  // Hapus snapshot hari ini dulu (idempoten bila dijalankan 2x sehari).
-  await fetch(
-    `${SB_URL}/rest/v1/country_snapshots?captured_at=gte.${encodeURIComponent(todayStart)}`,
-    { method: 'DELETE', headers: H },
-  ).catch(() => null);
-
-  const rows = countries
-    .filter((c: any) => c?.country_id)
-    .map((c: any) => ({
-      country_id: String(c.country_id),
-      captured_at: nowIso,
-      wealth: c.country_wealth ?? null,
-      current_population: c.current_population ?? null,
-      active_population: c.active_population ?? null,
-      average_development: c.average_development ?? null,
-      specialized_item: c.specialized_item ?? null,
-      production_bonus: c.production_bonus ?? null,
-    }));
-
-  let inserted = 0;
-  for (let i = 0; i < rows.length; i += 200) {
-    const r = await fetch(`${SB_URL}/rest/v1/country_snapshots`, {
-      method: 'POST',
-      headers: { ...H, Prefer: 'return=minimal' },
-      body: JSON.stringify(rows.slice(i, i + 200)),
-    });
-    if (!r.ok) throw new Error(`insert gagal: ${r.status} ${(await r.text()).slice(0, 200)}`);
-    inserted += Math.min(200, rows.length - i);
-  }
-  console.log(`snapshot ok: ${inserted} negara @ ${nowIso}`);
-
-  // Simpan riwayat 7 hari saja (pembanding UI memakai window 7 hari).
-  const RETENTION_DAYS = 7;
-  const cutoff = new Date(Date.now() - RETENTION_DAYS * 86400000).toISOString();
-  const del = await fetch(
-    `${SB_URL}/rest/v1/country_snapshots?captured_at=lt.${encodeURIComponent(cutoff)}`,
-    { method: 'DELETE', headers: H },
-  ).catch(() => null);
-  console.log(`prune > ${RETENTION_DAYS} hari: ${del?.ok ? 'ok' : 'gagal'}`);
+  logger.info(TAG, `today snapshots cleared: ${todayStart}`);
+  return Ok(null);
 }
 
-main().catch((e) => {
-  console.error('FATAL', e?.message || e);
-  process.exit(1);
-});
+async function insertSnapshotBatch(
+  config: SupabaseConfig,
+  rows: SnapshotRow[]
+): Promise<Result<number>> {
+  const response = await requestSupabase(
+    config,
+    'country_snapshots',
+    {
+      method: 'POST',
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify(rows),
+    },
+    `insert ${rows.length} snapshot row(s)`
+  );
+  if (!response.success) return Err(response.error, response.code, response.details);
+
+  return Ok(rows.length);
+}
+
+async function insertSnapshots(
+  config: SupabaseConfig,
+  rows: SnapshotRow[]
+): Promise<Result<number>> {
+  let inserted = 0;
+
+  for (let index = 0; index < rows.length; index += BATCH_SIZE) {
+    const batch = rows.slice(index, index + BATCH_SIZE);
+    const result = await insertSnapshotBatch(config, batch);
+    if (!result.success) {
+      return Err(result.error, result.code, { inserted, details: result.details });
+    }
+    inserted += result.data;
+  }
+
+  return Ok(inserted);
+}
+
+async function pruneOldSnapshots(
+  config: SupabaseConfig,
+  retentionDays: number
+): Promise<Result<null>> {
+  const cutoff = new Date(Date.now() - retentionDays * 86400000).toISOString();
+  const path = `country_snapshots?captured_at=lt.${encodeURIComponent(cutoff)}`;
+  const response = await requestSupabase(
+    config,
+    path,
+    { method: 'DELETE', headers: { Prefer: 'return=minimal' } },
+    'prune old snapshots'
+  );
+  if (!response.success) return Err(response.error, response.code, response.details);
+
+  logger.info(TAG, `pruned snapshots older than ${retentionDays} day(s)`);
+  return Ok(null);
+}
+
+async function runSnapshotJob(): Promise<Result<SnapshotSummary>> {
+  const config = readSupabaseConfig(process.env, 'countries');
+  if (!config.success) return Err(config.error, config.code, config.details);
+
+  const nowIso = new Date().toISOString();
+  const todayStart = `${nowIso.slice(0, 10)}T00:00:00.000Z`;
+
+  const countries = await readCountries(config.data);
+  if (!countries.success) return Err(countries.error, countries.code, countries.details);
+  if (countries.data.length === 0) {
+    logger.warn(TAG, 'countries table empty; snapshot cancelled');
+    return Ok({ capturedAt: nowIso, inserted: 0, pruned: false });
+  }
+
+  const rows = buildSnapshotRows(countries.data, nowIso);
+  if (!rows.success) return Err(rows.error, rows.code, rows.details);
+
+  const cleared = await deleteTodaySnapshots(config.data, todayStart);
+  if (!cleared.success) return Err(cleared.error, cleared.code, cleared.details);
+
+  const inserted = await insertSnapshots(config.data, rows.data);
+  if (!inserted.success) return Err(inserted.error, inserted.code, inserted.details);
+
+  const pruned = await pruneOldSnapshots(config.data, RETENTION_DAYS);
+  if (!pruned.success) {
+    return Err(pruned.error, pruned.code, { inserted: inserted.data, details: pruned.details });
+  }
+
+  return Ok({ capturedAt: nowIso, inserted: inserted.data, pruned: true });
+}
+
+runScript(TAG, runSnapshotJob);

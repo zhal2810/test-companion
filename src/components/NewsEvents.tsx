@@ -158,7 +158,7 @@ function getCountryFlagUrl(countryIdOrCodeOrName: string | null | undefined): st
   return '';
 }
 
-function CountryFlag({ countryIdOrCode, className = "w-4.5 h-3.5 object-cover rounded shadow-sm border border-slate-800/40 inline-block align-middle mr-1" }: { countryIdOrCode: string | null | undefined; className?: string }) {
+function CountryFlag({ countryIdOrCode, className = "w-4.5 h-3.5 object-cover rounded shadow-sm border border-slate-800/50 inline-block align-middle mr-1" }: { countryIdOrCode: string | null | undefined; className?: string }) {
   const url = getCountryFlagUrl(countryIdOrCode);
   const fallbackEmoji = getCountryFlag(countryIdOrCode);
   const [error, setError] = useState(!url);
@@ -639,7 +639,7 @@ export default function NewsEvents({ token }: NewsEventsProps) {
         );
       case 'depositDepleted':
         return (
-          <div className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0">
+          <div className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-800/50 flex items-center justify-center shrink-0">
             <X className="w-4 h-4 text-rose-500" />
           </div>
         );
@@ -676,7 +676,7 @@ export default function NewsEvents({ token }: NewsEventsProps) {
         );
       case 'battleEnded':
         return (
-          <div className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0">
+          <div className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-800/50 flex items-center justify-center shrink-0">
             <ShieldAlert className="w-4 h-4 text-emerald-400" />
           </div>
         );
@@ -694,7 +694,7 @@ export default function NewsEvents({ token }: NewsEventsProps) {
         );
       default:
         return (
-          <div className="w-8 h-8 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-center shrink-0">
+          <div className="w-8 h-8 rounded-lg bg-slate-950 border border-slate-800/50 flex items-center justify-center shrink-0">
             <Compass className="w-4 h-4 text-slate-400" />
           </div>
         );
@@ -715,9 +715,9 @@ export default function NewsEvents({ token }: NewsEventsProps) {
     <div className="space-y-5 animate-fade-in text-slate-200">
       
       {/* FILTER & HEADER PANEL */}
-      <div className="bg-[#0C0D13]/90 border border-slate-800/60 rounded-xl p-4 md:p-5 shadow-lg space-y-4">
+      <div className="bg-[#0C0D13]/90 border border-slate-800/50 rounded-xl p-4 md:p-5 shadow-lg space-y-4">
         
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800/60">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800/25">
           <div>
             <h3 className="text-xs font-bold text-slate-500 uppercase tracking-widest flex items-center gap-1.5">
               <Calendar className="w-3.5 h-3.5 text-emerald-500" />
@@ -729,7 +729,7 @@ export default function NewsEvents({ token }: NewsEventsProps) {
           <button
             onClick={() => loadEvents(true)}
             disabled={loading}
-            className="self-start sm:self-auto flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 text-[#e67e22] hover:text-[#f39c12] text-[11px] font-bold px-3 py-1.5 rounded-lg transition duration-150 cursor-pointer disabled:text-slate-600"
+            className="self-start sm:self-auto flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-800/50 hover:border-slate-700 text-[#e67e22] hover:text-[#f39c12] text-[11px] font-bold px-3 py-1.5 rounded-lg transition duration-150 cursor-pointer disabled:text-slate-600"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             Refresh Berita
@@ -748,7 +748,7 @@ export default function NewsEvents({ token }: NewsEventsProps) {
               className={`text-xs px-3 py-1.5 rounded-lg border transition duration-150 cursor-pointer font-bold uppercase tracking-wider flex items-center gap-1.5 ${
                 selectedCountry === 'all'
                   ? 'bg-slate-800 border-emerald-500 text-emerald-400'
-                  : 'bg-slate-950 border-slate-900 text-slate-400 hover:text-slate-200 hover:border-slate-800'
+                  : 'bg-slate-950 border-slate-900 text-slate-400 hover:text-slate-200 hover:border-slate-800/50'
               }`}
             >
               <Globe className="w-3.5 h-3.5" />
@@ -770,7 +770,7 @@ export default function NewsEvents({ token }: NewsEventsProps) {
                   className={`text-xs px-2.5 py-1.5 rounded-lg border font-bold focus:outline-none cursor-pointer transition duration-150 ${
                     selectedCountry !== 'all'
                       ? 'bg-slate-800 border-emerald-500 text-emerald-400'
-                      : 'bg-slate-950 border-slate-900 text-slate-400 hover:text-slate-200 hover:border-slate-800'
+                      : 'bg-slate-950 border-slate-900 text-slate-400 hover:text-slate-200 hover:border-slate-800/50'
                   }`}
                 >
                   <option value="all_placeholder">
@@ -804,7 +804,7 @@ export default function NewsEvents({ token }: NewsEventsProps) {
                   className={`text-xs px-3 py-1.5 rounded-lg border transition duration-150 cursor-pointer font-bold flex items-center gap-1.5 ${
                     isSelected
                       ? 'bg-slate-800 border-emerald-500 text-emerald-400'
-                      : 'bg-slate-950 border-slate-900 text-slate-400 hover:text-slate-200 hover:border-slate-800'
+                      : 'bg-slate-950 border-slate-900 text-slate-400 hover:text-slate-200 hover:border-slate-800/50'
                   }`}
                 >
                   {type.icon}
@@ -832,7 +832,7 @@ export default function NewsEvents({ token }: NewsEventsProps) {
             <span className="text-xs text-slate-500 uppercase font-mono tracking-widest">MENGHUBUNGKAN SALURAN BERITA...</span>
           </div>
         ) : Object.keys(groupedEvents).length === 0 ? (
-          <div className="text-center py-16 space-y-2 border border-dashed border-slate-800 rounded-xl">
+          <div className="text-center py-16 space-y-2 border border-dashed border-slate-800/50 rounded-xl">
             <AlertCircle className="w-8 h-8 text-slate-600 mx-auto" />
             <h4 className="text-sm font-bold text-slate-400 uppercase">Tidak Ada Peristiwa</h4>
             <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
@@ -845,14 +845,14 @@ export default function NewsEvents({ token }: NewsEventsProps) {
               
               {/* DATE HEADER */}
               <div className="flex items-center gap-2">
-                <span className="text-xs font-black text-white uppercase tracking-wider bg-slate-900/80 px-2.5 py-1 rounded-md border border-slate-800">
+                <span className="text-xs font-black text-white uppercase tracking-wider bg-slate-900/80 px-2.5 py-1 rounded-md border border-slate-800/50">
                   {day}
                 </span>
                 <div className="flex-1 h-px bg-slate-800/80" />
               </div>
 
               {/* TIMELINE CELLS */}
-              <div className="relative pl-4 sm:pl-6 space-y-3 border-l-2 border-slate-800/80 ml-2 sm:ml-4">
+              <div className="relative pl-4 sm:pl-6 space-y-3 border-l-2 border-slate-800/25 ml-2 sm:ml-4">
                 
                 {dayEvents.map((ev, index) => {
                   const evType = ev.type || ev.eventType;
@@ -860,7 +860,7 @@ export default function NewsEvents({ token }: NewsEventsProps) {
                   return (
                     <div 
                       key={ev._id || index}
-                      className="group relative flex items-start gap-4 p-3 bg-[#0B0C12]/95 border border-slate-900 hover:border-slate-800/70 rounded-xl transition duration-200"
+                      className="group relative flex items-start gap-4 p-3 bg-[#0B0C12]/95 border border-slate-900 hover:border-slate-800/50 rounded-xl transition duration-200"
                     >
                       {/* Timeline dot */}
                       <div className="absolute -left-[23px] sm:-left-[31px] top-6 w-3 h-3 rounded-full bg-slate-800 group-hover:bg-emerald-500 border-2 border-[#090A0E] transition duration-200" />
@@ -898,7 +898,7 @@ export default function NewsEvents({ token }: NewsEventsProps) {
             <button
               onClick={() => loadEvents(false)}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800 text-slate-300 font-semibold px-5 py-2.5 rounded-xl transition duration-150 text-xs cursor-pointer shadow"
+              className="inline-flex items-center gap-1.5 bg-slate-900 border border-slate-800/50 hover:border-slate-700 hover:bg-slate-800 text-slate-300 font-semibold px-5 py-2.5 rounded-xl transition duration-150 text-xs cursor-pointer shadow"
             >
               {loading ? (
                 <>

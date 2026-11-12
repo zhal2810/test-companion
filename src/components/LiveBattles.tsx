@@ -512,7 +512,7 @@ export default function LiveBattles() {
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="flex bg-[#0C0D13] border border-slate-800 rounded-lg overflow-hidden">
+          <div className="flex bg-[#0C0D13] border border-slate-800/50 rounded-lg overflow-hidden">
             <button
               onClick={() => setFilter('all')}
               className={`px-3 py-1.5 text-[11px] font-bold transition duration-150 cursor-pointer ${
@@ -568,7 +568,7 @@ export default function LiveBattles() {
       {loading && battles.length === 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="bg-[#0C0D13] border border-slate-800/60 rounded-xl p-4 animate-pulse space-y-3">
+            <div key={i} className="bg-[#0C0D13] border border-slate-800/50 rounded-xl p-4 animate-pulse space-y-3">
               <div className="h-3 bg-slate-800 rounded w-2/3" />
               <div className="h-2 bg-slate-800/70 rounded w-full" />
               <div className="h-2 bg-slate-800/70 rounded w-4/5" />
@@ -576,7 +576,7 @@ export default function LiveBattles() {
           ))}
         </div>
       ) : filteredBattles.length === 0 ? (
-        <div className="bg-[#0C0D13] border border-dashed border-slate-800 rounded-xl p-8 text-center">
+        <div className="bg-[#0C0D13] border border-dashed border-slate-800/50 rounded-xl p-8 text-center">
           <Swords className="w-8 h-8 text-slate-600 mx-auto mb-2" />
           <p className="text-xs text-slate-500">Tidak ada pertempuran aktif{filter === 'indonesia' ? ' yang melibatkan Indonesia atau menerima order dari Indonesia' : ''} saat ini.</p>
         </div>
@@ -632,7 +632,7 @@ function BattleCard({
     return (
       <span
         key={d.country_id}
-        className="inline-flex items-center gap-1 bg-[#0A0B10] border border-slate-800 rounded px-1.5 py-0.5"
+        className="inline-flex items-center gap-1 bg-[#0A0B10] border border-slate-800/50 rounded px-1.5 py-0.5"
         title={`${name} — order ${pct}`}
       >
         {flag && <span className="text-[9px] leading-none">{flag}</span>}
@@ -662,7 +662,7 @@ function BattleCard({
     <button
       onClick={onSelect}
       className={`text-left bg-[#0C0D13] border rounded-xl p-3.5 transition duration-150 cursor-pointer hover:bg-[#0F1118] ${
-        selected ? 'border-emerald-500/50 ring-1 ring-emerald-500/20' : 'border-slate-800/60 hover:border-slate-700'
+        selected ? 'border-emerald-500/50 ring-1 ring-emerald-500/20' : 'border-slate-800/50 hover:border-slate-700'
       }`}
     >
       <div className="flex items-center justify-between gap-2 mb-2.5">
@@ -712,7 +712,7 @@ function BattleCard({
 
       {/* Status & order */}
       {gb && (
-        <div className="mt-2 border-t border-slate-800/40 pt-2">
+        <div className="mt-2 border-t border-slate-800/25 pt-2">
           <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[8.5px] font-mono text-slate-500">
             {gb.bunker_pct > 0 && <span className="text-emerald-400">Bunker +{gb.bunker_pct}%</span>}
             {gb.mil_base_pct > 0 && <span className="text-emerald-400">Mil.basis +{gb.mil_base_pct}%</span>}
@@ -889,7 +889,7 @@ function BattleDetailPanel({
 
           {/* Bonus & order */}
           {gb && (
-            <div className="border-t border-slate-800/60 px-4 py-3.5">
+            <div className="border-t border-slate-800/25 px-4 py-3.5">
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                 <SideBonusPanel
                   sideLabel={
@@ -932,7 +932,7 @@ function BattleDetailPanel({
           )}
 
           {/* Damage feed */}
-          <div className="border-t border-slate-800/60 px-4 py-3">
+          <div className="border-t border-slate-800/25 px-4 py-3">
             <div className="flex items-center gap-1.5 mb-2">
               <Crosshair className="w-3 h-3 text-slate-400" />
               <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
@@ -944,7 +944,7 @@ function BattleDetailPanel({
             {detail.lastHits.length === 0 ? (
               <p className="text-[10px] text-slate-600">Belum ada pukulan tercatat di ronde ini.</p>
             ) : (
-              <div className="max-h-44 overflow-y-auto divide-y divide-slate-800/30 rounded-lg bg-[#0A0B10] border border-slate-800/40">
+              <div className="max-h-44 overflow-y-auto divide-y divide-slate-800/30 rounded-lg bg-[#0A0B10] border border-slate-800/50">
                 {detail.lastHits.map((h, idx) => (
                   <div key={`${h.hitAt}-${idx}`} className="grid grid-cols-12 gap-2 items-center px-3 py-1.5 text-[9.5px] font-mono">
                     <div className="col-span-2 text-slate-600">
@@ -1014,7 +1014,7 @@ function BonusTable({ rows, upgradeLabel }: { rows: BonusRow[]; upgradeLabel: st
   return (
     <table className="w-full text-left text-[10px] border-collapse">
       <thead>
-        <tr className="text-slate-500 border-b border-slate-800">
+        <tr className="text-slate-500 border-b border-slate-800/25">
           <th className="py-1 pr-2 font-semibold whitespace-nowrap">Grup</th>
           {show.home && (
             <th className="py-1 pr-2 font-semibold whitespace-nowrap" title="10% warga sendiri">Warga</th>
@@ -1043,7 +1043,7 @@ function BonusTable({ rows, upgradeLabel }: { rows: BonusRow[]; upgradeLabel: st
       </thead>
       <tbody>
         {rows.map((r, i) => (
-          <tr key={i} className="border-b border-slate-800/40 last:border-0">
+          <tr key={i} className="border-b border-slate-800/25 last:border-0">
             <td className="py-1 pr-2 text-slate-300 max-w-[76px] overflow-hidden text-ellipsis whitespace-nowrap">
               {translateGroup(r.group)}
             </td>
@@ -1150,7 +1150,7 @@ function OrdersPanel({
 /* ── Panel pakta pertahanan ───────────────────────────────────────── */
 function PactsPanel({ pacts, loading }: { pacts: PactEvent[]; loading: boolean }) {
   return (
-    <div className="bg-[#0C0D13] border border-slate-800/60 rounded-xl p-4">
+    <div className="bg-[#0C0D13] border border-slate-800/50 rounded-xl p-4">
       <div className="flex items-center justify-between gap-2 mb-2.5">
         <div className="flex items-center gap-1.5">
           <Shield className="w-3.5 h-3.5 text-emerald-400" />

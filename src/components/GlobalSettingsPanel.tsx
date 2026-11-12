@@ -31,8 +31,8 @@ export default function GlobalSettingsPanel({ settings, onChange }: GlobalSettin
   };
 
   return (
-    <div className="bg-[#0F1117] border border-slate-800 rounded-xl p-5 shadow-lg text-slate-100" id="global-settings-panel">
-      <div className="flex items-center gap-2 mb-4 border-b border-slate-800 pb-3">
+    <div className="bg-[#0F1117] border border-slate-800/50 rounded-xl p-5 shadow-lg text-slate-100" id="global-settings-panel">
+      <div className="flex items-center gap-2 mb-4 border-b border-slate-800/25 pb-3">
         <Settings className="w-5 h-5 text-indigo-400" id="settings-icon" />
         <h2 className="text-lg font-semibold tracking-tight text-white">Global Player Profile Settings</h2>
       </div>
@@ -48,7 +48,7 @@ export default function GlobalSettingsPanel({ settings, onChange }: GlobalSettin
             id="production-skill-select"
             value={settings.productionSkillLevel}
             onChange={handleSkillChange}
-            className="bg-[#0A0C10] border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+            className="bg-[#0A0C10] border border-slate-800/50 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
           >
             {PRODUCTION_SKILL_VALUES.map((val, idx) => (
               <option key={idx} value={idx}>
@@ -96,7 +96,7 @@ export default function GlobalSettingsPanel({ settings, onChange }: GlobalSettin
             id="region-bonus-select"
             value={settings.globalRegionBonus}
             onChange={handleRegionChange}
-            className="bg-[#0A0C10] border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+            className="bg-[#0A0C10] border border-slate-800/50 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
           >
             <option value="0">Standard Region (0% Bonus)</option>
             <option value="0.25">Medium Resource Region (+25% Bonus)</option>

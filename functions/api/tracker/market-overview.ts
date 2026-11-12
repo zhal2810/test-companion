@@ -161,6 +161,18 @@ export const onRequestGet: PagesFunction = async (context) => {
       if (arr) arr.push(r);
       else candlesByItem.set(k, [r]);
     }
+    const summarizeOrders = (orders: any[]) => {
+      let qty = 0;
+      let value = 0;
+      for (const order of Array.isArray(orders) ? orders : []) {
+        const price = toNum(order?.price);
+        const quantity = toNum(order?.quantity);
+        if (!(price > 0) || !(quantity > 0)) continue;
+        qty += quantity;
+        value += price * quantity;
+      }
+      return { count: Array.isArray(orders) ? orders.length : 0, qty, value };
+    };
     const items = codes.map((code, idx) => {
       const price = priceOf(code);
       const topJson = tops[idx] || null;
@@ -169,42 +181,58 @@ export const onRequestGet: PagesFunction = async (context) => {
         spark: [] as number[], topBuy: null as null | { price: number; qty: number },
         topSell: null as null | { price: number; qty: number },
         bookBuy: [] as { price: number; quantity: number }[],
-        bookSell: [] as { price: number; quantity: number }[], ...extra,
+        bookSell: [] as { price: number; quantity: number }[],
+        buyOrderCount: 0, buyQty: 0, buyValue: 0,
+        sellOrderCount: 0, sellQty: 0, sellValue: 0,
+        ...extra,
       });
       const rows = candlesByItem.get(code) || candlesByItem.get(code.toLowerCase()) || [];
       const topData = topJson?.result?.data;
-        const bookBuy = aggregateLevels(Array.isArray(topData?.buyOrders) ? topData.buyOrders : []);
-        const bookSell = aggregateLevels(Array.isArray(topData?.sellOrders) ? topData.sellOrders : []);
-        const best = (levels: { price: number; quantity: number }[], desc: boolean) => {
-          if (levels.length === 0) return null;
-          const s = [...levels].sort((a, b) => (desc ? b.price - a.price : a.price - b.price));
-          return { price: s[0].price, qty: s[0].quantity };
-        };
-        const sorted = (Array.isArray(rows) ? rows : [])
-          .map((r: any) => ({
-            t: Math.floor(new Date(r.bucket_start).getTime() / 1000),
-            close: toNum(r.close),
-            volume: toNum(r.volume),
-          }))
-          .filter((c) => c.t > 0 && c.close > 0);
-        if (sorted.length === 0) {
-          return empty({ topBuy: best(bookBuy, true), topSell: best(bookSell, false), bookBuy, bookSell });
-        }
-        const lastT = sorted[sorted.length - 1].t;
-        let volume24h = 0;
-        for (const c of sorted) if (c.t >= lastT - 24 * 3600) volume24h += c.volume;
-        return {
-          itemCode: code,
-          price,
-          change24h: rollingChange(sorted, 24 * 3600),
-          change7d: rollingChange(sorted, 7 * 24 * 3600),
-          volume24h,
-          spark: sorted.slice(-24).map((c) => c.close),
-          topBuy: best(bookBuy, true),
-          topSell: best(bookSell, false),
-          bookBuy,
-          bookSell,
-        };
+      const rawBuy = Array.isArray(topData?.buyOrders) ? topData.buyOrders : [];
+      const rawSell = Array.isArray(topData?.sellOrders) ? topData.sellOrders : [];
+      const bookBuy = aggregateLevels(rawBuy);
+      const bookSell = aggregateLevels(rawSell);
+      const buySummary = summarizeOrders(rawBuy);
+      const sellSummary = summarizeOrders(rawSell);
+      const best = (levels: { price: number; quantity: number }[], desc: boolean) => {
+        if (levels.length === 0) return null;
+        const s = [...levels].sort((a, b) => (desc ? b.price - a.price : a.price - b.price));
+        return { price: s[0].price, qty: s[0].quantity };
+      };
+      const orderExtra = {
+        topBuy: best(bookBuy, true),
+        topSell: best(bookSell, false),
+        bookBuy,
+        bookSell,
+        buyOrderCount: buySummary.count,
+        buyQty: buySummary.qty,
+        buyValue: buySummary.value,
+        sellOrderCount: sellSummary.count,
+        sellQty: sellSummary.qty,
+        sellValue: sellSummary.value,
+      };
+      const sorted = (Array.isArray(rows) ? rows : [])
+        .map((r: any) => ({
+          t: Math.floor(new Date(r.bucket_start).getTime() / 1000),
+          close: toNum(r.close),
+          volume: toNum(r.volume),
+        }))
+        .filter((c) => c.t > 0 && c.close > 0);
+      if (sorted.length === 0) {
+        return empty(orderExtra);
+      }
+      const lastT = sorted[sorted.length - 1].t;
+      let volume24h = 0;
+      for (const c of sorted) if (c.t >= lastT - 24 * 3600) volume24h += c.volume;
+      return {
+        itemCode: code,
+        price,
+        change24h: rollingChange(sorted, 24 * 3600),
+        change7d: rollingChange(sorted, 7 * 24 * 3600),
+        volume24h,
+        spark: sorted.slice(-24).map((c) => c.close),
+        ...orderExtra,
+      };
     });
 
     // Jangan cache hasil yang banyak gagal: TTL pendek bila >3 topOrders null.

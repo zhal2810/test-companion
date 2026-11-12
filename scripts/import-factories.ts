@@ -1,90 +1,122 @@
 import 'dotenv/config';
 import { readFileSync, statSync } from 'node:fs';
+import { Err, Ok, Result } from '../src/core/result';
+import { logger } from '../src/core/logger';
+import { validateHex24, validateIntegerInRange } from '../src/core/validators';
+import { readSupabaseConfig, upsertRows, type SupabaseConfig } from './_shared/supabase';
+import { runScript } from './_shared/run';
 
-const SB_URL = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
-const SB_KEY = process.env.SUPABASE_SERVICE_KEY || '';
-const csvPath = process.argv[2] || 'public/Daftar_Pabrik.csv';
-const BATCH = Math.max(1, Number(process.argv[3]) || 1000);
+const TAG = 'IMPORT_FACTORIES' as const;
+const DEFAULT_CSV_PATH = 'test_data/country - Daftar_Pabrik.csv';
 
-if (!SB_URL || !SB_KEY) {
-  console.error('SUPABASE_URL / SUPABASE_SERVICE_KEY belum di-set (.env)');
-  process.exit(1);
+interface ImportSummary {
+  readonly file: string;
+  readonly lines: number;
+  readonly unique: number;
+  readonly upserted: number;
 }
 
-function getSnapshotDate(): string {
+function readCsvFile(path: string): Result<string> {
   try {
-    return new Date(statSync(csvPath).mtimeMs).toISOString().slice(0, 10);
-  } catch {
+    return Ok(readFileSync(path, 'utf8'));
+  } catch (error) {
+    logger.error(TAG, `failed reading CSV: ${path}`, error);
+    return Err(`Failed to read CSV file: ${path}`, 500, error);
+  }
+}
+
+function readSnapshotDate(path: string): string {
+  try {
+    return new Date(statSync(path).mtimeMs).toISOString().slice(0, 10);
+  } catch (error) {
+    logger.warn(TAG, `failed reading CSV mtime, using today: ${path}`, error);
     return new Date().toISOString().slice(0, 10);
   }
 }
 
-async function upsert(rows: Record<string, any>[]): Promise<number> {
-  const res = await fetch(`${SB_URL}/rest/v1/factories?on_conflict=factory_id`, {
-    method: 'POST',
-    headers: {
-      apikey: SB_KEY,
-      Authorization: `Bearer ${SB_KEY}`,
-      'Content-Type': 'application/json',
-      Prefer: 'resolution=merge-duplicates,return=minimal',
-    },
-    body: JSON.stringify(rows),
-  });
-  if (!res.ok) {
-    throw new Error(`${res.status} ${res.statusText} ${await res.text().catch(() => '')}`);
-  }
-  return rows.length;
-}
-
-async function main() {
-  let raw: string;
-  try {
-    raw = readFileSync(csvPath, 'utf8');
-  } catch (e: any) {
-    console.error(`Gagal baca ${csvPath}: ${e?.message || e}`);
-    process.exit(1);
-  }
-
-  const snap = getSnapshotDate();
-  const nowIso = new Date().toISOString();
-  // Map untuk dedupe: factory_id -> row data
-  const map = new Map<string, any>();
+function parseFactoryRows(
+  raw: string,
+  snapshotDate: string,
+  updatedAt: string
+): Result<{ rows: Record<string, unknown>[]; lines: number }> {
+  const map = new Map<string, Record<string, unknown>>();
   let lines = 0;
 
   for (const line of raw.split(/\r?\n/)) {
-    const t = line.trim();
-    if (!t || t.startsWith('owner_id')) continue; // Skip header/empty
-    lines++;
-    const parts = t.split(',').map((s) => s.trim());
+    const text = line.trim();
+    if (!text || text.startsWith('owner_id')) continue;
+
+    lines += 1;
+    const parts = text.split(',').map((part) => part.trim());
     if (parts.length < 3) continue;
-    
-    // Format CSV: No, ID User (Owner), ID Pabrik, Waktu Pengambilan
-    const [no, owner_id, factory_id] = parts;
-    if (!owner_id || !factory_id) continue;
-    if (!/^[0-9a-f]{24}$/i.test(owner_id) || !/^[0-9a-f]{24}$/i.test(factory_id)) continue;
-    map.set(factory_id, {
-      factory_id,
-      owner_id,
-      snapshot_date: snap,
-      updated_at: nowIso,
+
+    const [, ownerIdRaw, factoryIdRaw] = parts;
+    const ownerId = validateHex24(ownerIdRaw, 'owner_id');
+    const factoryId = validateHex24(factoryIdRaw, 'factory_id');
+    if (!ownerId.success || !factoryId.success) continue;
+
+    map.set(factoryId.data, {
+      factory_id: factoryId.data,
+      owner_id: ownerId.data,
+      snapshot_date: snapshotDate,
+      updated_at: updatedAt,
     });
   }
 
-  const rows = [...map.values()];
-  console.log(`File: ${csvPath}, baris: ${lines}, unik: ${rows.length}`);
-
-  let done = 0;
-  for (let i = 0; i < rows.length; i += BATCH) {
-    const slice = rows.slice(i, i + BATCH);
-    try {
-      done += await upsert(slice);
-      console.log(`  upsert ${done}/${rows.length}`);
-    } catch (e: any) {
-      console.error(`Batch ${i} GAGAL: ${e?.message || e}`);
-      process.exit(1);
-    }
-  }
-  console.log(`Selesai. Total di-upsert: ${done}`);
+  return Ok({ rows: [...map.values()], lines });
 }
 
-main();
+async function upsertBatches(
+  config: SupabaseConfig,
+  rows: Record<string, unknown>[],
+  batchSize: number
+): Promise<Result<number>> {
+  let upserted = 0;
+
+  for (let index = 0; index < rows.length; index += batchSize) {
+    const batch = rows.slice(index, index + batchSize);
+    const result = await upsertRows(
+      config,
+      'factories',
+      batch,
+      'factory_id',
+      `upsert factories batch ${index}`
+    );
+    if (!result.success) {
+      return Err(result.error, result.code, { upserted, details: result.details });
+    }
+
+    upserted += result.data;
+    logger.info(TAG, `upserted ${upserted}/${rows.length}`);
+  }
+
+  return Ok(upserted);
+}
+
+async function runImport(): Promise<Result<ImportSummary>> {
+  const config = readSupabaseConfig(process.env, 'factories');
+  if (!config.success) return Err(config.error, config.code, config.details);
+
+  const csvPath = process.argv[2] || DEFAULT_CSV_PATH;
+  const batchSize = validateIntegerInRange(process.argv[3], 1, 5000, 1000);
+
+  const raw = readCsvFile(csvPath);
+  if (!raw.success) return Err(raw.error, raw.code, raw.details);
+
+  const snapshotDate = readSnapshotDate(csvPath);
+  const parsed = parseFactoryRows(raw.data, snapshotDate, new Date().toISOString());
+  if (!parsed.success) return Err(parsed.error, parsed.code, parsed.details);
+
+  logger.info(TAG, `file=${csvPath} lines=${parsed.data.lines} unique=${parsed.data.rows.length}`);
+  const upserted = await upsertBatches(config.data, parsed.data.rows, batchSize);
+  if (!upserted.success) return Err(upserted.error, upserted.code, upserted.details);
+
+  return Ok({
+    file: csvPath,
+    lines: parsed.data.lines,
+    unique: parsed.data.rows.length,
+    upserted: upserted.data,
+  });
+}
+
+runScript(TAG, runImport);
