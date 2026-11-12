@@ -18,8 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      SUPABASE_CORE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_CORE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
       WARERA_API: direct
     steps:
       - uses: actions/checkout@v4
