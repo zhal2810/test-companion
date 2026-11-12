@@ -64,6 +64,7 @@ export default function CountryDetailPanel() {
   const [countries, setCountries] = useState<CountryEntry[]>([]);
   const [regions, setRegions] = useState<RegionRow[]>([]);
   const [liveResources, setLiveResources] = useState<CountryResource[]>([]);
+  const [liveAlliance, setLiveAlliance] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -85,15 +86,17 @@ export default function CountryDetailPanel() {
       setCountries(Array.isArray(countryResult.data.countries) ? countryResult.data.countries : []);
 
       if (countryId) {
-        const regionResult = await getCountryRegions<{ regions?: RegionRow[]; resources?: CountryResource[] }>(countryId);
+        const regionResult = await getCountryRegions<{ regions?: RegionRow[]; resources?: CountryResource[]; alliance?: any }>(countryId);
         if (cancelled) return;
         if (!regionResult.success) {
           logger.warn('API_REQUEST', 'load country regions failed', regionResult.details);
           setRegions([]);
           setLiveResources([]);
+          setLiveAlliance(null);
         } else {
           setRegions(Array.isArray(regionResult.data.regions) ? regionResult.data.regions : []);
           setLiveResources(Array.isArray(regionResult.data.resources) ? regionResult.data.resources : []);
+          setLiveAlliance(regionResult.data.alliance || null);
         }
       }
       setLoading(false);
@@ -219,26 +222,26 @@ export default function CountryDetailPanel() {
         ) : <div className="text-[11px] text-slate-600">Tidak ada strategic resource.</div>}
       </Section>
 
-      <Section title={`Aliansi${alliance ? ` â€” ${alliance.name}` : ''}`} icon={<Users className="w-3.5 h-3.5 text-sky-400" />}>
-        {alliance ? (
+      <Section title={`Aliansi${liveAlliance ? ` â€” ${liveAlliance.name}` : ''}`} icon={<Users className="w-3.5 h-3.5 text-sky-400" />}>
+        {liveAlliance ? (
           <>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <StatBox label="Alliance ID" value={String(alliance.id || '').slice(0, 10)} sub={alliance.id} />
-              <StatBox label="Leader" value={alliance.leader ? alliance.leader.slice(0, 10) : 'â€”'} sub={alliance.leader || undefined} />
-              <StatBox label="Dev avg" value={fmtNum(alliance.averageDevelopment)} sub={`core ${fmtNum(alliance.coreDevelopment)}`} />
-              <StatBox label="Members" value={fmtInt(alliance.memberCount)} sub={`loot ${fmtNum(alliance.lootChance)}%`} />
+              <StatBox label="Alliance ID" value={String(liveAlliance.id || '').slice(0, 10)} sub={liveAlliance.id} />
+              <StatBox label="Leader" value={liveAlliance.leader ? String(liveAlliance.leader).slice(0, 10) : 'â€”'} sub={liveAlliance.leader || undefined} />
+              <StatBox label="Dev avg" value={fmtNum(liveAlliance.averageDevelopment)} sub={`core ${fmtNum(liveAlliance.coreDevelopment)}`} />
+              <StatBox label="Members" value={fmtInt(liveAlliance.memberCount)} sub={liveAlliance.memberCountries?.[0] ? `core ${fmtNum(liveAlliance.memberCountries[0].coreDevelopment || 0)}` : ''} />
             </div>
             <div className="flex flex-wrap gap-3 text-[10px] text-slate-500 font-mono">
-              <span>scheme {alliance.scheme || 'â€”'}</span>
-              <span>map {alliance.mapAccent || 'â€”'}</span>
-              <span>created {fmtDate(alliance.createdAt)}</span>
-              <span>updated {fmtDate(alliance.updatedAt)}</span>
+              <span>scheme {liveAlliance.scheme || 'â€”'}</span>
+              <span>map {liveAlliance.mapAccent || 'â€”'}</span>
+              <span>created {fmtDate(liveAlliance.createdAt)}</span>
+              <span>updated {fmtDate(liveAlliance.updatedAt)}</span>
             </div>
             <div className="flex flex-wrap gap-1 mt-1">
-              {allianceMembers.length ? allianceMembers.map((member) => (
+              {(liveAlliance.members || []).length > 0 ? (liveAlliance.members || []).map((member: any) => (
                 <span key={member.id} className="inline-flex items-center gap-1 text-[10px] bg-slate-900 border border-slate-800/50 rounded-full px-2 py-0.5 text-slate-300">
-                  <CountryFlag code={member.code} name={member.name || ''} />
-                  {member.name || String(member.id || '').slice(0, 8)}
+                  <CountryFlag code={countries.find((c) => c.id === member.id)?.code} name={countries.find((c) => c.id === member.id)?.name || ''} />
+                  {countries.find((c) => c.id === member.id)?.name || String(member.id || '').slice(0, 8)}
                   {member.averageDevelopment != null && <span className="text-slate-500 font-mono">{fmtNum(member.averageDevelopment, 1)}</span>}
                   {member.suspended && <span className="text-rose-400 font-bold">suspend</span>}
                 </span>

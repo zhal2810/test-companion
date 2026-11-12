@@ -62,6 +62,43 @@ async function fetchLiveRegionMap(): Promise<Record<string, any>> {
 // Strategic resource satu negara: regionIds per resource dari API resmi,
 // dipetakan ke nama region via region object. Ini yang dipakai halaman negara
 // karena tabel countries tidak menyimpan daftar resource.
+async function fetchLiveAlliance(allianceId: string) {
+  try {
+    const res = await fetch(`${WARERA_API2}/alliance.getById`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ allianceId }),
+    });
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    const data = json?.result?.data;
+    if (!data) return null;
+    const members = Array.isArray(data.memberCountries)
+      ? data.memberCountries.map((m: any) => ({
+          id: String(m.country || ''),
+          coreDevelopment: Number(m.coreDevelopment) || null,
+          averageDevelopment: Number(m.averageDevelopment) || null,
+          suspended: Boolean(m.suspended),
+        }))
+      : [];
+    const devs = members.map((m: any) => Number(m.averageDevelopment)).filter((n: number) => Number.isFinite(n) && n > 0);
+    return {
+      id: String(data._id || allianceId),
+      name: String(data.name || ''),
+      scheme: data.scheme || null,
+      mapAccent: data.mapAccent || null,
+      leader: data.leader || null,
+      memberCount: members.length,
+      averageDevelopment: devs.length ? devs.reduce((a: number, b: number) => a + b, 0) / devs.length : null,
+      coreDevelopment: devs.length ? devs.reduce((a: number, b: number) => a + b, 0) : null,
+      members,
+      createdAt: data.createdAt || null,
+      updatedAt: data.updatedAt || null,
+    };
+  } catch {
+    return null;
+  }
+}
 async function fetchStrategicResources(countryId: string, regionMap: Record<string, any>) {
   try {
     const res = await fetch(`${WARERA_API2}/country.getStrategicResourceBonuses`, {
@@ -141,8 +178,12 @@ export const onRequestGet: PagesFunction = async (context) => {
         .sort((a: any, b: any) => (Number(b.development) || 0) - (Number(a.development) || 0));
     }
     const resources = await fetchStrategicResources(countryId, liveMap);
+    // Fetch live alliance info jika ada alliance_id di country
+    const countryInfo = (await sbSelect(creds, 'countries', `country_id=eq.${encodeURIComponent(countryId)}&select=alliance_id`).catch(() => []))[0];
+    const allianceData = countryInfo?.alliance_id ? await fetchLiveAlliance(countryInfo.alliance_id) : null;
+
     return Response.json(
-      { success: true, data: { countryId, regions, resources } },
+      { success: true, data: { countryId, regions, resources, alliance: allianceData } },
       { headers: { 'Content-Type': 'application/json', ...headers, 'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}, s-maxage=${CACHE_TTL_SECONDS}` } },
     );
   } catch (err: any) {

@@ -1,7 +1,7 @@
 // functions/api/tracker/countries.ts
 // Cloudflare Pages Function: nav Negara dari Supabase (countries + alliances).
 // GET /api/tracker/countries -> { countries: [...] } (mirror dev server).
-import { getSupabaseCreds, sbSelect } from '../_shared/supabase';
+import { getSupabaseCreds, sbSelect, getTableCreds } from '../_shared/supabase';
 
 const ALLOWED_ORIGINS = [
   'https://test-companion.pages.dev',
@@ -42,7 +42,9 @@ export const onRequestGet: PagesFunction = async (context) => {
         'countries',
         'select=country_id,name,code,money,tax_income,tax_market,tax_selfwork,orgs,production_bonus,specialized_item,enemy,core_development,average_development,current_development,current_population,active_population,defensive_pacts,alliance_id,ruling_party,country_wealth,country_wealth_rank,captured_at&order=name.asc&limit=250',
       ).catch(() => []),
-      sbSelect(creds, 'alliances', 'select=alliance_id,name,avatar_url,members&limit=100').catch(() => []),
+      getTableCreds(creds, 'alliances')
+        ? sbSelect(getTableCreds(creds, 'alliances')!, 'alliances', 'select=alliance_id,name,avatar_url,members&limit=100').catch(() => [])
+        : [],
     ]);
 
     let snaps: any[] = [];
