@@ -2,7 +2,7 @@
 
 Dokumen ini ditujukan sebagai panduan komprehensif bagi developer/AI agent untuk memahami arsitektur, alur data, integrasi API, dan cara kerja setiap komponen dalam sistem **Era Production Planner (WarEra Companion)**.
 
----
+-------
 
 ## 1. Ikhtisar Sistem (System Overview)
 
