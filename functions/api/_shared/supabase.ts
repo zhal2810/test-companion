@@ -5,6 +5,8 @@
 export interface SbCreds {
   url: string;
   key: string;
+  /** Env asal — dipakai sbFetch untuk auto-route per tabel (legacy mode). */
+  env?: Record<string, any>;
 }
 
 type SbProject = 'core' | 'bigdata' | 'legacy';
@@ -40,9 +42,13 @@ export function getSupabaseCreds(
       return pickCreds(env, 'SUPABASE_CORE_URL', 'SUPABASE_CORE_SERVICE_KEY');
     case 'bigdata':
       return pickCreds(env, 'SUPABASE_BIGDATA_URL', 'SUPABASE_BIGDATA_SERVICE_KEY');
-    default:
+    default: {
       // Project "legacy" sudah dihapus → default ke CORE bila var lama kosong.
-      return pickCreds(env, '', '') ?? pickCreds(env, 'SUPABASE_CORE_URL', 'SUPABASE_CORE_SERVICE_KEY');
+      // Simpan `env` agar sbFetch bisa auto-route ke project yang benar per tabel.
+      const creds = pickCreds(env, '', '') ?? pickCreds(env, 'SUPABASE_CORE_URL', 'SUPABASE_CORE_SERVICE_KEY');
+      if (creds && env) return { ...creds, env };
+      return creds;
+    }
   }
 }
 
@@ -101,6 +107,16 @@ async function sbFetch(
   path: string,
   init: RequestInit & { parseJson?: boolean } = {},
 ): Promise<any> {
+  // Auto-route: pemanggil lama masih pakai getSupabaseCreds(env) (legacy → CORE).
+  // Tabel BIGDATA harus diarahkan ke project BIGDATA, kalau tidak query balik kosong.
+  const table = path.split('?')[0].split('/')[0];
+  if (creds.env) {
+    const project = TABLE_PROJECT_MAP[table];
+    if (project) {
+      const routed = getSupabaseCreds(creds.env, project);
+      if (routed) creds = routed;
+    }
+  }
   const res = await fetch(`${creds.url}/rest/v1/${path}`, {
     ...init,
     headers: {

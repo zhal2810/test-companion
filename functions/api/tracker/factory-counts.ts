@@ -1,4 +1,4 @@
-import { getSupabaseCreds } from '../_shared/supabase';
+import { getTableCreds } from '../_shared/supabase';
 
 const ALLOWED_ORIGINS = [
   'https://test-companion.pages.dev',
@@ -26,7 +26,7 @@ export const onRequestGet: PagesFunction = async (context) => {
   const itemCode = url.searchParams.get('itemCode');
   const env = (context as any)?.env || {};
 
-  const creds = getSupabaseCreds(env);
+  const creds = getTableCreds(env, 'factories');
   if (!creds) {
     return Response.json({ success: false, error: 'Database error' }, { status: 500, headers });
   }
