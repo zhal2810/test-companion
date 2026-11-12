@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { isoForCountry } from '../../utils/countryFlag';
 
 interface CountryFlagProps {
   code: string | null | undefined;
@@ -8,7 +9,9 @@ interface CountryFlagProps {
 
 export default function CountryFlag({ code, name, className = 'w-4.5 h-3.5' }: CountryFlagProps) {
   const clean = String(code || '').trim().toLowerCase();
-  const iso = clean === 'uk' ? 'gb' : clean;
+  // API resmi sering kirim `code: null` (mis. Iceland). Turunkan ISO dari nama.
+  const fallback = clean.length === 2 ? clean : isoForCountry(code, name);
+  const iso = fallback === 'uk' ? 'gb' : fallback;
   const [error, setError] = useState(false);
 
   if (!iso || iso.length !== 2 || error) {
