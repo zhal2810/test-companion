@@ -137,9 +137,12 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
     for (let page = 0; page < maxPages; page++) {
       const input: Record<string, any> = { itemCode, transactionType: 'trading', limit };
       if (cursor) input.cursor = cursor;
-      const json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, options.key ?? null, timeoutMs);
+      let json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, options.key ?? null, timeoutMs);
       if (!json) {
-        if (pageCount === 0) throw new Error('Gagal mengambil transaksi turnover');
+        // Retry sekali — API resmi kadang menolak burst request.
+        json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, options.key ?? null, timeoutMs);
+      }
+      if (!json) {
         hitLimit = true;
         break;
       }
@@ -162,8 +165,19 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   };
 
   const slices = await Promise.all(
-    sliceEnds.map((end, index) => fetchSlice(Math.max(fromMs, end - sliceMs), end, index === 0)),
+    sliceEnds.map(async (end, index) => {
+      try {
+        return await fetchSlice(Math.max(fromMs, end - sliceMs), end, index === 0);
+      } catch {
+        return { items: [] as any[], pages: 0, partial: true };
+      }
+    }),
   );
+
+  // Semua slice gagal → baru lempar error (UI bisa tampilkan "coba lagi").
+  if (slices.every((slice) => slice.pages === 0)) {
+    throw new Error('Gagal mengambil transaksi turnover');
+  }
 
   // Gabung + dedupe (batas slice bisa overlap 1 tx) lalu urutkan terbaru dulu.
   const seen = new Set<string>();

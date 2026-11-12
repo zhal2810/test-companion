@@ -88,16 +88,18 @@ async function callWithKeyStrategy(
   ownerKey: string,
 ): Promise<{ result: unknown } | null> {
   const isPrivate = PRIVATE_PROCEDURES.has(procedure);
+  // OWNER_API_TOKEN dipakai sebagai token umum untuk semua prosedur (termasuk publik).
   const effectiveKey = callerKey || ownerKey;
 
-  // [AUTH_REFUSED] — Blok awal jika prosedur privat tanpa key apapun.
   if (isPrivate && !effectiveKey) {
     console.warn(`[AUTH_REFUSED] [players] ${procedure} — private endpoint, no key`);
     return null;
   }
 
   console.log(`[API_REQUEST] [players] ${procedure} key:${callerKey ? 'user' : effectiveKey ? 'owner' : 'none'}`);
-  const result = await callApi2(procedure, input, effectiveKey || null);
+  // Retry sekali bila API resmi menolak/timeout (502 sesaat).
+  const result = await callApi2(procedure, input, effectiveKey || null)
+    ?? await callApi2(procedure, input, effectiveKey || null, 12000);
   if (result) return result;
 
   // Jika key user ditolak, coba owner key sebagai fallback internal.

@@ -70,11 +70,6 @@ export default function ChartTab({
         <div className="flex items-center justify-between mb-2 gap-2 flex-wrap">
           <div className="text-sm font-bold text-slate-200 flex items-center gap-1.5">
             Price chart
-            {candleSource && chartView === 'candle' && (
-              <span className={`text-[8px] font-mono px-1.5 py-0.5 rounded border ${candleSource === 'own' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' : 'bg-amber-500/10 text-amber-400 border-amber-500/30'}`}>
-                SRC:{candleSource}
-              </span>
-            )}
           </div>
           <div className="flex items-center gap-2">
             <div className="flex items-center gap-1">

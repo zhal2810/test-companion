@@ -143,8 +143,12 @@ export default function CountryDetailPanel() {
   }
 
   const alliance = country.alliance;
-  const allianceMembers = alliance?.members?.length ? alliance.members : country.mates;
+  const allianceMembers = alliance?.members?.length ? alliance.members : (country.mates || []);
   const rankings = Object.entries(country.rankings || {}).sort(([a], [b]) => a.localeCompare(b));
+  // Backend tracker tidak selalu mengirim field ini — jaga agar halaman tidak blank.
+  const pacts = Array.isArray(country.pacts) ? country.pacts : [];
+  const warsWith = Array.isArray(country.warsWith) ? country.warsWith : [];
+  const resources = Array.isArray(country.resources) ? country.resources : [];
 
   return (
     <div className="max-w-7xl mx-auto space-y-3">
@@ -184,10 +188,10 @@ export default function CountryDetailPanel() {
         </div>
       </div>
 
-      <Section title={`Resource (${country.resources?.length || 0})`} icon={<MapPin className="w-3.5 h-3.5 text-emerald-400" />}>
-        {country.resources?.length ? (
+      <Section title={`Resource (${resources.length})`} icon={<MapPin className="w-3.5 h-3.5 text-emerald-400" />}>
+        {resources.length ? (
           <div className="space-y-2">
-            {country.resources.map((resource) => (
+            {resources.map((resource) => (
               <div key={resource.name} id={`resource-${slugify(resource.name)}`} className="scroll-mt-24 bg-slate-900/40 border border-slate-800/50 rounded-lg p-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-emerald-300">{resource.name}</span>
@@ -265,16 +269,16 @@ export default function CountryDetailPanel() {
             ) : <span className="text-slate-600">â€”</span>}
           </div>
           <div>
-            <span className="text-slate-500">Defensive pacts ({country.pacts.length}): </span>
-            {country.pacts.length ? country.pacts.map((pact) => (
+            <span className="text-slate-500">Defensive pacts ({pacts.length}): </span>
+            {pacts.length ? pacts.map((pact) => (
               <span key={pact.id} className="inline-flex items-center gap-1 mr-1 mb-1 bg-slate-900 border border-slate-800/50 rounded-full px-2 py-0.5 text-slate-300">
                 <CountryFlag code={pact.code} name={pact.name || ''} />{refLabel(pact)}
               </span>
             )) : <span className="text-slate-600">â€”</span>}
           </div>
           <div>
-            <span className="text-slate-500">Wars with ({country.warsWith.length}): </span>
-            {country.warsWith.length ? country.warsWith.map((target) => (
+            <span className="text-slate-500">Wars with ({warsWith.length}): </span>
+            {warsWith.length ? warsWith.map((target) => (
               <span key={target.id} className="inline-flex items-center gap-1 mr-1 mb-1 bg-rose-950/20 border border-rose-500/20 rounded-full px-2 py-0.5 text-rose-300">
                 <CountryFlag code={target.code} name={target.name || ''} />{refLabel(target)}
               </span>

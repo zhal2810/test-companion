@@ -48,26 +48,6 @@ const DETAIL_TTL_MS = 60 * 1000;
 const detailCache = new Map<string, { ts: number; data: any }>();
 const detailInflight = new Map<string, Promise<any | null>>();
 
-function generateDummyCandles(basePrice: number): Candle[] {
-  const p = Number(basePrice) > 0 ? Number(basePrice) : 10;
-  const now = Math.floor(Date.now() / 1000);
-  const hour = 3600;
-  const candles: Candle[] = [];
-  let cur = p * 0.92;
-  for (let i = 24; i >= 0; i--) {
-    const time = now - i * hour;
-    const delta = (Math.random() - 0.48) * (p * 0.03);
-    const open = cur;
-    const close = Math.max(0.001, open + delta);
-    const high = Math.max(open, close) + Math.random() * (p * 0.015);
-    const low = Math.max(0.001, Math.min(open, close) - Math.random() * (p * 0.015));
-    const volume = Math.floor(100 + Math.random() * 2500);
-    candles.push({ time, open, high, low, close });
-    cur = close;
-  }
-  return candles;
-}
-
 export async function fetchItemDetail(
   itemCode: string,
   tf: 'week' | 'month' = 'week',
@@ -143,10 +123,10 @@ export default function PriceChartModal({
     const alive = () => loadSeq.current === seq;
     const paintDetail = (d: any): boolean => {
       if (!d) return false;
-      const nextCandles = Array.isArray(d.candles) && d.candles.length > 0 ? d.candles : generateDummyCandles(item.price);
+      const nextCandles = Array.isArray(d.candles) ? d.candles : [];
       if (nextCandles.length === 0) return false;
       setCandles(nextCandles);
-      setCandleSource('dummy');
+      setCandleSource('own');
       const buys = Array.isArray(d.topOrders?.buyOrders) ? d.topOrders.buyOrders : [];
       const sells = Array.isArray(d.topOrders?.sellOrders) ? d.topOrders.sellOrders : [];
       setMarketOrders({ buyOrders: buys, sellOrders: sells });
@@ -192,10 +172,10 @@ export default function PriceChartModal({
         }
         return;
       }
-      const nextCandles = Array.isArray(d.candles) && d.candles.length > 0 ? d.candles : generateDummyCandles(item.price);
+      const nextCandles = Array.isArray(d.candles) ? d.candles : [];
       if (nextCandles.length === 0 && !silent) setErrorMsg('Belum ada data candle buat item ini.');
       setCandles(nextCandles);
-      setCandleSource(nextCandles.length > 0 ? 'dummy' : null);
+      setCandleSource(nextCandles.length > 0 ? 'own' : null);
       const buys = Array.isArray(d.topOrders?.buyOrders) ? d.topOrders.buyOrders : [];
       const sells = Array.isArray(d.topOrders?.sellOrders) ? d.topOrders.sellOrders : [];
       setMarketOrders({ buyOrders: buys, sellOrders: sells });
