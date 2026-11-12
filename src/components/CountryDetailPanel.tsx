@@ -33,7 +33,7 @@ function Section({ title, icon, children }: { title: string; icon: React.ReactNo
 
 function refLabel(ref: { name: string | null; code: string | null; id: string } | null | undefined) {
   if (!ref) return 'â€”';
-  return ref.name || ref.id.slice(0, 8);
+  return ref.name || String(ref.id || '').slice(0, 8);
 }
 
 function rankingLabel(key: string): string {
@@ -149,6 +149,7 @@ export default function CountryDetailPanel() {
   const pacts = Array.isArray(country.pacts) ? country.pacts : [];
   const warsWith = Array.isArray(country.warsWith) ? country.warsWith : [];
   const resources = Array.isArray(country.resources) ? country.resources : [];
+  const orgs = Array.isArray(country.orgs) ? country.orgs : [];
 
   return (
     <div className="max-w-7xl mx-auto space-y-3">
@@ -191,21 +192,24 @@ export default function CountryDetailPanel() {
       <Section title={`Resource (${resources.length})`} icon={<MapPin className="w-3.5 h-3.5 text-emerald-400" />}>
         {resources.length ? (
           <div className="space-y-2">
-            {resources.map((resource) => (
+            {resources.map((resource) => {
+              const regionList = Array.isArray(resource.regions) ? resource.regions : [];
+              return (
               <div key={resource.name} id={`resource-${slugify(resource.name)}`} className="scroll-mt-24 bg-slate-900/40 border border-slate-800/50 rounded-lg p-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-emerald-300">{resource.name}</span>
-                  <span className="text-[9px] text-slate-500 font-mono">{resource.regions.length} region</span>
+                  <span className="text-[9px] text-slate-500 font-mono">{regionList.length} region</span>
                 </div>
                 <div className="flex flex-wrap gap-1 mt-1.5">
-                  {resource.regions.length ? resource.regions.map((region) => (
+                  {regionList.length ? regionList.map((region) => (
                     <span key={region.id} className="text-[9px] font-mono bg-slate-950/70 border border-slate-800/50 rounded px-1.5 py-0.5 text-slate-300" title={region.id}>
-                      {region.name || region.id.slice(0, 8)}
+                      {region.name || String(region.id || '').slice(0, 8)}
                     </span>
                   )) : <span className="text-[10px] text-slate-600">Tidak ada region.</span>}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         ) : <div className="text-[11px] text-slate-600">Tidak ada strategic resource.</div>}
       </Section>
@@ -214,7 +218,7 @@ export default function CountryDetailPanel() {
         {alliance ? (
           <>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <StatBox label="Alliance ID" value={alliance.id.slice(0, 10)} sub={alliance.id} />
+              <StatBox label="Alliance ID" value={String(alliance.id || '').slice(0, 10)} sub={alliance.id} />
               <StatBox label="Leader" value={alliance.leader ? alliance.leader.slice(0, 10) : 'â€”'} sub={alliance.leader || undefined} />
               <StatBox label="Dev avg" value={fmtNum(alliance.averageDevelopment)} sub={`core ${fmtNum(alliance.coreDevelopment)}`} />
               <StatBox label="Members" value={fmtInt(alliance.memberCount)} sub={`loot ${fmtNum(alliance.lootChance)}%`} />
@@ -229,7 +233,7 @@ export default function CountryDetailPanel() {
               {allianceMembers.length ? allianceMembers.map((member) => (
                 <span key={member.id} className="inline-flex items-center gap-1 text-[10px] bg-slate-900 border border-slate-800/50 rounded-full px-2 py-0.5 text-slate-300">
                   <CountryFlag code={member.code} name={member.name || ''} />
-                  {member.name || member.id.slice(0, 8)}
+                  {member.name || String(member.id || '').slice(0, 8)}
                   {member.averageDevelopment != null && <span className="text-slate-500 font-mono">{fmtNum(member.averageDevelopment, 1)}</span>}
                   {member.suspended && <span className="text-rose-400 font-bold">suspend</span>}
                 </span>
@@ -294,7 +298,7 @@ export default function CountryDetailPanel() {
             <div><span className="text-slate-500">Ruling party: </span><span className="font-mono text-slate-300">{country.rulingParty || 'â€”'}</span></div>
             <div><span className="text-slate-500">Scheme: </span><span className="font-mono text-slate-300">{country.scheme || 'â€”'}</span></div>
             <div><span className="text-slate-500">Map accent: </span><span className="font-mono text-slate-300">{country.mapAccent || 'â€”'}</span></div>
-            <div><span className="text-slate-500">Org count: </span><span className="font-mono text-slate-300">{country.orgs.length}</span></div>
+            <div><span className="text-slate-500">Org count: </span><span className="font-mono text-slate-300">{orgs.length}</span></div>
           </div>
           <div className="bg-slate-900/40 border border-slate-800/50 rounded-lg p-2 space-y-1">
             <div className="text-slate-500">Unrest</div>
@@ -315,7 +319,7 @@ export default function CountryDetailPanel() {
             {regions.map((region) => (
               <div key={region.region_id} className="bg-slate-900/40 border border-slate-800/50 rounded-lg px-2 py-1.5 text-[10px] flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="text-slate-200 font-bold truncate">{region.name || region.region_id.slice(0, 8)}</div>
+                  <div className="text-slate-200 font-bold truncate">{region.name || String(region.region_id || '').slice(0, 8)}</div>
                   <div className="text-slate-500 font-mono truncate">
                     {region.code || 'â€”'} Â· {region.biome || 'â€”'} Â· {region.climate || 'â€”'}
                   </div>
@@ -332,7 +336,7 @@ export default function CountryDetailPanel() {
       </Section>
 
       <details className="bg-[#0C0D13] border border-slate-800/50 rounded-xl p-3">
-        <summary className="text-[10px] font-bold text-slate-400 uppercase tracking-wider cursor-pointer">Raw data (all_countries.csv)</summary>
+        <summary className="text-[10px] font-bold text-slate-400 uppercase tracking-wider cursor-pointer">Raw data API</summary>
         <pre className="mt-2 text-[9px] font-mono text-slate-400 overflow-x-auto whitespace-pre-wrap break-words">
           {JSON.stringify(country.raw || country, null, 2)}
         </pre>
