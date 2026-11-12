@@ -164,14 +164,14 @@ export default function CountriesPanel() {
         <div>
           <h3 className="text-sm font-bold tracking-tight text-white uppercase">Negara</h3>
           <p className="text-[10px] text-slate-500">
-            {entries.length} negara {snapshotAge ? `Â· snapshot ${snapshotAge}` : ''}{prevDay ? ` Â· delta vs ${prevDay}` : ' Â· delta â€” (belum ada snapshot kemarin)'}
+            {entries.length} negara {snapshotAge ? `· snapshot ${snapshotAge}` : ''}{prevDay ? ` · delta vs ${prevDay}` : ' · delta — (belum ada snapshot kemarin)'}
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Cari negara / codeâ€¦"
+            placeholder="Cari negara / code…"
             className="bg-[#08090C] border border-slate-800/50 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-sky-500 w-44"
           />
           <button onClick={load} disabled={loading} className="text-[11px] text-sky-400 hover:text-sky-300 font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50">
@@ -215,7 +215,7 @@ export default function CountriesPanel() {
           </thead>
           <tbody className="divide-y divide-slate-800/40">
             {loading && entries.length === 0 ? (
-              <tr><td colSpan={11} className="py-8 text-center text-xs text-slate-600 animate-pulse">Memuat data negaraâ€¦</td></tr>
+              <tr><td colSpan={11} className="py-8 text-center text-xs text-slate-600 animate-pulse">Memuat data negara…</td></tr>
             ) : filtered.length === 0 ? (
               <tr><td colSpan={11} className="py-8 text-center text-xs text-slate-600">Tidak ketemu.</td></tr>
             ) : filtered.map((entry) => {
@@ -241,9 +241,9 @@ export default function CountriesPanel() {
                       {entry.name}
                     </span>
                   </td>
-                  <td className="px-2 py-1.5 text-right font-mono text-slate-300">{entry.taxIncome != null ? `${entry.taxIncome}%` : 'â€”'}</td>
-                  <td className="px-2 py-1.5 text-right font-mono text-slate-300">{entry.taxMarket != null ? `${entry.taxMarket}%` : 'â€”'}</td>
-                  <td className="px-2 py-1.5 text-right font-mono text-slate-300">{entry.taxSelf != null ? `${entry.taxSelf}%` : 'â€”'}</td>
+                  <td className="px-2 py-1.5 text-right font-mono text-slate-300">{entry.taxIncome != null ? `${entry.taxIncome}%` : '—'}</td>
+                  <td className="px-2 py-1.5 text-right font-mono text-slate-300">{entry.taxMarket != null ? `${entry.taxMarket}%` : '—'}</td>
+                  <td className="px-2 py-1.5 text-right font-mono text-slate-300">{entry.taxSelf != null ? `${entry.taxSelf}%` : '—'}</td>
                   <td className="px-2 py-1.5 whitespace-nowrap">
                     {primaryResource ? (
                       <button
@@ -257,7 +257,7 @@ export default function CountriesPanel() {
                       >
                         {primaryResource.name}
                       </button>
-                    ) : <span className="text-slate-600">â€”</span>}
+                    ) : <span className="text-slate-600">—</span>}
                   </td>
                   <td className="px-2 py-1.5 text-right font-mono text-slate-300 whitespace-nowrap">
                     {fmtNum(entry.dev)}<DeltaBadge pct={entry.change?.dev} />
@@ -276,7 +276,7 @@ export default function CountriesPanel() {
                       <span className="inline-flex items-center gap-1.5 text-slate-300 max-w-[180px]" title={entry.alliance.id}>
                         <span className="truncate text-[10px]">{entry.alliance.name}</span>
                       </span>
-                    ) : <span className="text-slate-600">â€”</span>}
+                    ) : <span className="text-slate-600">—</span>}
                   </td>
                 </tr>
               );
@@ -339,9 +339,9 @@ function ComparePanel({ a, b, qa, qb, onClose }: {
             <div>{cell(row.fb, row.win === 2)}</div>
           </React.Fragment>
         ))}
-        <div className="text-right text-[10px] text-slate-400">{a.alliance?.name || 'â€”'}</div>
+        <div className="text-right text-[10px] text-slate-400">{a.alliance?.name || '—'}</div>
         <div className="text-center text-[9px] uppercase tracking-wider text-slate-500 font-bold">Alliance</div>
-        <div className="text-[10px] text-slate-400">{b.alliance?.name || 'â€”'}</div>
+        <div className="text-[10px] text-slate-400">{b.alliance?.name || '—'}</div>
       </div>
     </div>
   );

@@ -32,7 +32,7 @@ function Section({ title, icon, children }: { title: string; icon: React.ReactNo
 }
 
 function refLabel(ref: { name: string | null; code: string | null; id: string } | null | undefined) {
-  if (!ref) return 'â€”';
+  if (!ref) return '—';
   return ref.name || String(ref.id || '').slice(0, 8);
 }
 
@@ -50,7 +50,7 @@ function RankingRow({ name, ranking }: { name: string; ranking: CountryRanking }
       <span className="text-[11px] text-slate-300">{rankingLabel(name)}</span>
       <span className="flex items-center gap-2 text-[10px] font-mono">
         <span className="text-slate-200">{fmtNum(ranking.value, 2)}</span>
-        <span className="text-slate-500">rank {ranking.rank ?? 'â€”'}</span>
+        <span className="text-slate-500">rank {ranking.rank ?? '—'}</span>
         {ranking.tier && <span className="text-amber-400 uppercase text-[8px] font-bold">{ranking.tier}</span>}
       </span>
     </div>
@@ -122,7 +122,7 @@ export default function CountryDetailPanel() {
   }, [loading, country, location.hash]);
 
   if (loading) {
-    return <div className="max-w-5xl mx-auto py-16 text-center text-xs text-slate-500 animate-pulse">Memuat detail negaraâ€¦</div>;
+    return <div className="max-w-5xl mx-auto py-16 text-center text-xs text-slate-500 animate-pulse">Memuat detail negara…</div>;
   }
 
   if (error) {
@@ -176,7 +176,7 @@ export default function CountryDetailPanel() {
               <h1 className="text-xl md:text-2xl font-extrabold text-white truncate">{country.name}</h1>
               <div className="text-[10px] text-slate-500 font-mono flex flex-wrap gap-x-3 gap-y-0.5">
                 <span>{country.code ? country.code.toUpperCase() : 'NO CODE'}</span>
-                <span>{country.govType || 'â€”'}</span>
+                <span>{country.govType || '—'}</span>
                 <span>{country.id}</span>
               </div>
             </div>
@@ -222,18 +222,18 @@ export default function CountryDetailPanel() {
         ) : <div className="text-[11px] text-slate-600">Tidak ada strategic resource.</div>}
       </Section>
 
-      <Section title={`Aliansi${liveAlliance ? ` â€” ${liveAlliance.name}` : ''}`} icon={<Users className="w-3.5 h-3.5 text-sky-400" />}>
+      <Section title={`Aliansi${liveAlliance ? ` — ${liveAlliance.name}` : ''}`} icon={<Users className="w-3.5 h-3.5 text-sky-400" />}>
         {liveAlliance ? (
           <>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <StatBox label="Alliance ID" value={String(liveAlliance.id || '').slice(0, 10)} sub={liveAlliance.id} />
-              <StatBox label="Leader" value={liveAlliance.leader ? String(liveAlliance.leader).slice(0, 10) : 'â€”'} sub={liveAlliance.leader || undefined} />
+              <StatBox label="Leader" value={liveAlliance.leader ? String(liveAlliance.leader).slice(0, 10) : '—'} sub={liveAlliance.leader || undefined} />
               <StatBox label="Dev avg" value={fmtNum(liveAlliance.averageDevelopment)} sub={`core ${fmtNum(liveAlliance.coreDevelopment)}`} />
               <StatBox label="Members" value={fmtInt(liveAlliance.memberCount)} sub={liveAlliance.memberCountries?.[0] ? `core ${fmtNum(liveAlliance.memberCountries[0].coreDevelopment || 0)}` : ''} />
             </div>
             <div className="flex flex-wrap gap-3 text-[10px] text-slate-500 font-mono">
-              <span>scheme {liveAlliance.scheme || 'â€”'}</span>
-              <span>map {liveAlliance.mapAccent || 'â€”'}</span>
+              <span>scheme {liveAlliance.scheme || '—'}</span>
+              <span>map {liveAlliance.mapAccent || '—'}</span>
               <span>created {fmtDate(liveAlliance.createdAt)}</span>
               <span>updated {fmtDate(liveAlliance.updatedAt)}</span>
             </div>
@@ -278,7 +278,7 @@ export default function CountryDetailPanel() {
             <span className="text-slate-500">Musuh: </span>
             {country.enemy ? (
               <span className="inline-flex items-center gap-1 text-rose-300 font-bold"><CountryFlag code={country.enemy.code} name={country.enemy.name || ''} />{refLabel(country.enemy)}</span>
-            ) : <span className="text-slate-600">â€”</span>}
+            ) : <span className="text-slate-600">—</span>}
           </div>
           <div>
             <span className="text-slate-500">Defensive pacts ({pacts.length}): </span>
@@ -286,7 +286,7 @@ export default function CountryDetailPanel() {
               <span key={pact.id} className="inline-flex items-center gap-1 mr-1 mb-1 bg-slate-900 border border-slate-800/50 rounded-full px-2 py-0.5 text-slate-300">
                 <CountryFlag code={pact.code} name={pact.name || ''} />{refLabel(pact)}
               </span>
-            )) : <span className="text-slate-600">â€”</span>}
+            )) : <span className="text-slate-600">—</span>}
           </div>
           <div>
             <span className="text-slate-500">Wars with ({warsWith.length}): </span>
@@ -294,7 +294,7 @@ export default function CountryDetailPanel() {
               <span key={target.id} className="inline-flex items-center gap-1 mr-1 mb-1 bg-rose-950/20 border border-rose-500/20 rounded-full px-2 py-0.5 text-rose-300">
                 <CountryFlag code={target.code} name={target.name || ''} />{refLabel(target)}
               </span>
-            )) : <span className="text-slate-600">â€”</span>}
+            )) : <span className="text-slate-600">—</span>}
           </div>
           <div className="text-slate-500">Non-aggression until: <span className="font-mono text-slate-300">{fmtDate(country.nonAggressionUntil)}</span></div>
         </div>
@@ -303,14 +303,14 @@ export default function CountryDetailPanel() {
       <Section title="Internal" icon={<Landmark className="w-3.5 h-3.5 text-slate-400" />}>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
           <div className="bg-slate-900/40 border border-slate-800/50 rounded-lg p-2 space-y-1">
-            <div><span className="text-slate-500">Ruling party: </span><span className="font-mono text-slate-300">{country.rulingParty || 'â€”'}</span></div>
-            <div><span className="text-slate-500">Scheme: </span><span className="font-mono text-slate-300">{country.scheme || 'â€”'}</span></div>
-            <div><span className="text-slate-500">Map accent: </span><span className="font-mono text-slate-300">{country.mapAccent || 'â€”'}</span></div>
+            <div><span className="text-slate-500">Ruling party: </span><span className="font-mono text-slate-300">{country.rulingParty || '—'}</span></div>
+            <div><span className="text-slate-500">Scheme: </span><span className="font-mono text-slate-300">{country.scheme || '—'}</span></div>
+            <div><span className="text-slate-500">Map accent: </span><span className="font-mono text-slate-300">{country.mapAccent || '—'}</span></div>
             <div><span className="text-slate-500">Org count: </span><span className="font-mono text-slate-300">{orgs.length}</span></div>
           </div>
           <div className="bg-slate-900/40 border border-slate-800/50 rounded-lg p-2 space-y-1">
             <div className="text-slate-500">Unrest</div>
-            <pre className="text-[9px] font-mono text-slate-300 whitespace-pre-wrap break-words">{country.unrest ? JSON.stringify(country.unrest, null, 2) : 'â€”'}</pre>
+            <pre className="text-[9px] font-mono text-slate-300 whitespace-pre-wrap break-words">{country.unrest ? JSON.stringify(country.unrest, null, 2) : '—'}</pre>
           </div>
         </div>
       </Section>
@@ -329,7 +329,7 @@ export default function CountryDetailPanel() {
                 <div className="min-w-0">
                   <div className="text-slate-200 font-bold truncate">{region.name || String(region.region_id || '').slice(0, 8)}</div>
                   <div className="text-slate-500 font-mono truncate">
-                    {region.code || 'â€”'} Â· {region.biome || 'â€”'} Â· {region.climate || 'â€”'}
+                    {region.code || '—'} · {region.biome || '—'} · {region.climate || '—'}
                   </div>
                 </div>
                 <div className="text-right font-mono text-slate-400 shrink-0">
