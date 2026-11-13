@@ -85,6 +85,7 @@ def sb_patch_country(cid, body):
 
 
 API2_URL = "https://api2.warera.io/trpc/country.getCountryById"
+API2_SR_URL = "https://api2.warera.io/trpc/country.getStrategicResourceBonuses"
 # WAJIB User-Agent browser — urllib default diblokir 403 oleh api2.
 API2_HEADERS = {
     "Content-Type": "application/json",
@@ -121,6 +122,29 @@ def direct_country(cid, attempts=3):
             last = str(e)[:120]
         time.sleep(1.0 * (i + 1))
     raise RuntimeError("api2: " + last)
+
+
+def strategic_resources(cid, attempts=2):
+    """country.getStrategicResourceBonuses -> {regionIds: {resource: [id]}, bonuses}.
+
+    Dipakai untuk mengisi specialized_item (resource pertama) + production_bonus
+    karena keduanya tidak ada di country.getCountryById.
+    """
+    data = json.dumps({"countryId": cid}).encode()
+    last = ""
+    for i in range(attempts):
+        try:
+            req = urllib.request.Request(API2_SR_URL, data=data, method="POST", headers=API2_HEADERS)
+            body = json.loads(urllib.request.urlopen(req, timeout=20).read().decode())
+            node = (body.get("result") or {}).get("data")
+            if node:
+                return node
+            last = "data kosong"
+        except Exception as e:  # noqa: BLE001
+            last = str(e)[:120]
+        time.sleep(1.0 * (i + 1))
+    print("SR-FAIL " + cid[:8] + " " + last, flush=True)
+    return {}
 
 
 def api_country(cid):
@@ -236,6 +260,14 @@ def fill(cid):
         body["active_population"] = an
     # Item spesialis + bonus produksi
     si = d.get("specializedItem") or d.get("specialized_item")
+    sr_full = {}
+    if si is None:
+        # getCountryById tidak mengirim specializedItem -> pakai strategic resources.
+        time.sleep(0.35)  # pacer tambahan (180 panggilan api2)
+        sr_full = strategic_resources(cid)
+        names = sorted([k for k, v in ((sr_full or {}).get("regionIds") or {}).items() if v])
+        if names:
+            si = names[0]
     if si is not None:
         body["specialized_item"] = si
     # api2 mengirim bonus produksi di strategicResources.bonuses.productionPercent;
@@ -245,10 +277,18 @@ def fill(cid):
     pb = _pick(d, "productionBonus", "production_bonus")
     if pb is None:
         pb = _pick(bonuses, "productionPercent", "production_percent")
+    if pb is None and sr_full:
+        pb = _pick(sr_full.get("bonuses") or {}, "productionPercent", "production_percent")
     if pb is not None:
         body["production_bonus"] = pb
-    # Pajak
-    taxes = d.get("taxes") or {}
+    # Pajak: model warera-client tidak membawa `taxes` -> ambil objek penuh api2.
+    taxes = d.get("taxes")
+    if not isinstance(taxes, dict) or not taxes:
+        time.sleep(0.35)
+        try:
+            taxes = (direct_country(cid) or {}).get("taxes") or {}
+        except Exception:  # noqa: BLE001
+            taxes = {}
     if taxes.get("income") is not None:
         body["tax_income"] = taxes.get("income")
     if taxes.get("market") is not None:
@@ -257,6 +297,9 @@ def fill(cid):
         body["tax_selfwork"] = taxes.get("selfwork")
     if taxes.get("selfWork") is not None and body.get("tax_selfwork") is None:
         body["tax_selfwork"] = taxes.get("selfWork")
+    # api2 memakai nama `manager` untuk pajak self-work (lihat tax_selfwork di DB).
+    if taxes.get("manager") is not None and body.get("tax_selfwork") is None:
+        body["tax_selfwork"] = taxes.get("manager")
     # Baris penuh: dev/pop/kas/relasi — hanya bila ikut dikembalikan API,
     # supaya respons ringan (tanpa field ini) tidak menimpa jadi null.
     _set_num(body, "average_development", d, "averageDevelopment", "average_development")

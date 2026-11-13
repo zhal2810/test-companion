@@ -4,7 +4,14 @@
 # via tab Actions -> Run workflow.
 #
 # Prasyarat sekali saja: isi Secrets di Settings -> Secrets and variables
-# -> Actions: SUPABASE_URL, SUPABASE_SERVICE_KEY.
+# -> Actions:
+#   SUPABASE_URL               (project CORE)
+#   SUPABASE_SERVICE_KEY       (project CORE)
+#   SUPABASE_BIGDATA_URL       (project BIGDATA, untuk tabel alliances)
+#   SUPABASE_BIGDATA_SERVICE_KEY
+#
+# Catatan: GitHub mematikan schedule otomatis setelah repo 60 hari tanpa commit.
+# Kalau snapshot tidak muncul, cek tab Actions lalu klik "Enable workflow".
 
 name: daily-country-snapshot
 
@@ -13,13 +20,19 @@ on:
     - cron: '0 17 * * *'
   workflow_dispatch:
 
+concurrency:
+  group: daily-country-snapshot
+  cancel-in-progress: false
+
 jobs:
   snapshot:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       SUPABASE_CORE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_CORE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      SUPABASE_BIGDATA_URL: ${{ secrets.SUPABASE_BIGDATA_URL }}
+      SUPABASE_BIGDATA_SERVICE_KEY: ${{ secrets.SUPABASE_BIGDATA_SERVICE_KEY }}
       WARERA_API: direct
     steps:
       - uses: actions/checkout@v4
@@ -32,14 +45,28 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Cek secrets
+        run: |
+          missing=""
+          for name in SUPABASE_CORE_URL SUPABASE_CORE_SERVICE_KEY SUPABASE_BIGDATA_URL SUPABASE_BIGDATA_SERVICE_KEY; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Secret belum diisi:$missing"
+            exit 1
+          fi
+
       - name: Install deps (untuk tsx)
         run: npm ci --no-audit --no-fund
 
       - name: Install python deps (warera-client)
         run: pip install warera-client
 
-      - name: Refresh country wealth (180 negara)
+      - name: Refresh country wealth + pajak + resource (180 negara)
         run: python3 scripts/fill-country-wealth.py
+
+      - name: Sweep nama aliansi (BIGDATA)
+        run: python3 scripts/sweep-alliances.py
 
       - name: Snapshot harian countries
         run: npx tsx scripts/snapshot-countries.ts

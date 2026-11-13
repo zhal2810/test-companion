@@ -25,7 +25,20 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def load_env():
     # Prioritas: environment variable (GitHub Secrets) > file .env lokal.
-    env = {k: v for k, v in os.environ.items() if k in ("SUPABASE_CORE_URL", "SUPABASE_CORE_SERVICE_KEY", "DEV_BASE", "WARERA_API_KEY")}
+    # countries ada di project CORE, alliances di BIGDATA -> dua set kredensial.
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k
+        in (
+            "SUPABASE_CORE_URL",
+            "SUPABASE_CORE_SERVICE_KEY",
+            "SUPABASE_BIGDATA_URL",
+            "SUPABASE_BIGDATA_SERVICE_KEY",
+            "DEV_BASE",
+            "WARERA_API_KEY",
+        )
+    }
     try:
         with open(os.path.join(REPO_ROOT, ".env"), encoding="utf-8") as f:
             for line in f:
@@ -43,6 +56,13 @@ SB = ENV["SUPABASE_CORE_URL"].rstrip("/") + "/rest/v1"
 SB_H = {
     "apikey": ENV["SUPABASE_CORE_SERVICE_KEY"],
     "Authorization": "Bearer " + ENV["SUPABASE_CORE_SERVICE_KEY"],
+    "Content-Type": "application/json",
+}
+# Tabel `alliances` tinggal di project BIGDATA (CORE tidak punya tabel ini).
+SB_BIG = ENV["SUPABASE_BIGDATA_URL"].rstrip("/") + "/rest/v1"
+SB_BIG_H = {
+    "apikey": ENV["SUPABASE_BIGDATA_SERVICE_KEY"],
+    "Authorization": "Bearer " + ENV["SUPABASE_BIGDATA_SERVICE_KEY"],
     "Content-Type": "application/json",
     "Prefer": "resolution=merge-duplicates",
 }
@@ -64,10 +84,10 @@ def sb_get(path):
 
 def sb_upsert(row):
     req = urllib.request.Request(
-        SB + "/alliances?on_conflict=alliance_id",
+        SB_BIG + "/alliances?on_conflict=alliance_id",
         data=json.dumps([row]).encode(),
         method="POST",
-        headers=SB_H,
+        headers=SB_BIG_H,
     )
     urllib.request.urlopen(req, timeout=30).read()
 
@@ -132,22 +152,16 @@ def main():
             return node.get("rank"), node.get("tier")
 
         dev_rank, dev_tier = rank_tier("allianceDevelopment")
+        # Skema tabel `alliances` (BIGDATA) hanya punya 5 kolom:
+        # alliance_id, name, avatar_url, members, updated_at.
+        # Statistik lain (dev/damages/leader) belum ada kolomnya -> jangan dikirim.
         row = {
             "alliance_id": d.get("_id") or aid,
-            "name": d.get("name"),
-            "scheme": d.get("scheme"),
-            "avatar_url": d.get("avatarUrl"),
-            "leader": N(d.get("leader")),
+            "name": d.get("name") or aid,
+            "avatar_url": d.get("avatarUrl") or "",
             "members": d.get("memberCountries") or [],
-            "current_development": N(d.get("currentDevelopment")),
-            "core_development": N(d.get("coreDevelopment")),
-            "average_development": N(d.get("averageDevelopment")),
-            "population": N(rv("alliancePopulation")),
-            "dev_rank": N(dev_rank),
-            "dev_tier": N(dev_tier),
-            "weekly_damages": N(rv("allianceWeeklyDamages")),
-            "total_damages": N(rv("allianceDamages")),
         }
+        _ = (dev_rank, dev_tier)
         try:
             sb_upsert(row)
             print(

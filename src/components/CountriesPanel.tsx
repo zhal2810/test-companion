@@ -10,11 +10,11 @@ import type { CountryEntry } from './countries/types';
 function DeltaBadge({ pct }: { pct: number | null | undefined }) {
   if (pct === null || pct === undefined || !Number.isFinite(Number(pct))) return null;
   const value = Number(pct);
-  if (Math.abs(value) < 0.005) return <span className="text-[8px] font-mono text-slate-600"> Â±0</span>;
+  if (Math.abs(value) < 0.005) return <span className="text-[8px] font-mono text-slate-600"> ±0</span>;
   const up = value > 0;
   return (
     <span className={`text-[8px] font-mono font-bold ${up ? 'text-emerald-400' : 'text-rose-400'}`}>
-      {' '}{up ? 'â–²' : 'â–¼'}{Math.abs(value) >= 10 ? Math.abs(value).toFixed(0) : Math.abs(value).toFixed(1)}%
+      {' '}{up ? '▲' : '▼'}{Math.abs(value) >= 10 ? Math.abs(value).toFixed(0) : Math.abs(value).toFixed(1)}%
     </span>
   );
 }
@@ -317,7 +317,7 @@ function ComparePanel({ a, b, qa, qb, onClose }: {
   }
 
   const cell = (value: string, win: boolean) => (
-    <span className={`font-mono font-bold ${win ? 'text-emerald-400' : 'text-slate-300'}`}>{value}{win ? ' â–²' : ''}</span>
+    <span className={`font-mono font-bold ${win ? 'text-emerald-400' : 'text-slate-300'}`}>{value}{win ? ' ▲' : ''}</span>
   );
 
   return (

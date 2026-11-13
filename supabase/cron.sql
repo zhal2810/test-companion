@@ -130,7 +130,28 @@ select cron.schedule(
   $$
 );
 
--- B8. Ingest turnover 4 item paling basi tiap 5 menit (butuh app ter-deploy).
+-- B8. Bursa: 4 item paling basi tiap 5 menit (round-robin dari bursa_frontier).
+--     WAJIB di project BIGDATA: query membaca bursa_frontier yang hanya ada di sini.
+--     Butuh app ter-deploy; ganti <APP_BASE_URL>.
+create extension if not exists pg_net;
+select cron.schedule(
+  'ingest-bursa-5min',
+  '*/5 * * * *',
+  $$
+  select net.http_post(
+    url := 'https://<APP_BASE_URL>/api/tracker/bursa-ingest?itemCode=' || f.item_code || '&pages=30',
+    headers := '{"Content-Type":"application/json"}'::jsonb,
+    body := '{}'::jsonb
+  )
+  from (
+    select item_code from bursa_frontier
+    order by updated_at asc nulls first
+    limit 4
+  ) f;
+  $$
+);
+
+-- B9. Ingest turnover 4 item paling basi tiap 5 menit (butuh app ter-deploy).
 --     Ganti <APP_BASE_URL>. Endpoint menulis agregat jam ke item_turnover.
 create extension if not exists pg_net;
 select cron.schedule(
@@ -165,25 +186,8 @@ select cron.schedule(
 -- ██████████████████████████████████████████████████████████████████████████████
 -- BAGIAN 3 — PROJECT CORE: job HTTP ingest (butuh app ter-deploy)
 -- Ganti <APP_BASE_URL> (mis. https://era-production-planner.pages.dev).
+-- CATATAN: ingest bursa (bursa_frontier) ada di BAGIAN 2 (BIGDATA), bukan di sini.
 -- ██████████████████████████████████████████████████████████████████████████████
-
--- H1. Bursa: 4 item paling basi tiap 5 menit (round-robin dari bursa_frontier).
-select cron.schedule(
-  'ingest-bursa-5min',
-  '*/5 * * * *',
-  $$
-  select net.http_post(
-    url := 'https://<APP_BASE_URL>/api/tracker/bursa-ingest?itemCode=' || f.item_code || '&pages=30',
-    headers := '{"Content-Type": "application/json"}'::jsonb,
-    body := '{}'::jsonb
-  )
-  from (
-    select item_code from bursa_frontier
-    order by updated_at asc nulls first
-    limit 4
-  ) f;
-  $$
-);
 
 -- H2. Pajak pasar: 1 negara per 5 menit (round-robin dari countries).
 select cron.schedule(
