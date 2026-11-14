@@ -270,11 +270,11 @@ export default function CountryDetailPanel() {
         </div>
       </div>
 
-      <Section title={`Aliansi${liveAlliance ? ` — ${liveAlliance.name}` : ''}`} icon={<Users className="w-3.5 h-3.5 text-sky-400" />}>
+      <Section title="Aliansi" icon={<user className="w-3.5 h-3.5 text-sky-400" />}>
         {liveAlliance ? (
           <>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <StatBox label="Alliance ID" value={liveAlliance.id} />
+              <StatBox label="name" value={liveAlliance.name || '—'} />
               <StatBox label="Leader" value={liveAlliance.leaderName || '—'} sub={liveAlliance.leader || undefined} />
               <StatBox label="Dev avg" value={fmtNum(liveAlliance.averageDevelopment)} sub={`core ${fmtNum(liveAlliance.coreDevelopment)}`} />
               <StatBox label="Members" value={fmtInt(liveAlliance.memberCount)} sub={liveAlliance.members?.[0] ? `core ${fmtNum(liveAlliance.members[0].coreDevelopment || 0)}` : ''} />
