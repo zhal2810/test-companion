@@ -428,6 +428,9 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
       }
     }
   }
+
+  // 7. Write-through agregat jam (item_turnover) — retensi 3 hari via cron.
+  if (options.creds && hourAgg.size > 0) {
     const nowMs2 = Date.now();
     const rows = [...hourAgg.entries()]
       .filter(([bucket]) => bucket >= fromMs && bucket + 3600000 <= nowMs2 - 60000)

@@ -1756,6 +1756,10 @@ async function startServer() {
           buyer_id: String(tx?.buyerId || ''), seller_id: String(tx?.sellerId || ''),
           buyer_country_id: String(tx?.buyerCountryId || ''),
           seller_country_id: String(tx?.sellerCountryId || ''),
+          buyer_mu_id: String(tx?.buyerMuId || ''),
+          seller_mu_id: String(tx?.sellerMuId || ''),
+          buyer_party_id: String(tx?.buyerPartyId || ''),
+          seller_party_id: String(tx?.sellerPartyId || ''),
           created_at: new Date(t).toISOString(), inserted_at: nowIso,
         });
       }
@@ -1779,14 +1783,19 @@ async function startServer() {
     try {
       const txs: any[] = [];
       for (let off = 0; off < limit; off += 1000) {
-        const page: any[] = await sbDev(sbUrl, sbKey, `account_tx?user_id=eq.${encodeURIComponent(userId)}&created_at=gte.${from}T00:00:00.000Z&select=tx_id,transaction_type,item_code,money,quantity,unit_price,buyer_id,seller_id,buyer_country_id,seller_country_id,created_at&order=created_at.desc&limit=1000&offset=${off}`).catch(() => []);
+        const page: any[] = await sbDev(sbUrl, sbKey, `account_tx?user_id=eq.${encodeURIComponent(userId)}&created_at=gte.${from}T00:00:00.000Z&select=tx_id,transaction_type,item_code,money,quantity,unit_price,buyer_id,seller_id,buyer_country_id,seller_country_id,buyer_mu_id,seller_mu_id,buyer_party_id,seller_party_id,created_at&order=created_at.desc&limit=1000&offset=${off}`).catch(() => []);
         for (const r of page) {
           txs.push({
             _id: String(r.tx_id || ''), transactionType: String(r.transaction_type || ''),
             itemCode: String(r.item_code || ''), money: Number(r.money) || 0,
             quantity: Number(r.quantity) || 0, buyerId: String(r.buyer_id || ''),
             sellerId: String(r.seller_id || ''), buyerCountryId: String(r.buyer_country_id || ''),
-            sellerCountryId: String(r.seller_country_id || ''), createdAt: String(r.created_at || ''),
+            sellerCountryId: String(r.seller_country_id || ''),
+            buyerMuId: String(r.buyer_mu_id || ''),
+            sellerMuId: String(r.seller_mu_id || ''),
+            buyerPartyId: String(r.buyer_party_id || ''),
+            sellerPartyId: String(r.seller_party_id || ''),
+            createdAt: String(r.created_at || ''),
           });
         }
         if (page.length < 1000) break;
@@ -2987,7 +2996,28 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     }
   });
 
-  // 3. Warera Alternate Proxy
+  // 3. User Profiles API
+  app.get('/api/warera/user-profiles', async (req, res) => {
+    const ids = (req.query.ids as string || '').split(',').filter(Boolean);
+    try {
+      const { batchGetUsers } = await import('./functions/api/_shared/batchUsers');
+      const map = await batchGetUsers(ids);
+      const users = ids.map((id) => {
+        const u = map.get(id);
+        return {
+          userId: id,
+          username: u?.username || id.slice(0, 8),
+          avatarUrl: u?.avatarUrl || '',
+          country: u?.country || '',
+        };
+      });
+      res.json({ success: true, users });
+    } catch (err: any) {
+      res.status(502).json({ success: false, error: err.message });
+    }
+  });
+
+  // 3b. Warera Alternate Proxy
   app.all('/api/warera/:procedure', async (req, res) => {
     const result = await handleWareraProxy({
       procedure: req.params.procedure,

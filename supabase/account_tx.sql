@@ -17,6 +17,10 @@ create table if not exists account_tx (
   seller_id text not null default '',
   buyer_country_id text not null default '',
   seller_country_id text not null default '',
+  buyer_mu_id text not null default '',
+  seller_mu_id text not null default '',
+  buyer_party_id text not null default '',
+  seller_party_id text not null default '',
   created_at timestamptz not null,
   inserted_at timestamptz not null default now()
 );

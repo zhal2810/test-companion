@@ -1,10 +1,11 @@
 // src/components/TransactionLedger.tsx
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { FileText, TrendingUp, Wallet } from 'lucide-react';
 import CurrencyIcon from './CurrencyIcon';
 import ItemIcon from './ItemIcon';
 import { GAME_ITEMS } from '../data/gameConfig';
 import type { PublicTradingOrders } from '../services/warera/transactionService';
+import { getCountryMap, flagImgUrl, isoForCountry, type CountryInfo } from '../utils/countryFlag';
 
 function formatMoney(value: number): string {
   if (value === null || value === undefined || isNaN(value)) return "0";
@@ -13,7 +14,7 @@ function formatMoney(value: number): string {
   return parseFloat(value.toFixed(2)).toString();
 }
 
-/** Harga per unit — presisi 3 desimal (mis. 0.231, bukan 0.23). */
+ /** Harga per unit — presisi 3 desimal (mis. 0.231, bukan 0.23). */
 function formatPrice(value: number): string {
   if (value === null || value === undefined || isNaN(value) || value <= 0) return '-';
   const absValue = Math.abs(value);
@@ -26,9 +27,43 @@ function num(value: unknown): number {
   return Number.isFinite(n) ? n : NaN;
 }
 
-function calculateLedger(transactions: any[], userId: string) {
+type LedgerEntityMode = 'personal' | 'mu' | 'country' | 'party';
+
+/** ID entitas (MU/negara/partai) di sisi user pada satu transaksi. */
+function sideEntity(tx: any, userId: string) {
+  const isBuyer = tx?.buyerId === userId;
+  const isSeller = tx?.sellerId === userId;
+  return {
+    isBuyer,
+    isSeller,
+    country: String((isBuyer ? tx?.buyerCountryId : isSeller ? tx?.sellerCountryId : '') || ''),
+    mu: String((isBuyer ? tx?.buyerMuId : isSeller ? tx?.sellerMuId : '') || ''),
+    party: String((isBuyer ? tx?.buyerPartyId : isSeller ? tx?.sellerPartyId : '') || ''),
+  };
+}
+
+/** Cocokkan transaksi dengan mode entitas (hanya sisi user yang dicek). */
+function matchEntity(tx: any, userId: string, mode: LedgerEntityMode): boolean {
+  const s = sideEntity(tx, userId);
+  if (!s.isBuyer && !s.isSeller) return false;
+  const hasCountry = !!s.country;
+  const hasMu = !!s.mu;
+  const hasParty = !!s.party;
+  if (mode === 'personal') return !hasCountry && !hasMu && !hasParty;
+  if (mode === 'country') return hasCountry;
+  if (mode === 'mu') return hasMu;
+  return hasParty;
+}
+
+function calculateLedger(
+  transactions: any[],
+  userId: string,
+  entityMode: LedgerEntityMode = 'personal',
+  cutoffMs = 0,
+) {
   const sortedTx = [...transactions]
     .filter((tx) => tx.transactionType === 'trading' || tx.transactionType === 'itemMarket')
+    .filter((tx) => matchEntity(tx, userId, entityMode))
     .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
 
   const inv: Record<string, { qty: number, avg: number }> = {};
@@ -39,9 +74,11 @@ function calculateLedger(transactions: any[], userId: string) {
     sellQty: number;
     sellMoney: number;
     profit: number;
+    untrackedQty: number;
   }> = {};
   let totalRealizedProfit = 0;
   let totalInvested = 0;
+  let untrackedTotalQty = 0;
   const malformed: any[] = [];
 
   const rows = sortedTx.map(tx => {
@@ -51,36 +88,51 @@ function calculateLedger(transactions: any[], userId: string) {
     const money = num(tx.money || tx.amount || tx.price);
     const price = qty > 0 && Number.isFinite(money) ? money / qty : NaN;
     const code = (tx.itemCode || 'unknown').toLowerCase();
+    const createdAtMs = new Date(tx.createdAt).getTime();
+    const inPeriod = !Number.isFinite(cutoffMs) || cutoffMs <= 0 || (Number.isFinite(createdAtMs) && createdAtMs >= cutoffMs);
     let profit = 0;
     let costBasis = 0;
+    let untrackedQty = 0;
 
     if (!Number.isFinite(price) && (isBuy || isSell) && malformed.length < 10) {
       malformed.push({ itemCode: tx.itemCode, createdAt: tx.createdAt, quantity: tx.quantity, money: tx.money, amount: tx.amount, price: tx.price });
     }
 
     if (!itemTotals[code]) {
-      itemTotals[code] = { itemCode: tx.itemCode || code, buyQty: 0, buyMoney: 0, sellQty: 0, sellMoney: 0, profit: 0 };
+      itemTotals[code] = { itemCode: tx.itemCode || code, buyQty: 0, buyMoney: 0, sellQty: 0, sellMoney: 0, profit: 0, untrackedQty: 0 };
     }
 
     if (isBuy && Number.isFinite(price)) {
       const old = inv[code] || { qty: 0, avg: 0 };
       const newQty = old.qty + qty;
-      const newAvg = (old.qty * old.avg + money) / newQty;
+      const newAvg = newQty > 0 ? (old.qty * old.avg + money) / newQty : price;
       inv[code] = { qty: newQty, avg: newAvg };
       costBasis = price;
-      itemTotals[code].buyQty += qty;
-      itemTotals[code].buyMoney += money;
-    } else if (isSell && Number.isFinite(price) && inv[code] && inv[code].qty > 0) {
-      // Jual lebih dari posisi (beli lama di luar periode) hanya dihitung
-      // sebesar posisi yang dimiliki — sisanya tidak punya cost basis.
-      const sellable = Math.min(qty, inv[code].qty);
-      costBasis = inv[code].avg;
-      profit = (price - costBasis) * sellable;
-      totalRealizedProfit += profit;
-      inv[code].qty = Math.max(0, inv[code].qty - qty);
-      itemTotals[code].sellQty += qty;
-      itemTotals[code].sellMoney += money;
-      itemTotals[code].profit += profit;
+      if (inPeriod) {
+        itemTotals[code].buyQty += qty;
+        itemTotals[code].buyMoney += money;
+      }
+    } else if (isSell && Number.isFinite(price)) {
+      const stock = inv[code]?.qty || 0;
+      const sellable = Math.min(qty, stock);
+      
+      // Bagian yang bisa dilacak profitnya
+      costBasis = sellable > 0 ? inv[code].avg : 0;
+      profit = sellable > 0 ? (price - costBasis) * sellable : 0;
+      
+      // Bagian yang tidak punya data beli (stok minus/lama)
+      untrackedQty = qty - sellable;
+      
+      if (stock > 0) inv[code].qty = Math.max(0, stock - sellable);
+
+      if (inPeriod) {
+        totalRealizedProfit += profit;
+        itemTotals[code].sellQty += qty;
+        itemTotals[code].sellMoney += money;
+        itemTotals[code].profit += profit;
+        itemTotals[code].untrackedQty += untrackedQty;
+        untrackedTotalQty += untrackedQty;
+      }
     }
 
     return {
@@ -89,6 +141,8 @@ function calculateLedger(transactions: any[], userId: string) {
       unitPrice: price,
       costBasis,
       profitThisTx: profit,
+      untrackedQty,
+      inPeriod,
     };
   });
 
@@ -100,10 +154,15 @@ function calculateLedger(transactions: any[], userId: string) {
   const items = Object.values(itemTotals)
     .filter((i) => i.buyQty > 0 && i.sellQty > 0)
     .sort((a, b) => (b.buyMoney + b.sellMoney) - (a.buyMoney + a.sellMoney));
-  return { rows: rows.reverse(), items, totalRealizedProfit, totalInvested };
+  const untrackedItems = Object.values(itemTotals)
+    .filter((i) => i.untrackedQty > 0)
+    .sort((a, b) => b.untrackedQty - a.untrackedQty);
+  return { rows: rows.reverse(), items, untrackedItems, totalRealizedProfit, totalInvested, untrackedTotalQty };
 }
 
 type LedgerPeriod = '1d' | '7d' | '30d' | 'today';
+
+export type { LedgerEntityMode };
 
 /** Awal hari (00:00 UTC) — selaras dengan reset harian game. */
 export function utcStartOfToday(): number {
@@ -127,6 +186,11 @@ interface TransactionLedgerProps {
   /** Antrian order terbuka milik user (tradingOrder.getPublicOrdersByOwner). */
   orders?: PublicTradingOrders | null;
   ordersLoading?: boolean;
+  /** Filter sumber dana transaksi: pribadi / MU / negara / partai. */
+  entityMode?: LedgerEntityMode;
+  onEntityModeChange?: (m: LedgerEntityMode) => void;
+  /** Tab entitas yang tersedia (ada transaksi memakai kas entitas tsb). */
+  entityAvailability?: { mu: boolean; country: boolean; party: boolean };
 }
 
 export default function TransactionLedger({
@@ -137,7 +201,49 @@ export default function TransactionLedger({
   onPeriodChange,
   orders = null,
   ordersLoading = false,
+  entityMode = 'personal',
+  onEntityModeChange,
+  entityAvailability = { mu: false, country: false, party: false },
 }: TransactionLedgerProps) {
+  const [countryMap, setCountryMap] = useState<Record<string, CountryInfo>>({});
+  const [userAvatars, setUserAvatars] = useState<Map<string, { username: string; avatarUrl: string | null }>>(new Map());
+  
+
+  useEffect(() => {
+    getCountryMap().then(setCountryMap);
+  }, []);
+
+  useEffect(() => {
+    if (!orders) {
+      setUserAvatars(new Map());
+      return;
+    }
+
+    const privateUserIds = [
+  ...new Set([
+    ...orders.buys.map((o) => o.user || ''),
+    ...orders.sells.map((o) => o.user || ''),
+  ]),
+].filter(Boolean);
+
+if (privateUserIds.length === 0) {
+  setUserAvatars(new Map());
+  return;
+}
+
+    const qs = encodeURIComponent(privateUserIds.join(','));
+    fetch(`/api/warera/user-profiles?ids=${qs}`)
+      .then((r) => r.json())
+      .then((data: any) => {
+        const m = new Map<string, { username: string; avatarUrl: string | null }>();
+        for (const u of data.users || []) {
+          if (u.userId) m.set(u.userId, { username: u.username, avatarUrl: u.avatarUrl || null });
+        }
+        setUserAvatars(m);
+      })
+      .catch(() => setUserAvatars(new Map()));
+  }, [orders]);
+
   // Fallback: bila parent tidak mengirim handler periode, kelola + saring sendiri.
   const [internalPeriod, setInternalPeriod] = useState<LedgerPeriod>('1d');
   const effectivePeriod = onPeriodChange ? period : internalPeriod;
@@ -146,37 +252,59 @@ export default function TransactionLedger({
     else setInternalPeriod(p);
   };
 
-  // Saring data sesuai periode (batas kalender UTC = reset harian game).
-  // Idempoten: aman walau parent sudah menyaring sebelumnya.
-  const periodTx = useMemo(() => {
-    const list = transactions || [];
-    const cutoff = periodCutoffMs(effectivePeriod);
-    return list.filter((t) => {
-      const x = new Date(t?.createdAt).getTime();
-      return Number.isFinite(x) && x >= cutoff;
-    });
-  }, [transactions, effectivePeriod]);
+  // FIFO dihitung dari SELURUH histori yang termuat (bukan hanya periode),
+  // supaya stok yang dibeli sebelum periode tetap punya cost basis.
+  // Periode hanya menyaring baris yang ditampilkan & total P&L periode.
+  const cutoff = periodCutoffMs(effectivePeriod);
+  const ledger = useMemo(
+    () => calculateLedger(transactions || [], userId, entityMode, cutoff),
+    [transactions, userId, entityMode, cutoff],
+  );
+  const { items, untrackedItems, totalRealizedProfit, totalInvested, untrackedTotalQty } = ledger;
+  const rows = useMemo(() => ledger.rows.filter((r: any) => r.inPeriod), [ledger.rows]);
 
   console.log(
-    `[LedgerUI] Period: ${effectivePeriod}, In: ${transactions?.length ?? 0}, Out: ${periodTx.length}, ` +
-    `Cutoff: ${new Date(periodCutoffMs(effectivePeriod)).toISOString()}`,
+    `[LedgerUI] Period: ${effectivePeriod}, In: ${transactions?.length ?? 0}, ` +
+    `Shown: ${rows.length}, UntrackedQty: ${untrackedTotalQty}, ` +
+    `Cutoff: ${new Date(cutoff).toISOString()}`,
   );
-
-  const { rows, items, totalRealizedProfit, totalInvested } = calculateLedger(periodTx, userId);
 
   return (
     <div className="space-y-4">
-      {/* FILTER PERIODE */}
-      <div className="flex items-center gap-2 bg-[#0C0D13] p-1.5 rounded-xl border border-slate-800/50 self-start">
-        {(['1d', '7d', '30d'] as const).map((p) => (
-          <button
-            key={p}
-            onClick={() => handlePeriod(p)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${effectivePeriod === p ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'text-slate-500 hover:text-slate-300 border border-transparent'}`}
-          >
-            {p === '1d' ? '1 Hari' : p === '7d' ? '7 Hari' : '30 Hari'}
-          </button>
-        ))}
+      {/* FILTER PERIODE + SUMBER DANA */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2 bg-[#0C0D13] p-1.5 rounded-xl border border-slate-800/50 self-start">
+          {(['1d', '7d', '30d'] as const).map((p) => (
+            <button
+              key={p}
+              onClick={() => handlePeriod(p)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${effectivePeriod === p ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'text-slate-500 hover:text-slate-300 border border-transparent'}`}
+            >
+              {p === '1d' ? '1 Hari' : p === '7d' ? '7 Hari' : '30 Hari'}
+            </button>
+          ))}
+        </div>
+
+        {/* Kontainer entitas hanya muncul jika ada entitas selain personal */}
+        {(entityAvailability.mu || entityAvailability.country || entityAvailability.party) && (
+          <div className="flex items-center gap-2 bg-[#0C0D13] p-1.5 rounded-xl border border-slate-800/50 self-start">
+            {([
+              { key: 'personal' as const, label: 'Personal', enabled: true },
+              { key: 'mu' as const, label: 'MU', enabled: entityAvailability.mu },
+              { key: 'country' as const, label: 'Negara', enabled: entityAvailability.country },
+              { key: 'party' as const, label: 'Partai', enabled: entityAvailability.party },
+            ]).filter((t) => t.enabled).map((t) => (
+              <button
+                key={t.key}
+                onClick={() => onEntityModeChange?.(t.key)}
+                disabled={!onEntityModeChange}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${entityMode === t.key ? 'bg-sky-500/20 text-sky-400 border border-sky-500/30' : 'text-slate-500 hover:text-slate-300 border border-transparent'}`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* RINGKASAN P&L */}
@@ -205,7 +333,10 @@ export default function TransactionLedger({
       {orders && (orders.buys.length > 0 || orders.sells.length > 0) && (
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Antrian Order</div>
+            <div className="flex items-center gap-2">
+              <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Antrian Order</div>
+              
+            </div>
             <span className="text-[10px] font-mono text-slate-600">{orders.count} order</span>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -218,7 +349,7 @@ export default function TransactionLedger({
               <div className="text-base font-black font-mono text-slate-200 mt-0.5 text-right">{formatMoney(orders.sellTotal)}</div>
             </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3">
             {([
               { key: 'buy' as const, title: 'Buy Order', list: orders.buys, accent: 'text-sky-400' },
               { key: 'sell' as const, title: 'Sell Order', list: orders.sells, accent: 'text-rose-400' },
@@ -230,23 +361,58 @@ export default function TransactionLedger({
                     <span className={tbl.accent}>{tbl.title}</span>
                     <span className="text-slate-600 font-mono"> · {tbl.list.length}</span>
                   </div>
-                  <div className="grid grid-cols-[1.6fr_1fr_0.8fr] text-[9px] font-bold text-slate-500 uppercase px-3 py-1.5 border-b border-slate-800/25">
-                    <span>Item</span>
-                    <span className="text-right">Harga/u</span>
+                  <div className="grid grid-cols-[0.7fr_1.6fr_0.8fr] text-[9px] font-bold text-slate-500 uppercase px-3 py-1.5 border-b border-slate-800/25">
+                    <span className="text-center">User</span>
+                    <span className="text-left">Item</span>  
                     <span className="text-right">Qty</span>
                   </div>
                   <div className="max-h-52 overflow-y-auto">
                     {tbl.list.map((o) => {
                       const cfg = GAME_ITEMS[o.itemCode] || GAME_ITEMS[o.itemCode.toLowerCase()];
+                      const country = o.country ? countryMap[o.country] : null;
+                      const iso = country ? isoForCountry(country.code, country.name) : '';
+                      const avatar = o.user ? userAvatars.get(o.user) : null;
+                      const initials = (avatar?.username || o.user || '?').slice(0, 2).toUpperCase();
+                      const displayName = avatar?.username || (o.user ? o.user.slice(0, 8) : '');
+                      const tooltip = [country?.name, displayName].filter(Boolean).join(' · ');
                       return (
-                        <div key={o.id || `${o.itemCode}-${o.price}-${o.side}`} className="grid grid-cols-[1.6fr_1fr_0.8fr] items-center px-3 py-1.5 border-b border-slate-800/25 hover:bg-slate-900/40">
+                        <div key={o.id || `${o.itemCode}-${o.price}-${o.side}`} className="grid grid-cols-[0.7fr_1.6fr_0.8fr] items-center px-3 py-1.5 border-b border-slate-800/25 hover:bg-slate-900/40">
+                          <span className="flex items-center justify-center gap-1">
+                            {iso && (
+                              <img
+                                src={flagImgUrl(iso)}
+                                alt={country?.name || 'flag'}
+                                title={country?.name || ''}
+                                loading="lazy"
+                                className="w-5 h-4 object-contain rounded-sm shrink-0"
+                              />
+                            )}
+                            {o.user ? (
+                              <a
+                                href={`/user/${o.user}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={tooltip || displayName}
+                                className="shrink-0 w-5 h-5 flex items-center justify-center"
+                              >
+                                {avatar?.avatarUrl ? (
+                                  <img src={avatar.avatarUrl} alt={displayName} loading="lazy" className="w-5 h-5 rounded-full object-cover" />
+                                ) : (
+                                  <span className="w-5 h-5 rounded-full bg-slate-700 text-[8px] text-slate-300 flex items-center justify-center font-bold">
+                                    {initials}
+                                  </span>
+                                )}
+                              </a>
+                            ) : !iso ? (
+                              <span className="text-[10px] font-mono text-slate-600">-</span>
+                            ) : null}
+                          </span>
                           <span className="flex items-center gap-1.5 min-w-0">
                             <ItemIcon itemCode={o.itemCode} size="sm" className="w-5 h-5 object-contain shrink-0" />
                             <span className="text-[10px] font-semibold text-slate-200 truncate" title={cfg?.name || o.itemCode}>
                               {cfg?.name || o.itemCode}
                             </span>
                           </span>
-                          <span className="text-right text-[10px] font-mono text-slate-300">{formatPrice(o.price)}</span>
                           <span className="text-right text-[10px] font-mono text-slate-400">{formatMoney(o.quantity)}</span>
                         </div>
                       );
@@ -274,7 +440,6 @@ export default function TransactionLedger({
       ) : (
         <>
           {/* RINGKASAN PER ITEM */}
-          {/* Perbaikan: Menggunakan max-h-[400px] overflow-y-auto untuk batas tinggi scroll, dan membuang min-h-[50%] */}
           <div className="bg-[#0C0D13] border border-slate-800/50 rounded-xl overflow-x-auto max-h-[400px] overflow-y-auto">
             <div className="min-w-[500px] md:min-w-full">
               <div className="px-3 py-2 border-b border-slate-800/25 text-[10px] font-bold text-slate-400 uppercase tracking-wider sticky top-0 bg-[#0C0D13] z-10">
@@ -315,6 +480,34 @@ export default function TransactionLedger({
           </div>
 
 
+          {/* TABLE UNTRACKING */}
+          {untrackedItems.length > 0 && (
+            <div className="bg-[#0C0D13] border border-slate-800/50 rounded-xl overflow-x-auto max-h-[300px] overflow-y-auto">
+              <div className="min-w-[500px] md:min-w-full">
+                <div className="px-3 py-2 border-b border-slate-800/25 text-[10px] font-bold text-slate-400 uppercase tracking-wider sticky top-0 bg-[#0C0D13] z-10 flex items-center justify-between">
+                  <span>Untracking</span>
+                  <span className="text-amber-400 font-mono">{formatMoney(untrackedTotalQty)} unit</span>
+                </div>
+                <div className="grid grid-cols-[1.6fr_1fr_1fr] text-[9px] md:text-[10px] font-bold text-slate-500 uppercase p-2.5 md:p-3 border-b border-slate-800/25 sticky top-[29px] bg-[#0C0D13] z-10">
+                  <span>Item</span>
+                  <span className="text-right">Qty Tanpa Beli</span>
+                  <span className="text-right">Nilai Jual</span>
+                </div>
+                {untrackedItems.map((item) => {
+                  const cfg = GAME_ITEMS[item.itemCode] || GAME_ITEMS[item.itemCode.toLowerCase()];
+                  const avgSell = item.sellQty > 0 ? item.sellMoney / item.sellQty : 0;
+                  return (
+                    <div key={item.itemCode} className="grid grid-cols-[1.6fr_1fr_1fr] text-[10px] md:text-xs p-2.5 md:p-3 border-b border-slate-800/25 hover:bg-slate-900/50 items-center">
+                      <span className="text-slate-200 font-semibold truncate pr-1">{cfg?.name || item.itemCode}</span>
+                      <span className="text-right font-mono text-amber-400 font-bold">{formatMoney(item.untrackedQty)}</span>
+                      <span className="text-right font-mono text-slate-300">{formatMoney(avgSell * item.untrackedQty)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* TABLE MUTASI */}
           <div className="bg-[#0C0D13] border border-slate-800/50 rounded-xl overflow-x-auto max-h-[400px] overflow-y-auto">
             <div>
@@ -338,7 +531,7 @@ export default function TransactionLedger({
                       </span>
                     </span>
                     <span className="text-slate-300 truncate pr-2">{tx.itemCode || '-'} <span className="text-slate-500">{tx.quantity || 0}</span></span>
-                    <span className="text-right font-mono text-slate-400">{(isBuy || isSell) ? formatPrice(tx.costBasis) : '-'}</span>
+                    <span className="text-right font-mono text-slate-400">{(isBuy || isSell) ? (tx.costBasis > 0 ? formatPrice(tx.costBasis) : '-') : '-'}</span>
                     <span className="text-right font-mono text-slate-300">{isSell ? formatPrice(tx.unitPrice) : '-'}</span>
                     <span className={`text-right font-mono font-bold ${isSell ? tx.profitThisTx > 0 ? 'text-emerald-400' : tx.profitThisTx < 0 ? 'text-rose-400' : 'text-slate-500' : 'text-slate-600'}`}>
                       {isSell ? `${tx.profitThisTx > 0 ? '+' : ''}${formatMoney(tx.profitThisTx)}` : '-'}

@@ -56,7 +56,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       const page: any[] = await sbSelect(
         creds,
         'account_tx',
-        `user_id=eq.${encodeURIComponent(userId)}&created_at=gte.${from}T00:00:00.000Z&select=tx_id,transaction_type,item_code,money,quantity,unit_price,buyer_id,seller_id,buyer_country_id,seller_country_id,created_at&order=created_at.desc&limit=1000&offset=${off}`,
+        `user_id=eq.${encodeURIComponent(userId)}&created_at=gte.${from}T00:00:00.000Z&select=tx_id,transaction_type,item_code,money,quantity,unit_price,buyer_id,seller_id,buyer_country_id,seller_country_id,buyer_mu_id,seller_mu_id,buyer_party_id,seller_party_id,created_at&order=created_at.desc&limit=1000&offset=${off}`,
       ).catch(() => []);
       for (const r of page) {
         txs.push({
@@ -69,6 +69,10 @@ export const onRequestGet: PagesFunction = async (context) => {
           sellerId: String(r.seller_id || ''),
           buyerCountryId: String(r.buyer_country_id || ''),
           sellerCountryId: String(r.seller_country_id || ''),
+          buyerMuId: String(r.buyer_mu_id || ''),
+          sellerMuId: String(r.seller_mu_id || ''),
+          buyerPartyId: String(r.buyer_party_id || ''),
+          sellerPartyId: String(r.seller_party_id || ''),
           createdAt: String(r.created_at || ''),
         });
       }

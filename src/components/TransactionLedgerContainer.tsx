@@ -11,6 +11,7 @@ import { RefreshCw } from 'lucide-react';
 import { logger } from '../core/logger';
 
 type PeriodKey = '1d' | '7d' | '30d';
+type EntityMode = 'personal' | 'mu' | 'country' | 'party';
 
 interface TransactionLedgerContainerProps {
   userId?: string;
@@ -25,6 +26,7 @@ export default function TransactionLedgerContainer({ userId, token }: Transactio
   const [cursor, setCursor] = useState<string | null>(null);
   const [orders, setOrders] = useState<PublicTradingOrders | null>(null);
   const [ordersLoading, setOrdersLoading] = useState(false);
+  const [entityMode, setEntityMode] = useState<EntityMode>('personal');
 
   const activeUserId = userId || (typeof window !== 'undefined' ? localStorage.getItem('warera_user_id') || '' : '');
 
@@ -112,15 +114,38 @@ export default function TransactionLedgerContainer({ userId, token }: Transactio
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [period, isCovered, hasMore, loading, transactions.length]);
 
-  const filtered = useMemo(() => {
-    const cutoff = periodCutoffMs(period);
-    const out = transactions.filter((t: any) => {
-      const x = new Date(t?.createdAt).getTime();
-      return Number.isFinite(x) && x >= cutoff;
-    });
-    console.log(`[LedgerContainer] period=${period} raw=${transactions.length} filtered=${out.length} cutoff=${new Date(cutoff).toISOString()}`);
-    return out;
-  }, [transactions, period]);
+  // Tab entitas hanya muncul bila ada transaksi yang memakai kas entitas tsb
+  // di sisi user (artinya user pejabat/commander/anggota partai berwenang).
+  const entityAvailability = useMemo(() => {
+    const avail = { mu: false, country: false, party: false };
+    for (const tx of transactions) {
+      if (tx?.buyerId === activeUserId) {
+        if (tx?.buyerMuId) avail.mu = true;
+        if (tx?.buyerCountryId) avail.country = true;
+        if (tx?.buyerPartyId) avail.party = true;
+      }
+      if (tx?.sellerId === activeUserId) {
+        if (tx?.sellerMuId) avail.mu = true;
+        if (tx?.sellerCountryId) avail.country = true;
+        if (tx?.sellerPartyId) avail.party = true;
+      }
+    }
+    return avail;
+  }, [transactions, activeUserId]);
+
+  // Reset tab saat ganti akun.
+  useEffect(() => {
+    setEntityMode('personal');
+  }, [activeUserId]);
+
+  // Kembali ke Personal bila tab aktif tidak tersedia lagi.
+  useEffect(() => {
+    if (entityMode === 'personal') return;
+    if (!entityAvailability[entityMode]) setEntityMode('personal');
+  }, [entityAvailability, entityMode]);
+
+  // Parent mengirim SEMUA transaksi yang termuat: FIFO butuh histori sebelum
+  // periode. Penyaringan periode dilakukan di TransactionLedger.
 
   return (
     <div className="space-y-4 max-w-7xl mx-auto">
@@ -131,12 +156,15 @@ export default function TransactionLedgerContainer({ userId, token }: Transactio
         </div>
       ) : (
         <TransactionLedger
-          transactions={filtered}
+          transactions={transactions}
           userId={activeUserId}
           period={period}
           onPeriodChange={(p) => setPeriod(p === 'today' ? '1d' : p)}
           orders={orders}
           ordersLoading={ordersLoading}
+          entityMode={entityMode}
+          onEntityModeChange={setEntityMode}
+          entityAvailability={entityAvailability}
         />
       )}
       

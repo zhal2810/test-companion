@@ -74,6 +74,7 @@ export interface PublicTradingOrder {
   at: string | null;
   mu: string;
   country: string;
+  user: string;
 }
 
 export interface PublicTradingOrders {
@@ -98,6 +99,7 @@ function mapPublicOrder(o: any, side: 'buy' | 'sell'): PublicTradingOrder {
     at: o?.offerAt || null,
     mu: String(o?.mu || ''),
     country: String(o?.country || ''),
+    user: String(o?.user || ''),
   };
 }
 

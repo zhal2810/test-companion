@@ -154,6 +154,10 @@ export const onRequestGet: PagesFunction = async (context) => {
         seller_id: String(tx?.sellerId || ''),
         buyer_country_id: String(tx?.buyerCountryId || ''),
         seller_country_id: String(tx?.sellerCountryId || ''),
+        buyer_mu_id: String(tx?.buyerMuId || ''),
+        seller_mu_id: String(tx?.sellerMuId || ''),
+        buyer_party_id: String(tx?.buyerPartyId || ''),
+        seller_party_id: String(tx?.sellerPartyId || ''),
         created_at: new Date(t).toISOString(),
         inserted_at: nowIso,
       });
