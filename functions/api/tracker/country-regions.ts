@@ -68,7 +68,7 @@ async function fetchLiveParty(partyId: string) {
     });
     if (!res.ok) return null;
     const json: any = await res.json();
-    const data = json?.result?.data;
+    const data = json?.result?.data || json?.data;
     if (!data) return null;
     return {
       id: String(data._id || partyId),

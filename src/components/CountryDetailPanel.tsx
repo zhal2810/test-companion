@@ -103,6 +103,20 @@ export default function CountryDetailPanel() {
   const location = useLocation();
   const [countries, setCountries] = useState<CountryEntry[]>([]);
   const [regions, setRegions] = useState<RegionRow[]>([]);
+  const totalRegionIncome = useMemo(() => {
+    if (!regions.length) return null;
+    return regions.reduce((acc, r) => {
+      if (!r.income) return acc;
+      return {
+        development: acc.development + (r.income.development || 0),
+        strategicResourcesBonus: acc.strategicResourcesBonus + (r.income.strategicResourcesBonus || 0),
+        employeeIncomeTax: acc.employeeIncomeTax + (r.income.employeeIncomeTax || 0),
+        managerIncomeTax: acc.managerIncomeTax + (r.income.managerIncomeTax || 0),
+        govType: acc.govType + (r.income.govType || 0),
+        total: acc.total + (r.income.total || 0),
+      };
+    }, { development: 0, strategicResourcesBonus: 0, employeeIncomeTax: 0, managerIncomeTax: 0, govType: 0, total: 0 });
+  }, [regions]);
   const [liveResources, setLiveResources] = useState<CountryResource[]>([]);
   const [liveAlliance, setLiveAlliance] = useState<any | null>(null);
   const [liveParty, setLiveParty] = useState<any | null>(null);
@@ -190,21 +204,6 @@ export default function CountryDetailPanel() {
       </div>
     );
   }
-
-  const totalRegionIncome = useMemo(() => {
-    if (!regions.length) return null;
-    return regions.reduce((acc, r) => {
-      if (!r.income) return acc;
-      return {
-        development: acc.development + (r.income.development || 0),
-        strategicResourcesBonus: acc.strategicResourcesBonus + (r.income.strategicResourcesBonus || 0),
-        employeeIncomeTax: acc.employeeIncomeTax + (r.income.employeeIncomeTax || 0),
-        managerIncomeTax: acc.managerIncomeTax + (r.income.managerIncomeTax || 0),
-        govType: acc.govType + (r.income.govType || 0),
-        total: acc.total + (r.income.total || 0),
-      };
-    }, { development: 0, strategicResourcesBonus: 0, employeeIncomeTax: 0, managerIncomeTax: 0, govType: 0, total: 0 });
-  }, [regions]);
 
   const income = country.income || totalRegionIncome;
   const alliance = country.alliance;
