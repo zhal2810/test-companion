@@ -12,6 +12,7 @@ interface SayaProfileProps {
 
 interface DisplayProfile extends UserProfileRow {
   source: 'live';
+  liveWealth?: number;
 }
 
 function toNumber(value: any): number {
@@ -48,6 +49,7 @@ function mapLiveProfile(userId: string, data: any, fallback?: any): DisplayProfi
     rankWeeklyDamage: toNumber(rankings.weeklyUserDamages?.value ?? d.rankWeeklyDamage),
     rankWeeklyGlobal: toNumber(rankings.weeklyUserDamages?.rank ?? d.rankWeeklyGlobal),
     rankWealthValue: toNumber(rankings.userWealth?.value ?? d.rankWealthValue),
+    liveWealth: toNumber(stats.wealth?.total ?? rankings.userWealth?.value ?? d.rankWealthValue),
     rankWealthGlobal: toNumber(rankings.userWealth?.rank ?? d.rankWealthGlobal),
     rankLevelGlobal: toNumber(rankings.userLevel?.rank ?? d.rankLevelGlobal),
     congressMemberOf: String(d.congressMemberOf || ''),
@@ -208,8 +210,8 @@ export default function SayaProfile({ config }: SayaProfileProps) {
     let cancelled = false;
     const params = new URLSearchParams({
       userId: p.userId,
-      damages: String(p.rankDamageValue || 0),
-      wealth: String(p.rankWealthValue || 0),
+      damages: String(p.damagesCount || p.rankDamageValue || 0),
+      wealth: String(p.liveWealth ?? p.rankWealthValue ?? 0),
       rankDamage: String(p.rankDamageGlobal || 0),
       rankWealth: String(p.rankWealthGlobal || 0),
     });
@@ -411,7 +413,7 @@ export default function SayaProfile({ config }: SayaProfileProps) {
             <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
               <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
                 <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Damage Value</div>
-                <div className="text-base font-black font-mono text-white mt-1">{fmtNumber(profile?.rankDamageValue || 0)}</div>
+                <div className="text-base font-black font-mono text-white mt-1">{fmtNumber(profile?.damagesCount || profile?.rankDamageValue || 0)}</div>
                 <div className={`text-[10px] font-bold font-mono mt-0.5 ${trendClass(snapDelta?.damages)}`}>
                   {snapDelta?.damages != null
                     ? `${fmtSignedInt(snapDelta.damages)} ${snapDelta.label}`
@@ -449,7 +451,7 @@ export default function SayaProfile({ config }: SayaProfileProps) {
               </div>
               <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
                 <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Wealth</div>
-                <div className="text-base font-black font-mono text-white mt-1">{fmtNumber(profile?.rankWealthValue || 0)}</div>
+                <div className="text-base font-black font-mono text-white mt-1">{fmtNumber(profile?.liveWealth ?? profile?.rankWealthValue ?? 0)}</div>
                 <div className={`text-[10px] font-bold font-mono mt-0.5 ${trendClass(snapDelta?.wealth)}`}>
                   {snapDelta?.wealth != null
                     ? `${fmtSignedMoney(snapDelta.wealth)} ${snapDelta.label}`

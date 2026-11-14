@@ -37,6 +37,9 @@ interface Env {
 }
 
 interface WareraProfile {
+  dates?: { 
+    lastConnectionAt?: string;
+  };
   _id: string;
   username?: string;
   country?: string;
@@ -44,7 +47,19 @@ interface WareraProfile {
   isActive?: boolean;
   militaryRank?: number;
   mu?: string;
+  party?: string;
   leveling?: { level?: number; prestigeLevel?: number };
+  stats?: {
+    damagesCount?: number;
+    wealth?: {
+      companies?: number;
+      items?: number;
+      money?: number;
+      equipments?: number;
+      weapons?: number;
+      total?: number;
+    };
+  };
   rankings?: {
     userWealth?: { value?: number; rank?: number };
     userDamages?: { value?: number; rank?: number };
@@ -55,6 +70,7 @@ interface WareraProfile {
 
 interface CountryInfo { _id: string; name?: string; code?: string }
 interface MuInfo { _id: string; name?: string }
+interface PartyInfo { _id: string; name?: string; leader?: string }
 
 const nl = (n: number | undefined): string =>
   typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString('id-ID') : '—';
@@ -95,6 +111,7 @@ function buildEmbed(
   p: WareraProfile,
   country: CountryInfo | null,
   mu: MuInfo | null,
+  party: PartyInfo | null,
   delta: SnapshotDelta | null,
   baselineDate: string | null,
 ) {
@@ -102,20 +119,26 @@ function buildEmbed(
   const damage = p.rankings?.userDamages;
   const weekly = p.rankings?.weeklyUserDamages;
 
+  // Angka "hidup" dari stats (update tiap aksi, bukan nunggu tick ranking harian).
+  const liveDamage = Number(p.stats?.damagesCount ?? damage?.value ?? 0);
+  const liveWealth = Number(p.stats?.wealth?.total ?? wealth?.value ?? 0);
+  const w = p.stats?.wealth;
+
   const countryName = country?.name
     ? `${flagEmoji(country.code)} ${country.name}`.trim()
     : p.country
       ? `\`${p.country}\``
       : '—';
   const muName = mu?.name || (p.mu ? `\`${p.mu.slice(0, 8)}…\`` : '—');
+  const partyName = party?.name || (p.party ? `\`${p.party.slice(0, 8)}…\`` : '—');
 
   const deltaLine = (diff: number | null, format: (n: number) => string): string => {
     if (diff === null) return '_baseline disimpan, delta besok_';
     return `${trendDot(diff)} ${format(diff)} ${delta?.label ?? ''}`.trim();
   };
 
-  const damageValue = `${nl(damage?.value)}\n${deltaLine(delta?.damages ?? null, fmtSignedInt)}`;
-  const wealthValue = `${money(wealth?.value)}\n${deltaLine(delta?.wealth ?? null, fmtSignedMoney)}`;
+  const damageValue = `${nl(liveDamage)}\n${deltaLine(delta?.damages ?? null, fmtSignedInt)}`;
+  const wealthValue = `${money(liveWealth)}\n${deltaLine(delta?.wealth ?? null, fmtSignedMoney)}`;
 
   const rankDamage = damage?.rank
     ? `#${nl(damage.rank)}${delta?.rankDamages != null ? ` ${trendDot(delta.rankDamages)} ${fmtSignedInt(delta.rankDamages)}` : ''}`
@@ -124,29 +147,46 @@ function buildEmbed(
     ? `#${nl(wealth.rank)}${delta?.rankWealth != null ? ` ${trendDot(delta.rankWealth)} ${fmtSignedInt(delta.rankWealth)}` : ''}`
     : '—';
 
+  const fields: any[] = [
+    { name: 'Level', value: `${nl(p.leveling?.level)}${Number(p.leveling?.prestigeLevel) > 0 ? ` (P${p.leveling?.prestigeLevel})` : ''}`, inline: true },
+    { name: 'Militer', value: nl(p.militaryRank), inline: true },
+    { name: 'Status', value: p.isActive ? 'Aktif' : 'Tidak aktif', inline: true },
+    { name: 'Total Damage', value: damageValue, inline: true },
+    { name: 'Rank Damage', value: rankDamage, inline: true },
+    { name: 'Damage mingguan', value: `${nl(weekly?.value)}${weekly?.rank ? ` · #${nl(weekly.rank)}` : ''}`, inline: true },
+    { name: 'Total Wealth', value: wealthValue, inline: true },
+    { name: 'Rank Wealth', value: rankWealth, inline: true },
+    { name: 'Negara', value: countryName, inline: true },
+    { name: 'MU', value: muName, inline: true },
+    { name: 'Partai', value: partyName, inline: true },
+    { name: 'Premium', value: p.infos?.isPremium ? 'Ya' : 'Tidak', inline: true },
+  ];
+
+  if (w) {
+    fields.push({
+      name: 'Rincian Wealth',
+      value: [
+        `🏭 ${money(w.companies)}`,
+        `📦 ${money(w.items)}`,
+        `💲 ${money(w.money)}`,
+        `👔 ${money(w.equipments)}`,
+        `🔫 ${money(w.weapons)}`,
+      ].join(' · '),
+      inline: false,
+    });
+  }
+
   const embed: any = {
     color: p.isActive ? 0x22c55e : 0x64748b,
     title: p.username || p._id,
     url: `https://app.warera.io/user/${p._id}`,
     thumbnail: p.avatarUrl ? { url: p.avatarUrl } : undefined,
     footer: { text: `ID: ${p._id}${baselineDate ? ` · baseline ${baselineDate}` : ''}` },
-    fields: [
-      { name: 'Level', value: `${nl(p.leveling?.level)}${Number(p.leveling?.prestigeLevel) > 0 ? ` (P${p.leveling?.prestigeLevel})` : ''}`, inline: true },
-      { name: 'Militer', value: nl(p.militaryRank), inline: true },
-      { name: 'Status', value: p.isActive ? 'Aktif' : 'Tidak aktif', inline: true },
-      { name: 'Total Damage', value: damageValue, inline: true },
-      { name: 'Rank Damage', value: rankDamage, inline: true },
-      { name: 'Damage mingguan', value: `${nl(weekly?.value)}${weekly?.rank ? ` · #${nl(weekly.rank)}` : ''}`, inline: true },
-      { name: 'Total Wealth', value: wealthValue, inline: true },
-      { name: 'Rank Wealth', value: rankWealth, inline: true },
-      { name: 'Negara', value: countryName, inline: true },
-      { name: 'MU', value: muName, inline: true },
-      { name: 'Premium', value: p.infos?.isPremium ? 'Ya' : 'Tidak', inline: true },
-    ],
+    fields,
   };
 
   if (SHOW_IDS) {
-    embed.fields.push({ name: 'Debug', value: `country:${p.country || '-'} mu:${p.mu || '-'}`, inline: false });
+    embed.fields.push({ name: 'Debug', value: `country:${p.country || '-'} mu:${p.mu || '-'} party:${p.party || '-'}`, inline: false });
   }
 
   return embed;
@@ -187,20 +227,23 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    const profile = await callProcedure<WareraProfile>('user.getUserLite', { userId });
+    const profile = await callProcedure<WareraProfile>('user.getUserById', { userId });
     if (!profile || !profile._id) {
       await editFollowup(appId, token, { content: 'Profil tidak ditemukan.' });
       return;
     }
 
-    const [country, mu] = await Promise.all([
+    const [country, mu, party] = await Promise.all([
       profile.country ? callProcedure<CountryInfo>('country.getCountryById', { countryId: profile.country }) : Promise.resolve(null),
       profile.mu ? callProcedure<MuInfo>('mu.getById', { muId: profile.mu }) : Promise.resolve(null),
+      profile.party ? callProcedure<PartyInfo>('party.getById', { partyId: profile.party }) : Promise.resolve(null),
     ]);
 
+    // Delta pakai angka "hidup": stats.damagesCount & stats.wealth.total.
+    // Ranking tetap dipakai untuk posisi global (update-nya harian).
     const current = {
-      damages: Number(profile.rankings?.userDamages?.value ?? 0),
-      wealth: Number(profile.rankings?.userWealth?.value ?? 0),
+      damages: Number(profile.stats?.damagesCount ?? profile.rankings?.userDamages?.value ?? 0),
+      wealth: Number(profile.stats?.wealth?.total ?? profile.rankings?.userWealth?.value ?? 0),
       rankDamages: Number(profile.rankings?.userDamages?.rank ?? 0),
       rankWealth: Number(profile.rankings?.userWealth?.rank ?? 0),
     };
@@ -211,7 +254,7 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
     await upsertToday(env.DB, profile._id, today, current);
 
     await editFollowup(appId, token, {
-      embeds: [buildEmbed(profile, country, mu, delta, baseline?.snapshot_date ?? null)],
+      embeds: [buildEmbed(profile, country, mu, party, delta, baseline?.snapshot_date ?? null)],
     });
   } catch (e: any) {
     console.log(`[DISCORD] handleProfil error: ${e?.message || e}`);
