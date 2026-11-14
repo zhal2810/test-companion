@@ -22,6 +22,7 @@
     "@wareraprojects/api": "^0.4.0",
     "axios": "^1.18.1",
     "cors": "^2.8.6",
+    "discord.js": "^14.28.1",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "lightweight-charts": "^5.2.0",
