@@ -165,14 +165,14 @@ function buildEmbed(
   if (w) {
     fields.push({
       name: 'Rincian Wealth',
-      value: [
-        `🏭 ${money(w.companies)}`,
-        `📦 ${money(w.items)}`,
-        `💲 ${money(w.money)}`,
-        `👔 ${money(w.equipments)}`,
-        `🔫 ${money(w.weapons)}`,
-      ].join(' · '),
-      inline: false,
+value: [
+  `🏭 Perusahaan: **${money(w.companies)}**`,
+  `📦 Item: **${money(w.items)}**`,
+  `💲 Uang: **${money(w.money)}**`,
+  `👔 Equipment: **${money(w.equipments)}**`,
+  `⚔️ Senjata: **${money(w.weapons)}**`,
+].join('\n'),
+inline: false,
     });
   }
 
