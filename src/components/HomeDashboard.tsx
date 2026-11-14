@@ -34,7 +34,7 @@ export default function HomeDashboard({ config }: HomeDashboardProps) {
       color: 'sky',
     },
     {
-      to: '/bursa/bursa',
+      to: '/bursa/item',
       icon: <TrendingUpIcon className="w-8 h-8 text-teal-400" />,
       title: t('nav_market'),
       description: 'Harga barang, candlestick, order book, dan riwayat trading.',

@@ -62,7 +62,7 @@ export default function MarketDetailPanel() {
     return (
       <div className="max-w-3xl mx-auto bg-rose-950/20 border border-rose-500/30 rounded-xl p-6 text-center space-y-3">
         <div className="text-sm font-bold text-rose-300">{error}</div>
-        <Link to="/bursa/bursa" className="inline-flex items-center gap-1 text-xs text-sky-400 hover:text-sky-300">
+        <Link to="/bursa/item" className="inline-flex items-center gap-1 text-xs text-sky-400 hover:text-sky-300">
           <ArrowLeft className="w-3.5 h-3.5" /> Kembali ke Bursa
         </Link>
       </div>
@@ -74,7 +74,7 @@ export default function MarketDetailPanel() {
       <div className="max-w-3xl mx-auto bg-slate-900/40 border border-slate-800/50 rounded-xl p-6 text-center space-y-3">
         <div className="text-sm font-bold text-white">Item tidak ditemukan</div>
         <div className="text-[11px] text-slate-500 font-mono">{itemCode}</div>
-        <Link to="/bursa/bursa" className="inline-flex items-center gap-1 text-xs text-sky-400 hover:text-sky-300">
+        <Link to="/bursa/item" className="inline-flex items-center gap-1 text-xs text-sky-400 hover:text-sky-300">
           <ArrowLeft className="w-3.5 h-3.5" /> Kembali ke Bursa
         </Link>
       </div>
@@ -84,7 +84,7 @@ export default function MarketDetailPanel() {
   return (
     <div className="w-full max-w-7xl mx-auto space-y-3">
       <button
-        onClick={() => navigate('/bursa/bursa')}
+        onClick={() => navigate('/bursa/item')}
         className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 hover:text-white cursor-pointer"
       >
         <ArrowLeft className="w-3.5 h-3.5" /> Bursa

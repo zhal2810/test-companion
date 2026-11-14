@@ -40,6 +40,8 @@ const SB_BIGDATA_TABLES = new Set([
   'market_history',
   'market_prices',
   'regions',
+  'item_turnover',
+  'item_turnover_users',
 ]);
 
 /** Pilih kredensial sesuai nama tabel pada path PostgREST (mis. 'account_tx?...'). */
@@ -1528,6 +1530,98 @@ async function startServer() {
     } catch (err: any) {
       console.error('[Item Turnover] Error:', err);
       res.status(502).json({ success: false, error: err?.message || 'Gagal mengambil turnover item' });
+    }
+  });
+
+  // 2.4.4c Market Activity global (dev mirror of tracker/market-activity.ts)
+  // Top buyer/seller lintas item dari agregat item_turnover_users (BIGDATA).
+  app.get('/api/tracker/market-activity', async (req, res) => {
+    const range = String(req.query.range || '') === '7d' ? '7d' : '24h';
+    const hours = range === '7d' ? 168 : 24;
+    const sbUrl = SB_BIGDATA_URL;
+    const sbKey = SB_BIGDATA_KEY;
+    try {
+      const fromIso = new Date(Date.now() - hours * 3600 * 1000).toISOString();
+      const rows: any[] = await sbDev(
+        sbUrl,
+        sbKey,
+        `item_turnover_users?bucket_start=gte.${encodeURIComponent(fromIso)}&select=user_id,buy_money,buy_quantity,buy_tx_count,sell_money,sell_quantity,sell_tx_count`,
+      ).catch(() => []);
+
+      const buyersMap = new Map<string, { userId: string; money: number; qty: number; tx: number }>();
+      const sellersMap = new Map<string, { userId: string; money: number; qty: number; tx: number }>();
+      let totalMoney = 0;
+      let totalQty = 0;
+      let totalTx = 0;
+
+      for (const r of rows) {
+        const userId = String(r.user_id || '');
+        if (!userId) continue;
+        const bM = Number(r.buy_money) || 0;
+        const bQ = Number(r.buy_quantity) || 0;
+        const bT = Number(r.buy_tx_count) || 0;
+        const sM = Number(r.sell_money) || 0;
+        const sQ = Number(r.sell_quantity) || 0;
+        const sT = Number(r.sell_tx_count) || 0;
+
+        totalMoney += bM;
+        totalQty += bQ;
+        totalTx += bT;
+
+        if (bM > 0 || bQ > 0) {
+          const b = buyersMap.get(userId) || { userId, money: 0, qty: 0, tx: 0 };
+          b.money += bM; b.qty += bQ; b.tx += bT;
+          buyersMap.set(userId, b);
+        }
+        if (sM > 0 || sQ > 0) {
+          const s = sellersMap.get(userId) || { userId, money: 0, qty: 0, tx: 0 };
+          s.money += sM; s.qty += sQ; s.tx += sT;
+          sellersMap.set(userId, s);
+        }
+      }
+
+      const topBuyersRaw = [...buyersMap.values()].sort((a, b) => b.money - a.money).slice(0, 10);
+      const topSellersRaw = [...sellersMap.values()].sort((a, b) => b.money - a.money).slice(0, 10);
+      const userIds = [...new Set([...topBuyersRaw.map((u) => u.userId), ...topSellersRaw.map((u) => u.userId)])];
+
+      let usersInfo = new Map<string, any>();
+      if (userIds.length > 0) {
+        const { batchGetUsers } = await import('./functions/api/_shared/batchUsers');
+        usersInfo = await batchGetUsers(userIds).catch(() => new Map());
+      }
+
+      const formatUser = (u: { userId: string; money: number; qty: number; tx: number }) => {
+        const info = usersInfo.get(u.userId);
+        return {
+          userId: u.userId,
+          username: info?.username || u.userId.slice(0, 8),
+          avatarUrl: info?.avatarUrl || '',
+          money: u.money,
+          quantity: u.qty,
+          txCount: u.tx,
+          avgPrice: u.qty > 0 ? u.money / u.qty : 0,
+        };
+      };
+
+      res.set('Cache-Control', 'public, max-age=60');
+      res.json({
+        success: true,
+        data: {
+          range,
+          totals: {
+            money: totalMoney,
+            quantity: totalQty,
+            txCount: totalTx,
+            uniqueBuyers: buyersMap.size,
+            uniqueSellers: sellersMap.size,
+          },
+          topBuyers: topBuyersRaw.map(formatUser),
+          topSellers: topSellersRaw.map(formatUser),
+        },
+      });
+    } catch (err: any) {
+      console.error('[Market Activity] Error:', err);
+      res.status(502).json({ success: false, error: err?.message || 'Gagal memuat aktivitas pasar' });
     }
   });
 

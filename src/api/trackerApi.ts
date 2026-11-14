@@ -145,6 +145,19 @@ export function getItemTurnover<T>(
   );
 }
 
+export function getMarketActivity<T>(
+  range: '24h' | '7d' = '24h',
+  force = false
+): Promise<Result<T>> {
+  return requestEnvelope<T>(
+    withQuery(`${TRACKER}/market-activity`, {
+      range,
+      _: force ? Date.now() : undefined,
+    }),
+    { context: 'load market activity' }
+  );
+}
+
 export interface UserSearchResult {
   userId: string;
   username: string;

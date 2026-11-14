@@ -27,7 +27,7 @@ export const onRequestGet: PagesFunction = async (context) => {
   const range = url.searchParams.get('range') === '7d' ? '7d' : '24h';
   const hours = range === '7d' ? 168 : 24;
 
-  const creds = getTableCreds((context as any)?.env || {}, 'item_turnover');
+  const creds = getTableCreds((context as any)?.env || {}, 'item_turnover_users');
   if (!creds) {
     return Response.json({ success: false, error: 'Database creds missing' }, { status: 500, headers });
   }

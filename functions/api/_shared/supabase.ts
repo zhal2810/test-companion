@@ -93,6 +93,7 @@ const TABLE_PROJECT_MAP: Record<string, SbProject> = {
   market_prices: 'bigdata',
   regions: 'bigdata',
   item_turnover: 'bigdata',
+  item_turnover_users: 'bigdata',
 };
 
 export function getTableCreds(

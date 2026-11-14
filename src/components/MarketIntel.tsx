@@ -141,7 +141,7 @@ export default function MarketIntel({ paused: _paused = false }: MarketIntelProp
           </div>
           <MarketTable
             rows={rows}
-            onSelect={(row) => navigate(`/bursa/bursa/${row.item}`)}
+            onSelect={(row) => navigate(`/bursa/item/${row.item}`)}
             onPrefetch={prefetchItemDetail}
           />
         </>

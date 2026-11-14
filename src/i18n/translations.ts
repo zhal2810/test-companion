@@ -25,6 +25,7 @@ export const translations = {
 
     // Subtabs: Bursa
     sub_market_bursa: 'Bursa & Candlestick',
+    sub_market_activity: 'Activity',
     sub_market_orderbook: 'Order Book',
     sub_market_history: 'Riwayat Trading',
     sub_market_fifo: 'Kalkulator FIFO',
@@ -92,6 +93,7 @@ export const translations = {
 
     // Subtabs: Market
     sub_market_bursa: 'Exchange & Candles',
+    sub_market_activity: 'Activity',
     sub_market_orderbook: 'Order Book',
     sub_market_history: 'Trading History',
     sub_market_fifo: 'FIFO Calculator',

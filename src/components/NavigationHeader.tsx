@@ -68,7 +68,8 @@ export default function NavigationHeader({ config, onOpenConfig }: NavigationHea
       label: t('nav_market'),
       icon: <TrendingUp className="w-4 h-4" />,
       subtabs: [
-        { to: '/bursa/bursa', label: t('sub_market_bursa') },
+        { to: '/bursa/item', label: t('sub_market_bursa') },
+        { to: '/bursa/activity', label: t('sub_market_activity') },
         // { to: '/bursa/riwayat', label: t('sub_market_history') },
         // { to: '/bursa/fifo', label: t('sub_market_fifo') },
       ],

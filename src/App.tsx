@@ -1,6 +1,6 @@
 // src/App.tsx
 import React, { useState, useEffect } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useParams } from 'react-router-dom';
 import { I18nProvider } from './i18n/I18nContext';
 import NavigationHeader from './components/NavigationHeader';
 import ApiConfigModal from './components/ApiConfigModal';
@@ -14,6 +14,7 @@ import CountriesPanel from './components/CountriesPanel';
 import CountryDetailPanel from './components/CountryDetailPanel';
 import MarketIntel from './components/MarketIntel';
 import MarketDetailPanel from './components/bursa/MarketDetailPanel';
+import MarketActivityPage from './components/bursa/MarketActivityPage';
 import OrderBook from './components/OrderBook';
 import OnDemandTradingPanel from './components/OnDemandTradingPanel';
 import CompanyAnalysis from './components/CompanyAnalysis';
@@ -24,6 +25,12 @@ import ToolsEmpty from './components/ToolsEmpty';
 import FactoryToolsPanel from './components/tools/FactoryToolsPanel';
 import PlayerLocations from './components/PlayerLocations';
 import CombatUnitOptimizer from './components/CombatUnitOptimizer';
+
+// Redirect URL lama /bursa/bursa[/:itemCode] → /bursa/item[/:itemCode]
+function LegacyBursaRedirect() {
+  const { itemCode } = useParams<{ itemCode?: string }>();
+  return <Navigate to={itemCode ? `/bursa/item/${itemCode}` : '/bursa/item'} replace />;
+}
 
 export default function App() {
   const [isConfigOpen, setIsConfigOpen] = useState(false);
@@ -102,9 +109,12 @@ export default function App() {
               <Route path="/negara/:countryId" element={<CountryDetailPanel />} />
 
               {/* BURSA */}
-              <Route path="/bursa" element={<Navigate to="/bursa/bursa" replace />} />
-              <Route path="/bursa/bursa" element={<MarketIntel token={activeToken} />} />
-              <Route path="/bursa/bursa/:itemCode" element={<MarketDetailPanel />} />
+              <Route path="/bursa" element={<Navigate to="/bursa/item" replace />} />
+              <Route path="/bursa/bursa" element={<LegacyBursaRedirect />} />
+              <Route path="/bursa/bursa/:itemCode" element={<LegacyBursaRedirect />} />
+              <Route path="/bursa/item" element={<MarketIntel token={activeToken} />} />
+              <Route path="/bursa/item/:itemCode" element={<MarketDetailPanel />} />
+              <Route path="/bursa/activity" element={<MarketActivityPage />} />
               {/* HIDDEN: Riwayat Trading on-demand (butuh OWNER_API_TOKEN di server) */}
               {/* <Route path="/bursa/riwayat" element={<OnDemandTradingPanel />} /> */}
 
