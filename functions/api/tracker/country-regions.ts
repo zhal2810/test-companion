@@ -59,6 +59,30 @@ async function fetchLiveRegionMap(): Promise<Record<string, any>> {
   }
 }
 
+async function fetchLiveParty(partyId: string) {
+  try {
+    const res = await fetch(`${WARERA_API2}/party.getById`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ partyId }),
+    });
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    const data = json?.result?.data;
+    if (!data) return null;
+    return {
+      id: String(data._id || partyId),
+      name: String(data.name || ''),
+      description: data.description || null,
+      avatarUrl: data.avatarUrl || null,
+      leader: data.leader || null,
+      region: data.region || null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function fetchAllianceBonuses(allianceId: string) {
   try {
     const res = await fetch(`${WARERA_API2}/alliance.getStrategicResourceBonuses`, {
@@ -201,8 +225,8 @@ export const onRequestGet: PagesFunction = async (context) => {
       });
     }
     const resources = await fetchStrategicResources(countryId, liveMap);
-    // Fetch live alliance info jika ada alliance_id di country
-    const countryInfo = (await sbSelect(creds, 'countries', `country_id=eq.${encodeURIComponent(countryId)}&select=alliance_id`).catch(() => []))[0];
+    // Fetch live alliance & party info jika ada di country
+    const countryInfo = (await sbSelect(creds, 'countries', `country_id=eq.${encodeURIComponent(countryId)}&select=alliance_id,ruling_party`).catch(() => []))[0];
     let allianceData = countryInfo?.alliance_id ? await fetchLiveAlliance(countryInfo.alliance_id) : null;
     if (allianceData) {
       const bonuses = await fetchAllianceBonuses(allianceData.id);
@@ -210,9 +234,10 @@ export const onRequestGet: PagesFunction = async (context) => {
         allianceData = { ...allianceData, bonuses };
       }
     }
+    const rulingPartyData = countryInfo?.ruling_party ? await fetchLiveParty(countryInfo.ruling_party) : null;
 
     return Response.json(
-      { success: true, data: { countryId, regions, resources, alliance: allianceData } },
+      { success: true, data: { countryId, regions, resources, alliance: allianceData, rulingParty: rulingPartyData } },
       { headers: { 'Content-Type': 'application/json', ...headers, 'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}, s-maxage=${CACHE_TTL_SECONDS}` } },
     );
   } catch (err: any) {

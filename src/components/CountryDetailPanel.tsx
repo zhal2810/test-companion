@@ -105,6 +105,7 @@ export default function CountryDetailPanel() {
   const [regions, setRegions] = useState<RegionRow[]>([]);
   const [liveResources, setLiveResources] = useState<CountryResource[]>([]);
   const [liveAlliance, setLiveAlliance] = useState<any | null>(null);
+  const [liveParty, setLiveParty] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -126,17 +127,19 @@ export default function CountryDetailPanel() {
       setCountries(Array.isArray(countryResult.data.countries) ? countryResult.data.countries : []);
 
       if (countryId) {
-        const regionResult = await getCountryRegions<{ regions?: RegionRow[]; resources?: CountryResource[]; alliance?: any }>(countryId);
+        const regionResult = await getCountryRegions<{ regions?: RegionRow[]; resources?: CountryResource[]; alliance?: any; rulingParty?: any }>(countryId);
         if (cancelled) return;
         if (!regionResult.success) {
           logger.warn('API_REQUEST', 'load country regions failed', regionResult.details);
           setRegions([]);
           setLiveResources([]);
           setLiveAlliance(null);
+          setLiveParty(null);
         } else {
           setRegions(Array.isArray(regionResult.data.regions) ? regionResult.data.regions : []);
           setLiveResources(Array.isArray(regionResult.data.resources) ? regionResult.data.resources : []);
           setLiveAlliance(regionResult.data.alliance || null);
+          setLiveParty(regionResult.data.rulingParty || null);
         }
       }
       setLoading(false);
@@ -188,6 +191,22 @@ export default function CountryDetailPanel() {
     );
   }
 
+  const totalRegionIncome = useMemo(() => {
+    if (!regions.length) return null;
+    return regions.reduce((acc, r) => {
+      if (!r.income) return acc;
+      return {
+        development: acc.development + (r.income.development || 0),
+        strategicResourcesBonus: acc.strategicResourcesBonus + (r.income.strategicResourcesBonus || 0),
+        employeeIncomeTax: acc.employeeIncomeTax + (r.income.employeeIncomeTax || 0),
+        managerIncomeTax: acc.managerIncomeTax + (r.income.managerIncomeTax || 0),
+        govType: acc.govType + (r.income.govType || 0),
+        total: acc.total + (r.income.total || 0),
+      };
+    }, { development: 0, strategicResourcesBonus: 0, employeeIncomeTax: 0, managerIncomeTax: 0, govType: 0, total: 0 });
+  }, [regions]);
+
+  const income = country.income || totalRegionIncome;
   const alliance = country.alliance;
   const allianceMembers = alliance?.members?.length ? alliance.members : (country.mates || []);
   const rankings = Object.entries(country.rankings || {}).sort(([a], [b]) => a.localeCompare(b));
@@ -234,7 +253,7 @@ export default function CountryDetailPanel() {
           <StatBox label="Dev avg" value={fmtNum(country.dev)} sub={`core ${fmtNum(country.coreDev)}`} />
           <StatBox label="Pop" value={fmtInt(country.pop)} />
           <StatBox label="Active" value={fmtInt(country.active)} />
-          <StatBox label="Pajak emp/Mkt/Mgr" value={`${fmtNum(country.taxIncome, 2)} / ${fmtNum(country.taxMarket, 2)} / ${fmtNum(country.taxSelf, 2)}`} />
+          <StatBox label="Pajak emp/Mkt/Mgr" value={`${country.taxIncome != null ? `${country.taxIncome}%` : '—'} / ${country.taxMarket != null ? `${country.taxMarket}%` : '—'} / ${country.taxSelf != null ? `${country.taxSelf}%` : '—'}`} />
           <StatBox label="Wealth / capita" value={fmtCompact(country.wealthPerCapita)} />
         </div>
       </div>
@@ -331,14 +350,14 @@ export default function CountryDetailPanel() {
       </Section>
 
       <Section title="Income" icon={<Coins className="w-3.5 h-3.5 text-emerald-400" />}>
-        {country.income ? (
+        {income ? (
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            <StatBox label="Development" value={fmtNum(country.income.development, 4)} />
-            <StatBox label="Strategic bonus" value={fmtNum(country.income.strategicResourcesBonus, 4)} />
-            <StatBox label="Employee tax" value={fmtNum(country.income.employeeIncomeTax, 4)} />
-            <StatBox label="Manager tax" value={fmtNum(country.income.managerIncomeTax, 4)} />
-            <StatBox label="Gov type" value={fmtNum(country.income.govType, 4)} />
-            <StatBox label="Total" value={fmtNum(country.income.total, 4)} accent="text-emerald-300" />
+            <StatBox label="Development" value={fmtNum(income.development, 4)} />
+            <StatBox label="Strategic bonus" value={fmtNum(income.strategicResourcesBonus, 4)} />
+            <StatBox label="Employee tax" value={fmtNum(income.employeeIncomeTax, 4)} />
+            <StatBox label="Manager tax" value={fmtNum(income.managerIncomeTax, 4)} />
+            <StatBox label="Gov type" value={fmtNum(income.govType, 4)} />
+            <StatBox label="Total" value={fmtNum(income.total, 4)} accent="text-emerald-300" />
           </div>
         ) : <div className="text-[11px] text-slate-600">Tidak ada data income.</div>}
       </Section>
@@ -374,7 +393,16 @@ export default function CountryDetailPanel() {
       <Section title="Internal" icon={<Landmark className="w-3.5 h-3.5 text-slate-400" />}>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
           <div className="bg-slate-900/40 border border-slate-800/50 rounded-lg p-2 space-y-1">
-            <div><span className="text-slate-500">Ruling party: </span><span className="font-mono text-slate-300">{country.rulingParty || '—'}</span></div>
+            <div>
+              <span className="text-slate-500">Ruling party: </span>
+              {liveParty ? (
+                <span className="inline-flex items-center gap-1.5 font-bold text-white">
+                  {liveParty.avatarUrl && <img src={liveParty.avatarUrl} alt="" className="w-3.5 h-3.5 rounded-full object-cover" />}
+                  {liveParty.name}
+                </span>
+              ) : <span className="font-mono text-slate-300">{country.rulingParty || '—'}</span>}
+            </div>
+            {liveParty?.description && <div className="text-[10px] text-slate-400 italic">"{liveParty.description}"</div>}
             <div><span className="text-slate-500">Scheme: </span><span className="font-mono text-slate-300">{country.scheme || '—'}</span></div>
             <div><span className="text-slate-500">Map accent: </span><span className="font-mono text-slate-300">{country.mapAccent || '—'}</span></div>
             <div><span className="text-slate-500">Org count: </span><span className="font-mono text-slate-300">{orgs.length}</span></div>
