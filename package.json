@@ -6,7 +6,7 @@
   "scripts": {
     "dev:client": "vite",
     "dev": "tsx server.ts",
-    "bot": "tsx src/services/discord-bot/bot.ts",
+    "discord:register": "node scripts/register-discord-command.mjs",
     "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
     "build:client": "vite build",
     "start": "node dist/server.cjs",
@@ -23,7 +23,7 @@
     "@wareraprojects/api": "^0.4.0",
     "axios": "^1.18.1",
     "cors": "^2.8.6",
-    "discord.js": "^14.28.1",
+    "discord-interactions": "^4.4.0",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "lightweight-charts": "^5.2.0",
