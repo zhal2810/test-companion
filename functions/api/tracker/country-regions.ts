@@ -146,6 +146,7 @@ async function fetchLiveAlliance(allianceId: string) {
       scheme: data.scheme || null,
       mapAccent: data.mapAccent || null,
       leader: data.leader || null,
+      leaderName: null,
       memberCount: members.length,
       averageDevelopment: devs.length ? devs.reduce((a: number, b: number) => a + b, 0) / devs.length : null,
       coreDevelopment: devs.length ? devs.reduce((a: number, b: number) => a + b, 0) : null,

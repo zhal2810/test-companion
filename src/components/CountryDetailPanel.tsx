@@ -274,10 +274,10 @@ export default function CountryDetailPanel() {
         {liveAlliance ? (
           <>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <StatBox label="Alliance ID" value={String(liveAlliance.id || '').slice(0, 10)} sub={liveAlliance.id} />
-              <StatBox label="Leader" value={liveAlliance.leaderName ? String(liveAlliance.leaderName).slice(0, 10) : '—'} sub={liveAlliance.leaderName || liveAlliance.leader || undefined} />
+              <StatBox label="Alliance ID" value={liveAlliance.id} />
+              <StatBox label="Leader" value={liveAlliance.leaderName || '—'} sub={liveAlliance.leader || undefined} />
               <StatBox label="Dev avg" value={fmtNum(liveAlliance.averageDevelopment)} sub={`core ${fmtNum(liveAlliance.coreDevelopment)}`} />
-              <StatBox label="Members" value={fmtInt(liveAlliance.memberCount)} sub={liveAlliance.memberCountries?.[0] ? `core ${fmtNum(liveAlliance.memberCountries[0].coreDevelopment || 0)}` : ''} />
+              <StatBox label="Members" value={fmtInt(liveAlliance.memberCount)} sub={liveAlliance.members?.[0] ? `core ${fmtNum(liveAlliance.members[0].coreDevelopment || 0)}` : ''} />
             </div>
             <div className="flex flex-wrap gap-3 text-[10px] text-slate-500 font-mono">
               <span>scheme {liveAlliance.scheme || '—'}</span>
