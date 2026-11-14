@@ -57,6 +57,46 @@ function RankingRow({ name, ranking }: { name: string; ranking: CountryRanking }
   );
 }
 
+function ResourceTable({ resources }: { resources: CountryResource[] }) {
+  if (!resources.length) {
+    return <div className="text-[11px] text-slate-600">Tidak ada strategic resource.</div>;
+  }
+  return (
+    <div className="overflow-x-auto rounded-lg border border-slate-800/50">
+      <table className="min-w-full text-[10px]">
+        <thead className="bg-slate-900/60 text-slate-500 uppercase text-[9px]">
+          <tr>
+            <th className="text-left px-2 py-1 font-bold">Resource</th>
+            <th className="text-left px-2 py-1 font-bold">Regions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {resources.map((resource) => {
+            const regionList = Array.isArray(resource.regions) ? resource.regions : [];
+            return (
+              <tr key={resource.name} id={`resource-${slugify(resource.name)}`} className="scroll-mt-24 border-t border-slate-800/40">
+                <td className="px-2 py-1.5 align-top whitespace-nowrap">
+                  <span className="text-[11px] font-bold text-emerald-300">{resource.name}</span>
+                  <span className="ml-1 font-mono text-slate-500">{regionList.length}</span>
+                </td>
+                <td className="px-2 py-1.5">
+                  <div className="flex flex-wrap gap-1">
+                    {regionList.length ? regionList.map((region) => (
+                      <span key={region.id} className="font-mono bg-slate-950/70 border border-slate-800/50 rounded px-1.5 py-0.5 text-slate-300" title={region.id}>
+                        {region.name || String(region.id || '').slice(0, 8)}
+                      </span>
+                    )) : <span className="text-slate-600">—</span>}
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function CountryDetailPanel() {
   const { countryId } = useParams<{ countryId: string }>();
   const navigate = useNavigate();
@@ -199,31 +239,6 @@ export default function CountryDetailPanel() {
         </div>
       </div>
 
-      <Section title={`Resource (${resources.length})`} icon={<MapPin className="w-3.5 h-3.5 text-emerald-400" />}>
-        {resources.length ? (
-          <div className="space-y-2">
-            {resources.map((resource) => {
-              const regionList = Array.isArray(resource.regions) ? resource.regions : [];
-              return (
-              <div key={resource.name} id={`resource-${slugify(resource.name)}`} className="scroll-mt-24 bg-slate-900/40 border border-slate-800/50 rounded-lg p-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-emerald-300">{resource.name}</span>
-                  <span className="text-[9px] text-slate-500 font-mono">{regionList.length} region</span>
-                </div>
-                <div className="flex flex-wrap gap-1 mt-1.5">
-                  {regionList.length ? regionList.map((region) => (
-                    <span key={region.id} className="text-[9px] font-mono bg-slate-950/70 border border-slate-800/50 rounded px-1.5 py-0.5 text-slate-300" title={region.id}>
-                      {region.name || String(region.id || '').slice(0, 8)}
-                    </span>
-                  )) : <span className="text-[10px] text-slate-600">Tidak ada region.</span>}
-                </div>
-              </div>
-              );
-            })}
-          </div>
-        ) : <div className="text-[11px] text-slate-600">Tidak ada strategic resource.</div>}
-      </Section>
-
       <Section title={`Aliansi${liveAlliance ? ` — ${liveAlliance.name}` : ''}`} icon={<Users className="w-3.5 h-3.5 text-sky-400" />}>
         {liveAlliance ? (
           <>
@@ -290,8 +305,21 @@ export default function CountryDetailPanel() {
                 )}
               </div>
             )}
+
+            <div className="mt-4 pt-4 border-t border-slate-800/30 space-y-1.5">
+              <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Country Strategic Resources ({resources.length})</div>
+              <ResourceTable resources={resources} />
+            </div>
           </>
-        ) : <div className="text-[11px] text-slate-600">Tanpa aliansi.</div>}
+        ) : (
+          <div className="space-y-2">
+            <div className="text-[11px] text-slate-600">Tanpa aliansi.</div>
+            <div className="pt-2 border-t border-slate-800/30 space-y-1.5">
+              <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Country Strategic Resources ({resources.length})</div>
+              <ResourceTable resources={resources} />
+            </div>
+          </div>
+        )}
       </Section>
 
       <Section title="Rankings" icon={<Trophy className="w-3.5 h-3.5 text-amber-400" />}>
