@@ -396,18 +396,52 @@ export default function CountryDetailPanel() {
         {regions.length ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
             {regions.map((region) => (
-              <div key={region.region_id} className="bg-slate-900/40 border border-slate-800/50 rounded-lg px-2 py-1.5 text-[10px] flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-slate-200 font-bold truncate">{region.name || String(region.region_id || '').slice(0, 8)}</div>
-                  <div className="text-slate-500 font-mono truncate">
-                    {region.code || '—'} · {region.biome || '—'} · {region.climate || '—'}
+              <div key={region.region_id} className="bg-slate-900/40 border border-slate-800/50 rounded-lg px-2.5 py-2 text-[10px] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-slate-200 font-bold truncate flex items-center gap-1.5">
+                      {region.name || String(region.region_id || '').slice(0, 8)}
+                      {region.is_capital && <span className="text-[8px] bg-amber-500/20 text-amber-500 px-1 rounded uppercase">Capital</span>}
+                    </div>
+                    <div className="text-slate-500 font-mono truncate">
+                      {region.code || '—'} · {region.biome || '—'} · {region.climate || '—'}
+                    </div>
+                  </div>
+                  <div className="text-right font-mono text-slate-400 shrink-0 leading-tight">
+                    <div>dev {fmtNum(region.development, 1)}</div>
+                    <div>pop {fmtInt(region.current_population)}</div>
+                    <div className="text-emerald-500 font-bold">{region.deposit_type || 'no resource'}</div>
                   </div>
                 </div>
-                <div className="text-right font-mono text-slate-400 shrink-0">
-                  <div>dev {fmtNum(region.development, 1)}</div>
-                  <div>pop {fmtInt(region.current_population)}</div>
-                  <div>{region.deposit_type || 'no resource'}</div>
-                </div>
+
+                {region.income && (
+                  <div className="pt-2 border-t border-slate-800/40 grid grid-cols-3 gap-x-2 gap-y-1">
+                    <div className="space-y-0.5">
+                      <div className="text-[7px] text-slate-500 uppercase font-bold">Dev Inc</div>
+                      <div className="font-mono text-slate-300">{fmtNum(region.income.development, 2)}</div>
+                    </div>
+                    <div className="space-y-0.5">
+                      <div className="text-[7px] text-slate-500 uppercase font-bold">SR Bonus</div>
+                      <div className="font-mono text-slate-300">{fmtNum(region.income.strategicResourcesBonus, 2)}</div>
+                    </div>
+                    <div className="space-y-0.5">
+                      <div className="text-[7px] text-slate-500 uppercase font-bold">Emp Tax</div>
+                      <div className="font-mono text-slate-300">{fmtNum(region.income.employeeIncomeTax, 2)}</div>
+                    </div>
+                    <div className="space-y-0.5">
+                      <div className="text-[7px] text-slate-500 uppercase font-bold">Mgr Tax</div>
+                      <div className="font-mono text-slate-300">{fmtNum(region.income.managerIncomeTax, 2)}</div>
+                    </div>
+                    <div className="space-y-0.5">
+                      <div className="text-[7px] text-slate-500 uppercase font-bold">Gov</div>
+                      <div className="font-mono text-slate-300">{fmtNum(region.income.govType, 2)}</div>
+                    </div>
+                    <div className="space-y-0.5">
+                      <div className="text-[7px] text-emerald-500 uppercase font-bold">Total</div>
+                      <div className="font-mono text-emerald-400 font-bold">{fmtNum(region.income.total, 2)}</div>
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
           </div>
