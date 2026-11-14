@@ -42,6 +42,27 @@ function sumLevels(levels: { price?: unknown; quantity?: unknown }[]): { qty: nu
   return { qty, value };
 }
 
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value));
+}
+
+/**
+ * Skor likuiditas 0–100 (semakin tinggi semakin mudah keluar-masuk posisi).
+ * - 50% turnover 24 jam (uang)  : log-scale 1K → 5M
+ * - 30% kedalaman order book    : log-scale 10K → 500K
+ * - 20% sempitnya spread        : 0% = penuh, ≥2% = nol
+ */
+function liquidityScore(
+  turnover24h: number,
+  depthValue: number,
+  spreadPct: number | null,
+): number {
+  const volScore = clamp01((Math.log10(turnover24h + 1) - 3) / (Math.log10(5_000_000) - 3));
+  const depthScore = clamp01((Math.log10(depthValue + 1) - 4) / (Math.log10(500_000) - 4));
+  const spreadScore = spreadPct === null ? 0.3 : clamp01(1 - spreadPct / 2);
+  return Math.round(100 * (0.5 * volScore + 0.3 * depthScore + 0.2 * spreadScore));
+}
+
 export function buildRows(items: any[]): BursaRow[] {
   return (Array.isArray(items) ? items : [])
     .map((item: any): BursaRow | null => {
@@ -79,6 +100,14 @@ export function buildRows(items: any[]): BursaRow[] {
         ? Number(bookSell.find((level: any) => Number(level?.price) === bestOffer)?.quantity) || 0
         : 0;
 
+      const turnover24h = (Number(item?.volume24h) || 0) * price;
+      const depthValue = buySummary.value + sellSummary.value;
+      const mid = bestBid !== null && bestOffer !== null ? (bestBid + bestOffer) / 2 : 0;
+      const spreadPct = bestBid !== null && bestOffer !== null && mid > 0
+        ? ((bestOffer - bestBid) / mid) * 100
+        : null;
+      const liquidity = liquidityScore(turnover24h, depthValue, spreadPct);
+
       return {
         item: key,
         name: configItem?.name || formatItemName(key),
@@ -101,6 +130,10 @@ export function buildRows(items: any[]): BursaRow[] {
         topSell: bestOffer !== null ? `${formatPrice(bestOffer)} × ${formatQty(bestSellQty)}` : '—',
         bestBid,
         bestOffer,
+        liquidityScore: liquidity,
+        turnover24h,
+        depthValue,
+        spreadPct,
         bidVolume: buySummary.qty,
         offerVolume: sellSummary.qty,
         imbalanceRatio: sellSummary.qty > 0 ? buySummary.qty / sellSummary.qty : 0,

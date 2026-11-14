@@ -25,6 +25,11 @@ export interface BursaRow {
   fairValue?: number | null;
   bestBid: number | null;
   bestOffer: number | null;
+  /** Likuiditas 0–100: 50% turnover 24j, 30% kedalaman book, 20% spread. */
+  liquidityScore: number;
+  turnover24h: number;
+  depthValue: number;
+  spreadPct: number | null;
   bidVolume: number;
   offerVolume: number;
   imbalanceRatio: number;

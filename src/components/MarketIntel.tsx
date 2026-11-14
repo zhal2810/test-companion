@@ -131,8 +131,13 @@ export default function MarketIntel({ paused: _paused = false }: MarketIntelProp
         </div>
       ) : rows.length > 0 ? (
         <>
-          <div className="text-[10px] text-slate-500">
-            {rows.length}klik item untuk halaman detail
+          <div className="text-[10px] text-slate-500 flex items-center gap-2 flex-wrap">
+            <span>{rows.length} item · klik item untuk halaman detail</span>
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-block w-2 h-2 rounded-full bg-emerald-400" /> likuid
+              <span className="inline-block w-2 h-2 rounded-full bg-amber-400 ml-1.5" /> sedang
+              <span className="inline-block w-2 h-2 rounded-full bg-rose-500 ml-1.5" /> sepi
+            </span>
           </div>
           <MarketTable
             rows={rows}

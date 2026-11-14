@@ -44,6 +44,22 @@ function spreadClass(spread: number | null): string {
   return 'text-emerald-400';
 }
 
+function liquidityColor(score: number): { dot: string; label: string } {
+  if (score >= 60) return { dot: 'bg-emerald-400 shadow-emerald-400/50', label: 'Likuid' };
+  if (score >= 35) return { dot: 'bg-amber-400 shadow-amber-400/50', label: 'Sedang' };
+  return { dot: 'bg-rose-500 shadow-rose-500/50', label: 'Sepi' };
+}
+
+function liquidityTitle(row: BursaRow): string {
+  const parts = [
+    `Skor likuiditas ${row.liquidityScore}/100`,
+    `Turnover 24j: ${formatCompact(row.turnover24h)}`,
+    `Kedalaman book: ${formatCompact(row.depthValue)}`,
+    `Spread: ${row.spreadPct !== null ? `${row.spreadPct.toFixed(2)}%` : '—'}`,
+  ];
+  return parts.join('\n');
+}
+
 function ChangeCell({ value }: { value: number | null }) {
   if (value === null || value === undefined || !Number.isFinite(Number(value))) {
     return <span className="text-slate-600">—</span>;
@@ -69,6 +85,7 @@ export default function MarketTable({ rows, onSelect, onPrefetch }: MarketTableP
         <tr className="text-slate-100">
           <th className="text-left font-bold">Item</th>
           <th className="text-center font-bold">Price</th>
+          <th className="text-center font-bold">Likuid</th>
           <th className="text-center font-bold">24H</th>
           <th className="text-center font-bold">7D</th>
           <th className="text-center font-bold text-emerald-500/80">Best Buy</th>
@@ -104,6 +121,14 @@ export default function MarketTable({ rows, onSelect, onPrefetch }: MarketTableP
                 </span>
               </td>
               <td className="text-center font-mono font-bold text-slate-200">{formatPrice(row.price)}</td>
+              <td className="text-center">
+                <span
+                  title={liquidityTitle(row)}
+                  className="inline-flex items-center justify-center w-5 h-5 rounded-full hover:bg-slate-800/60 cursor-help"
+                >
+                  <span className={`inline-block w-2.5 h-2.5 rounded-full shadow-[0_0_6px] ${liquidityColor(row.liquidityScore).dot}`} />
+                </span>
+              </td>
               <td className="text-center"><ChangeCell value={row.change24h} /></td>
               <td className="text-center"><ChangeCell value={row.change7d} /></td>
               <td className="text-center font-mono text-emerald-300/90">
