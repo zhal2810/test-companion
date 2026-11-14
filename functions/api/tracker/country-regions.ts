@@ -161,7 +161,7 @@ async function fetchLiveAlliance(allianceId: string) {
 
 async function fetchLiveCountryDetail(countryId: string) {
   try {
-    const res = await fetch(`${WARERA_API2}/country.getById`, {
+    const res = await fetch(`${WARERA_API2}/country.getCountryById`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ countryId }),
@@ -169,7 +169,7 @@ async function fetchLiveCountryDetail(countryId: string) {
     if (!res.ok) return null;
     const json: any = await res.json();
     const data = json?.result?.data || json?.data;
-    return data ? { nonAggressionUntil: data.nonAggressionUntil || null } : null;
+    return data ? { nonAggressionUntil: data.nonAggressionUntil || {} } : null;
   } catch {
     return null;
   }
@@ -285,7 +285,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     }
     const diplomacyData = await fetchLiveDiplomacy(countryId);
     const countryDetail = await fetchLiveCountryDetail(countryId);
-    const nonAggressionUntil = countryDetail?.nonAggressionUntil || null;
+    const nonAggressionUntil = countryDetail?.nonAggressionUntil || {};
 
     return Response.json(
       { success: true, data: { countryId, regions, resources, alliance: allianceData, rulingParty: partyOut, diplomacy: diplomacyData, nonAggressionUntil } },

@@ -122,7 +122,7 @@ export default function CountryDetailPanel() {
   const [liveAlliance, setLiveAlliance] = useState<any | null>(null);
   const [liveParty, setLiveParty] = useState<any | null>(null);
   const [liveDiplomacy, setLiveDiplomacy] = useState<any | null>(null);
-  const [nonAggressionUntil, setNonAggressionUntil] = useState<string | null>(null);
+  const [nonAggressionUntil, setNonAggressionUntil] = useState<Record<string, string> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -223,6 +223,13 @@ export default function CountryDetailPanel() {
     ? liveResources
     : (Array.isArray(country.resources) ? country.resources : []);
   const orgs = Array.isArray(country.orgs) ? country.orgs : [];
+  // NAP dari API datang sebagai map {countryId: tanggalISO}.
+  const naps = Object.entries(nonAggressionUntil || {})
+    .map(([id, at]) => ({ id, at: String(at) }))
+    .filter((n) => n.at)
+    .sort((a, b) => b.at.localeCompare(a.at));
+  const activeNaps = naps.filter((n) => new Date(n.at).getTime() > Date.now());
+  const napCountry = (id: string) => countries.find((c) => c.id === id);
   
 
   return (
@@ -426,7 +433,21 @@ export default function CountryDetailPanel() {
               </span>
             )) : <span className="text-slate-600">—</span>}
           </div>
-          <div className="text-slate-500">Non-aggression until: <span className="font-mono text-slate-300">{fmtDate(nonAggressionUntil || country.nonAggressionUntil)}</span></div>
+          <div>
+            <span className="text-slate-500">Non-aggression aktif ({activeNaps.length}): </span>
+            <div className="mt-1 flex flex-wrap gap-1">
+              {activeNaps.length ? activeNaps.map((nap) => (
+                <span key={nap.id} title={`${nap.id} · ${nap.at}`} className="inline-flex items-center gap-1 bg-cyan-950/20 border border-cyan-500/20 rounded-full px-2 py-0.5 text-cyan-200">
+                  <CountryFlag code={napCountry(nap.id)?.code} name={napCountry(nap.id)?.name || ''} />
+                  {napCountry(nap.id)?.name || String(nap.id).slice(0, 8)}
+                  <span className="font-mono text-[9px] text-cyan-400">{fmtDate(nap.at)}</span>
+                </span>
+              )) : <span className="text-slate-600">—</span>}
+            </div>
+            {naps.length > activeNaps.length && (
+              <div className="text-[9px] text-slate-600 mt-1">{naps.length - activeNaps.length} NAP kedaluwarsa</div>
+            )}
+          </div>
         </div>
       </Section>
 

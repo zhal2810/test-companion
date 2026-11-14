@@ -3381,8 +3381,8 @@ app.get('/api/tracker/state-costs', async (req, res) => {
       }
 
       const diplomacy = await trpc('countryDiplomacy.getByCountry', { countryId });
-      const cDetail = await trpc('country.getById', { countryId });
-      const nonAggressionUntil = cDetail?.nonAggressionUntil || null;
+      const cDetail = await trpc('country.getCountryById', { countryId });
+      const nonAggressionUntil = cDetail?.nonAggressionUntil || {};
 
       res.set('Cache-Control', 'public, max-age=120');
       res.json({ success: true, data: { countryId, regions, resources, alliance, rulingParty, diplomacy, nonAggressionUntil } });
