@@ -1,6 +1,6 @@
 # Cloudflare Pages / Workers — konfigurasi D1 + env bindings.
 # Isi database_id setelah: npx wrangler d1 create warera-d1
-name = "era-production-planner"
+name = "test-companion"
 compatibility_date = "2026-01-01"
 pages_build_output_dir = "dist"
 

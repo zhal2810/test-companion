@@ -1,16 +1,39 @@
 // functions/api/discord-interaction.ts
+// Cloudflare Pages Function: Discord HTTP Interactions endpoint.
+// Bot tidak pakai gateway/WebSocket → tidak perlu proses Node hidup 24/7.
+// Daftarkan URL ini di Discord Developer Portal → General Information →
+// Interactions Endpoint URL: https://<domain>/api/discord-interaction
+//
+// Secret yang dibutuhkan:
+//   DISCORD_PUBLIC_KEY       (Developer Portal → General Information)
+//   DISCORD_APPLICATION_ID   (Developer Portal → General Information)
+// Binding D1 (opsional tapi disarankan): DB → warera-d1, untuk delta harian.
+// (DISCORD_TOKEN hanya dipakai script pendaftaran slash command, bukan di sini)
+
 import {
   InteractionType,
   InteractionResponseType,
   verifyKey,
 } from 'discord-interactions';
+import {
+  computeDelta,
+  fmtSignedInt,
+  fmtSignedMoney,
+  getLatestBaseline,
+  trendDot,
+  upsertToday,
+  utcToday,
+  type SnapshotDelta,
+} from './_shared/profileSnapshot';
 
 const COMPANION_BASE = 'https://test-companion.pages.dev';
 const ID_REGEX = /(?:user\/)?([a-f0-9]{24})/i;
+const SHOW_IDS = false; // true = tampilkan ID mentah di footer field debug
 
 interface Env {
   DISCORD_PUBLIC_KEY: string;
   DISCORD_APPLICATION_ID: string;
+  DB?: D1Database;
 }
 
 interface WareraProfile {
@@ -33,8 +56,13 @@ interface WareraProfile {
 interface CountryInfo { _id: string; name?: string; code?: string }
 interface MuInfo { _id: string; name?: string }
 
-const fmt = (n: number | undefined): string =>
+const nl = (n: number | undefined): string =>
   typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString('id-ID') : '—';
+
+const money = (n: number | undefined): string =>
+  typeof n === 'number' && Number.isFinite(n)
+    ? `${n.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} G`
+    : '—';
 
 async function callProcedure<T>(procedure: string, params: Record<string, string>): Promise<T | null> {
   const qs = new URLSearchParams(params).toString();
@@ -46,13 +74,30 @@ async function callProcedure<T>(procedure: string, params: Record<string, string
   return (json?.result?.data as T) ?? null;
 }
 
+async function resolveUserId(input: string): Promise<string | null> {
+  const idMatch = input.match(ID_REGEX);
+  if (idMatch) return idMatch[1].toLowerCase();
+
+  const search = await callProcedure<{ userIds?: string[] }>('search.searchAnything', {
+    searchText: input.trim(),
+  });
+  const first = search?.userIds?.[0];
+  return typeof first === 'string' && first.length > 0 ? first.toLowerCase() : null;
+}
+
 function flagEmoji(code?: string): string {
   if (!code || code.length !== 2) return '';
   const upper = code.toUpperCase();
   return String.fromCodePoint(...[...upper].map((c) => 0x1f1e6 + (c.charCodeAt(0) - 65)));
 }
 
-function buildEmbed(p: WareraProfile, country: CountryInfo | null, mu: MuInfo | null) {
+function buildEmbed(
+  p: WareraProfile,
+  country: CountryInfo | null,
+  mu: MuInfo | null,
+  delta: SnapshotDelta | null,
+  baselineDate: string | null,
+) {
   const wealth = p.rankings?.userWealth;
   const damage = p.rankings?.userDamages;
   const weekly = p.rankings?.weeklyUserDamages;
@@ -64,24 +109,47 @@ function buildEmbed(p: WareraProfile, country: CountryInfo | null, mu: MuInfo | 
       : '—';
   const muName = mu?.name || (p.mu ? `\`${p.mu.slice(0, 8)}…\`` : '—');
 
-  return {
+  const deltaLine = (diff: number | null, format: (n: number) => string): string => {
+    if (diff === null) return '_baseline disimpan, delta besok_';
+    return `${trendDot(diff)} ${format(diff)} ${delta?.label ?? ''}`.trim();
+  };
+
+  const damageValue = `${nl(damage?.value)}\n${deltaLine(delta?.damages ?? null, fmtSignedInt)}`;
+  const wealthValue = `${money(wealth?.value)}\n${deltaLine(delta?.wealth ?? null, fmtSignedMoney)}`;
+
+  const rankDamage = damage?.rank
+    ? `#${nl(damage.rank)}${delta?.rankDamages != null ? ` ${trendDot(delta.rankDamages)} ${fmtSignedInt(delta.rankDamages)}` : ''}`
+    : '—';
+  const rankWealth = wealth?.rank
+    ? `#${nl(wealth.rank)}${delta?.rankWealth != null ? ` ${trendDot(delta.rankWealth)} ${fmtSignedInt(delta.rankWealth)}` : ''}`
+    : '—';
+
+  const embed: any = {
     color: p.isActive ? 0x22c55e : 0x64748b,
     title: p.username || p._id,
     url: `https://app.warera.io/user/${p._id}`,
     thumbnail: p.avatarUrl ? { url: p.avatarUrl } : undefined,
-    footer: { text: `ID: ${p._id}` },
+    footer: { text: `ID: ${p._id}${baselineDate ? ` · baseline ${baselineDate}` : ''}` },
     fields: [
-      { name: 'Level', value: `${fmt(p.leveling?.level)}${Number(p.leveling?.prestigeLevel) > 0 ? ` (P${p.leveling?.prestigeLevel})` : ''}`, inline: true },
-      { name: 'Militer', value: fmt(p.militaryRank), inline: true },
+      { name: 'Level', value: `${nl(p.leveling?.level)}${Number(p.leveling?.prestigeLevel) > 0 ? ` (P${p.leveling?.prestigeLevel})` : ''}`, inline: true },
+      { name: 'Militer', value: nl(p.militaryRank), inline: true },
       { name: 'Status', value: p.isActive ? 'Aktif' : 'Tidak aktif', inline: true },
-      { name: 'Damage total', value: `${fmt(damage?.value)}${damage?.rank ? ` · #${fmt(damage.rank)}` : ''}`, inline: true },
-      { name: 'Damage mingguan', value: `${fmt(weekly?.value)}${weekly?.rank ? ` · #${fmt(weekly.rank)}` : ''}`, inline: true },
-      { name: 'Wealth', value: `${fmt(wealth?.value)}${wealth?.rank ? ` · #${fmt(wealth.rank)}` : ''}`, inline: true },
+      { name: 'Total Damage', value: damageValue, inline: true },
+      { name: 'Rank Damage', value: rankDamage, inline: true },
+      { name: 'Damage mingguan', value: `${nl(weekly?.value)}${weekly?.rank ? ` · #${nl(weekly.rank)}` : ''}`, inline: true },
+      { name: 'Total Wealth', value: wealthValue, inline: true },
+      { name: 'Rank Wealth', value: rankWealth, inline: true },
       { name: 'Negara', value: countryName, inline: true },
       { name: 'MU', value: muName, inline: true },
       { name: 'Premium', value: p.infos?.isPremium ? 'Ya' : 'Tidak', inline: true },
     ],
   };
+
+  if (SHOW_IDS) {
+    embed.fields.push({ name: 'Debug', value: `country:${p.country || '-'} mu:${p.mu || '-'}`, inline: false });
+  }
+
+  return embed;
 }
 
 function getOption(interaction: any, name: string): string | null {
@@ -105,14 +173,20 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
   const token = interaction.token;
 
   try {
-    const raw = getOption(interaction, 'link');
-    const match = raw ? raw.match(ID_REGEX) : null;
-    if (!match) {
-      await editFollowup(appId, token, { content: 'Link/ID tidak valid.' });
+    const raw = getOption(interaction, 'username') ?? getOption(interaction, 'user');
+    if (!raw || !raw.trim()) {
+      await editFollowup(appId, token, { content: 'Isi username, ID, atau link WarEra.' });
       return;
     }
 
-    const userId = match[1].toLowerCase();
+    const userId = await resolveUserId(raw);
+    if (!userId) {
+      await editFollowup(appId, token, {
+        content: `User \`${raw.trim()}\` tidak ditemukan.`,
+      });
+      return;
+    }
+
     const profile = await callProcedure<WareraProfile>('user.getUserLite', { userId });
     if (!profile || !profile._id) {
       await editFollowup(appId, token, { content: 'Profil tidak ditemukan.' });
@@ -124,8 +198,23 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
       profile.mu ? callProcedure<MuInfo>('mu.getById', { muId: profile.mu }) : Promise.resolve(null),
     ]);
 
-    await editFollowup(appId, token, { embeds: [buildEmbed(profile, country, mu)] });
+    const current = {
+      damages: Number(profile.rankings?.userDamages?.value ?? 0),
+      wealth: Number(profile.rankings?.userWealth?.value ?? 0),
+      rankDamages: Number(profile.rankings?.userDamages?.rank ?? 0),
+      rankWealth: Number(profile.rankings?.userWealth?.rank ?? 0),
+    };
+
+    const today = utcToday();
+    const baseline = await getLatestBaseline(env.DB, profile._id, today);
+    const delta = computeDelta(current, baseline, today);
+    await upsertToday(env.DB, profile._id, today, current);
+
+    await editFollowup(appId, token, {
+      embeds: [buildEmbed(profile, country, mu, delta, baseline?.snapshot_date ?? null)],
+    });
   } catch (e: any) {
+    console.log(`[DISCORD] handleProfil error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil data profil.' });
   }
 }
@@ -153,6 +242,13 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     if (interaction.data?.name === 'profil') {
       context.waitUntil(handleProfil(interaction, env));
       return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+    }
+    if (interaction.data?.name === 'order') {
+      // TODO: Implementasi logika /order
+      return Response.json({
+        type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+        data: { content: 'Fitur /order sedang dalam pengembangan.' }
+      });
     }
   }
 

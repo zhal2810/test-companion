@@ -74,6 +74,38 @@ function fmtNumber(value: number): string {
   return value.toLocaleString('id-ID');
 }
 
+interface SnapshotDelta {
+  damages: number | null;
+  wealth: number | null;
+  rankDamages: number | null;
+  rankWealth: number | null;
+  label: string;
+}
+
+function fmtSignedInt(diff: number): string {
+  const rounded = Math.round(diff);
+  if (rounded === 0) return '±0';
+  return `${rounded > 0 ? '+' : '−'}${Math.abs(rounded).toLocaleString('id-ID')}`;
+}
+
+function fmtSignedMoney(diff: number): string {
+  if (Math.abs(diff) < 0.005) return '±0';
+  return `${diff > 0 ? '+' : '−'}${Math.abs(diff).toLocaleString('id-ID', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function trendClass(diff: number | null | undefined): string {
+  if (diff == null || diff === 0) return 'text-slate-500';
+  return diff > 0 ? 'text-emerald-400' : 'text-rose-400';
+}
+
+function rankClass(diff: number | null | undefined): string {
+  if (diff == null || diff === 0) return 'text-emerald-400';
+  return diff > 0 ? 'text-emerald-400' : 'text-rose-400';
+}
+
 export default function SayaProfile({ config }: SayaProfileProps) {
   const ownUserId = String(config?.userId || '');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -83,6 +115,7 @@ export default function SayaProfile({ config }: SayaProfileProps) {
   const [loading, setLoading] = useState(false);
   const [country, setCountry] = useState<{ name: string; code: string } | null>(null);
   const [muName, setMuName] = useState<string | null>(null);
+  const [snapDelta, setSnapDelta] = useState<SnapshotDelta | null>(null);
 
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -167,6 +200,28 @@ export default function SayaProfile({ config }: SayaProfileProps) {
     });
     return () => { cancelled = true; };
   }, [profile?.mu]);
+
+  // Snapshot harian: simpan nilai hari ini + ambil delta vs baseline sebelumnya.
+  useEffect(() => {
+    const p = profile;
+    if (!p?.userId) { setSnapDelta(null); return; }
+    let cancelled = false;
+    const params = new URLSearchParams({
+      userId: p.userId,
+      damages: String(p.rankDamageValue || 0),
+      wealth: String(p.rankWealthValue || 0),
+      rankDamage: String(p.rankDamageGlobal || 0),
+      rankWealth: String(p.rankWealthGlobal || 0),
+    });
+    fetch(`/api/tracker/profile-snapshot?${params.toString()}`)
+      .then((res) => (res.ok ? res.json() : null) as Promise<any>)
+      .then((json: any) => {
+        if (cancelled) return;
+        setSnapDelta(json?.data?.delta ?? null);
+      })
+      .catch(() => { if (!cancelled) setSnapDelta(null); });
+    return () => { cancelled = true; };
+  }, [profile]);
 
   const pickProfile = (row: UserSearchResult) => {
     setSelectedId(row.userId);
@@ -357,11 +412,19 @@ export default function SayaProfile({ config }: SayaProfileProps) {
               <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
                 <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Damage Value</div>
                 <div className="text-base font-black font-mono text-white mt-1">{fmtNumber(profile?.rankDamageValue || 0)}</div>
+                <div className={`text-[10px] font-bold font-mono mt-0.5 ${trendClass(snapDelta?.damages)}`}>
+                  {snapDelta?.damages != null
+                    ? `${fmtSignedInt(snapDelta.damages)} ${snapDelta.label}`
+                    : 'baseline disimpan, delta besok'}
+                </div>
               </div>
               <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
                 <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Rank Damage Global</div>
-                <div className="text-base font-black font-mono text-emerald-400 mt-1">
+                <div className={`text-base font-black font-mono mt-1 ${rankClass(snapDelta?.rankDamages)}`}>
                   {profile?.rankDamageGlobal ? `#${fmtNumber(profile.rankDamageGlobal)}` : '—'}
+                  {snapDelta?.rankDamages != null && snapDelta.rankDamages !== 0 && (
+                    <span className="text-[10px] ml-1 font-bold">({fmtSignedInt(snapDelta.rankDamages)})</span>
+                  )}
                 </div>
               </div>
               <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
@@ -387,11 +450,19 @@ export default function SayaProfile({ config }: SayaProfileProps) {
               <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
                 <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Wealth</div>
                 <div className="text-base font-black font-mono text-white mt-1">{fmtNumber(profile?.rankWealthValue || 0)}</div>
+                <div className={`text-[10px] font-bold font-mono mt-0.5 ${trendClass(snapDelta?.wealth)}`}>
+                  {snapDelta?.wealth != null
+                    ? `${fmtSignedMoney(snapDelta.wealth)} ${snapDelta.label}`
+                    : 'baseline disimpan, delta besok'}
+                </div>
               </div>
               <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
                 <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Rank Wealth Global</div>
-                <div className="text-base font-black font-mono text-emerald-400 mt-1">
+                <div className={`text-base font-black font-mono mt-1 ${rankClass(snapDelta?.rankWealth)}`}>
                   {profile?.rankWealthGlobal ? `#${fmtNumber(profile.rankWealthGlobal)}` : '—'}
+                  {snapDelta?.rankWealth != null && snapDelta.rankWealth !== 0 && (
+                    <span className="text-[10px] ml-1 font-bold">({fmtSignedInt(snapDelta.rankWealth)})</span>
+                  )}
                 </div>
               </div>
               <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
