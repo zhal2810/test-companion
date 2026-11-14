@@ -59,6 +59,21 @@ async function fetchLiveRegionMap(): Promise<Record<string, any>> {
   }
 }
 
+async function fetchLiveDiplomacy(countryId: string) {
+  try {
+    const res = await fetch(`${WARERA_API2}/countryDiplomacy.getByCountry`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ countryId }),
+    });
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    return json?.result?.data || json?.data || null;
+  } catch {
+    return null;
+  }
+}
+
 async function fetchLiveParty(partyId: string) {
   try {
     const res = await fetch(`${WARERA_API2}/party.getById`, {
@@ -235,9 +250,10 @@ export const onRequestGet: PagesFunction = async (context) => {
       }
     }
     const rulingPartyData = countryInfo?.ruling_party ? await fetchLiveParty(countryInfo.ruling_party) : null;
+    const diplomacyData = await fetchLiveDiplomacy(countryId);
 
     return Response.json(
-      { success: true, data: { countryId, regions, resources, alliance: allianceData, rulingParty: rulingPartyData } },
+      { success: true, data: { countryId, regions, resources, alliance: allianceData, rulingParty: rulingPartyData, diplomacy: diplomacyData } },
       { headers: { 'Content-Type': 'application/json', ...headers, 'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}, s-maxage=${CACHE_TTL_SECONDS}` } },
     );
   } catch (err: any) {

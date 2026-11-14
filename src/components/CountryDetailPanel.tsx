@@ -6,6 +6,7 @@ import { logger } from '../core/logger';
 import CountryFlag from './countries/CountryFlag';
 import TrackingPanel from './TrackingPanel';
 
+
 const INDONESIA_COUNTRY_ID = '6813b6d546e731854c7ac829';
 import { fmtCompact, fmtDate, fmtInt, fmtNum, slugify } from './countries/format';
 import type { CountryEntry, CountryRanking, CountryResource, RegionRow } from './countries/types';
@@ -120,6 +121,7 @@ export default function CountryDetailPanel() {
   const [liveResources, setLiveResources] = useState<CountryResource[]>([]);
   const [liveAlliance, setLiveAlliance] = useState<any | null>(null);
   const [liveParty, setLiveParty] = useState<any | null>(null);
+  const [liveDiplomacy, setLiveDiplomacy] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -141,7 +143,7 @@ export default function CountryDetailPanel() {
       setCountries(Array.isArray(countryResult.data.countries) ? countryResult.data.countries : []);
 
       if (countryId) {
-        const regionResult = await getCountryRegions<{ regions?: RegionRow[]; resources?: CountryResource[]; alliance?: any; rulingParty?: any }>(countryId);
+        const regionResult = await getCountryRegions<{ regions?: RegionRow[]; resources?: CountryResource[]; alliance?: any; rulingParty?: any; diplomacy?: any }>(countryId);
         if (cancelled) return;
         if (!regionResult.success) {
           logger.warn('API_REQUEST', 'load country regions failed', regionResult.details);
@@ -154,6 +156,7 @@ export default function CountryDetailPanel() {
           setLiveResources(Array.isArray(regionResult.data.resources) ? regionResult.data.resources : []);
           setLiveAlliance(regionResult.data.alliance || null);
           setLiveParty(regionResult.data.rulingParty || null);
+          setLiveDiplomacy(regionResult.data.diplomacy || null);
         }
       }
       setLoading(false);
@@ -218,6 +221,7 @@ export default function CountryDetailPanel() {
     ? liveResources
     : (Array.isArray(country.resources) ? country.resources : []);
   const orgs = Array.isArray(country.orgs) ? country.orgs : [];
+  
 
   return (
     <div className="max-w-7xl mx-auto space-y-3">
@@ -363,20 +367,55 @@ export default function CountryDetailPanel() {
 
       <Section title="Diplomasi" icon={<Swords className="w-3.5 h-3.5 text-rose-400" />}>
         <div className="space-y-2 text-[11px]">
-          <div>
-            <span className="text-slate-500">Musuh: </span>
-            {country.enemy ? (
-              <span className="inline-flex items-center gap-1 text-rose-300 font-bold"><CountryFlag code={country.enemy.code} name={country.enemy.name || ''} />{refLabel(country.enemy)}</span>
-            ) : <span className="text-slate-600">—</span>}
-          </div>
-          <div>
-            <span className="text-slate-500">Defensive pacts ({pacts.length}): </span>
-            {pacts.length ? pacts.map((pact) => (
-              <span key={pact.id} className="inline-flex items-center gap-1 mr-1 mb-1 bg-slate-900 border border-slate-800/50 rounded-full px-2 py-0.5 text-slate-300">
-                <CountryFlag code={pact.code} name={pact.name || ''} />{refLabel(pact)}
-              </span>
-            )) : <span className="text-slate-600">—</span>}
-          </div>
+          {liveDiplomacy ? (
+            <div className="space-y-3">
+              {liveDiplomacy.swornEnemy && (
+                <div className="bg-rose-950/10 border border-rose-500/20 rounded-lg p-2">
+                  <div className="text-[9px] font-bold text-rose-400 uppercase mb-1">Musuh</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 text-rose-300 font-bold">
+                      <CountryFlag code={countries.find(c => c.id === liveDiplomacy.swornEnemy.enemy)?.code} name={countries.find(c => c.id === liveDiplomacy.swornEnemy.enemy)?.name || ''} />
+                      {countries.find(c => c.id === liveDiplomacy.swornEnemy.enemy)?.name || String(liveDiplomacy.swornEnemy.enemy).slice(0, 8)}
+                    </span>
+                    <span className="text-[10px] font-mono text-rose-400">+{liveDiplomacy.swornEnemy.bonusPercent}%</span>
+                  </div>
+                </div>
+              )}
+              <div>
+                <span className="text-slate-500">Defensive pacts ({liveDiplomacy.defensivePacts.length}): </span>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {liveDiplomacy.defensivePacts.map((p: any) => {
+                    const partner = countries.find(c => c.id === p.partner);
+                    return (
+                      <span key={p.partner} className="inline-flex items-center gap-1 bg-slate-900 border border-slate-800/50 rounded-full px-2 py-0.5 text-slate-300">
+                        <CountryFlag code={partner?.code} name={partner?.name || ''} />
+                        {partner?.name || String(p.partner).slice(0, 8)}
+                        <span className="text-[9px] font-mono text-emerald-400">+{p.bonusPercent}%</span>
+                        {p.damagesDealt > 0 && <span className="text-[9px] font-mono text-slate-500">DMG {fmtCompact(p.damagesDealt)}</span>}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div>
+                <span className="text-slate-500">Musuh: </span>
+                {country.enemy ? (
+                  <span className="inline-flex items-center gap-1 text-rose-300 font-bold"><CountryFlag code={country.enemy.code} name={country.enemy.name || ''} />{refLabel(country.enemy)}</span>
+                ) : <span className="text-slate-600">—</span>}
+              </div>
+              <div>
+                <span className="text-slate-500">Defensive pacts ({pacts.length}): </span>
+                {pacts.length ? pacts.map((pact) => (
+                  <span key={pact.id} className="inline-flex items-center gap-1 mr-1 mb-1 bg-slate-900 border border-slate-800/50 rounded-full px-2 py-0.5 text-slate-300">
+                    <CountryFlag code={pact.code} name={pact.name || ''} />{refLabel(pact)}
+                  </span>
+                )) : <span className="text-slate-600">—</span>}
+              </div>
+            </>
+          )}
           <div>
             <span className="text-slate-500">Wars with ({warsWith.length}): </span>
             {warsWith.length ? warsWith.map((target) => (
@@ -389,7 +428,7 @@ export default function CountryDetailPanel() {
         </div>
       </Section>
 
-      <Section title="Internal" icon={<Landmark className="w-3.5 h-3.5 text-slate-400" />}>
+      <Section title="Partai Berkuasa" icon={<Landmark className="w-3.5 h-3.5 text-slate-400" />}>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
           <div className="bg-slate-900/40 border border-slate-800/50 rounded-lg p-2 space-y-1">
             <div>
@@ -402,14 +441,11 @@ export default function CountryDetailPanel() {
               ) : <span className="font-mono text-slate-300">{country.rulingParty || '—'}</span>}
             </div>
             {liveParty?.description && <div className="text-[10px] text-slate-400 italic">"{liveParty.description}"</div>}
-            <div><span className="text-slate-500">Scheme: </span><span className="font-mono text-slate-300">{country.scheme || '—'}</span></div>
-            <div><span className="text-slate-500">Map accent: </span><span className="font-mono text-slate-300">{country.mapAccent || '—'}</span></div>
-            <div><span className="text-slate-500">Org count: </span><span className="font-mono text-slate-300">{orgs.length}</span></div>
+            <div className="text-[10px] text-slate-400">Leader: {liveParty?.leader || '—'}</div>
+            <div className="text-[10px] text-slate-400">congressList: {liveParty?.congressList ? fmtDate(liveParty.congressList) : '—'}</div>
+      
           </div>
-          <div className="bg-slate-900/40 border border-slate-800/50 rounded-lg p-2 space-y-1">
-            <div className="text-slate-500">Unrest</div>
-            <pre className="text-[9px] font-mono text-slate-300 whitespace-pre-wrap break-words">{country.unrest ? JSON.stringify(country.unrest, null, 2) : '—'}</pre>
-          </div>
+          
         </div>
       </Section>
 
