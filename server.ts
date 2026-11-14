@@ -3237,13 +3237,155 @@ app.get('/api/tracker/state-costs', async (req, res) => {
   app.get('/api/tracker/country-regions', async (req, res) => {
     const sbUrl = SB_CORE_URL;
     const sbKey = SB_CORE_KEY;
-    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     const countryId = String(req.query.countryId || '').trim();
     if (!countryId) return res.status(400).json({ success: false, error: 'countryId wajib diisi' });
+    const W2 = 'https://api2.warera.io/trpc';
+    const trpc = async (proc: string, body: any) => {
+      try {
+        const r = await fetch(`${W2}/${proc}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify(body),
+        });
+        if (!r.ok) return null;
+        const j: any = await r.json();
+        return j?.result?.data || j?.data || null;
+      } catch {
+        return null;
+      }
+    };
+    const num = (v: any) => (Number.isFinite(Number(v)) ? Number(v) : null);
+    const normalizeLiveRegion = (r: any) => {
+      const upgrades = r?.upgradesV2?.upgrades || {};
+      return {
+        region_id: String(r?._id || r?.id || ''),
+        code: r?.code ?? null,
+        name: r?.name ?? null,
+        country_id: r?.country ?? null,
+        country_code: r?.countryCode ?? null,
+        development: num(r?.development),
+        base_development: num(r?.baseDevelopment),
+        deposit_type: r?.strategicResource ?? null,
+        deposit_bonus_percent: null,
+        current_population: num(r?.currentPopulation) ?? 0,
+        population: num(r?.population) ?? 0,
+        residents: num(r?.residents) ?? 0,
+        company_count: num(r?.companyCount) ?? 0,
+        employee_count: num(r?.employeeCount) ?? 0,
+        lvl_base: num(upgrades?.base?.level) ?? 0,
+        lvl_bunker: num(upgrades?.bunker?.level) ?? 0,
+        lvl_pacification_center: num(upgrades?.pacificationCenter?.level) ?? 0,
+        has_active_battle: Boolean(r?.hasActiveBattle),
+        main_city: r?.mainCity ?? null,
+        biome: r?.biome ?? null,
+        climate: r?.climate ?? null,
+        resistance: num(r?.resistance),
+        resistance_max: num(r?.resistanceMax),
+        is_capital: Boolean(r?.isCapital),
+        is_linked_to_capital: Boolean(r?.isLinkedToCapital),
+        income: r?.income ?? null,
+        last_ownership_change_at: r?.dates?.lastOwnershipChangeAt ?? null,
+        raw: r,
+      };
+    };
     try {
-      const regions = await sbDev(sbUrl, sbKey, `regions?country_id=eq.${encodeURIComponent(countryId)}&select=region_id,code,name,development,base_development,deposit_type,deposit_bonus_percent,current_population,lvl_base,lvl_bunker,lvl_pacification_center,has_active_battle&order=development.desc&limit=200`).catch(() => []);
+      const [dbRegions, liveMap, countryRows] = await Promise.all([
+        sbDev(sbUrl, sbKey, `regions?country_id=eq.${encodeURIComponent(countryId)}&select=region_id,code,name,development,base_development,deposit_type,deposit_bonus_percent,current_population,lvl_base,lvl_bunker,lvl_pacification_center,has_active_battle&order=development.desc&limit=200`).catch(() => []),
+        trpc('region.getRegionsObject', {}),
+        sbDev(sbUrl, sbKey, `countries?country_id=eq.${encodeURIComponent(countryId)}&select=alliance_id,ruling_party`).catch(() => []),
+      ]);
+      const map: Record<string, any> = liveMap && typeof liveMap === 'object' ? liveMap : {};
+
+      let regions: any[] = Array.isArray(dbRegions) ? dbRegions : [];
+      if (regions.length === 0) {
+        regions = Object.values(map)
+          .filter((r: any) => String(r?.country || '') === countryId)
+          .map(normalizeLiveRegion)
+          .sort((a: any, b: any) => (Number(b.development) || 0) - (Number(a.development) || 0));
+      } else {
+        regions = regions.map((row: any) => {
+          if (row?.income) return row;
+          const live = map[String(row?.region_id || '')];
+          return live?.income ? { ...row, income: live.income } : row;
+        });
+      }
+
+      const sr = await trpc('country.getStrategicResourceBonuses', { countryId });
+      const resources = Object.entries(sr?.regionIds || {})
+        .map(([name, ids]) => ({
+          name,
+          regions: (Array.isArray(ids) ? ids : []).map((id: string) => ({
+            id,
+            name: map[id]?.name || map[id]?.code || null,
+          })),
+        }))
+        .filter((r) => r.regions.length > 0)
+        .sort((a, b) => a.name.localeCompare(b.name));
+
+      const info: any = Array.isArray(countryRows) ? countryRows[0] : null;
+
+      let alliance: any = null;
+      if (info?.alliance_id) {
+        const a = await trpc('alliance.getById', { allianceId: info.alliance_id });
+        if (a) {
+          const members = Array.isArray(a.memberCountries)
+            ? a.memberCountries.map((m: any) => ({
+                id: String(m.country || ''),
+                coreDevelopment: Number(m.coreDevelopment) || null,
+                averageDevelopment: Number(m.averageDevelopment) || null,
+                suspended: Boolean(m.suspended),
+              }))
+            : [];
+          const devs = members.map((m: any) => Number(m.averageDevelopment)).filter((n: number) => Number.isFinite(n) && n > 0);
+          alliance = {
+            id: String(a._id || info.alliance_id),
+            name: String(a.name || ''),
+            scheme: a.scheme || null,
+            mapAccent: a.mapAccent || null,
+            leader: a.leader || null,
+            memberCount: members.length,
+            averageDevelopment: devs.length ? devs.reduce((x: number, y: number) => x + y, 0) / devs.length : null,
+            coreDevelopment: devs.length ? devs.reduce((x: number, y: number) => x + y, 0) : null,
+            members,
+            createdAt: a.createdAt || null,
+            updatedAt: a.updatedAt || null,
+            bonuses: null,
+          };
+          const bonuses = await trpc('alliance.getStrategicResourceBonuses', { allianceId: alliance.id });
+          if (bonuses) alliance = { ...alliance, bonuses };
+        }
+      }
+
+      let rulingParty: any = null;
+      if (info?.ruling_party) {
+        const p = await trpc('party.getById', { partyId: info.ruling_party });
+        if (p) {
+          const congressList: string[] = Array.isArray(p.congressList) ? p.congressList.map(String) : [];
+          const ids = [p.leader, ...congressList].filter(Boolean) as string[];
+          const { batchGetUsers } = await import('./functions/api/_shared/batchUsers');
+          const people = ids.length ? await batchGetUsers(ids).catch(() => new Map()) : new Map();
+          rulingParty = {
+            id: String(p._id || info.ruling_party),
+            name: String(p.name || ''),
+            description: p.description || null,
+            avatarUrl: p.avatarUrl || null,
+            leader: p.leader || null,
+            leaderName: p.leader ? ((people as any).get?.(p.leader)?.username || null) : null,
+            region: p.region || null,
+            congressList,
+            congressListUpdatedAt: p.congressListUpdatedAt || null,
+            memberCount: Array.isArray(p.members) ? p.members.length : null,
+            congress: congressList.map((id: string) => ({ id, name: (people as any).get?.(id)?.username || null })),
+          };
+        }
+      }
+
+      const diplomacy = await trpc('countryDiplomacy.getByCountry', { countryId });
+      const cDetail = await trpc('country.getById', { countryId });
+      const nonAggressionUntil = cDetail?.nonAggressionUntil || null;
+
       res.set('Cache-Control', 'public, max-age=120');
-      res.json({ success: true, data: { countryId, regions } });
+      res.json({ success: true, data: { countryId, regions, resources, alliance, rulingParty, diplomacy, nonAggressionUntil } });
     } catch (err: any) {
       console.error('[Tracker Country Regions Error]', err);
       res.status(502).json({ success: false, error: 'Gagal mengambil region negara' });

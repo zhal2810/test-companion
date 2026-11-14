@@ -122,6 +122,7 @@ export default function CountryDetailPanel() {
   const [liveAlliance, setLiveAlliance] = useState<any | null>(null);
   const [liveParty, setLiveParty] = useState<any | null>(null);
   const [liveDiplomacy, setLiveDiplomacy] = useState<any | null>(null);
+  const [nonAggressionUntil, setNonAggressionUntil] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -157,6 +158,7 @@ export default function CountryDetailPanel() {
           setLiveAlliance(regionResult.data.alliance || null);
           setLiveParty(regionResult.data.rulingParty || null);
           setLiveDiplomacy(regionResult.data.diplomacy || null);
+          setNonAggressionUntil((regionResult.data as any).nonAggressionUntil || null);
         }
       }
       setLoading(false);
@@ -424,7 +426,7 @@ export default function CountryDetailPanel() {
               </span>
             )) : <span className="text-slate-600">—</span>}
           </div>
-          <div className="text-slate-500">Non-aggression until: <span className="font-mono text-slate-300">{fmtDate(country.nonAggressionUntil)}</span></div>
+          <div className="text-slate-500">Non-aggression until: <span className="font-mono text-slate-300">{fmtDate(nonAggressionUntil || country.nonAggressionUntil)}</span></div>
         </div>
       </Section>
 
@@ -441,9 +443,23 @@ export default function CountryDetailPanel() {
               ) : <span className="font-mono text-slate-300">{country.rulingParty || '—'}</span>}
             </div>
             {liveParty?.description && <div className="text-[10px] text-slate-400 italic">"{liveParty.description}"</div>}
-            <div className="text-[10px] text-slate-400">Leader: {liveParty?.leader || '—'}</div>
-            <div className="text-[10px] text-slate-400">congressList: {liveParty?.congressList ? fmtDate(liveParty.congressList) : '—'}</div>
-      
+            <div className="text-[10px] text-slate-400">
+              Leader: <span className="font-mono text-slate-200">{liveParty?.leaderName || (liveParty?.leader ? String(liveParty.leader).slice(0, 8) : '—')}</span>
+              {liveParty?.memberCount != null && <span className="ml-2 text-slate-500">members {liveParty.memberCount}</span>}
+            </div>
+            <div className="text-[10px] text-slate-400">
+              Congress ({Array.isArray(liveParty?.congress) ? liveParty.congress.length : 0}):
+              <div className="flex flex-wrap gap-1 mt-1">
+                {Array.isArray(liveParty?.congress) && liveParty.congress.length ? liveParty.congress.map((m: any) => (
+                  <span key={m.id} title={m.id} className="inline-flex items-center gap-1 bg-slate-950/70 border border-slate-800/50 rounded-full px-1.5 py-0.5 font-mono text-[9px] text-slate-300">
+                    {m.name || String(m.id || '').slice(0, 8)}
+                  </span>
+                )) : <span className="text-slate-600">—</span>}
+              </div>
+            </div>
+            {liveParty?.congressListUpdatedAt && (
+              <div className="text-[9px] text-slate-500 font-mono">congress updated {fmtDate(liveParty.congressListUpdatedAt)}</div>
+            )}
           </div>
           
         </div>

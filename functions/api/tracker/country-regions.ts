@@ -2,6 +2,7 @@
 // Cloudflare Pages Function: regions milik 1 negara (drawer nav Negara).
 // GET /api/tracker/country-regions?countryId=...
 import { getSupabaseCreds, sbSelect } from '../_shared/supabase';
+import { batchGetUsers } from '../_shared/batchUsers';
 
 const WARERA_API2 = 'https://api2.warera.io/trpc';
 
@@ -92,6 +93,9 @@ async function fetchLiveParty(partyId: string) {
       avatarUrl: data.avatarUrl || null,
       leader: data.leader || null,
       region: data.region || null,
+      congressList: Array.isArray(data.congressList) ? data.congressList.map(String) : [],
+      congressListUpdatedAt: data.congressListUpdatedAt || null,
+      memberCount: Array.isArray(data.members) ? data.members.length : null,
     };
   } catch {
     return null;
@@ -150,6 +154,22 @@ async function fetchLiveAlliance(allianceId: string) {
       updatedAt: data.updatedAt || null,
       bonuses: null,
     };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchLiveCountryDetail(countryId: string) {
+  try {
+    const res = await fetch(`${WARERA_API2}/country.getById`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ countryId }),
+    });
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    const data = json?.result?.data || json?.data;
+    return data ? { nonAggressionUntil: data.nonAggressionUntil || null } : null;
   } catch {
     return null;
   }
@@ -250,10 +270,25 @@ export const onRequestGet: PagesFunction = async (context) => {
       }
     }
     const rulingPartyData = countryInfo?.ruling_party ? await fetchLiveParty(countryInfo.ruling_party) : null;
+    let partyOut: any = rulingPartyData;
+    if (rulingPartyData) {
+      const ids = [rulingPartyData.leader, ...(rulingPartyData.congressList || [])].filter(Boolean) as string[];
+      const people = ids.length ? await batchGetUsers(ids).catch(() => new Map()) : new Map();
+      partyOut = {
+        ...rulingPartyData,
+        leaderName: rulingPartyData.leader ? (people.get(rulingPartyData.leader)?.username || null) : null,
+        congress: (rulingPartyData.congressList || []).map((id: string) => ({
+          id,
+          name: people.get(id)?.username || null,
+        })),
+      };
+    }
     const diplomacyData = await fetchLiveDiplomacy(countryId);
+    const countryDetail = await fetchLiveCountryDetail(countryId);
+    const nonAggressionUntil = countryDetail?.nonAggressionUntil || null;
 
     return Response.json(
-      { success: true, data: { countryId, regions, resources, alliance: allianceData, rulingParty: rulingPartyData, diplomacy: diplomacyData } },
+      { success: true, data: { countryId, regions, resources, alliance: allianceData, rulingParty: partyOut, diplomacy: diplomacyData, nonAggressionUntil } },
       { headers: { 'Content-Type': 'application/json', ...headers, 'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}, s-maxage=${CACHE_TTL_SECONDS}` } },
     );
   } catch (err: any) {
