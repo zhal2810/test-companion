@@ -270,7 +270,7 @@ export default function CountryDetailPanel() {
         </div>
       </div>
 
-      <Section title="Aliansi" icon={<user className="w-3.5 h-3.5 text-sky-400" />}>
+      <Section title="Aliansi" icon={<Users className="w-3.5 h-3.5 text-sky-400" />}>
         {liveAlliance ? (
           <>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
