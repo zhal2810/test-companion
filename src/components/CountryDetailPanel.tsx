@@ -154,9 +154,11 @@ export default function CountryDetailPanel() {
   // Backend tracker tidak selalu mengirim field ini — jaga agar halaman tidak blank.
   const pacts = Array.isArray(country.pacts) ? country.pacts : [];
   const warsWith = Array.isArray(country.warsWith) ? country.warsWith : [];
-  const resources = Array.isArray(country.resources) && country.resources.length
-    ? country.resources
-    : liveResources;
+  // Data DB (`specialized_item`) hanya nama resource tanpa daftar region.
+  // Data live dari API resmi sudah lengkap (region per resource) → menangkan itu.
+  const resources = liveResources.length
+    ? liveResources
+    : (Array.isArray(country.resources) ? country.resources : []);
   const orgs = Array.isArray(country.orgs) ? country.orgs : [];
 
   return (
@@ -276,6 +278,12 @@ export default function CountryDetailPanel() {
                       <div className="bg-amber-950/10 border border-amber-500/10 rounded p-1.5">
                         <div className="text-[8px] text-slate-500 uppercase font-bold">Dev Bonus</div>
                         <div className="text-[11px] font-mono font-black text-amber-400">+{liveAlliance.bonuses.bonuses.developmentPercent}%</div>
+                      </div>
+                    )}
+                    {liveAlliance.bonuses.bonuses.productionPercent > 0 && (
+                      <div className="bg-emerald-950/10 border border-emerald-500/10 rounded p-1.5">
+                        <div className="text-[8px] text-slate-500 uppercase font-bold">Production</div>
+                        <div className="text-[11px] font-mono font-black text-emerald-400">+{liveAlliance.bonuses.bonuses.productionPercent}%</div>
                       </div>
                     )}
                   </div>
