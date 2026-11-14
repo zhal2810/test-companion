@@ -247,6 +247,41 @@ export default function CountryDetailPanel() {
                 </span>
               )) : <span className="text-[11px] text-slate-600">Tidak ada anggota.</span>}
             </div>
+
+            {liveAlliance.bonuses && (
+              <div className="mt-4 pt-4 border-t border-slate-800/30 space-y-3">
+                {liveAlliance.bonuses.regionIds && Object.keys(liveAlliance.bonuses.regionIds).length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Alliance Strategic Resources</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {Object.entries(liveAlliance.bonuses.regionIds).map(([res, ids]: [string, any]) => (
+                        <div key={res} className="bg-emerald-950/20 border border-emerald-500/20 rounded px-2 py-1 flex items-center gap-2">
+                          <span className="text-[11px] font-bold text-emerald-400 capitalize">{res}</span>
+                          <span className="text-[9px] font-mono text-emerald-600">{(ids || []).length} region</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                
+                {liveAlliance.bonuses.bonuses && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {Object.entries(liveAlliance.bonuses.bonuses.skills || {}).map(([key, val]) => (
+                      <div key={key} className="bg-sky-950/10 border border-sky-500/10 rounded p-1.5">
+                        <div className="text-[8px] text-slate-500 uppercase font-bold">{key.replace(/([A-Z])/g, ' $1')}</div>
+                        <div className="text-[11px] font-mono font-black text-sky-400">+{String(val)}%</div>
+                      </div>
+                    ))}
+                    {liveAlliance.bonuses.bonuses.developmentPercent > 0 && (
+                      <div className="bg-amber-950/10 border border-amber-500/10 rounded p-1.5">
+                        <div className="text-[8px] text-slate-500 uppercase font-bold">Dev Bonus</div>
+                        <div className="text-[11px] font-mono font-black text-amber-400">+{liveAlliance.bonuses.bonuses.developmentPercent}%</div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </>
         ) : <div className="text-[11px] text-slate-600">Tanpa aliansi.</div>}
       </Section>

@@ -59,6 +59,21 @@ async function fetchLiveRegionMap(): Promise<Record<string, any>> {
   }
 }
 
+async function fetchAllianceBonuses(allianceId: string) {
+  try {
+    const res = await fetch(`${WARERA_API2}/alliance.getStrategicResourceBonuses`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ allianceId }),
+    });
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    return json?.result?.data || null;
+  } catch {
+    return null;
+  }
+}
+
 // Strategic resource satu negara: regionIds per resource dari API resmi,
 // dipetakan ke nama region via region object. Ini yang dipakai halaman negara
 // karena tabel countries tidak menyimpan daftar resource.
@@ -94,6 +109,7 @@ async function fetchLiveAlliance(allianceId: string) {
       members,
       createdAt: data.createdAt || null,
       updatedAt: data.updatedAt || null,
+      bonuses: null,
     };
   } catch {
     return null;
@@ -180,7 +196,13 @@ export const onRequestGet: PagesFunction = async (context) => {
     const resources = await fetchStrategicResources(countryId, liveMap);
     // Fetch live alliance info jika ada alliance_id di country
     const countryInfo = (await sbSelect(creds, 'countries', `country_id=eq.${encodeURIComponent(countryId)}&select=alliance_id`).catch(() => []))[0];
-    const allianceData = countryInfo?.alliance_id ? await fetchLiveAlliance(countryInfo.alliance_id) : null;
+    let allianceData = countryInfo?.alliance_id ? await fetchLiveAlliance(countryInfo.alliance_id) : null;
+    if (allianceData) {
+      const bonuses = await fetchAllianceBonuses(allianceData.id);
+      if (bonuses) {
+        allianceData = { ...allianceData, bonuses };
+      }
+    }
 
     return Response.json(
       { success: true, data: { countryId, regions, resources, alliance: allianceData } },
