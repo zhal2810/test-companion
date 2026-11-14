@@ -27,6 +27,16 @@ function spreadOf(row: BursaRow): number | null {
   return row.bestOffer - row.bestBid;
 }
 
+// Spread sering < 0.01 (harga bursa 3 desimal), jadi jangan pakai formatCompact
+// yang membulatkan 2 desimal -> akan tampil "0" padahal bukan nol.
+function formatSpread(value: number): string {
+  const abs = Math.abs(value);
+  if (abs === 0) return '0';
+  if (abs < 0.001) return value.toFixed(5);
+  if (abs < 1) return value.toFixed(3);
+  return formatCompact(value);
+}
+
 function spreadClass(spread: number | null): string {
   if (spread === null) return 'text-slate-600';
   if (spread < SPREAD_NARROW) return 'text-rose-400';
@@ -103,7 +113,7 @@ export default function MarketTable({ rows, onSelect, onPrefetch }: MarketTableP
                 {row.bestOffer !== null ? formatPrice(row.bestOffer) : '—'}
               </td>
               <td className={`text-center font-mono font-bold ${spreadClass(spread)}`}>
-                {spread !== null ? formatCompact(spread) : '—'}
+                {spread !== null ? formatSpread(spread) : '—'}
               </td>
               <td className="text-center font-mono text-slate-300">{row.buyOrderCount}</td>
               <td className="text-center font-mono text-slate-300">{formatCompact(row.buyQty)}</td>

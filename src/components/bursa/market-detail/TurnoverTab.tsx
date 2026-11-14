@@ -44,6 +44,7 @@ interface TurnoverData {
   topSellers: TurnoverUser[];
   recent: TurnoverTrade[];
   partial: boolean;
+  partialReason: 'page-cap' | 'api-failed' | null;
   scanned: number;
   pages: number;
 }
@@ -147,7 +148,9 @@ export default function TurnoverTab({ itemCode, itemName }: TurnoverTabProps) {
 
       {data.partial && (
         <div className="bg-amber-950/20 border border-amber-500/30 rounded-lg px-3 py-2 text-[10px] text-amber-300">
-          Data terpotong di batas halaman. Angka turnover mungkin belum lengkap.
+          {data.partialReason === 'api-failed'
+            ? 'Sebagian halaman gagal diambil dari API. Angka turnover mungkin kurang dari seharusnya.'
+            : 'Data terpotong di batas halaman. Angka turnover mungkin belum lengkap.'}
         </div>
       )}
 

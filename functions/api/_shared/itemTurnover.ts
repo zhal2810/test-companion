@@ -1,4 +1,4 @@
-import { callApi2OrCommunity } from './api2';
+import { batchApi2 } from './api2';
 import { batchGetUsers } from './batchUsers';
 import { SbCreds, sbUpsert } from './supabase';
 
@@ -44,6 +44,7 @@ export interface ItemTurnoverData {
   topSellers: TurnoverUser[];
   recent: TurnoverTrade[];
   partial: boolean;
+  partialReason: 'page-cap' | 'api-failed' | null;
   scanned: number;
   pages: number;
   nextCursor: string | null;
@@ -112,7 +113,7 @@ function rankUsers(map: Map<string, UserAgg>, sort: 'quantity' | 'money'): Turno
 export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemTurnoverData> {
   const itemCode = String(options.itemCode || '').trim();
   const hours = Math.max(1, Math.min(Number(options.hours) || 24, 168));
-  const maxPages = Math.max(1, Math.min(Number(options.maxPages) || 10, 25));
+  const maxPages = Math.max(1, Math.min(Number(options.maxPages) || 10, 40));
   const limit = Math.max(1, Math.min(Number(options.limit) || 100, 100));
   const timeoutMs = Number(options.timeoutMs) || 10000;
   const now = Date.now();
@@ -124,55 +125,126 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   // API resmi maksimal 100 tx/halaman dan 24 jam item ramai bisa >3.000 tx.
   // Solusi: pecah window jadi beberapa slice waktu, tiap slice mulai dari
   // cursor timestamp sendiri → halaman bisa ditarik PARALEL (cursor date-only).
-  const MAX_SLICES = 8;
-  const sliceMs = Math.max(3, Math.ceil(hours / MAX_SLICES)) * 3600 * 1000;
+  const MAX_SLICES = 48;
+  // 1 slice = 1 halaman per batch. Slice lebih kecil (30 menit) → batch
+  // menutup lebih banyak halaman sekaligus, ronde lebih sedikit.
+  const sliceMs = Math.max(0.5, hours / MAX_SLICES) * 3600 * 1000;
   const sliceEnds: number[] = [];
   for (let end = now; end > fromMs; end -= sliceMs) sliceEnds.push(end);
 
-  const fetchSlice = async (sliceStart: number, sliceEnd: number, isNewest: boolean) => {
-    let cursor: string | null = isNewest ? null : timeCursor(sliceEnd);
-    const out: any[] = [];
-    let pageCount = 0;
-    let hitLimit = false;
-    for (let page = 0; page < maxPages; page++) {
-      const input: Record<string, any> = { itemCode, transactionType: 'trading', limit };
-      if (cursor) input.cursor = cursor;
-      let json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, options.key ?? null, timeoutMs);
-      if (!json) {
-        // Retry sekali — API resmi kadang menolak burst request.
-        json = await callApi2OrCommunity('transaction.getPaginatedTransactions', input, options.key ?? null, timeoutMs);
-      }
-      if (!json) {
-        hitLimit = true;
-        break;
-      }
-      pageCount += 1;
-      const data = json?.result?.data;
-      const items = Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
-      const nextCursor = data?.nextCursor ? String(data.nextCursor) : null;
-      let reached = false;
-      for (const tx of items) {
-        const t = txTime(tx);
-        if (t > 0 && t < sliceStart) { reached = true; break; }
-        if (t > 0 && t > sliceEnd + 60000) continue;
-        out.push(tx);
-      }
-      if (reached || !nextCursor || nextCursor === cursor) break;
-      cursor = nextCursor;
-      if (page === maxPages - 1) hitLimit = true;
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  interface SliceState {
+    start: number;
+    end: number;
+    cursor: string | null;
+    items: any[];
+    pages: number;
+    partial: boolean;
+    failed: boolean;
+    done: boolean;
+  }
+
+  const sliceStates: SliceState[] = sliceEnds.map((end, index) => ({
+    start: Math.max(fromMs, end - sliceMs),
+    end,
+    cursor: index === 0 ? null : timeCursor(end),
+    items: [],
+    pages: 0,
+    partial: false,
+    failed: false,
+    done: false,
+  }));
+
+  // Batch tRPC dihitung SATU request oleh rate limit (500/menit dengan key).
+  // Jadi tarik halaman ke-N semua slice dalam satu batch per ronde — bukan
+  // 8 request paralel per halaman yang gampang kena 429.
+  const applyPage = (slice: SliceState, json: any) => {
+    slice.pages += 1;
+    const data = json?.result?.data;
+    const items = Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
+    const nextCursor = data?.nextCursor ? String(data.nextCursor) : null;
+    let reached = false;
+    for (const tx of items) {
+      const t = txTime(tx);
+      if (t > 0 && t < slice.start) { reached = true; break; }
+      if (t > 0 && t > slice.end + 60000) continue;
+      slice.items.push(tx);
     }
-    return { items: out, pages: pageCount, partial: hitLimit };
+    if (reached || !nextCursor || nextCursor === slice.cursor) {
+      slice.done = true;
+      return;
+    }
+    slice.cursor = nextCursor;
   };
 
-  const slices = await Promise.all(
-    sliceEnds.map(async (end, index) => {
-      try {
-        return await fetchSlice(Math.max(fromMs, end - sliceMs), end, index === 0);
-      } catch {
-        return { items: [] as any[], pages: 0, partial: true };
+  for (let round = 0; round < maxPages; round++) {
+    const active = sliceStates.filter((slice) => !slice.done);
+    if (active.length === 0) break;
+
+    const calls = active.map((slice) => ({
+      procedure: 'transaction.getPaginatedTransactions',
+      input: {
+        itemCode,
+        transactionType: 'trading',
+        limit,
+        ...(slice.cursor ? { cursor: slice.cursor } : {}),
+      },
+    }));
+
+    let results: any[] | null = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const res = await batchApi2(calls, options.key ?? null, timeoutMs);
+      if (res.some((entry) => entry)) { results = res; break; }
+      if (attempt < 2) await sleep(250 * (attempt + 1));
+    }
+
+    if (!results) {
+      for (const slice of active) {
+        slice.failed = true;
+        slice.partial = true;
+        slice.done = true;
       }
-    }),
-  );
+      break;
+    }
+
+    // Batch bisa sukses sebagian: retry sekali untuk slot yang null.
+    const retryIndexes = active.map((_, i) => i).filter((i) => !results![i]);
+    if (retryIndexes.length > 0) {
+      const retryCalls = retryIndexes.map((i) => calls[i]);
+      const retried = await batchApi2(retryCalls, options.key ?? null, timeoutMs);
+      retryIndexes.forEach((originalIndex, k) => {
+        if (retried[k]) results![originalIndex] = retried[k];
+      });
+    }
+
+    active.forEach((slice, i) => {
+      const json = results![i];
+      if (!json) {
+        slice.failed = true;
+        slice.partial = true;
+        slice.done = true;
+        return;
+      }
+      applyPage(slice, json);
+    });
+
+    if (round === maxPages - 1) {
+      for (const slice of active) {
+        if (!slice.done) {
+          slice.partial = true;
+          slice.done = true;
+        }
+      }
+    }
+  }
+
+  const slices = sliceStates.map((slice) => ({
+    items: slice.items,
+    pages: slice.pages,
+    partial: slice.partial,
+    failed: slice.failed,
+  }));
 
   // Semua slice gagal → baru lempar error (UI bisa tampilkan "coba lagi").
   if (slices.every((slice) => slice.pages === 0)) {
@@ -195,7 +267,10 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   merged.sort((a, b) => txTime(b) - txTime(a));
 
   const pages = slices.reduce((sum, slice) => sum + slice.pages, 0);
-  let partial = slices.some((slice) => slice.partial);
+  const apiFailed = slices.some((slice) => slice.failed);
+  const pageCapHit = slices.some((slice) => slice.partial && !slice.failed);
+  const partial = apiFailed || pageCapHit;
+  const partialReason: 'page-cap' | 'api-failed' | null = pageCapHit ? 'page-cap' : apiFailed ? 'api-failed' : null;
 
   const buyerAgg = new Map<string, UserAgg>();
   const sellerAgg = new Map<string, UserAgg>();
@@ -316,6 +391,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
     topSellers: topSellers.map(withUser),
     recent,
     partial,
+    partialReason,
     scanned,
     pages,
     nextCursor: null,
