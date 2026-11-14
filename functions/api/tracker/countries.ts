@@ -37,7 +37,7 @@ export const onRequestGet: PagesFunction = async (context) => {
   }
 
   try {
-    const alCreds = getTableCreds(creds, 'alliances');
+    const alCreds = getTableCreds((context as any)?.env || {}, 'alliances');
     let allianceError: string | null = null;
     const [countries, alliances] = await Promise.all([
       sbSelect(
