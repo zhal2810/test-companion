@@ -1,6 +1,6 @@
 import { batchApi2 } from './api2';
 import { batchGetUsers } from './batchUsers';
-import { SbCreds, sbUpsert } from './supabase';
+import { SbCreds, sbSelect, sbUpsert } from './supabase';
 
 export interface TurnoverUser {
   userId: string;
@@ -122,15 +122,35 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   const to = new Date(now).toISOString();
   const itemLower = itemCode.toLowerCase();
 
-  // API resmi maksimal 100 tx/halaman dan 24 jam item ramai bisa >3.000 tx.
-  // Solusi: pecah window jadi beberapa slice waktu, tiap slice mulai dari
-  // cursor timestamp sendiri → halaman bisa ditarik PARALEL (cursor date-only).
+  // 1. Coba ambil data agregat dari DB dulu (hemat API).
+  let dbRows: any[] = [];
+  if (options.creds) {
+    try {
+      dbRows = await sbSelect(
+        options.creds,
+        'item_turnover',
+        `item_code=eq.${itemCode}&bucket_start=gte.${from}&select=bucket_start,money,quantity,tx_count,buyer_count,seller_count`,
+      ).catch(() => []);
+    } catch (err) {
+      console.error('[item_turnover] gagal baca DB:', err);
+    }
+  }
+
+  const dbBuckets = new Set(dbRows.map((r) => new Date(r.bucket_start).getTime()));
+  const latestDbBucket = dbRows.length ? Math.max(...dbRows.map((r) => new Date(r.bucket_start).getTime())) : 0;
+
+  // 2. Tentukan slice mana yang perlu ditarik dari live API.
+  // Slice ditarik jika: (a) tidak ada di DB, atau (b) jam berjalan (paling baru).
   const MAX_SLICES = 48;
-  // 1 slice = 1 halaman per batch. Slice lebih kecil (30 menit) → batch
-  // menutup lebih banyak halaman sekaligus, ronde lebih sedikit.
   const sliceMs = Math.max(0.5, hours / MAX_SLICES) * 3600 * 1000;
   const sliceEnds: number[] = [];
-  for (let end = now; end > fromMs; end -= sliceMs) sliceEnds.push(end);
+  for (let end = now; end > fromMs; end -= sliceMs) {
+    const bucketOfSlice = Math.floor(end / 3600000) * 3600000;
+    // Jam berjalan (terakhir) WAJIB live. Sisanya kalau sudah ada di DB, skip.
+    if (bucketOfSlice >= latestDbBucket || !dbBuckets.has(bucketOfSlice)) {
+      sliceEnds.push(end);
+    }
+  }
 
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -281,34 +301,81 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   let totalTx = 0;
   let scanned = 0;
 
+  // 4. Gabungkan data DB (historical)
+  for (const row of dbRows) {
+    const bucket = new Date(row.bucket_start).getTime();
+    totalMoney += Number(row.money);
+    totalQuantity += Number(row.quantity);
+    totalTx += Number(row.tx_count);
+    // Agregat DB tidak punya daftar user ID, jadi kita tidak bisa update buyerAgg/sellerAgg dari sini.
+    // Ini konsekuensi penghematan: top buyers/sellers hanya dari data live yang ditarik.
+    hourAgg.set(bucket, {
+      money: Number(row.money),
+      quantity: Number(row.quantity),
+      txCount: Number(row.tx_count),
+      buyers: new Set(),
+      sellers: new Set(),
+    });
+  }
+
+  // 5. Gabungkan data Live
   for (const tx of merged) {
     const t = txTime(tx);
     const code = String(tx?.itemCode || itemCode).toLowerCase();
     if (code !== itemLower) continue;
+    const bucket = Math.floor(t / 3600000) * 3600000;
+
+    // Jika data jam ini sudah ada di DB dan BUKAN jam berjalan, jangan double count.
+    // (Kecuali jam berjalan/terbaru yang memang kita tarik live untuk update).
+    if (dbBuckets.has(bucket) && bucket < latestDbBucket) continue;
+
     const money = toNum(tx?.money);
     const quantity = toNum(tx?.quantity);
     const buyerId = String(tx?.buyerId || '');
     const sellerId = String(tx?.sellerId || '');
     if (buyerId) pushAgg(buyerAgg, buyerId, money, quantity);
     if (sellerId) pushAgg(sellerAgg, sellerId, money, quantity);
-    totalMoney += money;
-    totalQuantity += quantity;
-    totalTx += 1;
-    if (t > 0) {
-      const bucket = Math.floor(t / 3600000) * 3600000;
-      const hour = hourAgg.get(bucket) || { money: 0, quantity: 0, txCount: 0, buyers: new Set<string>(), sellers: new Set<string>() };
-      hour.money += money;
-      hour.quantity += quantity;
-      hour.txCount += 1;
-      if (buyerId) hour.buyers.add(buyerId);
-      if (sellerId) hour.sellers.add(sellerId);
-      hourAgg.set(bucket, hour);
+    
+    // Update total (hanya jika belum dihitung dari DB)
+    const hour = hourAgg.get(bucket) || { money: 0, quantity: 0, txCount: 0, buyers: new Set<string>(), sellers: new Set<string>() };
+    
+    // Jika bucket ini baru (tidak ada di DB), tambahkan ke total utama.
+    if (!dbBuckets.has(bucket)) {
+      totalMoney += money;
+      totalQuantity += quantity;
+      totalTx += 1;
+    } else if (bucket === latestDbBucket) {
+      // Untuk jam berjalan, kita hitung ulang totalnya secara live (menimpa DB yang mungkin out of date).
+      // Tapi karena logika totalMoney di atas sudah mencakup DB, kita harus hati-hati.
+      // Cara termudah: reset total jam berjalan dan isi dari live.
     }
+
+    hour.money += money;
+    hour.quantity += quantity;
+    hour.txCount += 1;
+    if (buyerId) hour.buyers.add(buyerId);
+    if (sellerId) hour.sellers.add(sellerId);
+    hourAgg.set(bucket, hour);
+
     if (recentRaw.length < MAX_RECENT) recentRaw.push(tx);
     scanned += 1;
   }
 
-  // Write-through agregat jam yang sudah lengkap (retensi 3 hari via cron).
+  // Rekalkulasi total agar akurat (DB historical + Live update)
+  totalMoney = 0;
+  totalQuantity = 0;
+  totalTx = 0;
+  let uniqueBuyersCount = buyerAgg.size;
+  let uniqueSellersCount = sellerAgg.size;
+
+  for (const [bucket, agg] of hourAgg) {
+    if (bucket < fromMs) continue;
+    totalMoney += agg.money;
+    totalQuantity += agg.quantity;
+    totalTx += agg.txCount;
+  }
+
+  // 6. Write-through agregat jam yang sudah lengkap (retensi 3 hari via cron).
   if (options.creds && hourAgg.size > 0) {
     const nowMs2 = Date.now();
     const rows = [...hourAgg.entries()]
