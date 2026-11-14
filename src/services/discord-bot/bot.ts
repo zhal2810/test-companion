@@ -50,7 +50,7 @@ function scheduleMessageDeletion(message: Message, botReply: Message): void {
     } catch (err) {
       console.log('Gagal menghapus pesan (pastikan bot punya izin Manage Messages):', err);
     }
-  }, 10000);
+  }, 300000); // 5 menit
 }
   
 function buildEmbed(p: WareraProfile): EmbedBuilder {
