@@ -375,8 +375,59 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
     totalTx += agg.txCount;
   }
 
-  // 6. Write-through agregat jam yang sudah lengkap (retensi 3 hari via cron).
-  if (options.creds && hourAgg.size > 0) {
+  // 6. Write-through agregat user (item_turnover_users)
+  if (options.creds && (buyerAgg.size > 0 || sellerAgg.size > 0)) {
+    const nowMs2 = Date.now();
+    const userRows: any[] = [];
+    
+    // Karena kita perlu per jam (bucket), re-iterate merged tx.
+    const hourUserAgg = new Map<number, Map<string, { bM: number, bQ: number, bT: number, sM: number, sQ: number, sT: number }>>();
+
+    for (const tx of merged) {
+      const t = txTime(tx);
+      const bucket = Math.floor(t / 3600000) * 3600000;
+      const bId = String(tx?.buyerId || '');
+      const sId = String(tx?.sellerId || '');
+      const money = toNum(tx?.money);
+      const quantity = toNum(tx?.quantity);
+      
+      if (bId) {
+        const h = hourUserAgg.get(bucket) || new Map();
+        const u = h.get(bId) || { bM:0, bQ:0, bT:0, sM:0, sQ:0, sT:0 };
+        u.bM += money; u.bQ += quantity; u.bT += 1;
+        h.set(bId, u);
+        hourUserAgg.set(bucket, h);
+      }
+      if (sId) {
+        const h = hourUserAgg.get(bucket) || new Map();
+        const u = h.get(sId) || { bM:0, bQ:0, bT:0, sM:0, sQ:0, sT:0 };
+        u.sM += money; u.sQ += quantity; u.sT += 1;
+        h.set(sId, u);
+        hourUserAgg.set(bucket, h);
+      }
+    }
+
+    for (const [bucket, users] of hourUserAgg) {
+      for (const [userId, agg] of users) {
+        userRows.push({
+          item_code: itemCode,
+          bucket_start: new Date(bucket).toISOString(),
+          user_id: userId,
+          buy_money: agg.bM, buy_quantity: agg.bQ, buy_tx_count: agg.bT,
+          sell_money: agg.sM, sell_quantity: agg.sQ, sell_tx_count: agg.sT,
+          updated_at: new Date(nowMs2).toISOString(),
+        });
+      }
+    }
+
+    if (userRows.length > 0) {
+      try {
+        await sbUpsert(options.creds, 'item_turnover_users', userRows, 'item_code,bucket_start,user_id');
+      } catch (err) {
+        console.error('[item_turnover_users] gagal simpan:', err);
+      }
+    }
+  }
     const nowMs2 = Date.now();
     const rows = [...hourAgg.entries()]
       .filter(([bucket]) => bucket >= fromMs && bucket + 3600000 <= nowMs2 - 60000)
