@@ -192,6 +192,13 @@ export const onRequestGet: PagesFunction = async (context) => {
         .filter((r: any) => String(r?.country || '') === countryId)
         .map(normalizeLiveRegion)
         .sort((a: any, b: any) => (Number(b.development) || 0) - (Number(a.development) || 0));
+    } else {
+      // Tabel `regions` (BIGDATA) tidak menyimpan income → tempel dari data live.
+      regions = regions.map((row: any) => {
+        if (row?.income) return row;
+        const live = liveMap[String(row?.region_id || '')];
+        return live?.income ? { ...row, income: live.income } : row;
+      });
     }
     const resources = await fetchStrategicResources(countryId, liveMap);
     // Fetch live alliance info jika ada alliance_id di country
