@@ -275,7 +275,7 @@ export default function CountryDetailPanel() {
           <>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <StatBox label="Alliance ID" value={String(liveAlliance.id || '').slice(0, 10)} sub={liveAlliance.id} />
-              <StatBox label="Leader" value={liveAlliance.leader ? String(liveAlliance.leader).slice(0, 10) : '—'} sub={liveAlliance.leader || undefined} />
+              <StatBox label="Leader" value={liveAlliance.leaderName ? String(liveAlliance.leaderName).slice(0, 10) : '—'} sub={liveAlliance.leaderName || liveAlliance.leader || undefined} />
               <StatBox label="Dev avg" value={fmtNum(liveAlliance.averageDevelopment)} sub={`core ${fmtNum(liveAlliance.coreDevelopment)}`} />
               <StatBox label="Members" value={fmtInt(liveAlliance.memberCount)} sub={liveAlliance.memberCountries?.[0] ? `core ${fmtNum(liveAlliance.memberCountries[0].coreDevelopment || 0)}` : ''} />
             </div>

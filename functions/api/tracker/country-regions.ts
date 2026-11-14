@@ -268,6 +268,10 @@ export const onRequestGet: PagesFunction = async (context) => {
       if (bonuses) {
         allianceData = { ...allianceData, bonuses };
       }
+      if (allianceData.leader) {
+        const people = await batchGetUsers([allianceData.leader]).catch(() => new Map());
+        allianceData.leaderName = people.get(allianceData.leader)?.username || null;
+      }
     }
     const rulingPartyData = countryInfo?.ruling_party ? await fetchLiveParty(countryInfo.ruling_party) : null;
     let partyOut: any = rulingPartyData;

@@ -3353,6 +3353,11 @@ app.get('/api/tracker/state-costs', async (req, res) => {
           };
           const bonuses = await trpc('alliance.getStrategicResourceBonuses', { allianceId: alliance.id });
           if (bonuses) alliance = { ...alliance, bonuses };
+          if (alliance.leader) {
+            const { batchGetUsers } = await import('./functions/api/_shared/batchUsers');
+            const people = await batchGetUsers([alliance.leader]).catch(() => new Map());
+            alliance.leaderName = (people as any).get?.(alliance.leader)?.username || null;
+          }
         }
       }
 
