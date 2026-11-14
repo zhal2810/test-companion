@@ -27,6 +27,7 @@ export const onRequestOptions: PagesFunction = async ({ request }) =>
 export const onRequestGet: PagesFunction = async (context) => {
   const { request } = context;
   const headers = getCorsHeaders(request);
+  const url = new URL(request.url);
   const creds = getSupabaseCreds((context as any)?.env || {});
   if (!creds) {
     return Response.json(
@@ -36,16 +37,25 @@ export const onRequestGet: PagesFunction = async (context) => {
   }
 
   try {
+    const alCreds = getTableCreds(creds, 'alliances');
+    let allianceError: string | null = null;
     const [countries, alliances] = await Promise.all([
       sbSelect(
         creds,
         'countries',
         'select=country_id,name,code,money,gov_type,tax_income,tax_market,tax_selfwork,income_tax,market_tax,manager_tax,total_income,orgs,production_bonus,specialized_item,enemy,core_development,average_development,current_development,current_population,active_population,active_pop_value,active_pop_rank,damage_value,damage_rank,defensive_pacts,alliance_id,ruling_party,country_wealth,country_wealth_rank,captured_at,updated_at&order=name.asc&limit=250',
       ).catch(() => []),
-      getTableCreds(creds, 'alliances')
-        ? sbSelect(getTableCreds(creds, 'alliances')!, 'alliances', 'select=alliance_id,name,avatar_url,members&limit=100').catch(() => [])
+      alCreds
+        ? sbSelect(alCreds, 'alliances', 'select=alliance_id,name,avatar_url,members&limit=100').catch((e) => {
+            allianceError = String(e).slice(0, 200);
+            return [];
+          })
         : [],
     ]);
+
+    const diag = url.searchParams.has('debug')
+      ? { allianceRows: alliances.length, allianceError, hasAllianceCreds: !!alCreds }
+      : undefined;
 
     let snaps: any[] = [];
     try {
@@ -150,7 +160,15 @@ export const onRequestGet: PagesFunction = async (context) => {
     });
 
     return Response.json(
-      { success: true, data: { countries: out, prevDay: days[1] || null, fetchedAt: new Date().toISOString() } },
+      {
+        success: true,
+        data: {
+          countries: out,
+          prevDay: days[1] || null,
+          fetchedAt: new Date().toISOString(),
+          ...(diag ? { debug: diag } : {}),
+        },
+      },
       { headers: { 'Content-Type': 'application/json', ...headers, 'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}, s-maxage=${CACHE_TTL_SECONDS}` } },
     );
   } catch (err: any) {
