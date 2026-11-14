@@ -34,24 +34,29 @@ select cron.schedule(
   $$
 );
 
--- C3. Snapshot harian negara (pure SQL, sumber tabel countries yang sudah enrich).
-select cron.schedule(
-  'snapshot-countries-daily',
-  '5 0 * * *',
-  $$
-  insert into country_snapshots (
-    country_id, captured_at, wealth, current_population, active_population,
-    average_development, specialized_item, production_bonus, money,
-    core_development, total_income
-  )
-  select
-    country_id, now(), country_wealth, current_population, active_population,
-    average_development, specialized_item, production_bonus, money,
-    core_development, total_income
-  from countries
-  where country_wealth is not null;
-  $$
-);
+-- C3. Snapshot harian negara — DIMATIKAN.
+-- Pemilik snapshot = GitHub Actions `daily-snapshot.yml` (refresh data + snapshot
+-- sekaligus). Kalau cron ini ikut jalan, satu hari bisa punya 2 snapshot yang
+-- hanya berjarak beberapa jam -> delta tab Negara jadi ~0% (tidak ada pertumbuhan).
+-- Kalau mau pakai cron ini sebagai gantinya: aktifkan balik blok ini DAN hapus
+-- step "Snapshot harian countries" dari workflow, jangan dua-duanya.
+-- select cron.schedule(
+--   'snapshot-countries-daily',
+--   '5 0 * * *',
+--   $$
+--   insert into country_snapshots (
+--     country_id, captured_at, wealth, current_population, active_population,
+--     average_development, specialized_item, production_bonus, money,
+--     core_development, total_income
+--   )
+--   select
+--     country_id, now(), country_wealth, current_population, active_population,
+--     average_development, specialized_item, production_bonus, money,
+--     core_development, total_income
+--   from countries
+--   where country_wealth is not null;
+--   $$
+-- );
 
 
 -- ██████████████████████████████████████████████████████████████████████████████
@@ -138,10 +143,8 @@ select cron.schedule(
   'ingest-bursa-5min',
   '*/5 * * * *',
   $$
-  select net.http_post(
-    url := 'https://<APP_BASE_URL>/api/tracker/bursa-ingest?itemCode=' || f.item_code || '&pages=30',
-    headers := '{"Content-Type":"application/json"}'::jsonb,
-    body := '{}'::jsonb
+  select net.http_get(
+    url := 'https://<APP_BASE_URL>/api/tracker/bursa-ingest?itemCode=' || f.item_code || '&pages=30'
   )
   from (
     select item_code from bursa_frontier
@@ -158,10 +161,8 @@ select cron.schedule(
   'ingest-turnover-5min',
   '3-59/5 * * * *',
   $$
-  select net.http_post(
-    url := 'https://<APP_BASE_URL>/api/tracker/item-turnover?itemCode=' || f.item_code || '&hours=6&pages=10',
-    headers := '{"Content-Type": "application/json"}'::jsonb,
-    body := '{}'::jsonb
+  select net.http_get(
+    url := 'https://<APP_BASE_URL>/api/tracker/item-turnover?itemCode=' || f.item_code || '&hours=6&pages=10'
   )
   from (
     select bf.item_code
@@ -194,10 +195,8 @@ select cron.schedule(
   'ingest-tax-5min',
   '2-59/5 * * * *',
   $$
-  select net.http_post(
-    url := 'https://<APP_BASE_URL>/api/tracker/market-tax?countryId=' || c.country_id,
-    headers := '{"Content-Type": "application/json"}'::jsonb,
-    body := '{}'::jsonb
+  select net.http_get(
+    url := 'https://<APP_BASE_URL>/api/tracker/market-tax?countryId=' || c.country_id
   )
   from (
     select country_id from countries order by updated_at asc limit 1
@@ -210,10 +209,8 @@ select cron.schedule(
   'ingest-countries-daily',
   '0 3 * * *',
   $$
-  select net.http_post(
-    url := 'https://<APP_BASE_URL>/api/tracker/countries',
-    headers := '{"Content-Type": "application/json"}'::jsonb,
-    body := '{}'::jsonb
+  select net.http_get(
+    url := 'https://<APP_BASE_URL>/api/tracker/countries'
   );
   $$
 );

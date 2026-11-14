@@ -70,3 +70,17 @@ jobs:
 
       - name: Snapshot harian countries
         run: npx tsx scripts/snapshot-countries.ts
+
+      - name: Verifikasi snapshot hari ini
+        run: |
+          today=$(date -u +%F)
+          count=$(curl -s -I "$SUPABASE_CORE_URL/rest/v1/country_snapshots?select=country_id&captured_at=gte.${today}" \
+            -H "apikey: $SUPABASE_CORE_SERVICE_KEY" \
+            -H "Authorization: Bearer $SUPABASE_CORE_SERVICE_KEY" \
+            -H "Prefer: count=exact" \
+            | tr -d '\r' | awk -F/ '/^content-range:/ {print $2}')
+          echo "snapshot $today: ${count:-0} negara"
+          if [ "${count:-0}" -lt 150 ]; then
+            echo "::error::snapshot hari ini kosong/parsial ($count baris)"
+            exit 1
+          fi
