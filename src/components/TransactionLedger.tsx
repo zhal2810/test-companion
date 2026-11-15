@@ -4,7 +4,6 @@ import { FileText, TrendingUp, Wallet } from 'lucide-react';
 import CurrencyIcon from './CurrencyIcon';
 import ItemIcon from './ItemIcon';
 import { GAME_ITEMS } from '../data/gameConfig';
-import { calculateLedger, type LedgerEntityMode, type LedgerItemTotal } from '../../functions/api/_shared/ledger';
 import type { PublicTradingOrders } from '../services/warera/transactionService';
 import { getCountryMap, flagImgUrl, isoForCountry, type CountryInfo } from '../utils/countryFlag';
 
@@ -23,6 +22,11 @@ function formatPrice(value: number): string {
   return parseFloat(value.toFixed(3)).toString();
 }
 
+function num(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : NaN;
+}
+
 /** Format gold dalam ribuan (K), mis. 123456 -> 123.5K. */
 function formatK(value: number): string {
   if (value === null || value === undefined || isNaN(value)) return '0K';
@@ -30,6 +34,205 @@ function formatK(value: number): string {
   const abs = Math.abs(k);
   const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : 2;
   return `${k.toFixed(digits).replace(/\.0+$/, '')}K`;
+}
+
+type LedgerEntityMode = 'personal' | 'mu' | 'country' | 'party';
+
+/** ID entitas (MU/negara/partai) di sisi user pada satu transaksi. */
+function sideEntity(tx: any, userId: string) {
+  const isBuyer = tx?.buyerId === userId;
+  const isSeller = tx?.sellerId === userId;
+  return {
+    isBuyer,
+    isSeller,
+    country: String((isBuyer ? tx?.buyerCountryId : isSeller ? tx?.sellerCountryId : '') || ''),
+    mu: String((isBuyer ? tx?.buyerMuId : isSeller ? tx?.sellerMuId : '') || ''),
+    party: String((isBuyer ? tx?.buyerPartyId : isSeller ? tx?.sellerPartyId : '') || ''),
+  };
+}
+
+/** Cocokkan transaksi dengan mode entitas (hanya sisi user yang dicek). */
+function matchEntity(tx: any, userId: string, mode: LedgerEntityMode): boolean {
+  const s = sideEntity(tx, userId);
+  if (!s.isBuyer && !s.isSeller) return false;
+  const hasCountry = !!s.country;
+  const hasMu = !!s.mu;
+  const hasParty = !!s.party;
+  if (mode === 'personal') return !hasCountry && !hasMu && !hasParty;
+  if (mode === 'country') return hasCountry;
+  if (mode === 'mu') return hasMu;
+  return hasParty;
+}
+
+interface LedgerItemTotal {
+  itemCode: string;
+  buyQty: number;
+  buyMoney: number;
+  sellQty: number;
+  sellMoney: number;
+  profit: number;
+  untrackedQty: number;
+}
+
+interface LedgerResult {
+  rows: any[];
+  items: LedgerItemTotal[];
+  untrackedItems: LedgerItemTotal[];
+  totalRealizedProfit: number;
+  totalInvested: number;
+  untrackedTotalQty: number;
+  /** Total gold keluar untuk beli (in-period). */
+  buyGold: number;
+  /** Total gold masuk dari jual (in-period). */
+  sellGold: number;
+  /** buyGold - sellGold (in-period). Negatif = arus kas masuk. */
+  netGold: number;
+  /** Rentang tanggal transaksi yang termasuk periode. */
+  firstAt: number | null;
+  lastAt: number | null;
+}
+
+/**
+ * Hitung P&L dengan metode FIFO (First-In-First-Out).
+ * Tiap pembelian jadi satu lot; penjualan menghabiskan lot tertua dulu.
+ * Cost basis penjualan = harga lot yang benar-benar terpakai, bukan rata-rata.
+ */
+function calculateLedger(
+  transactions: any[],
+  userId: string,
+  entityMode: LedgerEntityMode = 'personal',
+  cutoffMs = 0,
+): LedgerResult {
+  const sortedTx = [...transactions]
+    .filter((tx) => tx.transactionType === 'trading' || tx.transactionType === 'itemMarket')
+    .filter((tx) => matchEntity(tx, userId, entityMode))
+    .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+
+  // FIFO: antrean lot beli per item (tertua di depan).
+  const lots: Record<string, { qty: number; unitCost: number }[]> = {};
+  const itemTotals: Record<string, LedgerItemTotal> = {};
+  let totalRealizedProfit = 0;
+  let untrackedTotalQty = 0;
+  let buyGold = 0;
+  let sellGold = 0;
+  let firstAt: number | null = null;
+  let lastAt: number | null = null;
+  const malformed: any[] = [];
+
+  const rows = sortedTx.map((tx) => {
+    const isBuy = tx.buyerId === userId;
+    const isSell = tx.sellerId === userId;
+    const qty = num(tx.quantity);
+    const money = num(tx.money || tx.amount || tx.price);
+    const price = qty > 0 && Number.isFinite(money) ? money / qty : NaN;
+    const code = (tx.itemCode || 'unknown').toLowerCase();
+    const createdAtMs = new Date(tx.createdAt).getTime();
+    const inPeriod = !Number.isFinite(cutoffMs) || cutoffMs <= 0 || (Number.isFinite(createdAtMs) && createdAtMs >= cutoffMs);
+    let profit = 0;
+    let costBasis = 0;
+    let untrackedQty = 0;
+
+    if (!Number.isFinite(price) && (isBuy || isSell) && malformed.length < 10) {
+      malformed.push({ itemCode: tx.itemCode, createdAt: tx.createdAt, quantity: tx.quantity, money: tx.money, amount: tx.amount, price: tx.price });
+    }
+
+    if (!itemTotals[code]) {
+      itemTotals[code] = { itemCode: tx.itemCode || code, buyQty: 0, buyMoney: 0, sellQty: 0, sellMoney: 0, profit: 0, untrackedQty: 0 };
+    }
+    if (!lots[code]) lots[code] = [];
+
+    if (isBuy && Number.isFinite(price) && qty > 0) {
+      // Push lot baru di belakang antrean.
+      lots[code].push({ qty, unitCost: price });
+      costBasis = price;
+    } else if (isSell && Number.isFinite(price) && qty > 0) {
+      const queue = lots[code];
+      let remaining = qty;
+      let matchedQty = 0;
+      let matchedCost = 0;
+
+      // Habiskan lot tertua dulu.
+      while (remaining > 1e-9 && queue.length > 0) {
+        const lot = queue[0];
+        const take = Math.min(lot.qty, remaining);
+        matchedCost += take * lot.unitCost;
+        matchedQty += take;
+        lot.qty -= take;
+        remaining -= take;
+        if (lot.qty <= 1e-9) queue.shift();
+      }
+
+      untrackedQty = remaining; // dijual tanpa lot beli tercatat
+      costBasis = matchedQty > 0 ? matchedCost / matchedQty : 0;
+
+      // Profit = hasil jual bagian terlacak - cost basis FIFO-nya.
+      const proceedsTracked = price * matchedQty;
+      profit = matchedQty > 0 ? proceedsTracked - matchedCost : 0;
+    }
+
+    if (inPeriod && (isBuy || isSell)) {
+      if (firstAt === null || (Number.isFinite(createdAtMs) && createdAtMs < firstAt)) firstAt = createdAtMs;
+      if (lastAt === null || (Number.isFinite(createdAtMs) && createdAtMs > lastAt)) lastAt = createdAtMs;
+    }
+
+    if (isBuy && Number.isFinite(price)) {
+      if (inPeriod) {
+        itemTotals[code].buyQty += qty;
+        itemTotals[code].buyMoney += money;
+        buyGold += money;
+      }
+    } else if (isSell && Number.isFinite(price)) {
+      if (inPeriod) {
+        totalRealizedProfit += profit;
+        itemTotals[code].sellQty += qty;
+        itemTotals[code].sellMoney += money;
+        itemTotals[code].profit += profit;
+        itemTotals[code].untrackedQty += untrackedQty;
+        untrackedTotalQty += untrackedQty;
+        sellGold += money;
+      }
+    }
+
+    return {
+      ...tx,
+      side: isBuy ? 'buy' : isSell ? 'sell' : 'other',
+      unitPrice: price,
+      costBasis,
+      profitThisTx: profit,
+      untrackedQty,
+      inPeriod,
+    };
+  });
+
+  if (malformed.length > 0) {
+    console.warn('[LedgerCalc] transaksi dengan data angka tidak valid (profit NaN sebelumnya):', malformed);
+  }
+
+  // Nilai sisa stok = sisa lot FIFO (bukan rata-rata).
+  const totalInvested = Object.values(lots).reduce(
+    (sum, queue) => sum + queue.reduce((s, lot) => s + (Number.isFinite(lot.qty * lot.unitCost) ? lot.qty * lot.unitCost : 0), 0),
+    0,
+  );
+  const items = Object.values(itemTotals)
+    .filter((i) => i.buyQty > 0 && i.sellQty > 0)
+    .sort((a, b) => (b.buyMoney + b.sellMoney) - (a.buyMoney + a.sellMoney));
+  const untrackedItems = Object.values(itemTotals)
+    .filter((i) => i.untrackedQty > 0)
+    .sort((a, b) => b.untrackedQty - a.untrackedQty);
+
+  return {
+    rows: rows.reverse(),
+    items,
+    untrackedItems,
+    totalRealizedProfit,
+    totalInvested,
+    untrackedTotalQty,
+    buyGold,
+    sellGold,
+    netGold: buyGold - sellGold,
+    firstAt,
+    lastAt,
+  };
 }
 
 type LedgerPeriod = '1d' | '7d' | '30d' | 'today';
@@ -316,10 +519,10 @@ if (privateUserIds.length === 0) {
                     <span className={tbl.accent}>{tbl.title}</span>
                     <span className="text-slate-600 font-mono"> · {tbl.list.length}</span>
                   </div>
-                  <div className="grid grid-cols-[0.7fr_1.6fr_0.8fr_0.8fr] text-[9px] font-bold text-slate-500 uppercase px-3 py-1.5 border-b border-slate-800/25">
+                  <div className="grid grid-cols-[0.7fr_1.6fr_0.8fr] text-[9px] font-bold text-slate-500 uppercase px-3 py-1.5 border-b border-slate-800/25">
                     <span className="text-center">User</span>
                     <span className="text-left">Item</span>
-                    <span className="text-right">Price</span>
+                    <span className="text-right">Price</span>  
                     <span className="text-right">Qty</span>
                   </div>
                   <div className="max-h-52 overflow-y-auto">
@@ -331,8 +534,9 @@ if (privateUserIds.length === 0) {
                       const initials = (avatar?.username || o.user || '?').slice(0, 2).toUpperCase();
                       const displayName = avatar?.username || (o.user ? o.user.slice(0, 8) : '');
                       const tooltip = [country?.name, displayName].filter(Boolean).join(' · ');
+                      const harga = Number(o.price) || 0;
                       return (
-                        <div key={o.id || `${o.itemCode}-${o.price}-${o.side}`} className="grid grid-cols-[0.7fr_1.6fr_0.8fr_0.8fr] items-center px-3 py-1.5 border-b border-slate-800/25 hover:bg-slate-900/40">
+                        <div key={o.id || `${o.itemCode}-${o.price}-${o.side}`} className="grid grid-cols-[0.7fr_1.6fr_0.8fr] items-center px-3 py-1.5 border-b border-slate-800/25 hover:bg-slate-900/40">
                           <span className="flex items-center justify-center gap-1">
                             {iso && (
                               <img
@@ -369,7 +573,7 @@ if (privateUserIds.length === 0) {
                               {cfg?.name || o.itemCode}
                             </span>
                           </span>
-                          <span className="text-right text-[10px] font-mono text-slate-400">{formatPrice(o.price)}</span>
+                          <span className="text-right text-[10px] font-mono text-slate-300">{formatPrice(harga)}</span>
                           <span className="text-right text-[10px] font-mono text-slate-400">{formatMoney(o.quantity)}</span>
                         </div>
                       );
