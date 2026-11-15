@@ -846,7 +846,7 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
         title: `${match.name} · Price Chart (7d)`,
         url: `${COMPANION_BASE}/bursa/item/${match.code}`,
         image: { url: priceUrl },
-        footer: { text: `${candles.length} candle · tf week · sumber: /api/tracker/candles` },
+        footer: { text: `${candles.length} candle · tf week · ` },
       });
     }
 
