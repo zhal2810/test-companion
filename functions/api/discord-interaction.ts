@@ -384,6 +384,7 @@ async function handleMarket(interaction: any, env: Env): Promise<void> {
         footer: { text: 'Sumber: market-overview · diurutkan volume 24h' },
       };
       await editFollowup(appId, token, { embeds: [embed] });
+      context.waitUntil(autoDeleteAfter(appId, token, embed.id, 120_000));
       return;
     }
 
@@ -394,21 +395,43 @@ async function handleMarket(interaction: any, env: Env): Promise<void> {
       description: marketTable(rows),
       footer: { text: `${rows.length} item · Lik = skor likuiditas 0-100 · Sprd = spread bid/ask` },
     };
-    await editFollowup(appId, token, { embeds: [embed] });
+    const overviewId = await editFollowup(appId, token, { embeds: [embed] });
+    context.waitUntil(autoDeleteAfter(appId, token, overviewId, 120_000));
   } catch (e: any) {
     console.log(`[DISCORD] handleMarket error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil data market.' });
   }
 }
 
-async function editFollowup(appId: string, token: string, payload: unknown): Promise<void> {
+async function editFollowup(appId: string, token: string, payload: unknown): Promise<string | null> {
   const url = `https://discord.com/api/v10/webhooks/${appId}/${token}/messages/@original`;
   const res = await fetch(url, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) console.log(`[DISCORD] editFollowup HTTP ${res.status}: ${await res.text()}`);
+  if (!res.ok) {
+    console.log(`[DISCORD] editFollowup HTTP ${res.status}: ${await res.text()}`);
+    return null;
+  }
+  try {
+    const msg: any = await res.json();
+    return String(msg?.id || '');
+  } catch {
+    return null;
+  }
+}
+
+async function autoDeleteAfter(appId: string, token: string, messageId: string, ms: number) {
+  if (!messageId || ms <= 0) return;
+  const url = `https://discord.com/api/v10/webhooks/${appId}/${token}/messages/${messageId}`;
+  await new Promise<void>((resolve) => setTimeout(resolve, ms));
+  try {
+    const res = await fetch(url, { method: 'DELETE' });
+    if (!res.ok) console.log(`[DISCORD] autoDelete HTTP ${res.status}: ${await res.text()}`);
+  } catch (e: any) {
+    console.log(`[DISCORD] autoDelete error: ${e?.message || e}`);
+  }
 }
 
 const ITEM_CHOICES: { code: string; name: string }[] = [
@@ -523,33 +546,20 @@ async function priceChartUrl(code: string, candles: Candle[]): Promise<string> {
   });
 }
 
-async function depthChartUrl(item: MarketItem): Promise<string> {
-  const bids = (item.bookBuy ?? [])
-    .map((l) => ({ price: Number(l.price), qty: Number(l.quantity) }))
-    .filter((l) => l.price > 0 && l.qty > 0)
-    .sort((a, b) => b.price - a.price)
-    .slice(0, 18);
-  const asks = (item.bookSell ?? [])
-    .map((l) => ({ price: Number(l.price), qty: Number(l.quantity) }))
-    .filter((l) => l.price > 0 && l.qty > 0)
-    .sort((a, b) => a.price - b.price)
-    .slice(0, 18);
+async function depthChartUrl(code: string, bid: SideStats, ask: SideStats): Promise<string | null> {
+  const bidLevels = bid.levels.slice(0, 20).reverse();
+  const askLevels = ask.levels.slice(0, 20);
+  if (bidLevels.length === 0 && askLevels.length === 0) return null;
 
-  const bidCum = new Map<number, number>();
-  let acc = 0;
-  for (const l of bids) {
-    acc += l.qty;
-    bidCum.set(l.price, acc);
-  }
-  const askCum = new Map<number, number>();
-  acc = 0;
-  for (const l of asks) {
-    acc += l.qty;
-    askCum.set(l.price, acc);
-  }
-
-  const prices = Array.from(new Set([...bidCum.keys(), ...askCum.keys()])).sort((a, b) => a - b);
+  const prices = Array.from(
+    new Set([...bidLevels.map((l) => l.price), ...askLevels.map((l) => l.price)]),
+  ).sort((a, b) => a - b);
   const labels = prices.map((p) => fmtPrice(p));
+
+  const bidQty = new Map(bidLevels.map((l) => [l.price, l.qty]));
+  const askQty = new Map(askLevels.map((l) => [l.price, l.qty]));
+  const bidCum = new Map(bidLevels.map((l) => [l.price, l.depth]));
+  const askCum = new Map(askLevels.map((l) => [l.price, l.depth]));
 
   return quickChartUrl({
     type: 'bar',
@@ -557,35 +567,230 @@ async function depthChartUrl(item: MarketItem): Promise<string> {
       labels,
       datasets: [
         {
-          label: 'Bid (kumulatif)',
-          data: prices.map((p) => bidCum.get(p) ?? null),
-          backgroundColor: '#22c55e',
+          label: 'Bid size',
+          data: prices.map((p) => bidQty.get(p) ?? null),
+          backgroundColor: 'rgba(34,197,94,0.85)',
           barPercentage: 1,
-          categoryPercentage: 1,
+          categoryPercentage: 0.9,
+          yAxisID: 'y',
         },
         {
-          label: 'Ask (kumulatif)',
-          data: prices.map((p) => askCum.get(p) ?? null),
-          backgroundColor: '#ef4444',
+          label: 'Ask size',
+          data: prices.map((p) => askQty.get(p) ?? null),
+          backgroundColor: 'rgba(239,68,68,0.85)',
           barPercentage: 1,
-          categoryPercentage: 1,
+          categoryPercentage: 0.9,
+          yAxisID: 'y',
+        },
+        {
+          label: 'Bid depth',
+          data: prices.map((p) => bidCum.get(p) ?? null),
+          type: 'line',
+          borderColor: '#22c55e',
+          backgroundColor: 'transparent',
+          borderWidth: 2,
+          pointRadius: 0,
+          spanGaps: true,
+          yAxisID: 'y1',
+        },
+        {
+          label: 'Ask depth',
+          data: prices.map((p) => askCum.get(p) ?? null),
+          type: 'line',
+          borderColor: '#ef4444',
+          backgroundColor: 'transparent',
+          borderWidth: 2,
+          pointRadius: 0,
+          spanGaps: true,
+          yAxisID: 'y1',
         },
       ],
     },
     options: {
-      plugins: { legend: { labels: { color: '#e2e8f0', font: { size: 10 } } } },
+      plugins: {
+        title: {
+          display: true,
+          text: `${code} · depth (bar = size/level, garis = kumulatif)`,
+          color: '#e2e8f0',
+          font: { size: 11 },
+        },
+        legend: { labels: { color: '#e2e8f0', font: { size: 9 }, boxWidth: 10 } },
+      },
       scales: {
         x: {
-          ticks: { color: '#94a3b8', maxTicksLimit: 8, font: { size: 9 } },
+          ticks: { color: '#94a3b8', maxTicksLimit: 14, font: { size: 8 } },
           grid: { display: false },
         },
         y: {
-          ticks: { color: '#94a3b8', font: { size: 9 } },
-          grid: { color: 'rgba(148,163,184,0.12)' },
+          position: 'left',
+          title: { display: true, text: 'size', color: '#64748b', font: { size: 9 } },
+          ticks: { color: '#94a3b8', font: { size: 8 } },
+          grid: { color: 'rgba(148,163,184,0.10)' },
+        },
+        y1: {
+          position: 'right',
+          title: { display: true, text: 'depth', color: '#64748b', font: { size: 9 } },
+          ticks: { color: '#94a3b8', font: { size: 8 } },
+          grid: { drawOnChartArea: false },
         },
       },
     },
   });
+}
+
+// ─── Order book (depth + atribusi) ───────────────────────────────────────────
+
+interface MarketOrder {
+  _id?: string;
+  user?: string;
+  username?: string;
+  quantity?: number;
+  price?: number;
+  offerAt?: string;
+  mu?: string;
+  country?: string;
+}
+
+interface DepthLevel {
+  price: number;
+  qty: number;
+  orders: number;
+  depth: number;
+}
+
+interface SideStats {
+  levels: DepthLevel[];
+  totalQty: number;
+  totalValue: number;
+  best: number | null;
+  personalUsers: number;
+  personalQty: number;
+  muCount: number;
+  muQty: number;
+  countryCount: number;
+  countryQty: number;
+}
+
+async function fetchOrders(
+  itemCode: string,
+  limit = 100,
+): Promise<{ buy: MarketOrder[]; sell: MarketOrder[] }> {
+  try {
+    const qs = new URLSearchParams({ itemCode, limit: String(limit) }).toString();
+    const res = await fetchWithTimeout(`${COMPANION_BASE}/api/warera/orders?${qs}`);
+    if (!res.ok) return { buy: [], sell: [] };
+    const json: any = await res.json();
+    const d = json?.result?.data;
+    return {
+      buy: Array.isArray(d?.buyOrders) ? (d.buyOrders as MarketOrder[]) : [],
+      sell: Array.isArray(d?.sellOrders) ? (d.sellOrders as MarketOrder[]) : [],
+    };
+  } catch (e) {
+    console.log(`[DISCORD] fetchOrders error: ${e}`);
+    return { buy: [], sell: [] };
+  }
+}
+
+function buildSideStats(orders: MarketOrder[], desc: boolean): SideStats {
+  const byPrice = new Map<number, { qty: number; n: number }>();
+  const personal = new Set<string>();
+  const mus = new Set<string>();
+  const countries = new Set<string>();
+  let totalQty = 0;
+  let totalValue = 0;
+  let personalQty = 0;
+  let muQty = 0;
+  let countryQty = 0;
+
+  for (const o of orders) {
+    const price = Number(o?.price);
+    const qty = Number(o?.quantity) || 0;
+    if (!Number.isFinite(price) || price <= 0 || qty <= 0) continue;
+    const e = byPrice.get(price) || { qty: 0, n: 0 };
+    e.qty += qty;
+    e.n += 1;
+    byPrice.set(price, e);
+
+    totalQty += qty;
+    totalValue += price * qty;
+
+    const mu = String(o?.mu || '').trim();
+    const country = String(o?.country || '').trim();
+    if (mu) {
+      mus.add(mu);
+      muQty += qty;
+    } else if (country) {
+      countries.add(country);
+      countryQty += qty;
+    } else {
+      personal.add(String(o?.user || o?._id || ''));
+      personalQty += qty;
+    }
+  }
+
+  const levels = [...byPrice.entries()]
+    .map(([price, e]) => ({ price, qty: e.qty, orders: e.n, depth: 0 }))
+    .sort((a, b) => (desc ? b.price - a.price : a.price - b.price));
+  let cum = 0;
+  for (const l of levels) l.depth = (cum += l.qty);
+
+  return {
+    levels,
+    totalQty,
+    totalValue,
+    best: levels.length > 0 ? levels[0].price : null,
+    personalUsers: personal.size,
+    personalQty,
+    muCount: mus.size,
+    muQty,
+    countryCount: countries.size,
+    countryQty,
+  };
+}
+
+function fmtQtyK(v: number): string {
+  if (v >= 1_000_000) return `${parseFloat((v / 1_000_000).toFixed(2)).toLocaleString('id-ID')}M`;
+  if (v >= 1_000) return `${parseFloat((v / 1_000).toFixed(1)).toLocaleString('id-ID')}K`;
+  return Math.round(v).toLocaleString('id-ID');
+}
+
+function sideAttribution(side: SideStats): string {
+  const rows: [string, string, string][] = [
+    ['▸ Personal', `${side.personalUsers} orang`, fmtQtyK(side.personalQty)],
+    ['▸ MU', `${side.muCount} MU`, fmtQtyK(side.muQty)],
+    ['▸ Country', `${side.countryCount} negara`, fmtQtyK(side.countryQty)],
+  ];
+  return [
+    '```',
+    ...rows.map(([label, count, qty]) => `${pad(label, 13)}${pad(count, 12)}${padStart(qty, 9)}`),
+    '```',
+  ].join('\n');
+}
+
+function formatDepthTable(side: SideStats, isBid: boolean): string {
+  const levels = side.levels.slice(0, 10);
+  if (levels.length === 0) return 'Tidak ada order.';
+
+  const fmtP = (p: number) =>
+    p >= 100 ? p.toFixed(0) : p >= 1 ? p.toFixed(2) : p >= 0.01 ? p.toFixed(3) : p.toFixed(4);
+
+  if (isBid) {
+    const header = `${padStart('DEPTH', 8)} ${padStart('SIZE', 8)} ${padStart('PRICE', 7)} ${padStart('ORD', 4)} ${padStart('TOTAL', 9)}`;
+    const lines = levels.map((l) => {
+      const cells = [fmtQtyK(l.depth), fmtQtyK(l.qty), fmtP(l.price), String(l.orders), fmtQtyK(l.price * l.qty)];
+      const widths = [8, 8, 7, 4, 9];
+      return cells.map((c, i) => padStart(c, widths[i])).join(' ');
+    });
+    return ['```', header, ...lines, '```'].join('\n');
+  }
+
+  const header = `${padStart('TOTAL', 9)} ${padStart('ORD', 4)} ${padStart('PRICE', 7)} ${padStart('SIZE', 8)} ${padStart('DEPTH', 8)}`;
+  const lines = levels.map((l) => {
+    const cells = [fmtQtyK(l.price * l.qty), String(l.orders), fmtP(l.price), fmtQtyK(l.qty), fmtQtyK(l.depth)];
+    const widths = [9, 4, 7, 8, 8];
+    return cells.map((c, i) => padStart(c, widths[i])).join(' ');
+  });
+  return ['```', header, ...lines, '```'].join('\n');
 }
 
 async function handleItem(interaction: any, env: Env): Promise<void> {
@@ -612,18 +817,24 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    const [items, candles] = await Promise.all([
+    const [items, candles, orders] = await Promise.all([
       fetchMarketItems(),
       fetchCandles(match.code, 'week'),
+      fetchOrders(match.code, 100),
     ]);
-    console.log(`[DISCORD] /item ${match.code} items=${items.length} candles=${candles.length}`);
+    const bidSide = buildSideStats(orders.buy, true);
+    const askSide = buildSideStats(orders.sell, false);
+    const hasDepth = bidSide.levels.length > 0 || askSide.levels.length > 0;
+    console.log(
+      `[DISCORD] /item ${match.code} items=${items.length} candles=${candles.length} bid=${orders.buy.length} ask=${orders.sell.length}`,
+    );
     const item = items.find((it) => String(it.itemCode) === match.code);
     const rows = buildMarketRows(item ? [item] : []);
     const row = rows[0] ?? null;
 
     const [priceUrl, depthUrl] = await Promise.all([
       candles.length > 0 ? priceChartUrl(match.code, candles) : Promise.resolve(null),
-      item ? depthChartUrl(item) : Promise.resolve(null),
+      hasDepth ? depthChartUrl(match.name, bidSide, askSide) : Promise.resolve(null),
     ]);
     console.log(`[DISCORD] /item charts price=${priceUrl?.length ?? 0} depth=${depthUrl?.length ?? 0}`);
 
@@ -639,12 +850,35 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
       });
     }
 
-    if (item && depthUrl) {
+    if (depthUrl) {
       embeds.push({
         color: 0x22c55e,
         title: `${match.name} · Market Depth`,
         image: { url: depthUrl },
-        footer: { text: 'Bid hijau = kumulatif beli · Ask merah = kumulatif jual' },
+        footer: { text: 'Bar = size per harga · garis = depth kumulatif' },
+      });
+    }
+
+    if (hasDepth) {
+      const spreadAbs =
+        bidSide.best !== null && askSide.best !== null ? askSide.best - bidSide.best : null;
+      const mid =
+        bidSide.best !== null && askSide.best !== null ? (askSide.best + bidSide.best) / 2 : null;
+      const spreadPct = spreadAbs !== null && mid ? (spreadAbs / mid) * 100 : null;
+
+      embeds.push({
+        color: 0x22c55e,
+        title: `${match.name} · Bid (Beli)`,
+        description: formatDepthTable(bidSide, true),
+        fields: [{ name: 'Bid · user total', value: sideAttribution(bidSide), inline: false }],
+        footer: { text: `Spread ${spreadAbs === null ? '—' : `${spreadAbs < 1 ? spreadAbs.toFixed(4) : fmtPrice(spreadAbs)} G (${(spreadPct ?? 0).toFixed(2)}%)`}` },
+      });
+
+      embeds.push({
+        color: 0xef4444,
+        title: `${match.name} · Ask (Jual)`,
+        description: formatDepthTable(askSide, false),
+        fields: [{ name: 'Ask · user total', value: sideAttribution(askSide), inline: false }],
       });
     }
 
@@ -672,10 +906,119 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    await editFollowup(appId, token, { embeds });
+    const itemId = await editFollowup(appId, token, { embeds });
+    context.waitUntil(autoDeleteAfter(appId, token, itemId, 120_000));
   } catch (e: any) {
     console.log(`[DISCORD] handleItem error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil detail item.' });
+  }
+}
+
+// ─── Order (posisi antrian user) ─────────────────────────────────────────────
+
+function rankSide(orders: MarketOrder[], desc: boolean): Map<string, { pos: number; order: MarketOrder }> {
+  const ranked = [...orders].sort(
+    (a, b) =>
+      (desc ? Number(b?.price) - Number(a?.price) : Number(a?.price) - Number(b?.price)) ||
+      new Date(a?.offerAt || 0).getTime() - new Date(b?.offerAt || 0).getTime(),
+  );
+  const out = new Map<string, { pos: number; order: MarketOrder }>();
+  ranked.forEach((o, i) => {
+    const id = String(o?._id || '');
+    if (id) out.set(id, { pos: i + 1, order: o });
+  });
+  return out;
+}
+
+function orderLine(entry: { pos: number; order: MarketOrder }): string {
+  const o = entry.order;
+  const qty = fmtQtyK(Number(o?.quantity) || 0);
+  const price = fmtPrice(Number(o?.price) || 0);
+  const mu = String(o?.mu || '').trim();
+  const country = String(o?.country || '').trim();
+  const tag = mu ? '🛡 MU' : country ? '🏛 Country' : '';
+  return `#${entry.pos} @${price} · ${qty}${tag ? ` · ${tag}` : ''}`;
+}
+
+async function handleOrder(interaction: any, env: Env): Promise<void> {
+  const appId = env.DISCORD_APPLICATION_ID;
+  const token = interaction.token;
+
+  try {
+    const rawItem = (getOption(interaction, 'item') || '').trim();
+    const rawUser = (getOption(interaction, 'user') || '').trim();
+    if (!rawItem) {
+      await editFollowup(appId, token, { content: 'Pilih item dulu.' });
+      return;
+    }
+    if (!rawUser) {
+      await editFollowup(appId, token, { content: 'Isi username/ID yang ordermu mau dicari.' });
+      return;
+    }
+
+    const q = rawItem.toLowerCase().replace(/\s+/g, '');
+    const match = ITEM_CHOICES.find(
+      (it) => it.code.toLowerCase() === q || it.name.toLowerCase().replace(/\s+/g, '') === q,
+    );
+    if (!match) {
+      await editFollowup(appId, token, { content: `Item \`${rawItem}\` tidak ada.` });
+      return;
+    }
+
+    const userId = await resolveUserId(rawUser);
+    if (!userId) {
+      await editFollowup(appId, token, { content: `User \`${rawUser}\` tidak ditemukan.` });
+      return;
+    }
+
+    const [orders, profile] = await Promise.all([
+      fetchOrders(match.code, 100),
+      callProcedure<WareraProfile>('user.getUserById', { userId }),
+    ]);
+
+    const buys = orders.buy.filter((o) => String(o?.user || '') === userId);
+    const sells = orders.sell.filter((o) => String(o?.user || '') === userId);
+    const bidRank = rankSide(orders.buy, true);
+    const askRank = rankSide(orders.sell, false);
+
+    const bidLines = buys
+      .map((o) => bidRank.get(String(o?._id || '')))
+      .filter((e): e is { pos: number; order: MarketOrder } => !!e)
+      .map(orderLine);
+    const askLines = sells
+      .map((o) => askRank.get(String(o?._id || '')))
+      .filter((e): e is { pos: number; order: MarketOrder } => !!e)
+      .map(orderLine);
+
+    const bidTotal = buys.reduce((s, o) => s + (Number(o?.quantity) || 0), 0);
+    const askTotal = sells.reduce((s, o) => s + (Number(o?.quantity) || 0), 0);
+
+    const affiliation: string[] = [];
+    if (profile?.mu) affiliation.push('⚔ MU');
+    if (profile?.party) affiliation.push('🏛 Partai');
+    if (profile?.country) affiliation.push(`🏳 ${profile.country.slice(0, 6)}…`);
+
+    const embed = {
+      color: 0x38bdf8,
+      title: `${match.name} · Order ${profile?.username || rawUser}`,
+      url: `${COMPANION_BASE}/bursa/item/${match.code}`,
+      description: [
+        bidLines.length > 0 ? `**Beli** ${fmtQtyK(bidTotal)}\n${bidLines.join('\n')}` : '**Beli** — tidak ada',
+        askLines.length > 0 ? `**Jual** ${fmtQtyK(askTotal)}\n${askLines.join('\n')}` : '**Jual** — tidak ada',
+      ].join('\n\n'),
+      fields: affiliation.length > 0
+        ? [{ name: 'Afiliasi', value: affiliation.join(' · '), inline: false }]
+        : [],
+      footer: {
+        text: `#posisi = antrian di book · ${orders.buy.length} bid / ${orders.sell.length} ask (maks 100)`,
+      },
+    };
+
+    await editFollowup(appId, token, { embeds: [embed] });
+    await autoDeleteAfter(appId, token, embed.id, 120_000);
+  } catch (e: any) {
+    console.log(`[DISCORD] handleOrder error: ${e?.message || e}`);
+    await editFollowup(appId, token, { content: 'Gagal ambil data order.' });
   }
 }
 
@@ -755,6 +1098,12 @@ export const onRequest: PagesFunction<Env> = async (context) => {
 
   if (interaction.type === InteractionType.APPLICATION_COMMAND_AUTOCOMPLETE) {
     const focused = (interaction.data?.options ?? []).find((o: any) => o.focused);
+    if (focused?.name && focused.name !== 'item') {
+      return Response.json({
+        type: InteractionResponseType.APPLICATION_COMMAND_AUTOCOMPLETE_RESULT,
+        data: { choices: [] },
+      });
+    }
     const text = String(focused?.value ?? '').toLowerCase().replace(/\s+/g, '');
     const choices = ITEM_CHOICES
       .filter((it) =>
@@ -785,11 +1134,8 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
     }
     if (interaction.data?.name === 'order') {
-      // TODO: Implementasi logika /order
-      return Response.json({
-        type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
-        data: { content: 'Fitur /order sedang dalam pengembangan.' }
-      });
+      context.waitUntil(handleOrder(interaction, env));
+      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
     }
   }
 

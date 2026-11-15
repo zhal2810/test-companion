@@ -54,12 +54,19 @@ const commands = [
   },
   {
     name: 'order',
-    description: 'Cek order trading pemain',
+    description: 'Cek posisi antrian order beli/jual pemain di satu item',
     options: [
       {
         type: 3, // STRING
-        name: 'username',
-        description: 'Username pemain',
+        name: 'item',
+        description: 'Pilih item (ketik untuk cari)',
+        required: true,
+        autocomplete: true,
+      },
+      {
+        type: 3, // STRING
+        name: 'user',
+        description: 'Username, ID user, atau link WarEra',
         required: true,
       },
     ],
