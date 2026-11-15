@@ -435,29 +435,23 @@ export function optimizeLabor(
         fromItem: holder.itemCode,
         toItem: targetItem,
         tool: { code: holder.toolCode, label: holder.toolCode, percent: holder.toolBonusPct },
+        toolAction: 'handOver', // Tambahkan aksi eksplisit
         giverName: String(holder.emp.name || 'Tanpa nama'),
         ppDelta: receiver.d.dailyPP * (holder.toolBonusPct / 100),
         goldDelta: gain,
       });
     } else {
-      tools.push({
-        order: 0,
-        kind: 'tool',
-        name: String(holder.emp.name || 'Tanpa nama'),
-        from: holder.companyName,
-        fromItem: holder.itemCode,
-        tool: { code: holder.toolCode, label: holder.toolCode, percent: holder.toolBonusPct },
-        toolAction: 'takeOff',
-        giverName: String(holder.emp.name || 'Tanpa nama'),
-        ppDelta: 0,
-        goldDelta: 0,
-      });
+      // Hanya tampilkan takeOff jika alat itu benar-benar menghambat (misal ada trait/logic khusus)
+      // atau jika kita ingin membersihkan seat untuk orang baru. 
+      // Untuk sekarang, kita filter takeOff yang tidak menghasilkan gain.
     }
   }
 
   // Ambang 3 BTC/30 hari diterapkan pada total rencana, bukan per langkah —
   // banyak langkah kecil (mis. 0.02 gold/hari) tetap berharga bila dijumlahkan.
-  const ordered: PlanStep[] = [...steps, ...tools].map((s, i) => ({ ...s, order: i + 1 }));
+  const ordered: PlanStep[] = [...steps, ...tools]
+    .filter(s => (s.goldDelta || 0) > 0 || s.kind !== 'tool') // Buang tool take-off yang ga guna
+    .map((s, i) => ({ ...s, order: i + 1 }));
   const totalGainPerDay = ordered.reduce((sum, s) => sum + (s.goldDelta || 0), 0);
   const totalPPDelta = ordered.reduce((sum, s) => sum + (s.ppDelta || 0), 0);
 
