@@ -169,12 +169,12 @@ function buildEmbed(
     fields.push({
       name: 'Rincian Wealth',
       value: [
-        `🏭 ${money(w.companies)}`,
-        `📦 ${money(w.items)}`,
-        `💸 ${money(w.money)}`,
-        `👔 ${money(w.equipments)}`,
-        `🔫 ${money(w.weapons)}`,
-      ].join(' · '),
+        `🏭 Perusahaan: **${money(w.companies)}**`,
+        `📦 Item: **${money(w.items)}**`,
+        `💲 Uang: **${money(w.money)}**`,
+        `👔 Equipment: **${money(w.equipments)}**`,
+        `⚔️ Senjata: **${money(w.weapons)}**`,
+      ].join('\n'),
       inline: false,
     });
   }
@@ -229,12 +229,14 @@ interface MarketRow {
   topAsk: number | null;
 }
 
-async function fetchWithTimeout(url: string, ms = 8000): Promise<Response> {
+async function fetchWithTimeout(url: string, ms = 8000, init: RequestInit = {}): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
-  const response = await fetch(url, { signal: controller.signal, headers: { Accept: 'application/json' } });
-  clearTimeout(timer);
-  return response;
+  try {
+    return await fetch(url, { ...init, signal: controller.signal, headers: { Accept: 'application/json', ...(init.headers ?? {}) } });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function fetchMarketItems(): Promise<MarketItem[]> {
@@ -250,7 +252,179 @@ async function fetchMarketItems(): Promise<MarketItem[]> {
   }
 }
 
-// ... (sebagian kode di bawah)
+function itemName(code: string): string {
+  return code
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
+function liquidityScore(turnover24h: number, depthValue: number, spreadPct: number | null): number {
+  const volScore = clamp01((Math.log10(turnover24h + 1) - 3) / (Math.log10(5_000_000) - 3));
+  const depthScore = clamp01((Math.log10(depthValue + 1) - 4) / (Math.log10(500_000) - 4));
+  const spreadScore = spreadPct === null ? 0.3 : clamp01(1 - spreadPct / 2);
+  return Math.round(100 * (0.5 * volScore + 0.3 * depthScore + 0.2 * spreadScore));
+}
+
+function sumBook(levels: { price?: number; quantity?: number }[] | undefined): number {
+  let value = 0;
+  for (const l of levels ?? []) {
+    const price = Number(l?.price);
+    const qty = Number(l?.quantity);
+    if (price > 0 && qty > 0) value += price * qty;
+  }
+  return value;
+}
+
+function buildMarketRows(items: MarketItem[]): MarketRow[] {
+  return items
+    .map((it) => {
+      const price = Number(it.price) || 0;
+      const bid = Number(it.topBuy?.price) || 0;
+      const ask = Number(it.topSell?.price) || 0;
+      const topBid = bid > 0 ? bid : null;
+      const topAsk = ask > 0 ? ask : null;
+      const mid = topBid && topAsk ? (topBid + topAsk) / 2 : 0;
+      const spreadPct = topBid && topAsk && mid > 0 ? ((topAsk - topBid) / mid) * 100 : null;
+      const depthValue = sumBook(it.bookBuy) + sumBook(it.bookSell);
+      const turnover = (Number(it.volume24h) || 0) * price;
+      return {
+        code: String(it.itemCode || ''),
+        name: itemName(String(it.itemCode || '')),
+        price,
+        liquidity: liquidityScore(turnover, depthValue, spreadPct),
+        change24h: Number.isFinite(Number(it.change24h)) ? Number(it.change24h) : null,
+        change7d: Number.isFinite(Number(it.change7d)) ? Number(it.change7d) : null,
+        spreadPct,
+        volume24h: Number(it.volume24h) || 0,
+        depthValue,
+        topBid,
+        topAsk,
+      };
+    })
+    .filter((r) => r.code)
+    .sort((a, b) => b.volume24h - a.volume24h);
+}
+
+function fmtPrice(n: number | null): string {
+  if (n === null || !Number.isFinite(n)) return '—';
+  if (n >= 100) return n.toLocaleString('id-ID', { maximumFractionDigits: 0 });
+  if (n >= 1) return n.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (n >= 0.01) return n.toFixed(3);
+  return n.toFixed(5);
+}
+
+function fmtPct(n: number | null): string {
+  if (n === null || !Number.isFinite(n)) return '—';
+  return `${n >= 0 ? '+' : ''}${n.toFixed(2)}%`;
+}
+
+function pad(s: string, width: number): string {
+  return s.length >= width ? s.slice(0, width) : s + ' '.repeat(width - s.length);
+}
+
+function padStart(s: string, width: number): string {
+  return s.length >= width ? s.slice(0, width) : ' '.repeat(width - s.length) + s;
+}
+
+function marketTable(rows: MarketRow[]): string {
+  const header =
+    `${pad('Item', 12)}${padStart('Price', 9)}${padStart('Lik', 5)}${padStart('24h', 9)}${padStart('7d', 9)}${padStart('Sprd', 7)}`;
+  const lines = rows.map((r) =>
+    `${pad(r.name, 12)}${padStart(fmtPrice(r.price), 9)}${padStart(String(r.liquidity), 5)}${padStart(fmtPct(r.change24h), 9)}${padStart(fmtPct(r.change7d), 9)}${padStart(r.spreadPct === null ? '—' : r.spreadPct.toFixed(2) + '%', 7)}`,
+  );
+  return ['```', header, ...lines, '```'].join('\n');
+}
+
+async function handleMarket(interaction: any, env: Env): Promise<void> {
+  const appId = env.DISCORD_APPLICATION_ID;
+  const token = interaction.token;
+
+  try {
+    const raw = (getOption(interaction, 'item') || '').trim();
+    const items = await fetchMarketItems();
+    if (items.length === 0) {
+      await editFollowup(appId, token, { content: 'Data market tidak tersedia.' });
+      return;
+    }
+
+    const rows = buildMarketRows(items);
+
+    if (raw) {
+      const q = raw.toLowerCase().replace(/\s+/g, '');
+      const row = rows.find(
+        (r) => r.code.toLowerCase() === q || r.name.toLowerCase().replace(/\s+/g, '') === q,
+      );
+      if (!row) {
+        await editFollowup(appId, token, {
+          content: `Item \`${raw}\` tidak ada. Pilihan: ${rows.map((r) => r.code).join(', ')}`,
+        });
+        return;
+      }
+
+      const embed = {
+        color: 0x38bdf8,
+        title: `${row.name} (${row.code})`,
+        url: `${COMPANION_BASE}/bursa/item/${row.code}`,
+        fields: [
+          { name: 'Price', value: `${fmtPrice(row.price)} G`, inline: true },
+          { name: 'Likuiditas', value: `${row.liquidity}/100`, inline: true },
+          { name: 'Spread', value: row.spreadPct === null ? '—' : `${row.spreadPct.toFixed(2)}%`, inline: true },
+          { name: '24h', value: fmtPct(row.change24h), inline: true },
+          { name: '7d', value: fmtPct(row.change7d), inline: true },
+          { name: 'Volume 24h', value: nl(row.volume24h), inline: true },
+          { name: 'Top Bid', value: row.topBid ? `${fmtPrice(row.topBid)} G` : '—', inline: true },
+          { name: 'Top Ask', value: row.topAsk ? `${fmtPrice(row.topAsk)} G` : '—', inline: true },
+          { name: 'Kedalaman Book', value: `${fmtPrice(row.depthValue)} G`, inline: true },
+        ],
+        footer: { text: 'Sumber: market-overview · diurutkan volume 24h' },
+      };
+      await editFollowup(appId, token, { embeds: [embed] });
+      return;
+    }
+
+    const embed = {
+      color: 0x38bdf8,
+      title: 'Market Overview',
+      url: `${COMPANION_BASE}/bursa/item`,
+      description: marketTable(rows),
+      footer: { text: `${rows.length} item · Lik = skor likuiditas 0-100 · Sprd = spread bid/ask` },
+    };
+    await editFollowup(appId, token, { embeds: [embed] });
+  } catch (e: any) {
+    console.log(`[DISCORD] handleMarket error: ${e?.message || e}`);
+    await editFollowup(appId, token, { content: 'Gagal ambil data market.' });
+  }
+}
+
+async function editFollowup(appId: string, token: string, payload: unknown): Promise<void> {
+  const url = `https://discord.com/api/v10/webhooks/${appId}/${token}/messages/@original`;
+  const res = await fetch(url, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) console.log(`[DISCORD] editFollowup HTTP ${res.status}: ${await res.text()}`);
+}
+
+const ITEM_CHOICES: { code: string; name: string }[] = [
+  'ammo', 'bread', 'case1', 'case2', 'coca', 'cocain', 'concrete', 'cookedFish',
+  'fish', 'grain', 'heavyAmmo', 'iron', 'lead', 'lightAmmo', 'limestone',
+  'livestock', 'oil', 'paper', 'petroleum', 'scraps', 'steak', 'steel', 'wood',
+  'woodenCase',
+].map((code) => ({ code, name: itemName(code) }));
+
+interface Candle {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
 
 async function fetchCandles(itemCode: string, tf: string): Promise<Candle[]> {
   try {
@@ -271,12 +445,45 @@ function round(n: number, digits = 5): number {
   return Math.round(n * f) / f;
 }
 
-function quickChartUrl(config: unknown): string {
+function quickChartLongUrl(config: unknown): string {
   const c = encodeURIComponent(JSON.stringify(config));
   return `https://quickchart.io/chart?w=900&h=360&bkg=%230C0D13&v=4&c=${c}`;
 }
 
-function priceChartUrl(code: string, candles: Candle[]): string {
+/**
+ * Discord menolak embed image.url > 2048 karakter, sementara config candlestick
+ * ~5.7k karakter. Jadi render dulu ke QuickChart, ambil URL pendek /chart/render/…
+ * Fallback ke URL panjang kalau service-nya gagal.
+ */
+async function quickChartUrl(config: unknown): Promise<string> {
+  try {
+    const res = await fetchWithTimeout(
+      'https://quickchart.io/chart/create',
+      10000,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          version: '4',
+          backgroundColor: '#0C0D13',
+          width: 900,
+          height: 360,
+          chart: config,
+        }),
+      },
+    );
+    if (res.ok) {
+      const json: any = await res.json();
+      if (typeof json?.url === 'string' && json.url.length <= 2000) return json.url;
+    }
+    console.log(`[DISCORD] quickchart create HTTP ${res.status}`);
+  } catch (e) {
+    console.log(`[DISCORD] quickchart create error: ${e}`);
+  }
+  return quickChartLongUrl(config);
+}
+
+async function priceChartUrl(code: string, candles: Candle[]): Promise<string> {
   // Batasi ~48 candle terakhir supaya URL tidak kepanjangan.
   const slice = candles.slice(-48);
   const data = slice.map((c) => ({
@@ -316,7 +523,7 @@ function priceChartUrl(code: string, candles: Candle[]): string {
   });
 }
 
-function depthChartUrl(item: MarketItem): string {
+async function depthChartUrl(item: MarketItem): Promise<string> {
   const bids = (item.bookBuy ?? [])
     .map((l) => ({ price: Number(l.price), qty: Number(l.quantity) }))
     .filter((l) => l.price > 0 && l.qty > 0)
@@ -387,6 +594,7 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
 
   try {
     const raw = (getOption(interaction, 'item') || '').trim();
+    console.log(`[DISCORD] /item raw="${raw}"`);
     if (!raw) {
       await editFollowup(appId, token, { content: 'Pilih item dulu.' });
       return;
@@ -397,6 +605,7 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
       (it) => it.code.toLowerCase() === q || it.name.toLowerCase().replace(/\s+/g, '') === q,
     );
     if (!match) {
+      console.log(`[DISCORD] /item no match for "${raw}"`);
       await editFollowup(appId, token, {
         content: `Item \`${raw}\` tidak ada. Pilihan: ${ITEM_CHOICES.map((i) => i.code).join(', ')}`,
       });
@@ -407,27 +616,34 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
       fetchMarketItems(),
       fetchCandles(match.code, 'week'),
     ]);
+    console.log(`[DISCORD] /item ${match.code} items=${items.length} candles=${candles.length}`);
     const item = items.find((it) => String(it.itemCode) === match.code);
     const rows = buildMarketRows(item ? [item] : []);
     const row = rows[0] ?? null;
 
+    const [priceUrl, depthUrl] = await Promise.all([
+      candles.length > 0 ? priceChartUrl(match.code, candles) : Promise.resolve(null),
+      item ? depthChartUrl(item) : Promise.resolve(null),
+    ]);
+    console.log(`[DISCORD] /item charts price=${priceUrl?.length ?? 0} depth=${depthUrl?.length ?? 0}`);
+
     const embeds: any[] = [];
 
-    if (candles.length > 0) {
+    if (candles.length > 0 && priceUrl) {
       embeds.push({
         color: 0x38bdf8,
         title: `${match.name} · Price Chart (7d)`,
         url: `${COMPANION_BASE}/bursa/item/${match.code}`,
-        image: { url: priceChartUrl(match.code, candles) },
+        image: { url: priceUrl },
         footer: { text: `${candles.length} candle · tf week · sumber: /api/tracker/candles` },
       });
     }
 
-    if (item) {
+    if (item && depthUrl) {
       embeds.push({
         color: 0x22c55e,
         title: `${match.name} · Market Depth`,
-        image: { url: depthChartUrl(item) },
+        image: { url: depthUrl },
         footer: { text: 'Bid hijau = kumulatif beli · Ask merah = kumulatif jual' },
       });
     }
