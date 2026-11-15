@@ -122,6 +122,7 @@ export default function CountryDetailPanel() {
   const [liveAlliance, setLiveAlliance] = useState<any | null>(null);
   const [liveParty, setLiveParty] = useState<any | null>(null);
   const [liveDiplomacy, setLiveDiplomacy] = useState<any | null>(null);
+  const [liveCountryData, setLiveCountryData] = useState<any | null>(null);
   const [nonAggressionUntil, setNonAggressionUntil] = useState<Record<string, string> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -132,39 +133,53 @@ export default function CountryDetailPanel() {
     setError(null);
 
     (async () => {
+      // 1. Load list countries (tetap butuh untuk mapping nama di list aliansi/pact)
       const countryResult = await getCountries<{ countries?: CountryEntry[] }>();
       if (cancelled) return;
-      if (!countryResult.success) {
-        logger.warn('API_REQUEST', 'load country detail failed', countryResult.details);
-        setError(countryResult.error || 'Gagal memuat data negara');
-        setCountries([]);
-        setLoading(false);
-        return;
+      if (countryResult.success) {
+        setCountries(Array.isArray(countryResult.data.countries) ? countryResult.data.countries : []);
       }
-      setCountries(Array.isArray(countryResult.data.countries) ? countryResult.data.countries : []);
 
       if (countryId) {
-        const regionResult = await getCountryRegions<{ regions?: RegionRow[]; resources?: CountryResource[]; alliance?: any; rulingParty?: any; diplomacy?: any }>(countryId);
+        // 2. Ambil data regional & detail live dari tracker (yang memanggil API game)
+        const regionResult = await getCountryRegions<{ 
+          regions?: RegionRow[]; 
+          resources?: CountryResource[]; 
+          alliance?: any; 
+          rulingParty?: any; 
+          diplomacy?: any;
+          country?: any; // Pastikan backend kirim ini, jika tidak kita fetch direct
+        }>(countryId);
+
         if (cancelled) return;
-        if (!regionResult.success) {
-          logger.warn('API_REQUEST', 'load country regions failed', regionResult.details);
-          setRegions([]);
-          setLiveResources([]);
-          setLiveAlliance(null);
-          setLiveParty(null);
-        } else {
+        
+        if (regionResult.success) {
           setRegions(Array.isArray(regionResult.data.regions) ? regionResult.data.regions : []);
           setLiveResources(Array.isArray(regionResult.data.resources) ? regionResult.data.resources : []);
           setLiveAlliance(regionResult.data.alliance || null);
           setLiveParty(regionResult.data.rulingParty || null);
           setLiveDiplomacy(regionResult.data.diplomacy || null);
           setNonAggressionUntil((regionResult.data as any).nonAggressionUntil || null);
+          
+          if (regionResult.data.country) {
+            setLiveCountryData(regionResult.data.country);
+          } else {
+            // Fallback: Fetch direct ke API game via proxy jika tracker tidak kirim detail country
+            try {
+              const res = await fetch('https://api2.warera.io/trpc/country.getCountryById', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ countryId })
+              });
+              const j = await res.json();
+              if (j.result?.data) setLiveCountryData(j.result.data);
+            } catch (e) { console.error("Live fetch failed", e); }
+          }
         }
       }
       setLoading(false);
     })().catch((loadError) => {
       if (cancelled) return;
-      logger.error('SYS_ERROR', 'failed loading country detail', loadError);
       setError('Gagal memuat data negara');
       setLoading(false);
     });
@@ -172,10 +187,30 @@ export default function CountryDetailPanel() {
     return () => { cancelled = true; };
   }, [countryId]);
 
-  const country = useMemo(
+  const countryBase = useMemo(
     () => countries.find((entry) => entry.id === countryId) || null,
     [countries, countryId]
   );
+
+  // Gabungkan data DB dengan data Live
+  const country = useMemo(() => {
+    if (!liveCountryData) return countryBase;
+    return {
+      ...countryBase,
+      ...liveCountryData,
+      id: countryId,
+      name: liveCountryData.name || countryBase?.name,
+      wealth: liveCountryData.money ?? liveCountryData.wealth ?? countryBase?.wealth,
+      dev: liveCountryData.averageDevelopment ?? countryBase?.dev,
+      coreDev: liveCountryData.coreDevelopment ?? countryBase?.coreDev,
+      pop: liveCountryData.currentPopulation ?? countryBase?.pop,
+      active: liveCountryData.activePopulation ?? countryBase?.active,
+      taxIncome: liveCountryData.taxes?.income ?? countryBase?.taxIncome,
+      taxMarket: liveCountryData.taxes?.market ?? countryBase?.taxMarket,
+      taxSelf: liveCountryData.taxes?.selfWork ?? countryBase?.taxSelf,
+      updatedAt: new Date().toISOString(), // Karena ini data live
+    };
+  }, [countryBase, liveCountryData, countryId]);
 
   useEffect(() => {
     if (loading || !country || !location.hash) return;
