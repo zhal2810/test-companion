@@ -507,7 +507,7 @@ if (privateUserIds.length === 0) {
               <div className="text-base font-black font-mono text-slate-200 mt-0.5 text-right">{formatMoney(orders.sellTotal)}</div>
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
             {([
               { key: 'buy' as const, title: 'Buy Order', list: orders.buys, accent: 'text-sky-400' },
               { key: 'sell' as const, title: 'Sell Order', list: orders.sells, accent: 'text-rose-400' },
@@ -519,10 +519,10 @@ if (privateUserIds.length === 0) {
                     <span className={tbl.accent}>{tbl.title}</span>
                     <span className="text-slate-600 font-mono"> · {tbl.list.length}</span>
                   </div>
-                  <div className="grid grid-cols-[0.7fr_1.6fr_0.8fr] text-[9px] font-bold text-slate-500 uppercase px-3 py-1.5 border-b border-slate-800/25">
+                  <div className="grid grid-cols-[0.7fr_1.6fr_0.8fr_0.6fr] text-[9px] font-bold text-slate-500 uppercase px-3 py-1.5 border-b border-slate-800/25">
                     <span className="text-center">User</span>
                     <span className="text-left">Item</span>
-                    <span className="text-right">Price</span>  
+                    <span className="text-right">Price</span>
                     <span className="text-right">Qty</span>
                   </div>
                   <div className="max-h-52 overflow-y-auto">
@@ -536,7 +536,7 @@ if (privateUserIds.length === 0) {
                       const tooltip = [country?.name, displayName].filter(Boolean).join(' · ');
                       const harga = Number(o.price) || 0;
                       return (
-                        <div key={o.id || `${o.itemCode}-${o.price}-${o.side}`} className="grid grid-cols-[0.7fr_1.6fr_0.8fr] items-center px-3 py-1.5 border-b border-slate-800/25 hover:bg-slate-900/40">
+                        <div key={o.id || `${o.itemCode}-${o.price}-${o.side}`} className="grid grid-cols-[0.7fr_1.6fr_0.8fr_0.6fr] items-center px-3 py-1.5 border-b border-slate-800/25 hover:bg-slate-900/40">
                           <span className="flex items-center justify-center gap-1">
                             {iso && (
                               <img
@@ -671,8 +671,8 @@ if (privateUserIds.length === 0) {
 
           {/* TABLE MUTASI */}
           <div className="bg-[#0C0D13] border border-slate-800/50 rounded-xl overflow-x-auto max-h-[400px] overflow-y-auto">
-            <div>
-              <div className="grid grid-cols-6 text-[12px] font-bold text-slate-500 uppercase p-3 border-b border-slate-800/25 sticky top-0 bg-[#0C0D13] z-10">
+            <div className="min-w-[620px]">
+              <div className="grid grid-cols-6 gap-2 text-[10px] md:text-[12px] font-bold text-slate-500 uppercase p-3 border-b border-slate-800/25 sticky top-0 bg-[#0C0D13] z-10">
                 <span>Waktu</span>
                 <span>Tipe</span>
                 <span>Item/Qty</span>
@@ -684,7 +684,7 @@ if (privateUserIds.length === 0) {
                 const isBuy = tx.side === 'buy';
                 const isSell = tx.side === 'sell';
                 return (
-                  <div key={tx._id} className="grid grid-cols-6 text-xs p-3 border-b border-slate-800/25 hover:bg-slate-900/50 items-center">
+                  <div key={tx._id} className="grid grid-cols-6 gap-2 text-[10px] md:text-xs p-3 border-b border-slate-800/25 hover:bg-slate-900/50 items-center">
                     <span className="text-slate-400 font-mono">{new Date(tx.createdAt).toLocaleDateString()}</span>
                     <span>
                       <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${isBuy ? 'bg-sky-500/10 text-sky-400 border border-sky-500/20' : isSell ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-slate-800 text-slate-400 border border-slate-700'}`}>
