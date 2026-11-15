@@ -1,6 +1,6 @@
 // functions/api/_shared/profileSnapshot.ts
-// Simpan snapshot harian profil (damage/wealth/rank) ke D1 lalu hitung delta
-// terhadap snapshot terakhir sebelum hari ini ("since yesterday").
+// Simpan snapshot harian profil (damage/wealth/weekly/rank) ke D1 lalu hitung
+// delta terhadap snapshot terakhir sebelum hari ini ("since yesterday").
 //
 // Aman kalau binding DB tidak tersedia: semua fungsi mengembalikan null dan
 // pemanggil tetap bisa merender profil tanpa delta.
@@ -10,6 +10,7 @@ export interface ProfileSnap {
   snapshot_date: string;
   damages: number;
   wealth: number;
+  weekly_damages: number;
   rank_damages: number;
   rank_wealth: number;
 }
@@ -17,6 +18,7 @@ export interface ProfileSnap {
 export interface SnapshotInput {
   damages: number;
   wealth: number;
+  weeklyDamages: number;
   rankDamages: number;
   rankWealth: number;
 }
@@ -45,7 +47,7 @@ export async function getLatestBaseline(
   try {
     const row = await db
       .prepare(
-        `SELECT user_id, snapshot_date, damages, wealth, rank_damages, rank_wealth
+        `SELECT user_id, snapshot_date, damages, wealth, weekly_damages, rank_damages, rank_wealth
            FROM profile_snapshots
           WHERE user_id = ? AND snapshot_date < ?
           ORDER BY snapshot_date DESC
@@ -71,11 +73,12 @@ export async function upsertToday(
     await db
       .prepare(
         `INSERT INTO profile_snapshots
-           (user_id, snapshot_date, damages, wealth, rank_damages, rank_wealth, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+           (user_id, snapshot_date, damages, wealth, weekly_damages, rank_damages, rank_wealth, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
          ON CONFLICT(user_id, snapshot_date) DO UPDATE SET
            damages = excluded.damages,
            wealth = excluded.wealth,
+           weekly_damages = excluded.weekly_damages,
            rank_damages = excluded.rank_damages,
            rank_wealth = excluded.rank_wealth,
            updated_at = datetime('now')`,
@@ -85,6 +88,7 @@ export async function upsertToday(
         today,
         Math.round(safeNumber(input.damages)),
         safeNumber(input.wealth),
+        Math.round(safeNumber(input.weeklyDamages)),
         Math.round(safeNumber(input.rankDamages)),
         Math.round(safeNumber(input.rankWealth)),
       )
@@ -129,12 +133,13 @@ export function trendDot(diff: number): string {
 export interface SnapshotDelta {
   damages: number | null;
   wealth: number | null;
+  weeklyDamages: number | null;
   rankDamages: number | null;
   rankWealth: number | null;
   label: string;
 }
 
-/** Return delta vs baseline; null kalau baseline belum ada / tidak berguna. */
+/** Return delta vs baseline; null kalau baseline belum ada. */
 export function computeDelta(
   current: SnapshotInput,
   baseline: ProfileSnap | null,
@@ -146,6 +151,7 @@ export function computeDelta(
   return {
     damages: safeNumber(current.damages) - safeNumber(baseline.damages),
     wealth: safeNumber(current.wealth) - safeNumber(baseline.wealth),
+    weeklyDamages: safeNumber(current.weeklyDamages) - safeNumber(baseline.weekly_damages),
     // Rank makin kecil = makin bagus.
     rankDamages:
       prevRankDmg > 0 && current.rankDamages > 0 ? prevRankDmg - current.rankDamages : null,

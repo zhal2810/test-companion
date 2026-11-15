@@ -79,6 +79,7 @@ function fmtNumber(value: number): string {
 interface SnapshotDelta {
   damages: number | null;
   wealth: number | null;
+  weeklyDamages: number | null;
   rankDamages: number | null;
   rankWealth: number | null;
   label: string;
@@ -212,6 +213,7 @@ export default function SayaProfile({ config }: SayaProfileProps) {
       userId: p.userId,
       damages: String(p.damagesCount || p.rankDamageValue || 0),
       wealth: String(p.liveWealth ?? p.rankWealthValue ?? 0),
+      weeklyDamage: String(p.rankWeeklyDamage || 0),
       rankDamage: String(p.rankDamageGlobal || 0),
       rankWealth: String(p.rankWealthGlobal || 0),
     });
@@ -436,6 +438,11 @@ export default function SayaProfile({ config }: SayaProfileProps) {
               <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
                 <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Weekly Damage</div>
                 <div className="text-base font-black font-mono text-white mt-1">{fmtNumber(profile?.rankWeeklyDamage || 0)}</div>
+                <div className={`text-[10px] font-bold font-mono mt-0.5 ${trendClass(snapDelta?.weeklyDamages)}`}>
+                  {snapDelta?.weeklyDamages != null
+                    ? `${fmtSignedInt(snapDelta.weeklyDamages)} ${snapDelta.label}`
+                    : 'baseline disimpan, delta besok'}
+                </div>
               </div>
               <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
                 <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Rank Weekly Global</div>

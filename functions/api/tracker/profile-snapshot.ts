@@ -50,6 +50,7 @@ export const onRequestGet: PagesFunction<{ DB?: D1Database }> = async (context) 
 
   const damages = num('damages');
   const wealth = num('wealth');
+  const weeklyDamages = num('weeklyDamage');
   const rankDamages = num('rankDamage');
   const rankWealth = num('rankWealth');
 
@@ -62,6 +63,7 @@ export const onRequestGet: PagesFunction<{ DB?: D1Database }> = async (context) 
       const current = {
         damages,
         wealth,
+        weeklyDamages: weeklyDamages ?? 0,
         rankDamages: rankDamages ?? 0,
         rankWealth: rankWealth ?? 0,
       };

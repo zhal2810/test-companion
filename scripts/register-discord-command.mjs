@@ -28,6 +28,31 @@ const commands = [
     ],
   },
   {
+    name: 'market',
+    description: 'Harga, likuiditas, tren 24h/7d, dan spread item bursa',
+    options: [
+      {
+        type: 3, // STRING
+        name: 'item',
+        description: 'Kode/nama item (kosongkan untuk tabel semua item)',
+        required: false,
+      },
+    ],
+  },
+  {
+    name: 'item',
+    description: 'Grafik candle harga + kedalaman market satu item',
+    options: [
+      {
+        type: 3, // STRING
+        name: 'item',
+        description: 'Pilih item (ketik untuk cari)',
+        required: true,
+        autocomplete: true,
+      },
+    ],
+  },
+  {
     name: 'order',
     description: 'Cek order trading pemain',
     options: [

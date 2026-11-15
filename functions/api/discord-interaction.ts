@@ -146,6 +146,9 @@ function buildEmbed(
   const rankWealth = wealth?.rank
     ? `#${nl(wealth.rank)}${delta?.rankWealth != null ? ` ${trendDot(delta.rankWealth)} ${fmtSignedInt(delta.rankWealth)}` : ''}`
     : '—';
+  const weeklyDamage = weekly?.value
+    ? `${nl(weekly.value)}${weekly.rank ? ` · #${nl(weekly.rank)}` : ''}\n${deltaLine(delta?.weeklyDamages ?? null, fmtSignedInt)}`
+    : '—';
 
   const fields: any[] = [
     { name: 'Level', value: `${nl(p.leveling?.level)}${Number(p.leveling?.prestigeLevel) > 0 ? ` (P${p.leveling?.prestigeLevel})` : ''}`, inline: true },
@@ -153,7 +156,7 @@ function buildEmbed(
     { name: 'Status', value: p.isActive ? 'Aktif' : 'Tidak aktif', inline: true },
     { name: 'Total Damage', value: damageValue, inline: true },
     { name: 'Rank Damage', value: rankDamage, inline: true },
-    { name: 'Damage mingguan', value: `${nl(weekly?.value)}${weekly?.rank ? ` · #${nl(weekly.rank)}` : ''}`, inline: true },
+    { name: 'Damage mingguan', value: weeklyDamage, inline: true },
     { name: 'Total Wealth', value: wealthValue, inline: true },
     { name: 'Rank Wealth', value: rankWealth, inline: true },
     { name: 'Negara', value: countryName, inline: true },
@@ -168,7 +171,7 @@ function buildEmbed(
       value: [
         `🏭 ${money(w.companies)}`,
         `📦 ${money(w.items)}`,
-        `💲 ${money(w.money)}`,
+        `💸 ${money(w.money)}`,
         `👔 ${money(w.equipments)}`,
         `🔫 ${money(w.weapons)}`,
       ].join(' · '),
@@ -198,14 +201,266 @@ function getOption(interaction: any, name: string): string | null {
   return typeof found?.value === 'string' ? found.value : null;
 }
 
-async function editFollowup(appId: string, token: string, payload: unknown): Promise<void> {
-  const url = `https://discord.com/api/v10/webhooks/${appId}/${token}/messages/@original`;
-  const res = await fetch(url, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+// ─── Market ──────────────────────────────────────────────────────────────────
+
+interface MarketItem {
+  itemCode: string;
+  price: number;
+  change24h: number | null;
+  change7d: number | null;
+  volume24h: number;
+  topBuy?: { price: number; qty: number } | null;
+  topSell?: { price: number; qty: number } | null;
+  bookBuy?: { price: number; quantity: number }[];
+  bookSell?: { price: number; quantity: number }[];
+}
+
+interface MarketRow {
+  code: string;
+  name: string;
+  price: number;
+  liquidity: number;
+  change24h: number | null;
+  change7d: number | null;
+  spreadPct: number | null;
+  volume24h: number;
+  depthValue: number;
+  topBid: number | null;
+  topAsk: number | null;
+}
+
+async function fetchWithTimeout(url: string, ms = 8000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  const response = await fetch(url, { signal: controller.signal, headers: { Accept: 'application/json' } });
+  clearTimeout(timer);
+  return response;
+}
+
+async function fetchMarketItems(): Promise<MarketItem[]> {
+  try {
+    const res = await fetchWithTimeout(`${COMPANION_BASE}/api/tracker/market-overview`);
+    if (!res.ok) return [];
+    const json: any = await res.json();
+    const items = json?.data?.items;
+    return Array.isArray(items) ? (items as MarketItem[]) : [];
+  } catch (e) {
+    console.log(`[DISCORD] fetchMarketItems error: ${e}`);
+    return [];
+  }
+}
+
+// ... (sebagian kode di bawah)
+
+async function fetchCandles(itemCode: string, tf: string): Promise<Candle[]> {
+  try {
+    const qs = new URLSearchParams({ itemCode, tf }).toString();
+    const res = await fetchWithTimeout(`${COMPANION_BASE}/api/tracker/candles?${qs}`);
+    if (!res.ok) return [];
+    const json: any = await res.json();
+    const list = json?.data?.candles;
+    return Array.isArray(list) ? (list as Candle[]) : [];
+  } catch (e) {
+    console.log(`[DISCORD] fetchCandles error: ${e}`);
+    return [];
+  }
+}
+
+function round(n: number, digits = 5): number {
+  const f = 10 ** digits;
+  return Math.round(n * f) / f;
+}
+
+function quickChartUrl(config: unknown): string {
+  const c = encodeURIComponent(JSON.stringify(config));
+  return `https://quickchart.io/chart?w=900&h=360&bkg=%230C0D13&v=4&c=${c}`;
+}
+
+function priceChartUrl(code: string, candles: Candle[]): string {
+  // Batasi ~48 candle terakhir supaya URL tidak kepanjangan.
+  const slice = candles.slice(-48);
+  const data = slice.map((c) => ({
+    x: c.time * 1000,
+    o: round(c.open),
+    h: round(c.high),
+    l: round(c.low),
+    c: round(c.close),
+  }));
+
+  return quickChartUrl({
+    type: 'candlestick',
+    data: {
+      datasets: [
+        {
+          label: code,
+          data,
+          color: { up: '#22c55e', down: '#ef4444', unchanged: '#94a3b8' },
+        },
+      ],
+    },
+    options: {
+      plugins: { legend: { display: false } },
+      scales: {
+        x: {
+          type: 'timeseries',
+          time: { unit: 'hour' },
+          ticks: { color: '#94a3b8', maxTicksLimit: 7, font: { size: 9 } },
+          grid: { color: 'rgba(148,163,184,0.12)' },
+        },
+        y: {
+          ticks: { color: '#94a3b8', font: { size: 9 } },
+          grid: { color: 'rgba(148,163,184,0.12)' },
+        },
+      },
+    },
   });
-  if (!res.ok) console.log(`[DISCORD] editFollowup HTTP ${res.status}: ${await res.text()}`);
+}
+
+function depthChartUrl(item: MarketItem): string {
+  const bids = (item.bookBuy ?? [])
+    .map((l) => ({ price: Number(l.price), qty: Number(l.quantity) }))
+    .filter((l) => l.price > 0 && l.qty > 0)
+    .sort((a, b) => b.price - a.price)
+    .slice(0, 18);
+  const asks = (item.bookSell ?? [])
+    .map((l) => ({ price: Number(l.price), qty: Number(l.quantity) }))
+    .filter((l) => l.price > 0 && l.qty > 0)
+    .sort((a, b) => a.price - b.price)
+    .slice(0, 18);
+
+  const bidCum = new Map<number, number>();
+  let acc = 0;
+  for (const l of bids) {
+    acc += l.qty;
+    bidCum.set(l.price, acc);
+  }
+  const askCum = new Map<number, number>();
+  acc = 0;
+  for (const l of asks) {
+    acc += l.qty;
+    askCum.set(l.price, acc);
+  }
+
+  const prices = Array.from(new Set([...bidCum.keys(), ...askCum.keys()])).sort((a, b) => a - b);
+  const labels = prices.map((p) => fmtPrice(p));
+
+  return quickChartUrl({
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        {
+          label: 'Bid (kumulatif)',
+          data: prices.map((p) => bidCum.get(p) ?? null),
+          backgroundColor: '#22c55e',
+          barPercentage: 1,
+          categoryPercentage: 1,
+        },
+        {
+          label: 'Ask (kumulatif)',
+          data: prices.map((p) => askCum.get(p) ?? null),
+          backgroundColor: '#ef4444',
+          barPercentage: 1,
+          categoryPercentage: 1,
+        },
+      ],
+    },
+    options: {
+      plugins: { legend: { labels: { color: '#e2e8f0', font: { size: 10 } } } },
+      scales: {
+        x: {
+          ticks: { color: '#94a3b8', maxTicksLimit: 8, font: { size: 9 } },
+          grid: { display: false },
+        },
+        y: {
+          ticks: { color: '#94a3b8', font: { size: 9 } },
+          grid: { color: 'rgba(148,163,184,0.12)' },
+        },
+      },
+    },
+  });
+}
+
+async function handleItem(interaction: any, env: Env): Promise<void> {
+  const appId = env.DISCORD_APPLICATION_ID;
+  const token = interaction.token;
+
+  try {
+    const raw = (getOption(interaction, 'item') || '').trim();
+    if (!raw) {
+      await editFollowup(appId, token, { content: 'Pilih item dulu.' });
+      return;
+    }
+
+    const q = raw.toLowerCase().replace(/\s+/g, '');
+    const match = ITEM_CHOICES.find(
+      (it) => it.code.toLowerCase() === q || it.name.toLowerCase().replace(/\s+/g, '') === q,
+    );
+    if (!match) {
+      await editFollowup(appId, token, {
+        content: `Item \`${raw}\` tidak ada. Pilihan: ${ITEM_CHOICES.map((i) => i.code).join(', ')}`,
+      });
+      return;
+    }
+
+    const [items, candles] = await Promise.all([
+      fetchMarketItems(),
+      fetchCandles(match.code, 'week'),
+    ]);
+    const item = items.find((it) => String(it.itemCode) === match.code);
+    const rows = buildMarketRows(item ? [item] : []);
+    const row = rows[0] ?? null;
+
+    const embeds: any[] = [];
+
+    if (candles.length > 0) {
+      embeds.push({
+        color: 0x38bdf8,
+        title: `${match.name} · Price Chart (7d)`,
+        url: `${COMPANION_BASE}/bursa/item/${match.code}`,
+        image: { url: priceChartUrl(match.code, candles) },
+        footer: { text: `${candles.length} candle · tf week · sumber: /api/tracker/candles` },
+      });
+    }
+
+    if (item) {
+      embeds.push({
+        color: 0x22c55e,
+        title: `${match.name} · Market Depth`,
+        image: { url: depthChartUrl(item) },
+        footer: { text: 'Bid hijau = kumulatif beli · Ask merah = kumulatif jual' },
+      });
+    }
+
+    if (row) {
+      embeds.push({
+        color: 0x0ea5e9,
+        title: `${match.name} (${match.code})`,
+        url: `${COMPANION_BASE}/bursa/item/${match.code}`,
+        fields: [
+          { name: 'Price', value: `${fmtPrice(row.price)} G`, inline: true },
+          { name: 'Likuiditas', value: `${row.liquidity}/100`, inline: true },
+          { name: 'Spread', value: row.spreadPct === null ? '—' : `${row.spreadPct.toFixed(2)}`, inline: true },
+          { name: '24h', value: fmtPct(row.change24h), inline: true },
+          { name: '7d', value: fmtPct(row.change7d), inline: true },
+          { name: 'Volume 24h', value: nl(row.volume24h), inline: true },
+          { name: 'Top Bid', value: row.topBid ? `${fmtPrice(row.topBid)} G` : '—', inline: true },
+          { name: 'Top Ask', value: row.topAsk ? `${fmtPrice(row.topAsk)} G` : '—', inline: true },
+          { name: 'Kedalaman Book', value: `${fmtPrice(row.depthValue)} G`, inline: true },
+        ],
+      });
+    }
+
+    if (embeds.length === 0) {
+      await editFollowup(appId, token, { content: 'Data item tidak tersedia.' });
+      return;
+    }
+
+    await editFollowup(appId, token, { embeds });
+  } catch (e: any) {
+    console.log(`[DISCORD] handleItem error: ${e?.message || e}`);
+    await editFollowup(appId, token, { content: 'Gagal ambil detail item.' });
+  }
 }
 
 async function handleProfil(interaction: any, env: Env): Promise<void> {
@@ -244,6 +499,7 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
     const current = {
       damages: Number(profile.stats?.damagesCount ?? profile.rankings?.userDamages?.value ?? 0),
       wealth: Number(profile.stats?.wealth?.total ?? profile.rankings?.userWealth?.value ?? 0),
+      weeklyDamages: Number(profile.rankings?.weeklyUserDamages?.value ?? 0),
       rankDamages: Number(profile.rankings?.userDamages?.rank ?? 0),
       rankWealth: Number(profile.rankings?.userWealth?.rank ?? 0),
     };
@@ -281,9 +537,35 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     return Response.json({ type: InteractionResponseType.PONG });
   }
 
+  if (interaction.type === InteractionType.APPLICATION_COMMAND_AUTOCOMPLETE) {
+    const focused = (interaction.data?.options ?? []).find((o: any) => o.focused);
+    const text = String(focused?.value ?? '').toLowerCase().replace(/\s+/g, '');
+    const choices = ITEM_CHOICES
+      .filter((it) =>
+        !text ||
+        it.code.toLowerCase().includes(text) ||
+        it.name.toLowerCase().replace(/\s+/g, '').includes(text),
+      )
+      .slice(0, 25)
+      .map((it) => ({ name: `${it.name} (${it.code})`, value: it.code }));
+
+    return Response.json({
+      type: InteractionResponseType.APPLICATION_COMMAND_AUTOCOMPLETE_RESULT,
+      data: { choices },
+    });
+  }
+
   if (interaction.type === InteractionType.APPLICATION_COMMAND) {
     if (interaction.data?.name === 'profil') {
       context.waitUntil(handleProfil(interaction, env));
+      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+    }
+    if (interaction.data?.name === 'market') {
+      context.waitUntil(handleMarket(interaction, env));
+      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+    }
+    if (interaction.data?.name === 'item') {
+      context.waitUntil(handleItem(interaction, env));
       return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
     }
     if (interaction.data?.name === 'order') {

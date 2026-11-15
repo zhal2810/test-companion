@@ -8,6 +8,7 @@ create table if not exists profile_snapshots (
   snapshot_date text not null,          -- YYYY-MM-DD (UTC)
   damages      real not null default 0,
   wealth       real not null default 0,
+  weekly_damages real not null default 0,
   rank_damages integer not null default 0,
   rank_wealth  integer not null default 0,
   updated_at   text not null default (datetime('now')),
