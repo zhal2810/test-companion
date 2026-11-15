@@ -71,6 +71,18 @@ const commands = [
       },
     ],
   },
+  {
+    name: 'tx',
+    description: 'Ringkasan transaksi FIFO 1 hari terakhir (Personal, MU, Negara, Partai)',
+    options: [
+      {
+        type: 3, // STRING
+        name: 'user',
+        description: 'Username, ID user, atau link WarEra',
+        required: true,
+      },
+    ],
+  },
 ];
 
 const url = guildId

@@ -25,6 +25,11 @@ import {
   utcToday,
   type SnapshotDelta,
 } from './_shared/profileSnapshot';
+import {
+  calculateLedger,
+  type LedgerEntityMode,
+  type LedgerItemTotal,
+} from './_shared/ledger';
 
 const COMPANION_BASE = 'https://test-companion.pages.dev';
 const ID_REGEX = /(?:user\/)?([a-f0-9]{24})/i;
@@ -383,8 +388,8 @@ async function handleMarket(interaction: any, env: Env): Promise<void> {
         ],
         footer: { text: 'Sumber: market-overview · diurutkan volume 24h' },
       };
-      await editFollowup(appId, token, { embeds: [embed] });
-      context.waitUntil(autoDeleteAfter(appId, token, embed.id, 120_000));
+      const detailId = await editFollowup(appId, token, { embeds: [embed] });
+      await autoDeleteAfter(appId, token, detailId, 15_000);
       return;
     }
 
@@ -396,7 +401,7 @@ async function handleMarket(interaction: any, env: Env): Promise<void> {
       footer: { text: `${rows.length} item · Lik = skor likuiditas 0-100 · Sprd = spread bid/ask` },
     };
     const overviewId = await editFollowup(appId, token, { embeds: [embed] });
-    context.waitUntil(autoDeleteAfter(appId, token, overviewId, 120_000));
+    await autoDeleteAfter(appId, token, overviewId, 15_000);
   } catch (e: any) {
     console.log(`[DISCORD] handleMarket error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil data market.' });
@@ -422,7 +427,7 @@ async function editFollowup(appId: string, token: string, payload: unknown): Pro
   }
 }
 
-async function autoDeleteAfter(appId: string, token: string, messageId: string, ms: number) {
+async function autoDeleteAfter(appId: string, token: string, messageId: string | null, ms: number) {
   if (!messageId || ms <= 0) return;
   const url = `https://discord.com/api/v10/webhooks/${appId}/${token}/messages/${messageId}`;
   await new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -852,7 +857,7 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
 
     if (depthUrl) {
       embeds.push({
-        color: 0x22c55e,
+        color: 0x0f3c91,
         title: `${match.name} · Market Depth`,
         image: { url: depthUrl },
         footer: { text: 'Bar = size per harga · garis = depth kumulatif' },
@@ -907,7 +912,7 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
     }
 
     const itemId = await editFollowup(appId, token, { embeds });
-    context.waitUntil(autoDeleteAfter(appId, token, itemId, 120_000));
+    await autoDeleteAfter(appId, token, itemId, 15_000);
   } catch (e: any) {
     console.log(`[DISCORD] handleItem error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil detail item.' });
@@ -938,6 +943,185 @@ function orderLine(entry: { pos: number; order: MarketOrder }): string {
   const country = String(o?.country || '').trim();
   const tag = mu ? '🛡 MU' : country ? '🏛 Country' : '';
   return `#${entry.pos} @${price} · ${qty}${tag ? ` · ${tag}` : ''}`;
+}
+
+const TX_MODES: { key: LedgerEntityMode; label: string }[] = [
+  { key: 'personal', label: 'Personal' },
+  { key: 'mu', label: 'MU' },
+  { key: 'country', label: 'Country' },
+  { key: 'party', label: 'Party' },
+];
+
+function txComponents(userId: string, active: LedgerEntityMode | null) {
+  return [{
+    type: 1,
+    components: TX_MODES.map((m) => ({
+      type: 2,
+      style: active === m.key ? 3 : 2,
+      label: m.label,
+      custom_id: `tx_${m.key}_${userId}`,
+    })),
+  }];
+}
+
+const fmtGold = (n: number): string => {
+  if (!Number.isFinite(n)) return '0';
+  if (Math.abs(n) >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}K`;
+  return parseFloat(n.toFixed(2)).toString();
+};
+
+async function fetchWareraTxs(userId: string): Promise<any[]> {
+  const all: any[] = [];
+  let cursor: string | null = null;
+  const seen = new Set<string>();
+  for (let page = 0; page < 6; page++) {
+    const params: Record<string, string> = { userId, limit: '100' };
+    if (cursor) params.cursor = cursor;
+    const qs = new URLSearchParams(params).toString();
+    const res = await fetchWithTimeout(
+      `${COMPANION_BASE}/api/players/transaction.getPaginatedTransactions?${qs}`,
+      15000,
+    );
+    if (!res.ok) break;
+    const json: any = await res.json();
+    const d = json?.result?.data;
+    const items: any[] = Array.isArray(d) ? d : Array.isArray(d?.items) ? d.items : [];
+    if (items.length === 0) break;
+
+    let added = 0;
+    for (const it of items) {
+      const id = String(it?._id || it?.id || '');
+      if (id && seen.has(id)) continue;
+      if (id) seen.add(id);
+      all.push(it);
+      added++;
+    }
+
+    const next = d?.nextCursor || d?.cursor || null;
+    if (!next || added === 0) break;
+    cursor = String(next);
+
+    // Cukup histori untuk cost basis FIFO — hentikan bila sudah > 30 hari.
+    const oldest = items[items.length - 1]?.createdAt;
+    if (oldest && Date.now() - new Date(oldest).getTime() > 30 * 86400000) break;
+  }
+  return all;
+}
+
+async function fetchAccountTxs(userId: string): Promise<any[]> {
+  try {
+    const qs = new URLSearchParams({ userId, from: '2026-10-01', limit: '20000' }).toString();
+    const res = await fetchWithTimeout(`${COMPANION_BASE}/api/tracker/account-txs?${qs}`, 15000);
+    if (res.ok) {
+      const json: any = await res.json();
+      const txs = Array.isArray(json?.data?.txs) ? json.data.txs : [];
+      if (txs.length > 0) return txs;
+    }
+  } catch (e) {
+    console.log(`[DISCORD] fetchAccountTxs (supabase) error: ${(e as any)?.message || e}`);
+  }
+  // Fallback: Supabase kosong → ambil langsung dari WarEra (paginated).
+  try {
+    const txs = await fetchWareraTxs(userId);
+    console.log(`[DISCORD] fetchAccountTxs fallback warera=${txs.length}`);
+    return txs;
+  } catch (e) {
+    console.log(`[DISCORD] fetchAccountTxs (warera) error: ${(e as any)?.message || e}`);
+    return [];
+  }
+}
+
+async function handleTx(interaction: any, env: Env): Promise<void> {
+  const appId = env.DISCORD_APPLICATION_ID;
+  const token = interaction.token;
+
+  try {
+    const rawUser = (getOption(interaction, 'user') || '').trim();
+    if (!rawUser) {
+      await editFollowup(appId, token, { content: 'Isi username, ID, atau link WarEra.' });
+      return;
+    }
+    const userId = await resolveUserId(rawUser);
+    if (!userId) {
+      await editFollowup(appId, token, { content: `User \`${rawUser}\` tidak ditemukan.` });
+      return;
+    }
+
+    await editFollowup(appId, token, {
+      content: `Pilih entity untuk riwayat transaksi **FIFO 1 hari**: \`${userId}\``,
+      components: txComponents(userId, null),
+    });
+  } catch (e: any) {
+    console.log(`[DISCORD] handleTx error: ${e?.message || e}`);
+    await editFollowup(appId, token, { content: 'Gagal buka pilihan entity.' });
+  }
+}
+
+// Handler component click (button entity)
+async function handleComponent(interaction: any, env: Env): Promise<void> {
+  const appId = env.DISCORD_APPLICATION_ID;
+  const token = interaction.token;
+  const customId = String(interaction.data?.custom_id || '');
+  const parts = customId.split('_');
+  if (parts[0] !== 'tx' || parts.length < 3) return;
+
+  const mode = parts[1] as LedgerEntityMode;
+  const userId = parts[2];
+  const modeLabel = TX_MODES.find((m) => m.key === mode)?.label || mode;
+
+  try {
+    const txs = await fetchAccountTxs(userId);
+    // "1 hari saja": hanya transaksi 24 jam terakhir yang dihitung.
+    // FIFO tetap memakai seluruh histori untuk cost basis; cutoff hanya
+    // menyaring baris & total periode (7d/30d tidak ikut terambil).
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    const ledger = calculateLedger(txs, userId, mode, cutoff);
+
+    const topProfit = ledger.items
+      .filter((i) => i.profit > 0)
+      .sort((a, b) => b.profit - a.profit)[0] || null;
+    const topLosing = ledger.items
+      .filter((i) => i.profit < 0)
+      .sort((a, b) => a.profit - b.profit)[0] || null;
+
+    const itemLine = (i: LedgerItemTotal): string =>
+      `${itemName(i.itemCode)} · ${i.sellQty.toLocaleString('id-ID')} qty · ${i.profit >= 0 ? '+' : '−'}${fmtGold(Math.abs(i.profit))} G`;
+
+    const dateRange = ledger.firstAt && ledger.lastAt
+      ? `${new Date(ledger.firstAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })} → ${new Date(ledger.lastAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })}`
+      : '—';
+
+    const fields: any[] = [
+      { name: 'Realized Profit', value: `${ledger.totalRealizedProfit >= 0 ? '+' : '−'}${fmtGold(Math.abs(ledger.totalRealizedProfit))} G`, inline: true },
+      { name: 'Inventory Value', value: `${fmtGold(ledger.totalInvested)} G`, inline: true },
+      { name: 'Arus Gold (Beli − Jual)', value: `${fmtGold(ledger.netGold)} G\nB ${fmtGold(ledger.buyGold)} · J ${fmtGold(ledger.sellGold)}`, inline: true },
+      { name: 'Top Profit', value: topProfit ? itemLine(topProfit) : '—', inline: false },
+      { name: 'Top Losing', value: topLosing ? itemLine(topLosing) : '—', inline: false },
+    ];
+
+    const embed = {
+      color: mode === 'country' ? 0x38bdf8 : mode === 'mu' ? 0xa78bfa : mode === 'party' ? 0xf59e0b : 0x22c55e,
+      title: `Transaksi FIFO 1 Hari · ${modeLabel}`,
+      url: `${COMPANION_BASE}/saya/transaksi`,
+      description: ledger.rows.length === 0
+        ? 'Tidak ada transaksi dalam 24 jam terakhir.'
+        : `**${ledger.rows.length} transaksi** · ${dateRange}`,
+      fields,
+      footer: { text: `User ${userId} · FIFO lot · 7d/30d tidak dihitung` },
+    };
+
+    await editFollowup(appId, token, {
+      content: '',
+      embeds: [embed],
+      components: txComponents(userId, mode),
+    });
+  } catch (e: any) {
+    console.log(`[DISCORD] handleComponent error: ${e?.message || e}`);
+    await editFollowup(appId, token, {
+      content: 'Gagal hitung FIFO transaksi.',
+      components: txComponents(userId, mode),
+    });
+  }
 }
 
 async function handleOrder(interaction: any, env: Env): Promise<void> {
@@ -1014,8 +1198,8 @@ async function handleOrder(interaction: any, env: Env): Promise<void> {
       },
     };
 
-    await editFollowup(appId, token, { embeds: [embed] });
-    await autoDeleteAfter(appId, token, embed.id, 120_000);
+    const orderMsgId = await editFollowup(appId, token, { embeds: [embed] });
+    await autoDeleteAfter(appId, token, orderMsgId, 15_000);
   } catch (e: any) {
     console.log(`[DISCORD] handleOrder error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil data order.' });
@@ -1068,9 +1252,10 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
     const delta = computeDelta(current, baseline, today);
     await upsertToday(env.DB, profile._id, today, current);
 
-    await editFollowup(appId, token, {
+    const profilId = await editFollowup(appId, token, {
       embeds: [buildEmbed(profile, country, mu, party, delta, baseline?.snapshot_date ?? null)],
     });
+    await autoDeleteAfter(appId, token, profilId, 15_000);
   } catch (e: any) {
     console.log(`[DISCORD] handleProfil error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil data profil.' });
@@ -1120,9 +1305,18 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     });
   }
 
+  if (interaction.type === InteractionType.MESSAGE_COMPONENT) {
+    context.waitUntil(handleComponent(interaction, env));
+    return Response.json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+  }
+
   if (interaction.type === InteractionType.APPLICATION_COMMAND) {
     if (interaction.data?.name === 'profil') {
       context.waitUntil(handleProfil(interaction, env));
+      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+    }
+    if (interaction.data?.name === 'tx') {
+      context.waitUntil(handleTx(interaction, env));
       return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
     }
     if (interaction.data?.name === 'market') {

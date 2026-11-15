@@ -4,6 +4,7 @@ import { FileText, TrendingUp, Wallet } from 'lucide-react';
 import CurrencyIcon from './CurrencyIcon';
 import ItemIcon from './ItemIcon';
 import { GAME_ITEMS } from '../data/gameConfig';
+import { calculateLedger, type LedgerEntityMode, type LedgerItemTotal } from '../../functions/api/_shared/ledger';
 import type { PublicTradingOrders } from '../services/warera/transactionService';
 import { getCountryMap, flagImgUrl, isoForCountry, type CountryInfo } from '../utils/countryFlag';
 
@@ -22,142 +23,13 @@ function formatPrice(value: number): string {
   return parseFloat(value.toFixed(3)).toString();
 }
 
-function num(value: unknown): number {
-  const n = Number(value);
-  return Number.isFinite(n) ? n : NaN;
-}
-
-type LedgerEntityMode = 'personal' | 'mu' | 'country' | 'party';
-
-/** ID entitas (MU/negara/partai) di sisi user pada satu transaksi. */
-function sideEntity(tx: any, userId: string) {
-  const isBuyer = tx?.buyerId === userId;
-  const isSeller = tx?.sellerId === userId;
-  return {
-    isBuyer,
-    isSeller,
-    country: String((isBuyer ? tx?.buyerCountryId : isSeller ? tx?.sellerCountryId : '') || ''),
-    mu: String((isBuyer ? tx?.buyerMuId : isSeller ? tx?.sellerMuId : '') || ''),
-    party: String((isBuyer ? tx?.buyerPartyId : isSeller ? tx?.sellerPartyId : '') || ''),
-  };
-}
-
-/** Cocokkan transaksi dengan mode entitas (hanya sisi user yang dicek). */
-function matchEntity(tx: any, userId: string, mode: LedgerEntityMode): boolean {
-  const s = sideEntity(tx, userId);
-  if (!s.isBuyer && !s.isSeller) return false;
-  const hasCountry = !!s.country;
-  const hasMu = !!s.mu;
-  const hasParty = !!s.party;
-  if (mode === 'personal') return !hasCountry && !hasMu && !hasParty;
-  if (mode === 'country') return hasCountry;
-  if (mode === 'mu') return hasMu;
-  return hasParty;
-}
-
-function calculateLedger(
-  transactions: any[],
-  userId: string,
-  entityMode: LedgerEntityMode = 'personal',
-  cutoffMs = 0,
-) {
-  const sortedTx = [...transactions]
-    .filter((tx) => tx.transactionType === 'trading' || tx.transactionType === 'itemMarket')
-    .filter((tx) => matchEntity(tx, userId, entityMode))
-    .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-
-  const inv: Record<string, { qty: number, avg: number }> = {};
-  const itemTotals: Record<string, {
-    itemCode: string;
-    buyQty: number;
-    buyMoney: number;
-    sellQty: number;
-    sellMoney: number;
-    profit: number;
-    untrackedQty: number;
-  }> = {};
-  let totalRealizedProfit = 0;
-  let totalInvested = 0;
-  let untrackedTotalQty = 0;
-  const malformed: any[] = [];
-
-  const rows = sortedTx.map(tx => {
-    const isBuy = tx.buyerId === userId;
-    const isSell = tx.sellerId === userId;
-    const qty = num(tx.quantity);
-    const money = num(tx.money || tx.amount || tx.price);
-    const price = qty > 0 && Number.isFinite(money) ? money / qty : NaN;
-    const code = (tx.itemCode || 'unknown').toLowerCase();
-    const createdAtMs = new Date(tx.createdAt).getTime();
-    const inPeriod = !Number.isFinite(cutoffMs) || cutoffMs <= 0 || (Number.isFinite(createdAtMs) && createdAtMs >= cutoffMs);
-    let profit = 0;
-    let costBasis = 0;
-    let untrackedQty = 0;
-
-    if (!Number.isFinite(price) && (isBuy || isSell) && malformed.length < 10) {
-      malformed.push({ itemCode: tx.itemCode, createdAt: tx.createdAt, quantity: tx.quantity, money: tx.money, amount: tx.amount, price: tx.price });
-    }
-
-    if (!itemTotals[code]) {
-      itemTotals[code] = { itemCode: tx.itemCode || code, buyQty: 0, buyMoney: 0, sellQty: 0, sellMoney: 0, profit: 0, untrackedQty: 0 };
-    }
-
-    if (isBuy && Number.isFinite(price)) {
-      const old = inv[code] || { qty: 0, avg: 0 };
-      const newQty = old.qty + qty;
-      const newAvg = newQty > 0 ? (old.qty * old.avg + money) / newQty : price;
-      inv[code] = { qty: newQty, avg: newAvg };
-      costBasis = price;
-      if (inPeriod) {
-        itemTotals[code].buyQty += qty;
-        itemTotals[code].buyMoney += money;
-      }
-    } else if (isSell && Number.isFinite(price)) {
-      const stock = inv[code]?.qty || 0;
-      const sellable = Math.min(qty, stock);
-      
-      // Bagian yang bisa dilacak profitnya
-      costBasis = sellable > 0 ? inv[code].avg : 0;
-      profit = sellable > 0 ? (price - costBasis) * sellable : 0;
-      
-      // Bagian yang tidak punya data beli (stok minus/lama)
-      untrackedQty = qty - sellable;
-      
-      if (stock > 0) inv[code].qty = Math.max(0, stock - sellable);
-
-      if (inPeriod) {
-        totalRealizedProfit += profit;
-        itemTotals[code].sellQty += qty;
-        itemTotals[code].sellMoney += money;
-        itemTotals[code].profit += profit;
-        itemTotals[code].untrackedQty += untrackedQty;
-        untrackedTotalQty += untrackedQty;
-      }
-    }
-
-    return {
-      ...tx,
-      side: isBuy ? 'buy' : isSell ? 'sell' : 'other',
-      unitPrice: price,
-      costBasis,
-      profitThisTx: profit,
-      untrackedQty,
-      inPeriod,
-    };
-  });
-
-  if (malformed.length > 0) {
-    console.warn('[LedgerCalc] transaksi dengan data angka tidak valid (profit NaN sebelumnya):', malformed);
-  }
-
-  totalInvested = Object.values(inv).reduce((s, i) => s + (Number.isFinite(i.qty * i.avg) ? i.qty * i.avg : 0), 0);
-  const items = Object.values(itemTotals)
-    .filter((i) => i.buyQty > 0 && i.sellQty > 0)
-    .sort((a, b) => (b.buyMoney + b.sellMoney) - (a.buyMoney + a.sellMoney));
-  const untrackedItems = Object.values(itemTotals)
-    .filter((i) => i.untrackedQty > 0)
-    .sort((a, b) => b.untrackedQty - a.untrackedQty);
-  return { rows: rows.reverse(), items, untrackedItems, totalRealizedProfit, totalInvested, untrackedTotalQty };
+/** Format gold dalam ribuan (K), mis. 123456 -> 123.5K. */
+function formatK(value: number): string {
+  if (value === null || value === undefined || isNaN(value)) return '0K';
+  const k = value / 1000;
+  const abs = Math.abs(k);
+  const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : 2;
+  return `${k.toFixed(digits).replace(/\.0+$/, '')}K`;
 }
 
 type LedgerPeriod = '1d' | '7d' | '30d' | 'today';
@@ -263,6 +135,26 @@ if (privateUserIds.length === 0) {
   const { items, untrackedItems, totalRealizedProfit, totalInvested, untrackedTotalQty } = ledger;
   const rows = useMemo(() => ledger.rows.filter((r: any) => r.inPeriod), [ledger.rows]);
 
+  // Top profit & top losing item (hanya item yang benar-benar ada realisasi jual).
+  const realizedItems = useMemo(
+    () => items.filter((i) => i.sellQty > 0 && i.profit !== 0),
+    [items],
+  );
+  const topProfitItem = useMemo(
+    () => realizedItems.reduce<LedgerItemTotal | null>(
+      (best, i) => (best === null || i.profit > best.profit ? i : best),
+      null,
+    ),
+    [realizedItems],
+  );
+  const topLosingItem = useMemo(
+    () => realizedItems.reduce<LedgerItemTotal | null>(
+      (worst, i) => (worst === null || i.profit < worst.profit ? i : worst),
+      null,
+    ),
+    [realizedItems],
+  );
+
   console.log(
     `[LedgerUI] Period: ${effectivePeriod}, In: ${transactions?.length ?? 0}, ` +
     `Shown: ${rows.length}, UntrackedQty: ${untrackedTotalQty}, ` +
@@ -329,6 +221,69 @@ if (privateUserIds.length === 0) {
         </div>
       </div>
 
+      {/* TOP PROFIT / TOP LOSING / ARUS GOLD (FIFO) */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="bg-[#0C0D13] border border-emerald-500/20 rounded-xl p-3">
+          <div className="text-[10px] text-slate-500 uppercase font-bold">Top Profit Item</div>
+          {topProfitItem && topProfitItem.profit > 0 ? (
+            <div className="mt-1 flex items-center gap-1.5 min-w-0">
+              <ItemIcon itemCode={topProfitItem.itemCode} size="sm" className="w-5 h-5 object-contain shrink-0" />
+              <span className="text-xs font-semibold text-slate-200 truncate" title={topProfitItem.itemCode}>
+                {(GAME_ITEMS[topProfitItem.itemCode] || GAME_ITEMS[topProfitItem.itemCode.toLowerCase()])?.name || topProfitItem.itemCode}
+              </span>
+              <span className="ml-auto text-sm font-black font-mono text-emerald-400 shrink-0">
+                +{formatMoney(topProfitItem.profit)}
+              </span>
+            </div>
+          ) : (
+            <div className="mt-1 text-xs text-slate-600 italic">—</div>
+          )}
+        </div>
+
+        <div className="bg-[#0C0D13] border border-rose-500/20 rounded-xl p-3">
+          <div className="text-[10px] text-slate-500 uppercase font-bold">Top Losing Item</div>
+          {topLosingItem && topLosingItem.profit < 0 ? (
+            <div className="mt-1 flex items-center gap-1.5 min-w-0">
+              <ItemIcon itemCode={topLosingItem.itemCode} size="sm" className="w-5 h-5 object-contain shrink-0" />
+              <span className="text-xs font-semibold text-slate-200 truncate" title={topLosingItem.itemCode}>
+                {(GAME_ITEMS[topLosingItem.itemCode] || GAME_ITEMS[topLosingItem.itemCode.toLowerCase()])?.name || topLosingItem.itemCode}
+              </span>
+              <span className="ml-auto text-sm font-black font-mono text-rose-400 shrink-0">
+                {formatMoney(topLosingItem.profit)}
+              </span>
+            </div>
+          ) : (
+            <div className="mt-1 text-xs text-slate-600 italic">—</div>
+          )}
+        </div>
+
+        <div className="bg-[#0C0D13] border border-slate-800/50 rounded-xl p-3">
+          <div className="text-[10px] text-slate-500 uppercase font-bold">Arus Gold (Beli − Jual)</div>
+          <div className={`mt-1 text-sm font-black font-mono ${ledger.netGold > 0 ? 'text-rose-400' : ledger.netGold < 0 ? 'text-emerald-400' : 'text-slate-400'}`}>
+            {ledger.netGold > 0 ? '+' : ''}{formatK(ledger.netGold)}
+          </div>
+          <div className="mt-0.5 flex items-center gap-2 text-[10px] font-mono">
+            <span className="text-sky-400">Beli {formatK(ledger.buyGold)}</span>
+            <span className="text-slate-600">·</span>
+            <span className="text-emerald-400">Jual {formatK(ledger.sellGold)}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* RENTANG TANGGAL TRANSAKSI */}
+      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500">
+        <span className="font-bold uppercase tracking-wider text-slate-600">Transaksi</span>
+        <span className="font-mono text-slate-400">
+          {ledger.firstAt ? new Date(ledger.firstAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
+        </span>
+        <span className="text-slate-600">sampai</span>
+        <span className="font-mono text-slate-400">
+          {ledger.lastAt ? new Date(ledger.lastAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
+        </span>
+        <span className="text-slate-600">·</span>
+        <span className="font-mono text-slate-500">{rows.length} transaksi</span>
+      </div>
+
       {/* ANTRIAN ORDER TERBUKA (tradingOrder.getPublicOrdersByOwner) */}
       {orders && (orders.buys.length > 0 || orders.sells.length > 0) && (
         <div className="space-y-2">
@@ -361,9 +316,10 @@ if (privateUserIds.length === 0) {
                     <span className={tbl.accent}>{tbl.title}</span>
                     <span className="text-slate-600 font-mono"> · {tbl.list.length}</span>
                   </div>
-                  <div className="grid grid-cols-[0.7fr_1.6fr_0.8fr] text-[9px] font-bold text-slate-500 uppercase px-3 py-1.5 border-b border-slate-800/25">
+                  <div className="grid grid-cols-[0.7fr_1.6fr_0.8fr_0.8fr] text-[9px] font-bold text-slate-500 uppercase px-3 py-1.5 border-b border-slate-800/25">
                     <span className="text-center">User</span>
-                    <span className="text-left">Item</span>  
+                    <span className="text-left">Item</span>
+                    <span className="text-right">Price</span>
                     <span className="text-right">Qty</span>
                   </div>
                   <div className="max-h-52 overflow-y-auto">
@@ -376,7 +332,7 @@ if (privateUserIds.length === 0) {
                       const displayName = avatar?.username || (o.user ? o.user.slice(0, 8) : '');
                       const tooltip = [country?.name, displayName].filter(Boolean).join(' · ');
                       return (
-                        <div key={o.id || `${o.itemCode}-${o.price}-${o.side}`} className="grid grid-cols-[0.7fr_1.6fr_0.8fr] items-center px-3 py-1.5 border-b border-slate-800/25 hover:bg-slate-900/40">
+                        <div key={o.id || `${o.itemCode}-${o.price}-${o.side}`} className="grid grid-cols-[0.7fr_1.6fr_0.8fr_0.8fr] items-center px-3 py-1.5 border-b border-slate-800/25 hover:bg-slate-900/40">
                           <span className="flex items-center justify-center gap-1">
                             {iso && (
                               <img
@@ -413,6 +369,7 @@ if (privateUserIds.length === 0) {
                               {cfg?.name || o.itemCode}
                             </span>
                           </span>
+                          <span className="text-right text-[10px] font-mono text-slate-400">{formatPrice(o.price)}</span>
                           <span className="text-right text-[10px] font-mono text-slate-400">{formatMoney(o.quantity)}</span>
                         </div>
                       );
