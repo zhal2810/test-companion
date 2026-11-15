@@ -170,7 +170,30 @@ async function fetchLiveCountryDetail(countryId: string) {
     if (!res.ok) return null;
     const json: any = await res.json();
     const data = json?.result?.data || json?.data;
-    return data ? { nonAggressionUntil: data.nonAggressionUntil || {} } : null;
+    if (!data) return null;
+    // Whitelist field yang dipakai UI — jangan kirim seluruh payload game.
+    return {
+      name: data.name ?? null,
+      code: data.code ?? null,
+      money: data.money ?? null,
+      govType: data.govType ?? null,
+      taxes: data.taxes ?? null,
+      income: data.income ?? null,
+      rankings: data.rankings ?? null,
+      orgs: Array.isArray(data.orgs) ? data.orgs : null,
+      strategicResources: data.strategicResources ?? null,
+      unrest: data.unrest ?? null,
+      coreDevelopment: data.coreDevelopment ?? null,
+      averageDevelopment: data.averageDevelopment ?? null,
+      currentDevelopment: data.currentDevelopment ?? null,
+      currentPopulation: data.currentPopulation ?? null,
+      allianceId: data.allianceId ?? null,
+      rulingParty: data.rulingParty ?? null,
+      defensivePacts: Array.isArray(data.defensivePacts) ? data.defensivePacts.map(String) : null,
+      warsWith: Array.isArray(data.warsWith) ? data.warsWith.map(String) : null,
+      nonAggressionUntil: data.nonAggressionUntil ?? {},
+      updatedAt: data.updatedAt ?? null,
+    };
   } catch {
     return null;
   }
@@ -293,7 +316,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     const nonAggressionUntil = countryDetail?.nonAggressionUntil || {};
 
     return Response.json(
-      { success: true, data: { countryId, regions, resources, alliance: allianceData, rulingParty: partyOut, diplomacy: diplomacyData, nonAggressionUntil } },
+      { success: true, data: { countryId, country: countryDetail, regions, resources, alliance: allianceData, rulingParty: partyOut, diplomacy: diplomacyData, nonAggressionUntil } },
       { headers: { 'Content-Type': 'application/json', ...headers, 'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}, s-maxage=${CACHE_TTL_SECONDS}` } },
     );
   } catch (err: any) {

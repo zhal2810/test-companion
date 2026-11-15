@@ -208,6 +208,13 @@ export function getCountryRegions<T>(countryId: string): Promise<Result<T>> {
   );
 }
 
+export function refreshCountry<T>(countryId: string): Promise<Result<T>> {
+  return requestEnvelope<T>(
+    withQuery(`${TRACKER}/country-refresh`, { countryId }),
+    { context: 'refresh country snapshot' }
+  );
+}
+
 export function getAccountTxs<T>(
   userId: string,
   from: string,

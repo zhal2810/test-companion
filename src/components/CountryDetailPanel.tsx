@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Users, MapPin, Trophy, Coins, Swords, Landmark } from 'lucide-react';
-import { getCountries, getCountryRegions } from '../api/trackerApi';
+import { getCountries, getCountryRegions, refreshCountry } from '../api/trackerApi';
 import { logger } from '../core/logger';
 import CountryFlag from './countries/CountryFlag';
 import TrackingPanel from './TrackingPanel';
@@ -141,40 +141,34 @@ export default function CountryDetailPanel() {
       }
 
       if (countryId) {
-        // 2. Ambil data regional & detail live dari tracker (yang memanggil API game)
-        const regionResult = await getCountryRegions<{ 
-          regions?: RegionRow[]; 
-          resources?: CountryResource[]; 
-          alliance?: any; 
-          rulingParty?: any; 
+        // 2. Detail live (country, regions, aliansi, partai, diplomasi) dari backend.
+        const regionResult = await getCountryRegions<{
+          regions?: RegionRow[];
+          resources?: CountryResource[];
+          alliance?: any;
+          rulingParty?: any;
           diplomacy?: any;
-          country?: any; // Pastikan backend kirim ini, jika tidak kita fetch direct
+          country?: any;
+          nonAggressionUntil?: Record<string, string>;
         }>(countryId);
 
         if (cancelled) return;
-        
+
         if (regionResult.success) {
           setRegions(Array.isArray(regionResult.data.regions) ? regionResult.data.regions : []);
           setLiveResources(Array.isArray(regionResult.data.resources) ? regionResult.data.resources : []);
           setLiveAlliance(regionResult.data.alliance || null);
           setLiveParty(regionResult.data.rulingParty || null);
           setLiveDiplomacy(regionResult.data.diplomacy || null);
-          setNonAggressionUntil((regionResult.data as any).nonAggressionUntil || null);
-          
-          if (regionResult.data.country) {
-            setLiveCountryData(regionResult.data.country);
-          } else {
-            // Fallback: Fetch direct ke API game via proxy jika tracker tidak kirim detail country
-            try {
-              const res = await fetch('https://api2.warera.io/trpc/country.getCountryById', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ countryId })
-              });
-              const j = await res.json();
-              if (j.result?.data) setLiveCountryData(j.result.data);
-            } catch (e) { console.error("Live fetch failed", e); }
-          }
+          setNonAggressionUntil(regionResult.data.nonAggressionUntil || null);
+          setLiveCountryData(regionResult.data.country || null);
+        } else {
+          logger.warn('API_REQUEST', 'load country regions failed', regionResult.details);
+          setRegions([]);
+          setLiveResources([]);
+          setLiveAlliance(null);
+          setLiveParty(null);
+          setLiveCountryData(null);
         }
       }
       setLoading(false);
@@ -193,24 +187,41 @@ export default function CountryDetailPanel() {
   );
 
   // Gabungkan data DB dengan data Live
-  const country = useMemo(() => {
+  const country = useMemo<CountryEntry | null>(() => {
     if (!liveCountryData) return countryBase;
+    const rankings = liveCountryData.rankings || {};
     return {
       ...countryBase,
       ...liveCountryData,
       id: countryId,
       name: liveCountryData.name || countryBase?.name,
-      wealth: liveCountryData.money ?? liveCountryData.wealth ?? countryBase?.wealth,
+      wealth: liveCountryData.money ?? countryBase?.wealth,
       dev: liveCountryData.averageDevelopment ?? countryBase?.dev,
       coreDev: liveCountryData.coreDevelopment ?? countryBase?.coreDev,
       pop: liveCountryData.currentPopulation ?? countryBase?.pop,
-      active: liveCountryData.activePopulation ?? countryBase?.active,
+      active: rankings?.countryActivePopulation?.value ?? countryBase?.active,
       taxIncome: liveCountryData.taxes?.income ?? countryBase?.taxIncome,
       taxMarket: liveCountryData.taxes?.market ?? countryBase?.taxMarket,
-      taxSelf: liveCountryData.taxes?.selfWork ?? countryBase?.taxSelf,
-      updatedAt: new Date().toISOString(), // Karena ini data live
-    };
-  }, [countryBase, liveCountryData, countryId]);
+      taxSelf: liveCountryData.taxes?.selfwork ?? liveCountryData.taxes?.selfWork ?? countryBase?.taxSelf,
+      // `warsWith` API = array ID negara; UI butuh objek { id, name, code }.
+      warsWith: (liveCountryData.warsWith || []).map((id: string) => {
+        const mapped = countries.find((c) => c.id === id);
+        return { id, name: mapped?.name || null, code: mapped?.code || null };
+      }),
+      updatedAt: liveCountryData.updatedAt || new Date().toISOString(),
+    } as CountryEntry;
+  }, [countryBase, liveCountryData, countryId, countries]);
+
+  // Simpan data live ke DB di background (server-side, service key aman).
+  // Maksimal sekali per 10 menit per negara per sesi.
+  useEffect(() => {
+    if (!countryId || !liveCountryData) return;
+    const key = `country_refresh_${countryId}`;
+    const last = Number(sessionStorage.getItem(key) || 0);
+    if (Date.now() - last < 600000) return;
+    sessionStorage.setItem(key, String(Date.now()));
+    refreshCountry(countryId).catch(() => {});
+  }, [countryId, liveCountryData]);
 
   useEffect(() => {
     if (loading || !country || !location.hash) return;
@@ -251,7 +262,18 @@ export default function CountryDetailPanel() {
   const rankings = Object.entries(country.rankings || {}).sort(([a], [b]) => a.localeCompare(b));
   // Backend tracker tidak selalu mengirim field ini — jaga agar halaman tidak blank.
   const pacts = Array.isArray(country.pacts) ? country.pacts : [];
-  const warsWith = Array.isArray(country.warsWith) ? country.warsWith : [];
+  const warsWith = (Array.isArray(country.warsWith) ? country.warsWith : []).map((w: any) => {
+    if (typeof w === 'string') {
+      const mapped = countries.find((c) => c.id === w);
+      return { id: w, name: mapped?.name || null, code: mapped?.code || null };
+    }
+    return {
+      id: w?.id || w?._id,
+      name: w?.name || countries.find((c) => c.id === (w?.id || w?._id))?.name || null,
+      code: w?.code || countries.find((c) => c.id === (w?.id || w?._id))?.code || null,
+    };
+  });
+
   // Data DB (`specialized_item`) hanya nama resource tanpa daftar region.
   // Data live dari API resmi sudah lengkap (region per resource) → menangkan itu.
   const resources = liveResources.length

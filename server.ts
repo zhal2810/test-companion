@@ -3512,12 +3512,94 @@ app.get('/api/tracker/state-costs', async (req, res) => {
       const diplomacy = await trpc('countryDiplomacy.getByCountry', { countryId });
       const cDetail = await trpc('country.getCountryById', { countryId });
       const nonAggressionUntil = cDetail?.nonAggressionUntil || {};
+      const country = cDetail
+        ? {
+            name: cDetail.name ?? null,
+            code: cDetail.code ?? null,
+            money: cDetail.money ?? null,
+            govType: cDetail.govType ?? null,
+            taxes: cDetail.taxes ?? null,
+            income: cDetail.income ?? null,
+            rankings: cDetail.rankings ?? null,
+            orgs: Array.isArray(cDetail.orgs) ? cDetail.orgs : null,
+            strategicResources: cDetail.strategicResources ?? null,
+            unrest: cDetail.unrest ?? null,
+            coreDevelopment: cDetail.coreDevelopment ?? null,
+            averageDevelopment: cDetail.averageDevelopment ?? null,
+            currentDevelopment: cDetail.currentDevelopment ?? null,
+            currentPopulation: cDetail.currentPopulation ?? null,
+            allianceId: cDetail.allianceId ?? null,
+            rulingParty: cDetail.rulingParty ?? null,
+            defensivePacts: Array.isArray(cDetail.defensivePacts) ? cDetail.defensivePacts.map(String) : null,
+            warsWith: Array.isArray(cDetail.warsWith) ? cDetail.warsWith.map(String) : null,
+            nonAggressionUntil: cDetail.nonAggressionUntil ?? {},
+            updatedAt: cDetail.updatedAt ?? null,
+          }
+        : null;
 
       res.set('Cache-Control', 'public, max-age=120');
-      res.json({ success: true, data: { countryId, regions, resources, alliance, rulingParty, diplomacy, nonAggressionUntil } });
+      res.json({ success: true, data: { countryId, country, regions, resources, alliance, rulingParty, diplomacy, nonAggressionUntil } });
     } catch (err: any) {
       console.error('[Tracker Country Regions Error]', err);
       res.status(502).json({ success: false, error: 'Gagal mengambil region negara' });
+    }
+  });
+
+  // 6c-2. Tracker Country Refresh — tarik live lalu simpan ke tabel countries (CORE).
+  app.get('/api/tracker/country-refresh', async (req, res) => {
+    const sbUrl = SB_CORE_URL;
+    const sbKey = SB_CORE_KEY;
+    const countryId = String(req.query.countryId || '').trim();
+    if (!countryId) return res.status(400).json({ success: false, error: 'countryId wajib diisi' });
+    try {
+      const r = await fetch('https://api2.warera.io/trpc/country.getCountryById', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ countryId }),
+      });
+      if (!r.ok) return res.status(502).json({ success: false, error: `API game ${r.status}` });
+      const j: any = await r.json();
+      const c = j?.result?.data || j?.data;
+      if (!c) return res.status(404).json({ success: false, error: 'Negara tidak ditemukan' });
+      const num = (v: any) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
+      const nowIso = new Date().toISOString();
+      const rankings = c.rankings || {};
+      const wealth = num(rankings?.countryWealth?.value) ?? num(c.money);
+      const activePop = num(rankings?.countryActivePopulation?.value);
+      await sbDevUpsert(sbUrl, sbKey, 'countries', [{
+        country_id: countryId,
+        name: String(c.name || ''),
+        code: c.code ?? null,
+        money: num(c.money) ?? 0,
+        gov_type: c.govType ?? '-',
+        current_population: Math.trunc(num(c.currentPopulation) ?? 0),
+        active_population: Math.trunc(activePop ?? 0),
+        core_development: num(c.coreDevelopment) ?? 0,
+        average_development: num(c.averageDevelopment) ?? 0,
+        current_development: num(c.currentDevelopment) ?? 0,
+        income_tax: num(c.income?.employeeIncomeTax) ?? num(c.taxes?.income) ?? 0,
+        market_tax: num(c.taxes?.market) ?? 0,
+        manager_tax: num(c.income?.managerIncomeTax) ?? num(c.taxes?.manager) ?? 0,
+        total_income: num(c.income?.total) ?? 0,
+        tax_income: num(c.taxes?.income) ?? 0,
+        tax_market: num(c.taxes?.market) ?? 0,
+        tax_selfwork: num(c.taxes?.selfwork) ?? num(c.taxes?.selfWork) ?? 0,
+        country_wealth: wealth,
+        country_wealth_rank: num(rankings?.countryWealth?.rank),
+        damage_value: num(rankings?.countryDamages?.value) ?? 0,
+        damage_rank: num(rankings?.countryDamages?.rank) ?? 0,
+        active_pop_value: Math.trunc(activePop ?? 0),
+        active_pop_rank: num(rankings?.countryActivePopulation?.rank) ?? 0,
+        defensive_pacts: Array.isArray(c.defensivePacts) ? c.defensivePacts.map(String) : [],
+        alliance_id: c.allianceId ? String(c.allianceId) : null,
+        ruling_party: c.rulingParty ? String(c.rulingParty) : null,
+        updated_at: nowIso,
+        captured_at: nowIso,
+      }], 'country_id', false);
+      res.json({ success: true, data: { countryId, savedAt: nowIso } });
+    } catch (err: any) {
+      console.error('[Tracker Country Refresh Error]', err);
+      res.status(502).json({ success: false, error: 'Gagal refresh negara' });
     }
   });
 
