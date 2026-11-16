@@ -148,7 +148,7 @@ export default function TransactionLedgerContainer({ userId, token }: Transactio
   // periode. Penyaringan periode dilakukan di TransactionLedger.
 
   return (
-    <div className="space-y-4 max-w-7xl mx-auto">
+    <div className="space-y-4 w-full min-w-0 max-w-7xl mx-auto">
       {loading && transactions.length === 0 ? (
         <div className="flex items-center justify-center p-12 text-slate-500 gap-2">
           <RefreshCw className="w-5 h-5 animate-spin text-emerald-400" />
