@@ -121,8 +121,12 @@ async function writeCached(env: Env, userId: string, date: string, data: PlayerD
   }
 }
 
+function ownerKey(env: Env): string {
+  return String(env?.OWNER_API_TOKEN || '');
+}
+
 async function refresh(env: Env, userId: string, date: string): Promise<void> {
-  const data = await getPlayerDamageToday(userId, { force: true });
+  const data = await getPlayerDamageToday(userId, { force: true, apiKey: ownerKey(env) });
   if (data.battles.length === 0) return;
   await writeCached(env, userId, data.date || date, data);
 }
@@ -159,7 +163,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   }
 
   try {
-    const data = await getPlayerDamageToday(userId);
+    const data = await getPlayerDamageToday(userId, { apiKey: ownerKey(env) });
 
     // Scan kosong tapi ada hasil tersimpan hari ini: pakai simpanan terakhir.
     if (data.battles.length === 0 && cached && cached.data.battles.length > 0) {
@@ -176,7 +180,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       return Response.json({ success: true, source: 'db-stale', data: cached.data }, { headers });
     }
     return Response.json(
-      { success: false, error: 'Gagal scan damage harian' },
+      { success: false, error: 'Gagal scan damage harian', detail: String(e?.message || e) },
       { status: 502, headers },
     );
   }

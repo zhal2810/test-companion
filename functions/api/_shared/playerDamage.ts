@@ -66,6 +66,10 @@ interface BatchCall {
   input: Record<string, any>;
 }
 
+interface ScanAuth {
+  apiKey?: string;
+}
+
 interface RankingTrack {
   cursor: string;
   seen: Set<string>;
@@ -94,12 +98,12 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function trpcBatch(calls: BatchCall[], attempt = 0): Promise<Array<any>> {
+async function trpcBatch(calls: BatchCall[], auth: ScanAuth = {}, attempt = 0): Promise<Array<any>> {
   if (calls.length === 0) return [];
   if (calls.length > BATCH_SIZE) {
     const out: any[] = [];
     for (let i = 0; i < calls.length; i += BATCH_SIZE) {
-      out.push(...(await trpcBatch(calls.slice(i, i + BATCH_SIZE), attempt)));
+      out.push(...(await trpcBatch(calls.slice(i, i + BATCH_SIZE), auth, attempt)));
     }
     return out;
   }
@@ -115,13 +119,14 @@ async function trpcBatch(calls: BatchCall[], attempt = 0): Promise<Array<any>> {
       'Content-Type': 'application/json',
       Accept: 'application/json',
       'User-Agent': 'Mozilla/5.0 (compatible; WarEraCompanion/1.0)',
+      ...(auth.apiKey ? { 'X-API-Key': auth.apiKey } : {}),
     },
     body: JSON.stringify(body),
   });
 
   if (res.status === 429 && attempt < 3) {
     await sleep(600 * (attempt + 1));
-    return trpcBatch(calls, attempt + 1);
+    return trpcBatch(calls, auth, attempt + 1);
   }
   if (!res.ok) throw new Error(`batch tRPC gagal (${res.status})`);
 
@@ -130,16 +135,16 @@ async function trpcBatch(calls: BatchCall[], attempt = 0): Promise<Array<any>> {
   return json.map((entry: any) => entry?.result?.data ?? null);
 }
 
-async function trpcPost(procedure: string, input: Record<string, any>): Promise<any> {
-  const [data] = await trpcBatch([{ procedure, input }]);
+async function trpcPost(procedure: string, input: Record<string, any>, auth: ScanAuth = {}): Promise<any> {
+  const [data] = await trpcBatch([{ procedure, input }], auth);
   return data;
 }
 
-async function getCountryMeta(): Promise<Record<string, CountryMeta>> {
+async function getCountryMeta(auth: ScanAuth = {}): Promise<Record<string, CountryMeta>> {
   if (countryMetaCache && Date.now() - countryMetaCache.at < 10 * 60_000) {
     return countryMetaCache.map;
   }
-  const data = await trpcPost('country.getAllCountries', {});
+  const data = await trpcPost('country.getAllCountries', {}, auth);
   const items = Array.isArray(data) ? data : [];
   const map: Record<string, CountryMeta> = {};
   for (const c of items) {
@@ -161,7 +166,7 @@ function utcTodayStartMs(): number {
   return d.getTime();
 }
 
-async function collectBattleList(isActive: boolean, startMs: number): Promise<any[]> {
+async function collectBattleList(isActive: boolean, startMs: number, auth: ScanAuth = {}): Promise<any[]> {
   const out: any[] = [];
   let cursor = '';
   for (let page = 0; page < 12; page++) {
@@ -169,7 +174,7 @@ async function collectBattleList(isActive: boolean, startMs: number): Promise<an
       isActive,
       limit: 100,
       ...(cursor ? { cursor } : {}),
-    });
+    }, auth);
     const items = Array.isArray(data?.items) ? data.items : [];
     for (const b of items) {
       if (!b?._id) continue;
@@ -197,11 +202,11 @@ async function collectBattleList(isActive: boolean, startMs: number): Promise<an
   return out;
 }
 
-async function collectBattles(): Promise<any[]> {
+async function collectBattles(auth: ScanAuth = {}): Promise<any[]> {
   const startMs = utcTodayStartMs();
   const [active, ended] = await Promise.all([
-    collectBattleList(true, startMs),
-    collectBattleList(false, startMs),
+    collectBattleList(true, startMs, auth),
+    collectBattleList(false, startMs, auth),
   ]);
 
   const byId = new Map<string, any>();
@@ -254,7 +259,7 @@ function applyRankingPage(track: RankingTrack, data: any, userId: string): void 
   track.cursor = next;
 }
 
-async function resolveRankings(battles: any[], userId: string): Promise<BattleState[]> {
+async function resolveRankings(battles: any[], userId: string, auth: ScanAuth = {}): Promise<BattleState[]> {
   const states: BattleState[] = battles.map((battle) => ({
     battle,
     attacker: newTrack(),
@@ -286,6 +291,7 @@ async function resolveRankings(battles: any[], userId: string): Promise<BattleSt
           ...(track.cursor ? { cursor: track.cursor } : {}),
         },
       })),
+      auth,
     );
 
     results.forEach((data, i) => {
@@ -301,11 +307,11 @@ async function resolveRankings(battles: any[], userId: string): Promise<BattleSt
   return states;
 }
 
-async function scan(userId: string): Promise<PlayerDamageToday> {
+async function scan(userId: string, auth: ScanAuth = {}): Promise<PlayerDamageToday> {
   const [user, countryMeta, allBattles] = await Promise.all([
-    trpcPost('user.getUserById', { userId }),
-    getCountryMeta(),
-    collectBattles(),
+    trpcPost('user.getUserById', { userId }, auth),
+    getCountryMeta(auth),
+    collectBattles(auth),
   ]);
 
   const countryId = String(user?.country || '');
@@ -337,7 +343,7 @@ async function scan(userId: string): Promise<PlayerDamageToday> {
     };
   }
 
-  const states = await resolveRankings(candidates, userId);
+  const states = await resolveRankings(candidates, userId, auth);
   const battles: PlayerDamageBattle[] = [];
 
   for (const state of states) {
@@ -402,10 +408,11 @@ async function scan(userId: string): Promise<PlayerDamageToday> {
 
 export async function getPlayerDamageToday(
   userId: string,
-  options: { force?: boolean } = {},
+  options: { force?: boolean; apiKey?: string } = {},
 ): Promise<PlayerDamageToday> {
   const key = String(userId || '').trim();
   if (!key) throw new Error('userId wajib diisi');
+  const auth: ScanAuth = { apiKey: options.apiKey };
 
   const cached = cache.get(key);
   if (!options.force && cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.data;
@@ -415,7 +422,7 @@ export async function getPlayerDamageToday(
 
   const job = (async () => {
     try {
-      const data = await scan(key);
+      const data = await scan(key, auth);
       cache.set(key, { at: Date.now(), data });
       if (cache.size > MAX_CACHE_ENTRIES) {
         const oldest = Array.from(cache.entries()).sort((a, b) => a[1].at - b[1].at)[0];

@@ -2976,6 +2976,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
       return res.status(400).json({ success: false, error: 'userId wajib diisi' });
     }
     const force = String(req.query.refresh || '') === '1';
+    const apiKey = String(process.env.OWNER_API_TOKEN || '');
     const today = new Date().toISOString().slice(0, 10);
     const cached = await readPlayerDamageCache(userId);
     const cachedToday = cached && cached.data?.date === today ? cached : null;
@@ -2986,7 +2987,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
         // Refresh di belakang; respons tetap instan pakai data tersimpan.
         void (async () => {
           try {
-            const fresh = await getPlayerDamageToday(userId, { force: true });
+            const fresh = await getPlayerDamageToday(userId, { force: true, apiKey });
             if (fresh.battles.length > 0) await writePlayerDamageCache(userId, fresh);
           } catch {
             /* diamkan */
@@ -3000,7 +3001,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     }
 
     try {
-      const data = await getPlayerDamageToday(userId);
+      const data = await getPlayerDamageToday(userId, { apiKey });
       // Scan kosong tapi ada simpanan hari ini: pakai simpanan terakhir.
       if (data.battles.length === 0 && cachedToday) {
         return res.json({ success: true, source: 'cache-fallback', data: cachedToday.data });
