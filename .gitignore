@@ -21,3 +21,4 @@ supabase/cron-bigdata.sql
 supabase/cron-http.sql
 supabase/bigdata-item-turnover.sql
 d1/02_seed.sql
+scripts/check-battle-user.py

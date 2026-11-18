@@ -1,7 +1,7 @@
 // functions/api/_shared/playerDamage.ts
 // Scan damage user hari ini langsung dari API WarEra:
 // battle.getBattles -> filter battle yang melibatkan negara/MU user
-// -> battleRanking.getRanking per sisi -> jumlahkan damage user.
+// -> battleRanking.getRanking per sisi (attacker/defender) -> jumlahkan damage user.
 //
 // Tidak memakai SPYWarera/UNIKHORNE.
 //
@@ -75,7 +75,6 @@ interface RankingTrack {
 
 interface BattleState {
   battle: any;
-  merged: RankingTrack;
   attacker: RankingTrack;
   defender: RankingTrack;
   side: 'attacker' | 'defender' | null;
@@ -258,43 +257,21 @@ function applyRankingPage(track: RankingTrack, data: any, userId: string): void 
 async function resolveRankings(battles: any[], userId: string): Promise<BattleState[]> {
   const states: BattleState[] = battles.map((battle) => ({
     battle,
-    merged: newTrack(),
     attacker: newTrack(),
     defender: newTrack(),
     side: null,
     sideHit: null,
   }));
 
-  // Fase 1: cari user di ranking merged (1 jalur, bukan 2 sisi sekaligus).
-  for (let round = 0; round < MAX_RANKING_PAGES; round++) {
-    const pending = states.filter((s) => !s.merged.hit && !s.merged.done);
-    if (pending.length === 0) break;
-    const results = await trpcBatch(
-      pending.map((s) => ({
-        procedure: 'battleRanking.getRanking',
-        input: {
-          battleId: String(s.battle._id),
-          dataType: 'damage',
-          type: 'user',
-          side: 'merged',
-          ...(s.merged.cursor ? { cursor: s.merged.cursor } : {}),
-        },
-      })),
-    );
-    results.forEach((data, i) => applyRankingPage(pending[i].merged, data, userId));
-  }
-
-  // Fase 2: tentukan sisi (attacker dulu, lalu defender) hanya untuk battle yang cocok.
+  // Cari langsung per sisi (attacker + defender), bukan lewat ranking merged.
+  // Rank per sisi bisa jauh lebih baik daripada rank merged; user dengan
+  // damage kecil pun tetap ketemu selama masih di batas halaman.
   for (let round = 0; round < MAX_RANKING_PAGES; round++) {
     const pending: Array<{ state: BattleState; side: 'attacker' | 'defender'; track: RankingTrack }> = [];
     for (const state of states) {
-      if (!state.merged.hit) continue;
       if (state.side) continue;
-      if (!state.attacker.done) {
-        pending.push({ state, side: 'attacker', track: state.attacker });
-      } else if (!state.defender.done) {
-        pending.push({ state, side: 'defender', track: state.defender });
-      }
+      if (!state.attacker.done) pending.push({ state, side: 'attacker', track: state.attacker });
+      if (!state.defender.done) pending.push({ state, side: 'defender', track: state.defender });
     }
     if (pending.length === 0) break;
 
@@ -360,7 +337,7 @@ async function scan(userId: string): Promise<PlayerDamageToday> {
   const battles: PlayerDamageBattle[] = [];
 
   for (const state of states) {
-    const hit = state.sideHit || state.merged.hit;
+    const hit = state.sideHit;
     if (!hit || hit.damage <= 0) continue;
 
     const ownAttacker = sideOwnsCountry(state.battle.attacker, countryId, muId);
