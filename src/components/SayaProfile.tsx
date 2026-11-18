@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, Heart, RefreshCw, Search, Shield, Skull, Star, Swords, User as UserIcon, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, RefreshCw, Search, Shield, Skull, Star, Swords, User as UserIcon, X } from 'lucide-react';
 import { getUserById } from '../services/warera/userService';
 import { getMuById } from '../services/warera/muService';
 import { getCountryMap, flagImgUrl, isoForCountry } from '../utils/countryFlag';
@@ -10,10 +10,53 @@ interface SayaProfileProps {
   config: any;
 }
 
+interface WealthBreakdown {
+  companies?: number;
+  items?: number;
+  money?: number;
+  equipments?: number;
+  weapons?: number;
+  total?: number;
+}
+
+interface PlayerDamageBattle {
+  battleId: string;
+  side: 'attacker' | 'defender';
+  damage: number;
+  rank: number;
+  totalParticipants: number;
+  isActive: boolean;
+  endedAt: string;
+  ownCountryId: string;
+  ownCountryName: string;
+  ownCountryCode: string;
+  opponentCountryId: string;
+  opponentCountryName: string;
+  opponentCountryCode: string;
+}
+
+interface PlayerDamageToday {
+  userId: string;
+  date: string;
+  scannedAt?: string;
+  candidateCount?: number;
+  totalDamage: number;
+  battles: PlayerDamageBattle[];
+  against: Array<{
+    countryId: string;
+    name: string;
+    code: string;
+    damage: number;
+    battles: number;
+  }>;
+}
+
 interface DisplayProfile extends UserProfileRow {
   source: 'live';
   liveWealth?: number;
+  liveWealthBreakdown?: WealthBreakdown;
   ministerTitle?: string;
+  
 }
 
 function toNumber(value: any): number {
@@ -85,6 +128,16 @@ function mapLiveProfile(userId: string, data: any, fallback?: any): DisplayProfi
     rankWeeklyGlobal: toNumber(rankings.weeklyUserDamages?.rank ?? d.rankWeeklyGlobal),
     rankWealthValue: toNumber(rankings.userWealth?.value ?? d.rankWealthValue),
     liveWealth: toNumber(stats.wealth?.total ?? rankings.userWealth?.value ?? d.rankWealthValue),
+    liveWealthBreakdown: stats.wealth
+      ? {
+          companies: stats.wealth.companies == null ? undefined : toNumber(stats.wealth.companies),
+          items: stats.wealth.items == null ? undefined : toNumber(stats.wealth.items),
+          money: stats.wealth.money == null ? undefined : toNumber(stats.wealth.money),
+          equipments: stats.wealth.equipments == null ? undefined : toNumber(stats.wealth.equipments),
+          weapons: stats.wealth.weapons == null ? undefined : toNumber(stats.wealth.weapons),
+          total: stats.wealth.total == null ? undefined : toNumber(stats.wealth.total),
+        }
+      : undefined,
     rankWealthGlobal: toNumber(rankings.userWealth?.rank ?? d.rankWealthGlobal),
     rankLevelGlobal: toNumber(rankings.userLevel?.rank ?? d.rankLevelGlobal),
     congressMemberOf: String(d.congressMemberOf || ''),
@@ -156,6 +209,8 @@ export default function SayaProfile({ config }: SayaProfileProps) {
   const [muName, setMuName] = useState<string | null>(null);
   const [muAvatarUrl, setMuAvatarUrl] = useState<string | null>(null);
   const [snapDelta, setSnapDelta] = useState<SnapshotDelta | null>(null);
+  const [damageToday, setDamageToday] = useState<PlayerDamageToday | null>(null);
+  const [damageTodayLoading, setDamageTodayLoading] = useState(false);
 
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -270,6 +325,32 @@ export default function SayaProfile({ config }: SayaProfileProps) {
     return () => { cancelled = true; };
   }, [profile]);
 
+  // Damage hari ini — hasil scan battle.getBattles + battleRanking.getRanking.
+  useEffect(() => {
+    const p = profile;
+    if (!p?.userId) {
+      setDamageToday(null);
+      return;
+    }
+    let cancelled = false;
+    setDamageToday(null);
+    setDamageTodayLoading(true);
+    fetch(`/api/tracker/player-damage?userId=${encodeURIComponent(p.userId)}`)
+      .then((res) => (res.ok ? res.json() : null) as Promise<any>)
+      .then((json: any) => {
+        if (!cancelled) setDamageToday(json?.success ? json.data : null);
+      })
+      .catch(() => {
+        if (!cancelled) setDamageToday(null);
+      })
+      .finally(() => {
+        if (!cancelled) setDamageTodayLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [profile?.userId]);
+
   const pickProfile = (row: UserSearchResult) => {
     setSelectedId(row.userId);
     setQuery('');
@@ -377,8 +458,16 @@ export default function SayaProfile({ config }: SayaProfileProps) {
               <div className="flex items-center gap-1 text-[10px] text-slate-500 uppercase tracking-wider font-bold">
                 <Star className="w-3 h-3" /> Level
               </div>
-              <div className="text-sm font-black text-center font-mono text-white mt-1">
-                {fmtNumber(profile?.level || 0)}
+              <div className="mt-1 flex items-baseline justify-between gap-2">
+                <span className="text-sm font-black font-mono text-white">
+                  {fmtNumber(profile?.level || 0)}
+                </span>
+                <span
+                  className="max-w-[calc(100%-1.5rem)] truncate text-[10px] font-bold font-mono text-slate-300 bg-slate-800/80 rounded px-1.5 py-0.5"
+                  title="Rank Level Global"
+                >
+                  {profile?.rankLevelGlobal ? `#${fmtNumber(profile.rankLevelGlobal)}` : '—'}
+                </span>
               </div>
             </div>
 
@@ -470,13 +559,32 @@ export default function SayaProfile({ config }: SayaProfileProps) {
             {!profile?.isPremium && (profile?.premiumMonthsCount ?? 0) > 0 && (
               <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-full border text-slate-300 border-slate-600/40 bg-slate-900/50">
                 <Star className="w-3 h-3" />
-                Pernah premium {profile.premiumMonthsCount} bln
+                Pernah premium {profile?.premiumMonthsCount ?? 0} bln
               </span>
             )}
             {profile?.ministerTitle && profile.ministerTitle !== '-' && (
               <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-full border text-sky-300 border-sky-500/30 bg-sky-950/30">
                 {profile.ministerTitle}
               </span>
+            )}
+            {profile?.liveWealthBreakdown && (
+              <>
+                {([
+                  ['Companies', profile.liveWealthBreakdown.companies],
+                  ['Items', profile.liveWealthBreakdown.items],
+                  ['Money', profile.liveWealthBreakdown.money],
+                  ['Equipments', profile.liveWealthBreakdown.equipments],
+                  ['Weapons', profile.liveWealthBreakdown.weapons],
+                 // ['Total', profile.liveWealthBreakdown.total],
+                ] as const).map(([label, value]) => value != null && (
+                  <span
+                    key={label}
+                    className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-full border text-slate-300 border-slate-700 bg-slate-900/50"
+                  >
+                    {label}: {fmtNumber(value)}
+                  </span>
+                ))}
+              </>
             )}
           </div>
 
@@ -488,121 +596,165 @@ export default function SayaProfile({ config }: SayaProfileProps) {
               </div>
               <div className="text-lg font-black text-center font-mono text-sky-400 mt-1">{fmtNumber(profile?.militaryRank || 0)}</div>
             </div>
-            <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
+            <div className="relative bg-[#12141C] border border-slate-800/50 rounded-xl p-3 overflow-hidden">
               <div className="flex items-center gap-1 text-[10px] text-slate-500 uppercase tracking-wider font-bold">
                 <Swords className="w-3 h-3 " /> Total Damage
               </div>
-              <div className="text-lg font-black text-left font-mono text-rose-400 mt-1">{fmtNumber(profile?.damagesCount || 0)}</div>
-              {profile?.rankDamageTier || '—'}
+              <div className="text-sm font-black text-left font-mono text-rose-400 mt-1">{fmtNumber(profile?.damagesCount || 0)}</div>
+              <div
+                className="absolute bottom-3 right-3 max-w-[calc(100%-1.5rem)] truncate text-[10%] font-bold font-mono text-slate-300 bg-slate-800/80 rounded px-1.5 py-0.5"
+                title={profile?.rankDamageTier || '—'}
+              >
+                {profile?.rankDamageTier || '—'}
+              </div>
             </div>
             
           </div>
 
 
+            {/* STATISTIK & PERINGKAT */}
+            <div className="mt-5">
+              <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">
+                Statistik & Peringkat
+              </div>
 
-          {/* STATISTIK & PERINGKAT */}
-          <div className="mt-5">
-            <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">
-              Statistik & Peringkat
-            </div>
+              <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3">
 
-            <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3">
+                {/* DAMAGE */}
+                <div className="relative bg-[#12141C] border border-slate-800/50 rounded-xl p-3 min-w-0 min-h-[90px]">
+                  <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">
+                    Damage
+                  </div>
+                  <div className="text-xl font-black font-mono text-white mt-1 pr-12">
+                    {fmtNumber(profile?.damagesCount || profile?.rankDamageValue || 0)}
+                  </div>
+                  <div className={`text-[10px] font-bold font-mono mt-0.5 ${trendClass(snapDelta?.damages)}`}>
+                    {snapDelta?.damages != null
+                      ? `${fmtSignedInt(snapDelta.damages)} ${snapDelta.label}`
+                      : 'data baru dimuat hari ini'}
+                  </div>
+                  <div className={`absolute bottom-3 right-3 text-[10px] font-bold font-mono text-slate-300 bg-slate-800/80 rounded px-1.5 py-0.5 ${rankClass(snapDelta?.rankDamages)}`}>
+                    {profile?.rankDamageGlobal ? `#${fmtNumber(profile.rankDamageGlobal)}` : '—'}
+                    {snapDelta?.rankDamages != null && snapDelta.rankDamages !== 0 && (
+                      <span className="ml-1">({fmtSignedInt(snapDelta.rankDamages)})</span>
+                    )}
+                  </div>
+                </div>
 
-              {/* DAMAGE */}
-              <div className="relative bg-[#12141C] border border-slate-800/50 rounded-xl p-3 min-w-0 min-h-[90px]">
-                <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">
-                  Damage
+                {/* WEEKLY DAMAGE */}
+                <div className="relative bg-[#12141C] border border-slate-800/50 rounded-xl p-3 min-w-0 min-h-[90px]">
+                  <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">
+                    Weekly Damage
+                  </div>
+                  <div className="text-xl font-black font-mono text-white mt-1 pr-12">
+                    {fmtNumber(profile?.rankWeeklyDamage || 0)}
+                  </div>
+                  <div className={`text-[10px] font-bold font-mono mt-0.5 ${trendClass(snapDelta?.weeklyDamages)}`}>
+                    {snapDelta?.weeklyDamages != null
+                      ? `${fmtSignedInt(snapDelta.weeklyDamages)} ${snapDelta.label}`
+                      : 'data baru dimuat hari ini'}
+                  </div>
+                  <div className="absolute bottom-3 right-3 text-[10px] font-bold font-mono text-slate-300 bg-slate-800/80 rounded px-1.5 py-0.5">
+                    {profile?.rankWeeklyGlobal ? `#${fmtNumber(profile.rankWeeklyGlobal)}` : '—'}
+                  </div>
                 </div>
-                <div className="text-xl font-black font-mono text-white mt-1 pr-12">
-                  {fmtNumber(profile?.damagesCount || profile?.rankDamageValue || 0)}
+
+                {/* WEALTH */}
+                <div className="relative bg-[#12141C] border border-slate-800/50 rounded-xl p-3 min-w-0 min-h-[90px]">
+                  <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">
+                    Wealth
+                  </div>
+                  <div className="text-xl font-black font-mono text-white mt-1 pr-12">
+                    {fmtNumber(profile?.liveWealth ?? profile?.rankWealthValue ?? 0)}
+                  </div>
+                  <div className={`text-[10px] font-bold font-mono mt-0.5 ${trendClass(snapDelta?.wealth)}`}>
+                    {snapDelta?.wealth != null
+                      ? `${fmtSignedMoney(snapDelta.wealth)} ${snapDelta.label}`
+                      : 'data baru dimuat hari ini'}
+                  </div>
+                  <div className={`absolute bottom-3 right-3 text-[10px] font-bold font-mono text-slate-300 bg-slate-800/80 rounded px-1.5 py-0.5 ${rankClass(snapDelta?.rankWealth)}`}>
+                    {profile?.rankWealthGlobal ? `#${fmtNumber(profile.rankWealthGlobal)}` : '—'}
+                    {snapDelta?.rankWealth != null && snapDelta.rankWealth !== 0 && (
+                      <span className="ml-1">({fmtSignedInt(snapDelta.rankWealth)})</span>
+                    )}
+                  </div>
                 </div>
-                <div className={`text-[10px] font-bold font-mono mt-0.5 ${trendClass(snapDelta?.damages)}`}>
-                  {snapDelta?.damages != null
-                    ? `${fmtSignedInt(snapDelta.damages)} ${snapDelta.label}`
-                    : 'data baru dimuat hari ini'}
-                </div>
-                <div className={`absolute bottom-3 right-3 text-[10px] font-bold font-mono text-slate-300 bg-slate-800/80 rounded px-1.5 py-0.5 ${rankClass(snapDelta?.rankDamages)}`}>
-                  {profile?.rankDamageGlobal ? `#${fmtNumber(profile.rankDamageGlobal)}` : '—'}
-                  {snapDelta?.rankDamages != null && snapDelta.rankDamages !== 0 && (
-                    <span className="ml-1">({fmtSignedInt(snapDelta.rankDamages)})</span>
+
+                {/* DAMAGE HARI INI */}
+                <div className="col-span-full bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-[10px] text-slate-500 uppercase tracking-wider font-bold">
+                      <Swords className="w-3 h-3 text-rose-400" /> Damage Hari Ini
+                    </div>
+                    <div className="flex items-center gap-2 text-[10px] font-mono">
+                      {damageToday?.date && <span className="text-slate-500">{damageToday.date}</span>}
+                      {damageToday && <span className="text-slate-500">{(damageToday.battles || []).length} battle</span>}
+                      {damageToday?.scannedAt && (
+                        <span className="text-slate-600" title={`${damageToday.candidateCount ?? 0} kandidat battle`}>
+                          {new Date(damageToday.scannedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      )}
+                      <span className="text-rose-300 font-black">{fmtNumber(damageToday?.totalDamage || 0)}</span>
+                    </div>
+                  </div>
+
+                  {damageTodayLoading ? (
+                    <div className="mt-2 h-10 rounded-lg bg-slate-800/40 animate-pulse" />
+                  ) : !damageToday || !Array.isArray(damageToday.battles) || damageToday.battles.length === 0 ? (
+                    <p className="mt-2 text-[10px] text-slate-600">
+                      Belum ada damage tercatat hari ini
+                      {damageToday ? ` (${damageToday.candidateCount ?? 0} kandidat battle)` : ''}.
+                    </p>
+                  ) : (
+                    <div className="mt-2 grid grid-cols-1 lg:grid-cols-2 gap-2">
+                      {damageToday.battles.map((row) => {
+                        const ownIso = isoForCountry(row.ownCountryCode, row.ownCountryName) || row.ownCountryCode.toLowerCase();
+                        const oppIso = isoForCountry(row.opponentCountryCode, row.opponentCountryName) || row.opponentCountryCode.toLowerCase();
+                        return (
+                          <div
+                            key={row.battleId}
+                            className="flex items-center gap-1.5 rounded-lg border border-slate-800/50 bg-[#0A0B10] px-2.5 py-1.5 text-[10px] font-mono"
+                            title={`${row.ownCountryName || row.ownCountryCode} → ${row.opponentCountryName || row.opponentCountryCode}`}
+                          >
+                            <span className={`shrink-0 font-bold ${row.side === 'attacker' ? 'text-sky-400' : 'text-rose-400'}`}>
+                              {row.side === 'attacker' ? '⚔️' : '🛡️'}
+                            </span>
+                            {flagImgUrl(ownIso) && (
+                              <img src={flagImgUrl(ownIso)} alt="" loading="lazy" className="w-4 h-3 object-cover rounded-[2px] shrink-0" />
+                            )}
+                            <span className="shrink-0 text-slate-600">→</span>
+                            {flagImgUrl(oppIso) && (
+                              <img src={flagImgUrl(oppIso)} alt="" loading="lazy" className="w-4 h-3 object-cover rounded-[2px] shrink-0" />
+                            )}
+                            <span className="truncate min-w-0 text-slate-200">
+                              {row.opponentCountryName || row.opponentCountryCode || '—'}
+                            </span>
+                            <span className="shrink-0 text-slate-500">
+                              {row.rank > 0 ? `#${fmtNumber(row.rank)}` : '—'}/{fmtNumber(row.totalParticipants)}
+                            </span>
+                            <span className="ml-auto shrink-0 text-slate-200 font-bold">{fmtNumber(row.damage)}</span>
+                            {row.isActive && <span className="shrink-0 text-[8px] text-emerald-400">LIVE</span>}
+                          </div>
+                        );
+                      })}
+                    </div>
                   )}
                 </div>
-              </div>
 
-              {/* DAMAGE TIER */}
-              <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3 min-w-0 min-h-[90px]">
-                <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">
-                  Damage Tier
-                </div>
-                <div className="text-xl font-black font-mono text-amber-400 mt-2 capitalize">
-                  {profile?.rankDamageTier || '—'}
-                </div>
-              </div>
+                {/* AKTIVITAS */}
+                <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
 
-              {/* WEEKLY DAMAGE */}
-              <div className="relative bg-[#12141C] border border-slate-800/50 rounded-xl p-3 min-w-0 min-h-[90px]">
-                <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">
-                  Weekly Damage
+                  <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
+                    <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Terakhir Kerja</div>
+                    <div className="text-xs font-bold font-mono text-slate-300 mt-1">{fmtDate(profile?.lastWorkAt || '')}</div>
+                  </div>
                 </div>
-                <div className="text-xl font-black font-mono text-white mt-1 pr-12">
-                  {fmtNumber(profile?.rankWeeklyDamage || 0)}
-                </div>
-                <div className={`text-[10px] font-bold font-mono mt-0.5 ${trendClass(snapDelta?.weeklyDamages)}`}>
-                  {snapDelta?.weeklyDamages != null
-                    ? `${fmtSignedInt(snapDelta.weeklyDamages)} ${snapDelta.label}`
-                    : 'data baru dimuat hari ini'}
-                </div>
-                <div className="absolute bottom-3 right-3 text-[10px] font-bold font-mono text-slate-300 bg-slate-800/80 rounded px-1.5 py-0.5">
-                  {profile?.rankWeeklyGlobal ? `#${fmtNumber(profile.rankWeeklyGlobal)}` : '—'}
-                </div>
-              </div>
 
-              {/* LEVEL */}
-              <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3 min-w-0 min-h-[90px]">
-                <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">
-                  Level
-                </div>
-                <div className="text-[9px] text-slate-500 uppercase font-bold mt-2">
-                  Rank Global
-                </div>
-                <div className="text-xl font-black font-mono text-white mt-1">
-                  {profile?.rankLevelGlobal ? `#${fmtNumber(profile.rankLevelGlobal)}` : '—'}
-                </div>
               </div>
-
-              {/* WEALTH */}
-              <div className="relative bg-[#12141C] border border-slate-800/50 rounded-xl p-3 min-w-0 min-h-[90px]">
-                <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">
-                  Wealth
-                </div>
-                <div className="text-xl font-black font-mono text-white mt-1 pr-12">
-                  {fmtNumber(profile?.liveWealth ?? profile?.rankWealthValue ?? 0)}
-                </div>
-                <div className={`text-[10px] font-bold font-mono mt-0.5 ${trendClass(snapDelta?.wealth)}`}>
-                  {snapDelta?.wealth != null
-                    ? `${fmtSignedMoney(snapDelta.wealth)} ${snapDelta.label}`
-                    : 'data baru dimuat hari ini'}
-                </div>
-                <div className={`absolute bottom-3 right-3 text-[10px] font-bold font-mono text-slate-300 bg-slate-800/80 rounded px-1.5 py-0.5 ${rankClass(snapDelta?.rankWealth)}`}>
-                  {profile?.rankWealthGlobal ? `#${fmtNumber(profile.rankWealthGlobal)}` : '—'}
-                  {snapDelta?.rankWealth != null && snapDelta.rankWealth !== 0 && (
-                    <span className="ml-1">({fmtSignedInt(snapDelta.rankWealth)})</span>
-                  )}
-                </div>
-              </div>
-              {/* AKTIVITAS */}
-              <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
-
-                <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
-                  <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Terakhir Kerja</div>
-                  <div className="text-xs font-bold font-mono text-slate-300 mt-1">{fmtDate(profile?.lastWorkAt || '')}</div>
-                </div>
-              </div>
-
             </div>
           </div>
         </div>
       </div>
-    </div>
-  );
-}
+      );
+      
+};

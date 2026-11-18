@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { fetchWarera, fetchGevechtenBattles } from '../api/apiClient';
-import { Swords, RefreshCw, AlertCircle, Shield, Crosshair, Clock, X, ChevronRight } from 'lucide-react';
+import { Swords, RefreshCw, AlertCircle, Shield, Crosshair, Clock, X, ChevronRight, Target, Pin } from 'lucide-react';
 
 const INDONESIA_COUNTRY_ID = '6813b6d546e731854c7ac829';
 const POLL_BATTLES_MS = 30_000;
@@ -8,23 +8,37 @@ const POLL_DETAIL_MS = 5_000;
 const POLL_PACTS_MS = 30_000;
 const MAX_HITS_PER_SIDE = 12;
 
-let countryMapPromise: Promise<Record<string, string>> | null = null;
+interface CountryMeta {
+  name: string;
+  code: string;
+}
+
+let countryMetaPromise: Promise<Record<string, CountryMeta>> | null = null;
 let regionMapPromise: Promise<Record<string, string>> | null = null;
 const muNameCache = new Map<string, string>();
 
-async function getCountryMap(): Promise<Record<string, string>> {
-  if (!countryMapPromise) {
-    countryMapPromise = (async () => {
+async function getCountryMeta(): Promise<Record<string, CountryMeta>> {
+  if (!countryMetaPromise) {
+    countryMetaPromise = (async () => {
       const res = await fetchWarera('country.getAllCountries', {});
       const items = Array.isArray(res.data) ? res.data : [];
-      const map: Record<string, string> = {};
+      const map: Record<string, CountryMeta> = {};
       for (const c of items) {
-        if (c?._id && c?.name) map[c._id] = c.name;
+        if (c?._id) map[c._id] = { name: c.name || '', code: c.code || '' };
       }
       return map;
     })();
   }
-  return countryMapPromise;
+  return countryMetaPromise;
+}
+
+async function getCountryMap(): Promise<Record<string, string>> {
+  const meta = await getCountryMeta();
+  const map: Record<string, string> = {};
+  for (const [id, m] of Object.entries(meta)) {
+    if (m.name) map[id] = m.name;
+  }
+  return map;
 }
 
 async function getRegionMap(): Promise<Record<string, string>> {
@@ -119,6 +133,8 @@ interface BattleListItem {
   updatedAt: string;
   involvesIndonesia: boolean;
   hasIndonesiaOrder: boolean;
+  countryOrders: string[];
+  muOrders: string[];
 }
 
 interface RoundHistory {
@@ -165,6 +181,26 @@ interface PactEvent {
   countries: string[];
   countryNames: string[];
   createdAt: string;
+}
+
+interface MyBattleOrder {
+  id: string;
+  side: 'attacker' | 'defender';
+  countryId: string;
+  supportedCountryId: string;
+  muId: string;
+  priority: string;
+  rank: number;
+  isActive: boolean;
+  text: string;
+  createdAt: string;
+}
+
+interface MyBattleRanking {
+  side: 'attacker' | 'defender';
+  rank: number;
+  damage: number;
+  total: number;
 }
 
 interface BonusRow {
@@ -215,14 +251,28 @@ function sideName(name: string): string {
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
-export default function LiveBattles() {
+// Order dianggap "milik kita" kalau country atau MU-nya sama dengan
+// negara / MU akun yang login (bukan berdasarkan field user).
+// sideCountry = negara sisi pertempuran yang didukung order, BUKAN pemilik order.
+function orderMatchesProfile(
+  o: any,
+  profile: { countryId: string; muId: string } | null,
+): boolean {
+  if (!profile) return false;
+  return (
+    (!!profile.countryId && o?.country === profile.countryId) ||
+    (!!profile.muId && o?.mu === profile.muId)
+  );
+}
+
+export default function LiveBattles({ userId = '' }: { userId?: string }) {
   const [battles, setBattles] = useState<BattleListItem[]>([]);
   const [gMap, setGMap] = useState<Record<string, GevechtenBattle>>({});
   const [countryNames, setCountryNames] = useState<Record<string, string>>({});
   const [countryFlags, setCountryFlags] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<'all' | 'indonesia'>('all');
+  const [filter, setFilter] = useState<'all' | 'indonesia' | 'saya'>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<BattleDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -230,6 +280,13 @@ export default function LiveBattles() {
   const [pacts, setPacts] = useState<PactEvent[]>([]);
   const [pactsLoading, setPactsLoading] = useState(true);
   const [muNames, setMuNames] = useState<Record<string, string>>({});
+  const [myProfile, setMyProfile] = useState<{ countryId: string; muId: string } | null>(null);
+  const [myOrders, setMyOrders] = useState<MyBattleOrder[]>([]);
+  const [myOrdersLoading, setMyOrdersLoading] = useState(false);
+  const [myRanking, setMyRanking] = useState<MyBattleRanking[]>([]);
+  const [myRankingLoading, setMyRankingLoading] = useState(false);
+  const [myOrderBattleIds, setMyOrderBattleIds] = useState<Set<string>>(new Set());
+  const lastOrderScanRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
   const [now, setNow] = useState(Date.now());
 
   // Timer detik — untuk countdown next tick
@@ -238,12 +295,64 @@ export default function LiveBattles() {
     return () => clearInterval(t);
   }, []);
 
+  // Negara & MU milik user login — dipakai filter "Saya".
+  useEffect(() => {
+    if (!userId) {
+      setMyProfile(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      const res = await fetchWarera('user.getUserById', { userId });
+      if (cancelled || !res.success) return;
+      setMyProfile({
+        countryId: res.data?.country || '',
+        muId: res.data?.mu || '',
+      });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
+  // Cari battle yang punya order dari negara / MU user login (untuk di-pin).
+  // API tidak punya procedure berdasarkan user → scan per battle, konkurensi dibatasi.
+  const scanMyOrderBattles = useCallback(async (ids: string[]) => {
+    if (!myProfile) {
+      setMyOrderBattleIds(new Set());
+      return;
+    }
+    const pinned = new Set<string>();
+    const queue = [...ids];
+    const worker = async () => {
+      while (queue.length) {
+        const id = queue.shift();
+        if (!id) continue;
+        try {
+          const [att, def] = await Promise.all([
+            fetchWarera('battleOrder.getByBattle', { battleId: id, side: 'attacker' }),
+            fetchWarera('battleOrder.getByBattle', { battleId: id, side: 'defender' }),
+          ]);
+          const rows = [
+            ...(Array.isArray(att.data) ? att.data : []),
+            ...(Array.isArray(def.data) ? def.data : []),
+          ];
+          if (rows.some((o: any) => orderMatchesProfile(o, myProfile))) pinned.add(id);
+        } catch {
+          // battle diabaikan kalau order API gagal
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: 6 }, worker));
+    setMyOrderBattleIds(pinned);
+  }, [myProfile]);
+
   const loadBattles = useCallback(async () => {
     try {
-      const [battlesRes, gevechtenRes, countryMap, regionMap] = await Promise.all([
+      const [battlesRes, gevechtenRes, countryMeta, regionMap] = await Promise.all([
         fetchWarera('battle.getBattles', { isActive: true, limit: 100 }),
         fetchGevechtenBattles(),
-        getCountryMap(),
+        getCountryMeta(),
         getRegionMap(),
       ]);
 
@@ -253,8 +362,18 @@ export default function LiveBattles() {
         if (gb?.id) gNext[gb.id] = gb;
       }
       setGMap(gNext);
-      if (gevechtenRes.data?.country_names) setCountryNames(gevechtenRes.data.country_names);
-      if (gevechtenRes.data?.country_flags) setCountryFlags(gevechtenRes.data.country_flags);
+      const names: Record<string, string> = gevechtenRes.data?.country_names || {};
+      const flags: Record<string, string> = gevechtenRes.data?.country_flags || {};
+      const apiNames: Record<string, string> = {};
+      const apiFlags: Record<string, string> = {};
+      for (const [id, m] of Object.entries(countryMeta)) {
+        if (m.name) apiNames[id] = m.name;
+        if (m.code) apiFlags[id] = m.code;
+      }
+      const allNames = { ...apiNames, ...names };
+      const allFlags = { ...apiFlags, ...flags };
+      setCountryNames(allNames);
+      setCountryFlags(allFlags);
 
       const items = Array.isArray(battlesRes.data?.items) ? battlesRes.data.items : [];
       const list: BattleListItem[] = items
@@ -268,17 +387,27 @@ export default function LiveBattles() {
           const hasIndonesiaOrder =
             attOrders.some((o: any) => o.country_id === INDONESIA_COUNTRY_ID) ||
             defOrders.some((o: any) => o.country_id === INDONESIA_COUNTRY_ID);
+          const countryOrders = [
+            ...(Array.isArray(b.attacker?.countryOrders) ? b.attacker.countryOrders : []),
+            ...(Array.isArray(b.defender?.countryOrders) ? b.defender.countryOrders : []),
+            ...attOrders.map((o: any) => o.country_id),
+            ...defOrders.map((o: any) => o.country_id),
+          ].filter(Boolean).map(String);
+          const muOrders = [
+            ...(Array.isArray(b.attacker?.muOrders) ? b.attacker.muOrders : []),
+            ...(Array.isArray(b.defender?.muOrders) ? b.defender.muOrders : []),
+          ].filter(Boolean).map(String);
           return {
             id: b._id || '',
             type: b.type || 'war',
             isActive: b.isActive !== false,
             region: prettifyRegion(regionMap[b.attacker?.region || b.defender?.region || ''] || ''),
-            attackerName: countryMap[attackerCountryId] || shortId(attackerCountryId),
-            defenderName: countryMap[defenderCountryId] || shortId(defenderCountryId),
+            attackerName: allNames[attackerCountryId] || shortId(attackerCountryId),
+            defenderName: allNames[defenderCountryId] || shortId(defenderCountryId),
             attackerCountryId,
             defenderCountryId,
-            attackerFlag: countryFlags[attackerCountryId] || '',
-            defenderFlag: countryFlags[defenderCountryId] || '',
+            attackerFlag: gb?.attacker?.flag_code || allFlags[attackerCountryId] || '',
+            defenderFlag: gb?.defender?.flag_code || allFlags[defenderCountryId] || '',
             attackerDamage: Number(b.attacker?.damages) || 0,
             defenderDamage: Number(b.defender?.damages) || 0,
             attackerHits: Number(b.attacker?.hitCount) || 0,
@@ -292,6 +421,8 @@ export default function LiveBattles() {
             involvesIndonesia:
               attackerCountryId === INDONESIA_COUNTRY_ID || defenderCountryId === INDONESIA_COUNTRY_ID,
             hasIndonesiaOrder,
+            countryOrders,
+            muOrders,
           };
         })
         .sort((a: BattleListItem, b: BattleListItem) => {
@@ -302,12 +433,23 @@ export default function LiveBattles() {
 
       setBattles(list);
       setError(null);
+
+      // Scan order negara/MU saya maksimal tiap 2 menit (30 battle x 2 sisi = 60 request).
+      const key = myProfile ? `${myProfile.countryId}|${myProfile.muId}` : '';
+      const last = lastOrderScanRef.current;
+      if (key && (last.key !== key || Date.now() - last.at > 120_000)) {
+        lastOrderScanRef.current = { key, at: Date.now() };
+        scanMyOrderBattles(list.map((b) => b.id));
+      } else if (!key && last.key) {
+        lastOrderScanRef.current = { key: '', at: 0 };
+        setMyOrderBattleIds(new Set());
+      }
     } catch (e: any) {
       setError(e?.message || 'Gagal memuat daftar pertempuran');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [myProfile, scanMyOrderBattles]);
 
   const loadDetail = useCallback(async (id: string) => {
     setDetailLoading(true);
@@ -398,6 +540,104 @@ export default function LiveBattles() {
     }
   }, []);
 
+  // Order dari negara / MU user login pada battle yang sedang dibuka.
+  // battleOrder.getByBattle butuh battleId + side → ambil dua sisi lalu filter by country/MU.
+  const loadMyOrders = useCallback(async (id: string) => {
+    if (!myProfile) {
+      setMyOrders([]);
+      return;
+    }
+    setMyOrdersLoading(true);
+    try {
+      const [att, def] = await Promise.all([
+        fetchWarera('battleOrder.getByBattle', { battleId: id, side: 'attacker' }),
+        fetchWarera('battleOrder.getByBattle', { battleId: id, side: 'defender' }),
+      ]);
+      const rows = [
+        ...(Array.isArray(att.data) ? att.data : []),
+        ...(Array.isArray(def.data) ? def.data : []),
+      ]
+        .filter((o: any) => orderMatchesProfile(o, myProfile))
+        .map((o: any): MyBattleOrder => ({
+          id: o._id || '',
+          side: o.side === 'defender' ? 'defender' : 'attacker',
+          // Tanpa field country, pemilik order MU = negara akun yang login.
+          countryId: o.country || (o.mu ? myProfile.countryId : ''),
+          supportedCountryId: o.sideCountry || '',
+          muId: o.mu || '',
+          priority: o.priority || '',
+          rank: Number(o.rank) || 0,
+          isActive: o.isActive !== false,
+          text: o.text || '',
+          createdAt: o.createdAt || '',
+        }))
+        .sort((a: MyBattleOrder, b: MyBattleOrder) =>
+          a.side === b.side ? 0 : a.side === 'defender' ? -1 : 1,
+        );
+      setMyOrders(rows);
+    } catch {
+      setMyOrders([]);
+    } finally {
+      setMyOrdersLoading(false);
+    }
+  }, [myProfile]);
+
+  // Ranking damage user login pada battle yang sedang dibuka.
+  // API butuh battleId + dataType/type/side; filter userId dilakukan lokal.
+  const loadMyRanking = useCallback(async (id: string) => {
+    if (!userId) {
+      setMyRanking([]);
+      return;
+    }
+    setMyRankingLoading(true);
+    try {
+      // Pagination mengikuti nextCursor dari response.
+      // Cari sampai user ketemu atau semua ranking terbaca.
+      const findOnSide = async (side: 'attacker' | 'defender'): Promise<MyBattleRanking | null> => {
+        let cursor = '';
+        let loaded = 0;
+        const seenCursors = new Set<string>();
+        for (let page = 0; page < 50; page++) {
+          const res = await fetchWarera('battleRanking.getRanking', {
+            battleId: id,
+            dataType: 'damage',
+            type: 'user',
+            side,
+            ...(cursor ? { cursor } : {}),
+          });
+          const payload = res.data || {};
+          const items = Array.isArray(payload.items) ? payload.items : [];
+          const total = Number(payload.itemCount) || items.length;
+          const mine = items.find((x: any) => x?.user === userId);
+          if (mine) {
+            return {
+              side,
+              rank: Number(mine.rank) || 0,
+              damage: Number(mine.value) || 0,
+              total,
+            };
+          }
+          const next = typeof payload.nextCursor === 'string' ? payload.nextCursor : '';
+          loaded += items.length;
+          if (!next || seenCursors.has(next) || items.length === 0 || loaded >= total) break;
+          seenCursors.add(next);
+          cursor = next;
+        }
+        return null;
+      };
+
+      const rows = (await Promise.all([findOnSide('attacker'), findOnSide('defender')])).filter(
+        (r): r is MyBattleRanking => r !== null,
+      );
+      rows.sort((a, b) => (a.side === b.side ? 0 : a.side === 'defender' ? -1 : 1));
+      setMyRanking(rows);
+    } catch {
+      setMyRanking([]);
+    } finally {
+      setMyRankingLoading(false);
+    }
+  }, [userId]);
+
   const loadPacts = useCallback(async () => {
     setPactsLoading(true);
     try {
@@ -449,18 +689,27 @@ export default function LiveBattles() {
   useEffect(() => {
     if (!selectedId) {
       setDetail(null);
+      setMyOrders([]);
       return;
     }
     loadDetail(selectedId);
-    const timer = setInterval(() => loadDetail(selectedId), POLL_DETAIL_MS);
+    loadMyOrders(selectedId);
+    loadMyRanking(selectedId);
+    const timer = setInterval(() => {
+      loadDetail(selectedId);
+      loadMyOrders(selectedId);
+    }, POLL_DETAIL_MS);
     return () => clearInterval(timer);
-  }, [selectedId, loadDetail]);
+  }, [selectedId, loadDetail, loadMyOrders, loadMyRanking]);
 
   // Resolve nama MU pada last hits secara on-demand
   useEffect(() => {
     const ids = new Set<string>();
     (detail?.lastHits || []).forEach((h) => {
       if (h.mu && !muNameCache.has(h.mu) && !muNames[h.mu]) ids.add(h.mu);
+    });
+    myOrders.forEach((o) => {
+      if (o.muId && !muNameCache.has(o.muId) && !muNames[o.muId]) ids.add(o.muId);
     });
     if (ids.size === 0) return;
     let cancelled = false;
@@ -483,12 +732,32 @@ export default function LiveBattles() {
     return () => {
       cancelled = true;
     };
-  }, [detail, muNames]);
+  }, [detail, muNames, myOrders]);
 
-  const filteredBattles = useMemo(
-    () => (filter === 'indonesia' ? battles.filter((b) => b.involvesIndonesia || b.hasIndonesiaOrder) : battles),
-    [battles, filter],
-  );
+  const filteredBattles = useMemo(() => {
+    const base = (() => {
+      if (filter === 'indonesia') {
+        return battles.filter((b) => b.involvesIndonesia || b.hasIndonesiaOrder);
+      }
+      if (filter === 'saya' && myProfile) {
+        return battles.filter(
+          (b) =>
+            b.attackerCountryId === myProfile.countryId ||
+            b.defenderCountryId === myProfile.countryId ||
+            b.countryOrders.includes(myProfile.countryId) ||
+            (!!myProfile.muId && b.muOrders.includes(myProfile.muId)),
+        );
+      }
+      return [...battles];
+    })();
+    const originalIndex = new Map(battles.map((b, i) => [b.id, i]));
+    return base.sort((a, b) => {
+      const pa = myOrderBattleIds.has(a.id) ? 1 : 0;
+      const pb = myOrderBattleIds.has(b.id) ? 1 : 0;
+      if (pa !== pb) return pb - pa;
+      return (originalIndex.get(a.id) ?? 0) - (originalIndex.get(b.id) ?? 0);
+    });
+  }, [battles, filter, myOrderBattleIds, myProfile]);
 
   const selectedBattle = battles.find((b) => b.id === selectedId) || null;
 
@@ -529,6 +798,17 @@ export default function LiveBattles() {
             >
               Indonesia
             </button>
+            {userId && myProfile && (
+              <button
+                onClick={() => setFilter('saya')}
+                title={`Negara ${myProfile.countryId.slice(0, 8)} • MU ${myProfile.muId ? myProfile.muId.slice(0, 8) : '—'}`}
+                className={`px-3 py-1.5 text-[11px] font-bold transition duration-150 cursor-pointer ${
+                  filter === 'saya' ? 'bg-emerald-500/15 text-emerald-400' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Saya
+              </button>
+            )}
           </div>
           <button
             onClick={() => loadBattles()}
@@ -559,6 +839,11 @@ export default function LiveBattles() {
           loading={detailLoading}
           error={detailError}
           muNames={muNames}
+          myProfile={myProfile}
+          myOrders={myOrders}
+          myOrdersLoading={myOrdersLoading}
+          myRanking={myRanking}
+          myRankingLoading={myRankingLoading}
           now={now}
           onClose={() => setSelectedId(null)}
         />
@@ -578,7 +863,15 @@ export default function LiveBattles() {
       ) : filteredBattles.length === 0 ? (
         <div className="bg-[#0C0D13] border border-dashed border-slate-800/50 rounded-xl p-8 text-center">
           <Swords className="w-8 h-8 text-slate-600 mx-auto mb-2" />
-          <p className="text-xs text-slate-500">Tidak ada pertempuran aktif{filter === 'indonesia' ? ' yang melibatkan Indonesia atau menerima order dari Indonesia' : ''} saat ini.</p>
+          <p className="text-xs text-slate-500">
+            Tidak ada pertempuran aktif
+            {filter === 'indonesia'
+              ? ' yang melibatkan Indonesia atau menerima order dari Indonesia'
+              : filter === 'saya'
+                ? ' yang melibatkan negara atau MU kamu'
+                : ''}{' '}
+            saat ini.
+          </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -590,14 +883,15 @@ export default function LiveBattles() {
               countryNames={countryNames}
               countryFlags={countryFlags}
               selected={b.id === selectedId}
+              pinned={myOrderBattleIds.has(b.id)}
               onSelect={() => setSelectedId(b.id)}
             />
           ))}
         </div>
       )}
 
-      {/* Pakta pertahanan */}
-      <PactsPanel pacts={pacts} loading={pactsLoading} />
+      {/* Pakta pertahanan off */}
+     { /* <PactsPanel pacts={pacts} loading={pactsLoading} />*/ }
     </div>
   );
 }
@@ -609,6 +903,7 @@ function BattleCard({
   countryNames,
   countryFlags,
   selected,
+  pinned,
   onSelect,
 }: {
   battle: BattleListItem;
@@ -616,6 +911,7 @@ function BattleCard({
   countryNames: Record<string, string>;
   countryFlags: Record<string, string>;
   selected: boolean;
+  pinned: boolean;
   onSelect: () => void;
 }) {
   const totalDamage = battle.attackerDamage + battle.defenderDamage;
@@ -667,6 +963,11 @@ function BattleCard({
     >
       <div className="flex items-center justify-between gap-2 mb-2.5">
         <div className="flex items-center gap-1.5 min-w-0">
+          {pinned && (
+            <span className="text-[9px] bg-amber-500/15 text-amber-300 border border-amber-500/25 rounded-full px-2 py-0.5 font-bold uppercase tracking-wider shrink-0 flex items-center gap-1">
+              <Pin className="w-2.5 h-2.5" /> Order Negara/MU
+            </span>
+          )}
           {battle.involvesIndonesia && (
             <span className="text-[9px] bg-emerald-500/15 text-emerald-400 border border-emerald-500/25 rounded-full px-2 py-0.5 font-bold uppercase tracking-wider shrink-0">
               🇮🇩 ID
@@ -684,30 +985,30 @@ function BattleCard({
 
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
-          <span className="text-sm shrink-0">{flagEmoji(battle.attackerFlag)}</span>
-          <span className={`text-xs font-bold truncate ${attackerLeading ? 'text-sky-300' : 'text-slate-300'}`}>
-            {battle.attackerName}
+          <span className="text-sm shrink-0">{flagEmoji(battle.defenderFlag)}</span>
+          <span className={`text-xs font-bold truncate ${!attackerLeading ? 'text-rose-300' : 'text-slate-300'}`}>
+            {battle.defenderName}
           </span>
         </div>
         <span className="text-[9px] text-slate-500 font-bold shrink-0">⚔️</span>
         <div className="flex items-center gap-1.5 min-w-0">
-          <span className={`text-xs font-bold truncate ${!attackerLeading ? 'text-rose-300' : 'text-slate-300'}`}>
-            {battle.defenderName}
+          <span className={`text-xs font-bold truncate ${attackerLeading ? 'text-sky-300' : 'text-slate-300'}`}>
+            {battle.attackerName}
           </span>
-          <span className="text-sm shrink-0">{flagEmoji(battle.defenderFlag)}</span>
+          <span className="text-sm shrink-0">{flagEmoji(battle.attackerFlag)}</span>
         </div>
       </div>
 
-      {/* Bar damage */}
+      {/* Bar damage — defender kiri, attacker kanan */}
       <div className="mt-2.5 flex h-1.5 rounded-full overflow-hidden bg-slate-800">
-        <div className="bg-sky-500/80 transition-all duration-500" style={{ width: `${attackerPct}%` }} />
         <div className="bg-rose-500/80 transition-all duration-500" style={{ width: `${100 - attackerPct}%` }} />
+        <div className="bg-sky-500/80 transition-all duration-500" style={{ width: `${attackerPct}%` }} />
       </div>
 
       <div className="mt-1.5 flex items-center justify-between text-[9px] font-mono">
-        <span className="text-sky-400">{formatNum(battle.attackerDamage)}</span>
-        <span className="text-slate-600">{formatNum(battle.hitCount)} pukulan</span>
         <span className="text-rose-400">{formatNum(battle.defenderDamage)}</span>
+        <span className="text-slate-600">{formatNum(battle.hitCount)} pukulan</span>
+        <span className="text-sky-400">{formatNum(battle.attackerDamage)}</span>
       </div>
 
       {/* Status & order */}
@@ -724,7 +1025,7 @@ function BattleCard({
             <div className="mt-1.5 space-y-1">
               {defOrders.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1">
-                  <span className="text-[8.5px] text-emerald-400 font-bold uppercase tracking-wider shrink-0">
+                  <span className="text-[8.5px] text-rose-400 font-bold uppercase tracking-wider shrink-0">
                     🛡️
                   </span>
                   {sliceChips(defOrders)}
@@ -732,7 +1033,7 @@ function BattleCard({
               )}
               {attOrders.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1">
-                  <span className="text-[8.5px] text-rose-400 font-bold uppercase tracking-wider shrink-0">
+                  <span className="text-[8.5px] text-sky-400 font-bold uppercase tracking-wider shrink-0">
                     ⚔️
                   </span>
                   {sliceChips(attOrders)}
@@ -766,6 +1067,11 @@ function BattleDetailPanel({
   loading,
   error,
   muNames,
+  myProfile,
+  myOrders,
+  myOrdersLoading,
+  myRanking,
+  myRankingLoading,
   now,
   onClose,
 }: {
@@ -777,6 +1083,11 @@ function BattleDetailPanel({
   loading: boolean;
   error: string | null;
   muNames: Record<string, string>;
+  myProfile: { countryId: string; muId: string } | null;
+  myOrders: MyBattleOrder[];
+  myOrdersLoading: boolean;
+  myRanking: MyBattleRanking[];
+  myRankingLoading: boolean;
   now: number;
   onClose: () => void;
 }) {
@@ -789,7 +1100,7 @@ function BattleDetailPanel({
         <div className="flex items-center gap-2 min-w-0">
           <Swords className="w-4 h-4 text-emerald-400 shrink-0" />
           <span className="text-xs font-bold text-white truncate">
-            {detail?.attackerName || battle.attackerName} ⚔️ {detail?.defenderName || battle.defenderName}
+            {detail?.defenderName || battle.defenderName} ⚔️ {detail?.attackerName || battle.attackerName}
           </span>
           {detail?.region && <span className="text-[10px] text-slate-500 font-mono hidden sm:inline">• {detail.region}</span>}
         </div>
@@ -822,21 +1133,6 @@ function BattleDetailPanel({
           {/* Poin & damage */}
           <div className="px-4 py-3.5">
             <div className="grid grid-cols-2 gap-3">
-              <div className="bg-sky-500/[0.06] border border-sky-500/15 rounded-lg p-3">
-                <div className="text-[9px] text-sky-400 uppercase tracking-wider font-bold mb-1">
-                  {detail.attackerName}
-                </div>
-                <div className="text-lg font-black text-white font-mono leading-none">
-                  {formatNum(detail.attacker.points)}
-                  <span className="text-[9px] text-slate-500 font-bold ml-1">poin</span>
-                </div>
-                <div className="mt-1.5 text-[10px] font-mono text-sky-300">
-                  {formatNum(detail.attacker.damages)} dmg
-                </div>
-                <div className="text-[9px] text-slate-500 font-mono">
-                  {formatNum(detail.attacker.hitCount)} pukulan • {detail.attacker.wonRoundsCount} ronde
-                </div>
-              </div>
               <div className="bg-rose-500/[0.06] border border-rose-500/15 rounded-lg p-3">
                 <div className="text-[9px] text-rose-400 uppercase tracking-wider font-bold mb-1">
                   {detail.defenderName}
@@ -852,18 +1148,33 @@ function BattleDetailPanel({
                   {formatNum(detail.defender.hitCount)} pukulan • {detail.defender.wonRoundsCount} ronde
                 </div>
               </div>
+              <div className="bg-sky-500/[0.06] border border-sky-500/15 rounded-lg p-3">
+                <div className="text-[9px] text-sky-400 uppercase tracking-wider font-bold mb-1">
+                  {detail.attackerName}
+                </div>
+                <div className="text-lg font-black text-white font-mono leading-none">
+                  {formatNum(detail.attacker.points)}
+                  <span className="text-[9px] text-slate-500 font-bold ml-1">poin</span>
+                </div>
+                <div className="mt-1.5 text-[10px] font-mono text-sky-300">
+                  {formatNum(detail.attacker.damages)} dmg
+                </div>
+                <div className="text-[9px] text-slate-500 font-mono">
+                  {formatNum(detail.attacker.hitCount)} pukulan • {detail.attacker.wonRoundsCount} ronde
+                </div>
+              </div>
             </div>
 
             <div className="mt-3 flex h-2 rounded-full overflow-hidden bg-slate-800">
-              <div className="bg-sky-500 transition-all duration-500" style={{ width: `${attackerPct}%` }} />
               <div className="bg-rose-500 transition-all duration-500" style={{ width: `${100 - attackerPct}%` }} />
+              <div className="bg-sky-500 transition-all duration-500" style={{ width: `${attackerPct}%` }} />
             </div>
             <div className="mt-1 flex items-center justify-between text-[9px] font-mono text-slate-500">
-              <span className="text-sky-400">⚔️ {formatNum(detail.attacker.damages)}</span>
+              <span className="text-rose-400">🛡️ {formatNum(detail.defender.damages)}</span>
               <span>
                 Ronde {detail.roundNumber} • {detail.roundsToWin} kemenangan untuk menang
               </span>
-              <span className="text-rose-400">{formatNum(detail.defender.damages)} 🛡️</span>
+              <span className="text-sky-400">{formatNum(detail.attacker.damages)} ⚔️</span>
             </div>
 
             {/* Riwayat ronde */}
@@ -894,19 +1205,6 @@ function BattleDetailPanel({
                 <SideBonusPanel
                   sideLabel={
                     <>
-                      ⚔️ <span className="text-slate-300">Penyerang:</span>{' '}
-                      {flagEmoji(gb.attacker?.flag_code)} {gb.attacker?.country_name || battle.attackerName}
-                    </>
-                  }
-                  upgradePct={gb.mil_base_pct}
-                  upgradeName="Mil.basis"
-                  orderCost={gb.att_order_cost}
-                  bonusRows={gb.att_bonus_rows}
-                  upgradesFetched={gb.upgrades_fetched}
-                />
-                <SideBonusPanel
-                  sideLabel={
-                    <>
                       🛡️ <span className="text-slate-300">Pembela:</span>{' '}
                       {flagEmoji(gb.defender?.flag_code)} {gb.defender?.country_name || battle.defenderName}
                     </>
@@ -916,6 +1214,19 @@ function BattleDetailPanel({
                   orderCost={gb.def_order_cost}
                   bonusRows={gb.def_bonus_rows}
                   linkedToCap={gb.def_linked_to_cap}
+                  upgradesFetched={gb.upgrades_fetched}
+                />
+                <SideBonusPanel
+                  sideLabel={
+                    <>
+                      ⚔️ <span className="text-slate-300">Penyerang:</span>{' '}
+                      {flagEmoji(gb.attacker?.flag_code)} {gb.attacker?.country_name || battle.attackerName}
+                    </>
+                  }
+                  upgradePct={gb.mil_base_pct}
+                  upgradeName="Mil.basis"
+                  orderCost={gb.att_order_cost}
+                  bonusRows={gb.att_bonus_rows}
                   upgradesFetched={gb.upgrades_fetched}
                 />
               </div>
@@ -930,6 +1241,114 @@ function BattleDetailPanel({
               <OrdersPanel gb={gb} countryNames={countryNames} countryFlags={countryFlags} />
             </div>
           )}
+
+          {/* Order milik user login */}
+          <div className="border-t border-slate-800/25 px-4 py-3">
+            <div className="flex items-center gap-1.5 mb-2">
+              <Target className="w-3 h-3 text-emerald-400" />
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                Order Negara &amp; MU Saya
+              </span>
+              <span className="text-[9px] text-slate-600 font-mono">
+                {myOrders.length} order
+                {myProfile
+                  ? ` • ${shortId(myProfile.countryId)}${myProfile.muId ? ` / ${shortId(myProfile.muId)}` : ''}`
+                  : ' • akun belum terhubung'}
+              </span>
+            </div>
+
+            {myOrdersLoading && myOrders.length === 0 ? (
+              <p className="text-[10px] text-slate-600 animate-pulse">Memuat order…</p>
+            ) : myOrders.length === 0 ? (
+              <p className="text-[10px] text-slate-600">
+                {myProfile
+                  ? 'Belum ada order dari negara atau MU kamu di pertempuran ini.'
+                  : 'Akun belum terhubung — negara & MU kamu belum bisa dibaca.'}
+              </p>
+            ) : (
+              <div className="space-y-1">
+                {myOrders.map((o) => {
+                  const target = o.muId
+                    ? muNames[o.muId] || shortId(o.muId)
+                    : countryNames[o.countryId] || shortId(o.countryId);
+                  const flag = o.countryId ? flagEmoji(countryFlags[o.countryId]) : '';
+                  const supported = o.supportedCountryId
+                    ? `${flagEmoji(countryFlags[o.supportedCountryId])} ${countryNames[o.supportedCountryId] || shortId(o.supportedCountryId)}`.trim()
+                    : '';
+                  return (
+                    <div
+                      key={o.id || `${o.side}-${o.muId || o.countryId}`}
+                      className="flex items-center gap-2 rounded-md bg-[#0A0B10] border border-slate-800/50 px-2.5 py-1.5 text-[10px] font-mono"
+                    >
+                      <span className={`shrink-0 font-bold ${o.side === 'attacker' ? 'text-sky-400' : 'text-rose-400'}`}>
+                        {o.side === 'attacker' ? '⚔️ Penyerang' : '🛡️ Bertahan'}
+                      </span>
+                      {flag && <span className="shrink-0 text-[9px]">{flag}</span>}
+                      <span className="truncate min-w-0 text-slate-200">{target}</span>
+                      {supported && (
+                        <span
+                          className="max-w-[110px] shrink-0 truncate text-[9px] text-slate-500"
+                          title={`Order ${o.side} untuk ${supported}`}
+                        >
+                          → {supported}
+                        </span>
+                      )}
+                      {o.muId && <span className="text-[8px] text-slate-600 shrink-0">MU</span>}
+                      <span className="ml-auto shrink-0 text-sky-300 font-bold">{o.priority || '—'}</span>
+                      <span className="shrink-0 text-slate-500">R{o.rank}</span>
+                      <span className={`shrink-0 text-[8px] ${o.isActive ? 'text-emerald-400' : 'text-slate-600'}`}>
+                        {o.isActive ? 'AKTIF' : 'MATI'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Ranking damage user login */}
+          <div className="border-t border-slate-800/25 px-4 py-3">
+            <div className="flex items-center gap-1.5 mb-2">
+              <Crosshair className="w-3 h-3 text-amber-400" />
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                Ranking Damage Saya
+              </span>
+              <span className="text-[9px] text-slate-600 font-mono">
+                {myRanking.length} sisi • type user
+              </span>
+            </div>
+
+            {myRankingLoading && myRanking.length === 0 ? (
+              <p className="text-[10px] text-slate-600 animate-pulse">Memuat ranking…</p>
+            ) : myRanking.length === 0 ? (
+              <p className="text-[10px] text-slate-600">
+                Belum masuk ranking damage attacker/defender di pertempuran ini.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {myRanking.map((r) => (
+                  <div
+                    key={r.side}
+                    className={`flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-[10px] font-mono ${
+                      r.side === 'attacker'
+                        ? 'bg-sky-500/[0.05] border-sky-500/20'
+                        : 'bg-rose-500/[0.05] border-rose-500/20'
+                    }`}
+                  >
+                    <span className={`shrink-0 font-bold ${r.side === 'attacker' ? 'text-sky-400' : 'text-rose-400'}`}>
+                      {r.side === 'attacker' ? '⚔️ Penyerang' : '🛡️ Bertahan'}
+                    </span>
+                    <span className="text-amber-300 font-bold shrink-0">
+                      {r.rank > 0 ? `#${r.rank}` : '—'} / {r.total}
+                    </span>
+                    <span className="ml-auto shrink-0 text-slate-200 font-bold">
+                      {formatNum(r.damage)} dmg
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
           {/* Damage feed */}
           <div className="border-t border-slate-800/25 px-4 py-3">
@@ -1136,10 +1555,10 @@ function OrdersPanel({
         </summary>
         <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1">
           <div className="flex flex-col gap-1">
-            {attDetails.map((d) => orderLine(d, 'text-rose-400', '⚔️'))}
+            {defDetails.map((d) => orderLine(d, 'text-rose-400', '🛡️'))}
           </div>
           <div className="flex flex-col gap-1">
-            {defDetails.map((d) => orderLine(d, 'text-emerald-400', '🛡️'))}
+            {attDetails.map((d) => orderLine(d, 'text-sky-400', '⚔️'))}
           </div>
         </div>
       </details>
@@ -1147,7 +1566,7 @@ function OrdersPanel({
   );
 }
 
-/* ── Panel pakta pertahanan ───────────────────────────────────────── */
+/* ── Panel pakta pertahanan maatikan dulu
 function PactsPanel({ pacts, loading }: { pacts: PactEvent[]; loading: boolean }) {
   return (
     <div className="bg-[#0C0D13] border border-slate-800/50 rounded-xl p-4">
@@ -1188,3 +1607,4 @@ function PactsPanel({ pacts, loading }: { pacts: PactEvent[]; loading: boolean }
     </div>
   );
 }
+*/

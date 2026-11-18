@@ -1,5 +1,6 @@
 import React from 'react';
 import { useI18n } from '../i18n/I18nContext';
+import { useActiveBattlesCount } from '../hooks/useActiveBattlesCount';
 import Logo from './Logo';
 import {
   Landmark,
@@ -24,6 +25,7 @@ interface HomeDashboardProps {
 
 export default function HomeDashboard({ config }: HomeDashboardProps) {
   const { t, lang } = useI18n();
+  const activeWarsCount = useActiveBattlesCount();
 
   const cards = [
     {
@@ -67,6 +69,11 @@ export default function HomeDashboard({ config }: HomeDashboardProps) {
           <p className="text-sm text-slate-400 mt-2 max-w-xl">
             Dashboard analitik & simulasi 
           </p>
+          <div className="mt-3 inline-flex items-center gap-2 bg-[#0C0D13] border border-emerald-500/20 rounded-lg px-3 py-1.5">
+            <Swords className="w-3.5 h-3.5 text-emerald-400" />
+            <span className="text-xs font-bold font-mono text-white">{activeWarsCount ?? '—'}</span>
+            <span className="text-[11px] text-slate-400">Pertempuran Aktif</span>
+          </div>
         </div>
 
         {/* CARD TAB UTAMA */}

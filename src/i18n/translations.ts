@@ -34,6 +34,7 @@ export const translations = {
     sub_tools_factories: 'Pabrik & Perusahaan',
     sub_tools_roster: 'Roster Pekerja',
     sub_tools_regions: 'Lokasi Mu',
+    sub_tools_war: 'Pertempuran Live',
     sub_tools_optimizer: 'Skill & Optimizer',
     sub_tools_news: 'Berita & Event',
 
@@ -102,6 +103,7 @@ export const translations = {
     sub_tools_factories: 'Factories & Companies',
     sub_tools_roster: 'Active Workers',
     sub_tools_regions: 'Your Location',
+    sub_tools_war: 'Live Battles',
     sub_tools_optimizer: 'Skill & Optimizer',
     sub_tools_news: 'News & Events',
 

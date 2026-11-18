@@ -40,6 +40,22 @@ const commands = [
     ],
   },
   {
+    name: 'activity',
+    description: 'Top buyer & seller bursa dari agregat turnover',
+    options: [
+      {
+        type: 3, // STRING
+        name: 'range',
+        description: 'Rentang waktu agregat',
+        required: false,
+        choices: [
+          { name: '24 jam', value: '24h' },
+          { name: '7 hari', value: '7d' },
+        ],
+      },
+    ],
+  },
+  {
     name: 'item',
     description: 'Grafik candle harga + kedalaman market satu item',
     options: [
@@ -54,19 +70,31 @@ const commands = [
   },
   {
     name: 'order',
-    description: 'Cek posisi antrian order beli/jual pemain di satu item',
+    description: 'Cek semua order terbuka pemain + posisi antriannya',
     options: [
-      {
-        type: 3, // STRING
-        name: 'item',
-        description: 'Pilih item (ketik untuk cari)',
-        required: true,
-        autocomplete: true,
-      },
       {
         type: 3, // STRING
         name: 'user',
         description: 'Username, ID user, atau link WarEra',
+        required: true,
+      },
+      {
+        type: 3, // STRING
+        name: 'item',
+        description: 'Opsional: batasi ke satu item (ketik untuk cari)',
+        required: false,
+        autocomplete: true,
+      },
+    ],
+  },
+  {
+    name: 'optimize',
+    description: 'Auto optimasi pabrik & rencana mutasi karyawan (Pabrik & Perusahaan)',
+    options: [
+      {
+        type: 3, // STRING
+        name: 'username',
+        description: 'Username, ID user, atau link app.warera.io/user/...',
         required: true,
       },
     ],

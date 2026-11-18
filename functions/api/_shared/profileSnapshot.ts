@@ -124,10 +124,10 @@ export function sinceLabel(baselineDate: string, today: string): string {
   return `sejak ${label}`;
 }
 
-/** 🟢 untuk membaik, 🔴 memburuk, ⚪ datar/tanpa data. */
+/** 📈 untuk membaik, 📉 memburuk, ⚪ datar/tanpa data. */
 export function trendDot(diff: number): string {
   if (!Number.isFinite(diff) || diff === 0) return '⚪';
-  return diff > 0 ? '🟢' : '🔴';
+  return diff > 0 ? '📈' : '📉';
 }
 
 export interface SnapshotDelta {

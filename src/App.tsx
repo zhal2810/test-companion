@@ -9,6 +9,7 @@ import { DEFAULT_USER_ID, DEFAULT_USERNAME } from './config/appDefaults';
 
 // Views
 import HomeDashboard from './components/HomeDashboard';
+import LiveBattles from './components/LiveBattles';
 import TrackingPanel from './components/TrackingPanel';
 import CountriesPanel from './components/CountriesPanel';
 import CountryDetailPanel from './components/CountryDetailPanel';
@@ -119,8 +120,10 @@ export default function App() {
               {/* <Route path="/bursa/riwayat" element={<OnDemandTradingPanel />} /> */}
 
               {/* TOOLS */}
+              <Route path="/tools" element={<Navigate to="/tools/pabrik" replace />} />
               <Route path="/tools/pabrik" element={<FactoryToolsPanel config={config} />} />
               <Route path="/tools/region" element={<PlayerLocations token={activeToken} />} />
+              <Route path="/tools/perang" element={<LiveBattles userId={activeUserId} />} />
               {/* HIDDEN: Skill & Optimizer (perlu dirapikan dulu) */}
               {/* <Route path="/tools/optimizer" element={<CombatUnitOptimizer userId={activeUserId} token={activeToken} />} /> */}
               {/* HIDDEN: Berita & Event + Roster Pekerja (belum dipakai) */}

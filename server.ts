@@ -10,6 +10,7 @@ import { loadTestData } from './src/utils/testDataLoader';
 import { callApi2, batchApi2, callApi2OrCommunity, getOwnerToken } from './functions/api/_shared/api2';
 import { BURSA_ITEMS_FALLBACK, bucketStartMs, isValidItemCode, mergeTxIntoRow, tfSpec, type CandleRow, type CandleTF, type CandleTx } from './functions/api/_shared/candles';
 import { fetchItemTurnover } from './functions/api/_shared/itemTurnover';
+import { getPlayerDamageToday } from './functions/api/_shared/playerDamage';
 
 // ─── Supabase dual-project (migrasi 2 Supabase) ────────────────────
 // Core: negara, kas, pajak, perang, snapshot. Bigdata: pabrik, roster,
@@ -54,6 +55,7 @@ function sbResolve(pathOrTable: string, sbUrl: string, sbKey: string): { url: st
 // ─── Simple File Cache ─────────────────────────────────────────────
 const CACHE_DIR = path.join(process.cwd(), 'cache');
 const CACHE_FILE = path.join(CACHE_DIR, 'market_prices.json');
+const PLAYER_DAMAGE_CACHE_FILE = path.join(CACHE_DIR, 'player-damage-daily.json');
 const CACHE_TTL_MS = 60_000; // 60 detik
 
 // ─── Sumber data: API komunitas api2.warera.io (satu-satunya) ──
@@ -144,6 +146,39 @@ async function setCachedMarketData(data: any, source: string) {
     fetchedAt: new Date().toISOString(),
     source,
   }, null, 2));
+}
+
+// ─── Cache damage harian (dev) ─────────────────────────────────────
+// Simpan hasil scan per user+tanggal ke cache/player-damage-daily.json supaya
+// buka profil berikutnya tidak scan ulang (produksi: tabel D1 player_damage_daily).
+const PLAYER_DAMAGE_FRESH_MS = 5 * 60_000;
+
+async function readPlayerDamageCache(userId: string): Promise<{ data: any; ageMs: number } | null> {
+  try {
+    const raw = await fs.readFile(PLAYER_DAMAGE_CACHE_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, { at: number; data: any }>;
+    const entry = parsed?.[userId];
+    if (!entry?.data) return null;
+    return { data: entry.data, ageMs: Date.now() - Number(entry.at || 0) };
+  } catch {
+    return null;
+  }
+}
+
+async function writePlayerDamageCache(userId: string, data: any): Promise<void> {
+  try {
+    await fs.mkdir(CACHE_DIR, { recursive: true });
+    let all: Record<string, { at: number; data: any }> = {};
+    try {
+      all = JSON.parse(await fs.readFile(PLAYER_DAMAGE_CACHE_FILE, 'utf8'));
+    } catch {
+      all = {};
+    }
+    all[userId] = { at: Date.now(), data };
+    await fs.writeFile(PLAYER_DAMAGE_CACHE_FILE, JSON.stringify(all));
+  } catch (err) {
+    console.log('[Player Damage] gagal simpan cache:', (err as any)?.message || err);
+  }
 }
 
 // ─── Server ────────────────────────────────────────────────────────
@@ -2931,6 +2966,40 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     } catch (err: any) {
       console.error('[Gevechten] Gagal ambil data dari komunitas:', err);
       res.status(502).json({ error: 'Gagal ambil data gevechten' });
+    }
+  });
+
+  // 2.5 Damage hari ini — scan battle.getBattles + battleRanking.getRanking
+  app.get('/api/tracker/player-damage', async (req, res) => {
+    const userId = String(req.query.userId || '').trim();
+    if (!userId) {
+      return res.status(400).json({ success: false, error: 'userId wajib diisi' });
+    }
+    const force = String(req.query.refresh || '') === '1';
+    const today = new Date().toISOString().slice(0, 10);
+    const cached = await readPlayerDamageCache(userId);
+    const cachedToday = cached && cached.data?.date === today ? cached : null;
+
+    if (!force && cachedToday && cachedToday.ageMs < PLAYER_DAMAGE_FRESH_MS) {
+      return res.json({ success: true, source: 'cache', data: cachedToday.data });
+    }
+
+    try {
+      const data = await getPlayerDamageToday(userId);
+      // Scan kosong tapi ada simpanan hari ini: pakai simpanan terakhir.
+      if (data.battles.length === 0 && cachedToday) {
+        return res.json({ success: true, source: 'cache-fallback', data: cachedToday.data });
+      }
+      if (data.battles.length > 0 || !cachedToday) {
+        await writePlayerDamageCache(userId, data);
+      }
+      res.json({ success: true, source: 'scan', data });
+    } catch (err: any) {
+      console.error('[Player Damage] Error:', err);
+      if (cachedToday) {
+        return res.json({ success: true, source: 'cache-stale', data: cachedToday.data });
+      }
+      res.status(502).json({ success: false, error: 'Gagal scan damage harian' });
     }
   });
 

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { fetchWarera, refreshGameConfig } from '../api/apiClient';
+import { useActiveBattlesCount } from '../hooks/useActiveBattlesCount';
 import ApiConfigModal from './ApiConfigModal';
 import TransactionLedger from './TransactionLedger';
 import CompanyAnalysis, { WealthSummary } from './CompanyAnalysis';
@@ -29,6 +30,7 @@ export default function Dashboard() {
   });  const [config, setConfig] = useState<any>(null);
   const [isConfigOpen, setIsConfigOpen] = useState(false);
   const [playerWealth, setPlayerWealth] = useState<any>(null);
+  const activeWarsCount = useActiveBattlesCount();
   // Loading tab Akun (diangkat dari AkunPanel) — ikon tab jadi spinner.
   const [akunLoading, setAkunLoading] = useState(false);
   // Player yang dicari di tab Akun. Default kosong; terakhir dilihat
@@ -288,6 +290,16 @@ export default function Dashboard() {
             </h1>
           </div>
         </div>
+
+        {/*Total war aktif*/}
+        <div className="hidden sm:flex items-center gap-2 shrink-0">
+          <div className="bg-[#0C0D13] border border-slate-800/50 rounded-lg px-2.5 py-1 flex items-center gap-1.5 text-xs font-semibold text-slate-400">
+            <Percent className="w-3.5 h-3.5 text-slate-400" />  
+            <span className="font-bold text-white">{activeWarsCount ?? '—'}</span>
+            <span className="text-slate-400">Pertempuran Aktif</span>
+          </div>
+        </div>
+        
 
         {/* CONNECTION CARD - hidden jika SHOW_ONLY_MARKET */}
         {!SHOW_ONLY_MARKET && (

@@ -1,0 +1,447 @@
+// functions/api/_shared/playerDamage.ts
+// Scan damage user hari ini langsung dari API WarEra:
+// battle.getBattles -> filter battle yang melibatkan negara/MU user
+// -> battleRanking.getRanking per sisi -> jumlahkan damage user.
+//
+// Tidak memakai SPYWarera/UNIKHORNE.
+//
+// Catatan performa: limit anonim api2 dihitung per HTTP request (100/menit),
+// jadi semua panggilan ranking dikirim lewat tRPC batch (?batch=1) agar satu
+// putaran paginasi = satu request. Paginasi tetap murni lewat nextCursor.
+
+const API2 = 'https://api2.warera.io/trpc';
+const CACHE_TTL_MS = 90_000;
+const MAX_CACHE_ENTRIES = 200;
+// ~200 baris teratas per sisi. Paginasi tetap via nextCursor, jadi tiap
+// putaran = 1 HTTP request (di-batch). Batas ini menjaga latensi scan.
+const MAX_RANKING_PAGES = 10;
+const BATCH_SIZE = 40;
+
+export interface PlayerDamageBattle {
+  battleId: string;
+  side: 'attacker' | 'defender';
+  damage: number;
+  rank: number;
+  totalParticipants: number;
+  isActive: boolean;
+  endedAt: string;
+  ownCountryId: string;
+  ownCountryName: string;
+  ownCountryCode: string;
+  opponentCountryId: string;
+  opponentCountryName: string;
+  opponentCountryCode: string;
+}
+
+export interface PlayerDamageToday {
+  userId: string;
+  date: string;
+  scannedAt: string;
+  candidateCount: number;
+  totalDamage: number;
+  battles: PlayerDamageBattle[];
+  against: Array<{
+    countryId: string;
+    name: string;
+    code: string;
+    damage: number;
+    battles: number;
+  }>;
+}
+
+interface CountryMeta {
+  name: string;
+  code: string;
+}
+
+interface RankingHit {
+  damage: number;
+  rank: number;
+  total: number;
+}
+
+interface BatchCall {
+  procedure: string;
+  input: Record<string, any>;
+}
+
+interface RankingTrack {
+  cursor: string;
+  seen: Set<string>;
+  done: boolean;
+  hit: RankingHit | null;
+}
+
+interface BattleState {
+  battle: any;
+  merged: RankingTrack;
+  attacker: RankingTrack;
+  defender: RankingTrack;
+  side: 'attacker' | 'defender' | null;
+  sideHit: RankingHit | null;
+}
+
+const cache = new Map<string, { at: number; data: PlayerDamageToday }>();
+const inFlight = new Map<string, Promise<PlayerDamageToday>>();
+let countryMetaCache: { at: number; map: Record<string, CountryMeta> } | null = null;
+
+function num(value: any): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function trpcBatch(calls: BatchCall[], attempt = 0): Promise<Array<any>> {
+  if (calls.length === 0) return [];
+  if (calls.length > BATCH_SIZE) {
+    const out: any[] = [];
+    for (let i = 0; i < calls.length; i += BATCH_SIZE) {
+      out.push(...(await trpcBatch(calls.slice(i, i + BATCH_SIZE), attempt)));
+    }
+    return out;
+  }
+  const proc = calls.map((c) => c.procedure).join(',');
+  const body: Record<string, any> = {};
+  calls.forEach((c, i) => {
+    body[String(i)] = c.input;
+  });
+
+  const res = await fetch(`${API2}/${proc}?batch=1`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      'User-Agent': 'Mozilla/5.0 (compatible; WarEraCompanion/1.0)',
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (res.status === 429 && attempt < 3) {
+    await sleep(600 * (attempt + 1));
+    return trpcBatch(calls, attempt + 1);
+  }
+  if (!res.ok) throw new Error(`batch tRPC gagal (${res.status})`);
+
+  const json: any = await res.json();
+  if (!Array.isArray(json)) throw new Error('batch tRPC tanpa array hasil');
+  return json.map((entry: any) => entry?.result?.data ?? null);
+}
+
+async function trpcPost(procedure: string, input: Record<string, any>): Promise<any> {
+  const [data] = await trpcBatch([{ procedure, input }]);
+  return data;
+}
+
+async function getCountryMeta(): Promise<Record<string, CountryMeta>> {
+  if (countryMetaCache && Date.now() - countryMetaCache.at < 10 * 60_000) {
+    return countryMetaCache.map;
+  }
+  const data = await trpcPost('country.getAllCountries', {});
+  const items = Array.isArray(data) ? data : [];
+  const map: Record<string, CountryMeta> = {};
+  for (const c of items) {
+    if (c?._id) map[String(c._id)] = { name: String(c.name || ''), code: String(c.code || '') };
+  }
+  countryMetaCache = { at: Date.now(), map };
+  return map;
+}
+
+function utcToday(): string {
+  const d = new Date();
+  d.setUTCHours(0, 0, 0, 0);
+  return d.toISOString().slice(0, 10);
+}
+
+function utcTodayStartMs(): number {
+  const d = new Date();
+  d.setUTCHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+async function collectBattleList(isActive: boolean, startMs: number): Promise<any[]> {
+  const out: any[] = [];
+  let cursor = '';
+  for (let page = 0; page < 12; page++) {
+    const data = await trpcPost('battle.getBattles', {
+      isActive,
+      limit: 100,
+      ...(cursor ? { cursor } : {}),
+    });
+    const items = Array.isArray(data?.items) ? data.items : [];
+    for (const b of items) {
+      if (!b?._id) continue;
+      const endedMs = Date.parse(b.endedAt || b.updatedAt || '');
+      // Battle aktif selalu masuk. Battle selesai hanya yang selesai hari ini (UTC).
+      if (isActive || (Number.isFinite(endedMs) && endedMs >= startMs)) {
+        out.push(b);
+      }
+    }
+
+    const next = typeof data?.nextCursor === 'string' ? data.nextCursor : '';
+    if (!next || items.length === 0) break;
+
+    if (!isActive) {
+      const last = items[items.length - 1];
+      const lastMs = Date.parse(last?.endedAt || last?.updatedAt || '');
+      if (Number.isFinite(lastMs) && lastMs < startMs) break;
+    }
+    cursor = next;
+  }
+  return out;
+}
+
+async function collectBattles(): Promise<any[]> {
+  const startMs = utcTodayStartMs();
+  const [active, ended] = await Promise.all([
+    collectBattleList(true, startMs),
+    collectBattleList(false, startMs),
+  ]);
+
+  const byId = new Map<string, any>();
+  for (const b of [...active, ...ended]) byId.set(String(b._id), b);
+  return Array.from(byId.values());
+}
+
+function sideOwnsCountry(side: any, countryId: string, muId: string): boolean {
+  if (!countryId && !muId) return false;
+  const orders: string[] = Array.isArray(side?.countryOrders) ? side.countryOrders.map(String) : [];
+  const muOrders: string[] = Array.isArray(side?.muOrders) ? side.muOrders.map(String) : [];
+  return (
+    (!!countryId && (String(side?.country || '') === countryId || orders.includes(countryId))) ||
+    (!!muId && muOrders.includes(muId))
+  );
+}
+
+function battleMatchesProfile(b: any, countryId: string, muId: string): boolean {
+  if (!countryId && !muId) return true;
+  return [b?.attacker, b?.defender].some((side: any) => sideOwnsCountry(side, countryId, muId));
+}
+
+function newTrack(): RankingTrack {
+  return { cursor: '', seen: new Set<string>(), done: false, hit: null };
+}
+
+function applyRankingPage(track: RankingTrack, data: any, userId: string): void {
+  if (!data) {
+    track.done = true;
+    return;
+  }
+  const items: any[] = Array.isArray(data?.items) ? data.items : [];
+  const mine = items.find((row) => String(row?.user || '') === userId);
+  if (mine) {
+    track.hit = {
+      damage: num(mine.value),
+      rank: num(mine.rank),
+      total: num(data?.itemCount) || items.length,
+    };
+    track.done = true;
+    return;
+  }
+
+  const next = typeof data?.nextCursor === 'string' ? data.nextCursor : '';
+  if (!next || track.seen.has(next) || items.length === 0) {
+    track.done = true;
+    return;
+  }
+  track.seen.add(next);
+  track.cursor = next;
+}
+
+async function resolveRankings(battles: any[], userId: string): Promise<BattleState[]> {
+  const states: BattleState[] = battles.map((battle) => ({
+    battle,
+    merged: newTrack(),
+    attacker: newTrack(),
+    defender: newTrack(),
+    side: null,
+    sideHit: null,
+  }));
+
+  // Fase 1: cari user di ranking merged (1 jalur, bukan 2 sisi sekaligus).
+  for (let round = 0; round < MAX_RANKING_PAGES; round++) {
+    const pending = states.filter((s) => !s.merged.hit && !s.merged.done);
+    if (pending.length === 0) break;
+    const results = await trpcBatch(
+      pending.map((s) => ({
+        procedure: 'battleRanking.getRanking',
+        input: {
+          battleId: String(s.battle._id),
+          dataType: 'damage',
+          type: 'user',
+          side: 'merged',
+          ...(s.merged.cursor ? { cursor: s.merged.cursor } : {}),
+        },
+      })),
+    );
+    results.forEach((data, i) => applyRankingPage(pending[i].merged, data, userId));
+  }
+
+  // Fase 2: tentukan sisi (attacker dulu, lalu defender) hanya untuk battle yang cocok.
+  for (let round = 0; round < MAX_RANKING_PAGES; round++) {
+    const pending: Array<{ state: BattleState; side: 'attacker' | 'defender'; track: RankingTrack }> = [];
+    for (const state of states) {
+      if (!state.merged.hit) continue;
+      if (state.side) continue;
+      if (!state.attacker.done) {
+        pending.push({ state, side: 'attacker', track: state.attacker });
+      } else if (!state.defender.done) {
+        pending.push({ state, side: 'defender', track: state.defender });
+      }
+    }
+    if (pending.length === 0) break;
+
+    const results = await trpcBatch(
+      pending.map(({ state, side, track }) => ({
+        procedure: 'battleRanking.getRanking',
+        input: {
+          battleId: String(state.battle._id),
+          dataType: 'damage',
+          type: 'user',
+          side,
+          ...(track.cursor ? { cursor: track.cursor } : {}),
+        },
+      })),
+    );
+
+    results.forEach((data, i) => {
+      const { state, side, track } = pending[i];
+      applyRankingPage(track, data, userId);
+      if (track.hit) {
+        state.side = side;
+        state.sideHit = track.hit;
+      }
+    });
+  }
+
+  return states;
+}
+
+async function scan(userId: string): Promise<PlayerDamageToday> {
+  const [user, countryMeta, allBattles] = await Promise.all([
+    trpcPost('user.getUserById', { userId }),
+    getCountryMeta(),
+    collectBattles(),
+  ]);
+
+  const countryId = String(user?.country || '');
+  const muId = String(user?.mu || '');
+  const direct = allBattles.filter((b) => battleMatchesProfile(b, countryId, muId));
+
+  // Perluas ke battle lain di perang yang sama (± maks 8) supaya damage di
+  // battle lain dalam perang yang sama tidak terlewat saat daftar order beda.
+  const matchedIds = new Set(direct.map((b) => String(b._id)));
+  const warIds = new Set(direct.map((b) => String(b.war || '')).filter(Boolean));
+  const extra = allBattles
+    .filter((b) => !matchedIds.has(String(b._id)) && warIds.has(String(b.war || '')))
+    .slice(0, 8);
+
+  const candidates = [...direct, ...extra];
+  if (candidates.length === 0) {
+    return {
+      userId,
+      date: utcToday(),
+      scannedAt: new Date().toISOString(),
+      candidateCount: 0,
+      totalDamage: 0,
+      battles: [],
+      against: [],
+    };
+  }
+
+  const states = await resolveRankings(candidates, userId);
+  const battles: PlayerDamageBattle[] = [];
+
+  for (const state of states) {
+    const hit = state.sideHit || state.merged.hit;
+    if (!hit || hit.damage <= 0) continue;
+
+    const ownAttacker = sideOwnsCountry(state.battle.attacker, countryId, muId);
+    const ownDefender = sideOwnsCountry(state.battle.defender, countryId, muId);
+    const side: 'attacker' | 'defender' =
+      state.side || (ownAttacker ? 'attacker' : ownDefender ? 'defender' : 'attacker');
+    const ownSide = side === 'attacker' ? state.battle.attacker : state.battle.defender;
+    const enemySide = side === 'attacker' ? state.battle.defender : state.battle.attacker;
+    const ownCountryId = String(ownSide?.country || '');
+    const opponentCountryId = String(enemySide?.country || '');
+    const own = countryMeta[ownCountryId] || { name: '', code: '' };
+    const opponent = countryMeta[opponentCountryId] || { name: '', code: '' };
+
+    battles.push({
+      battleId: String(state.battle._id),
+      side,
+      damage: hit.damage,
+      rank: hit.rank,
+      totalParticipants: hit.total,
+      isActive: state.battle.isActive !== false,
+      endedAt: String(state.battle.endedAt || ''),
+      ownCountryId,
+      ownCountryName: own.name,
+      ownCountryCode: own.code,
+      opponentCountryId,
+      opponentCountryName: opponent.name,
+      opponentCountryCode: opponent.code,
+    });
+  }
+
+  battles.sort((a, b) => b.damage - a.damage);
+
+  const againstMap = new Map<string, { countryId: string; name: string; code: string; damage: number; battles: number }>();
+  for (const row of battles) {
+    const key = row.opponentCountryId || row.opponentCountryCode || row.opponentCountryName;
+    const current = againstMap.get(key) || {
+      countryId: row.opponentCountryId,
+      name: row.opponentCountryName,
+      code: row.opponentCountryCode,
+      damage: 0,
+      battles: 0,
+    };
+    current.damage += row.damage;
+    current.battles += 1;
+    againstMap.set(key, current);
+  }
+
+  return {
+    userId,
+    date: utcToday(),
+    scannedAt: new Date().toISOString(),
+    candidateCount: candidates.length,
+    totalDamage: battles.reduce((sum, row) => sum + row.damage, 0),
+    battles,
+    against: Array.from(againstMap.values()).sort((a, b) => b.damage - a.damage),
+  };
+}
+
+export async function getPlayerDamageToday(userId: string): Promise<PlayerDamageToday> {
+  const key = String(userId || '').trim();
+  if (!key) throw new Error('userId wajib diisi');
+
+  const cached = cache.get(key);
+  if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.data;
+
+  const running = inFlight.get(key);
+  if (running) return running;
+
+  const job = (async () => {
+    try {
+      const data = await scan(key);
+      cache.set(key, { at: Date.now(), data });
+      if (cache.size > MAX_CACHE_ENTRIES) {
+        const oldest = Array.from(cache.entries()).sort((a, b) => a[1].at - b[1].at)[0];
+        if (oldest) cache.delete(oldest[0]);
+      }
+      return data;
+    } catch (err) {
+      // Rate limit / gangguan API: pakai hasil terakhir bila ada.
+      if (cached) return cached.data;
+      throw err;
+    } finally {
+      inFlight.delete(key);
+    }
+  })();
+
+  inFlight.set(key, job);
+  return job;
+}

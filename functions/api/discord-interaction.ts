@@ -30,6 +30,11 @@ import {
   type LedgerEntityMode,
   type LedgerItemTotal,
 } from './_shared/ledger';
+import {
+  buildOptimization,
+  OPTIMIZE_DAYS,
+  type OptimizeReport,
+} from './_shared/companyOptimizer';
 
 const COMPANION_BASE = 'https://test-companion.pages.dev';
 const ID_REGEX = /(?:user\/)?([a-f0-9]{24})/i;
@@ -127,7 +132,6 @@ function buildEmbed(
   // Angka "hidup" dari stats (update tiap aksi, bukan nunggu tick ranking harian).
   const liveDamage = Number(p.stats?.damagesCount ?? damage?.value ?? 0);
   const liveWealth = Number(p.stats?.wealth?.total ?? wealth?.value ?? 0);
-  const w = p.stats?.wealth;
 
   const countryName = country?.name
     ? `${flagEmoji(country.code)} ${country.name}`.trim()
@@ -142,47 +146,56 @@ function buildEmbed(
     return `${trendDot(diff)} ${format(diff)} ${delta?.label ?? ''}`.trim();
   };
 
-  const damageValue = `${nl(liveDamage)}\n${deltaLine(delta?.damages ?? null, fmtSignedInt)}`;
-  const wealthValue = `${money(liveWealth)}\n${deltaLine(delta?.wealth ?? null, fmtSignedMoney)}`;
-
   const rankDamage = damage?.rank
     ? `#${nl(damage.rank)}${delta?.rankDamages != null ? ` ${trendDot(delta.rankDamages)} ${fmtSignedInt(delta.rankDamages)}` : ''}`
     : '—';
   const rankWealth = wealth?.rank
     ? `#${nl(wealth.rank)}${delta?.rankWealth != null ? ` ${trendDot(delta.rankWealth)} ${fmtSignedInt(delta.rankWealth)}` : ''}`
     : '—';
-  const weeklyDamage = weekly?.value
-    ? `${nl(weekly.value)}${weekly.rank ? ` · #${nl(weekly.rank)}` : ''}\n${deltaLine(delta?.weeklyDamages ?? null, fmtSignedInt)}`
+  const weeklyHead = weekly?.value
+    ? `${nl(weekly.value)}${weekly.rank ? ` · #${nl(weekly.rank)}` : ''}`
     : '—';
 
-  const fields: any[] = [
-    { name: 'Level', value: `${nl(p.leveling?.level)}${Number(p.leveling?.prestigeLevel) > 0 ? ` (P${p.leveling?.prestigeLevel})` : ''}`, inline: true },
-    { name: 'Militer', value: nl(p.militaryRank), inline: true },
-    { name: 'Status', value: p.isActive ? 'Aktif' : 'Tidak aktif', inline: true },
-    { name: 'Total Damage', value: damageValue, inline: true },
-    { name: 'Rank Damage', value: rankDamage, inline: true },
-    { name: 'Damage mingguan', value: weeklyDamage, inline: true },
-    { name: 'Total Wealth', value: wealthValue, inline: true },
-    { name: 'Rank Wealth', value: rankWealth, inline: true },
-    { name: 'Negara', value: countryName, inline: true },
-    { name: 'MU', value: muName, inline: true },
-    { name: 'Partai', value: partyName, inline: true },
-    { name: 'Premium', value: p.infos?.isPremium ? 'Ya' : 'Tidak', inline: true },
-  ];
+  const dmgDelta = delta ? `\n${deltaLine(delta.damages, fmtSignedInt)}` : '';
+  const wealthDelta = delta ? `\n${deltaLine(delta.wealth, fmtSignedMoney)}` : '';
+  const weeklyDelta = delta ? `\n${deltaLine(delta.weeklyDamages, fmtSignedInt)}` : '';
 
-  if (w) {
-    fields.push({
-      name: 'Rincian Wealth',
+  const fields: any[] = [
+    {
+      name: '🪖 Profile',
       value: [
-        `🏭 Perusahaan: **${money(w.companies)}**`,
-        `📦 Item: **${money(w.items)}**`,
-        `💲 Uang: **${money(w.money)}**`,
-        `👔 Equipment: **${money(w.equipments)}**`,
-        `⚔️ Senjata: **${money(w.weapons)}**`,
+        `Level: ${nl(p.leveling?.level)}${Number(p.leveling?.prestigeLevel) > 0 ? ` (P${p.leveling?.prestigeLevel})` : ''}`,
+        `Status: ${p.isActive ? 'Aktif' : 'Tidak aktif'}`,
       ].join('\n'),
       inline: false,
-    });
-  }
+    },
+    {
+      name: '⚔ Combat',
+      value: [
+        `Damage: ${nl(liveDamage)}${dmgDelta}`,
+        `Rank damage: ${rankDamage}`,
+        `Damage mingguan: ${weeklyHead}${weeklyDelta}`,
+      ].join('\n'),
+      inline: false,
+    },
+    {
+      name: '💰 Ekonomi',
+      value: [
+        `Wealth: ${money(liveWealth)}${wealthDelta}`,
+        `Rank wealth: ${rankWealth}`,
+      ].join('\n'),
+      inline: false,
+    },
+    {
+      name: '🏳 Afiliasi',
+      value: [
+        `Negara: ${countryName}`,
+        `MU: ⚔ ${muName}`,
+        `Partai: 🏛 ${partyName}`,
+      ].join('\n'),
+      inline: false,
+    },
+  ];
 
   const embed: any = {
     color: p.isActive ? 0x22c55e : 0x64748b,
@@ -388,8 +401,7 @@ async function handleMarket(interaction: any, env: Env): Promise<void> {
         ],
         footer: { text: 'Sumber: market-overview · diurutkan volume 24h' },
       };
-      const detailId = await editFollowup(appId, token, { embeds: [embed] });
-      await autoDeleteAfter(appId, token, detailId, 15_000);
+      await editFollowup(appId, token, { embeds: [embed] });
       return;
     }
 
@@ -400,15 +412,201 @@ async function handleMarket(interaction: any, env: Env): Promise<void> {
       description: marketTable(rows),
       footer: { text: `${rows.length} item · Lik = skor likuiditas 0-100 · Sprd = spread bid/ask` },
     };
-    const overviewId = await editFollowup(appId, token, { embeds: [embed] });
-    await autoDeleteAfter(appId, token, overviewId, 15_000);
+    await editFollowup(appId, token, { embeds: [embed] });
   } catch (e: any) {
     console.log(`[DISCORD] handleMarket error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil data market.' });
   }
 }
 
-async function editFollowup(appId: string, token: string, payload: unknown): Promise<string | null> {
+// ─── Market Activity (top buyer/seller agregat) ───────────────────────────────
+
+interface ActivityUser {
+  userId: string;
+  username: string;
+  avatarUrl: string;
+  money: number;
+  quantity: number;
+  txCount: number;
+  avgPrice: number;
+}
+
+interface ActivityData {
+  range: '24h' | '7d';
+  lastUpdated: string | null;
+  totals: {
+    money: number;
+    quantity: number;
+    txCount: number;
+    uniqueBuyers: number;
+    uniqueSellers: number;
+  };
+  topBuyers: ActivityUser[];
+  topSellers: ActivityUser[];
+}
+
+async function fetchMarketActivity(range: '24h' | '7d'): Promise<ActivityData | null> {
+  try {
+    const qs = new URLSearchParams({ range }).toString();
+    const res = await fetchWithTimeout(`${COMPANION_BASE}/api/tracker/market-activity?${qs}`);
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    return json?.success && json?.data ? (json.data as ActivityData) : null;
+  } catch (e) {
+    console.log(`[DISCORD] fetchMarketActivity error: ${e}`);
+    return null;
+  }
+}
+
+function compactId(n: number): string {
+  const v = Number(n) || 0;
+  const abs = Math.abs(v);
+  if (abs >= 1_000_000) return `${parseFloat((v / 1_000_000).toFixed(1)).toLocaleString('id-ID')}M`;
+  if (abs >= 1_000) return `${parseFloat((v / 1_000).toFixed(1)).toLocaleString('id-ID')}K`;
+  return Math.round(v).toLocaleString('id-ID');
+}
+
+function activityLines(users: ActivityUser[]): string {
+  if (users.length === 0) return 'Belum ada data.';
+  return users.slice(0, 10).map((u, i) => {
+    const name = String(u.username || u.userId.slice(0, 8)).replace(/[\r\n`*_]/g, '').slice(0, 20);
+    return `\`${i + 1}\` **${name}** · ${compactId(u.money)} G · ${compactId(u.quantity)} item · ${compactId(u.txCount)} tx`;
+  }).join('\n');
+}
+
+function activityFooter(lastUpdated: string | null): string {
+  const ms = lastUpdated ? Date.parse(lastUpdated) : NaN;
+  if (!Number.isFinite(ms)) return 'Agregat item_turnover_users · update tiap 5 menit';
+  const waktu = new Date(ms).toLocaleString('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  return `Update server: ${waktu} WIB`;
+}
+
+async function handleActivity(interaction: any, env: Env): Promise<void> {
+  const appId = env.DISCORD_APPLICATION_ID;
+  const token = interaction.token;
+
+  try {
+    const raw = getOption(interaction, 'range');
+    const range: '24h' | '7d' = raw === '7d' ? '7d' : '24h';
+    const data = await fetchMarketActivity(range);
+    if (!data || (data.topBuyers.length === 0 && data.topSellers.length === 0)) {
+      await editFollowup(appId, token, { content: 'Belum ada data aktivitas pasar.' });
+      return;
+    }
+
+    const embed = {
+      color: 0x38bdf8,
+      title: `Aktivitas Pasar · ${range === '24h' ? '24 jam' : '7 hari'}`,
+      url: `${COMPANION_BASE}/bursa/activity`,
+      description: [
+        '**Ringkasan**',
+        `• Transaksi: **${nl(data.totals.txCount)}**`,
+        `• Volume: **${compactId(data.totals.money)} G** · ${compactId(data.totals.quantity)} item`,
+        `• Pelaku: ${data.totals.uniqueBuyers} buyer · ${data.totals.uniqueSellers} seller`,
+      ].join('\n'),
+      fields: [
+        { name: '🟢 Top Buyer', value: activityLines(data.topBuyers), inline: false },
+        { name: '🔴 Top Seller', value: activityLines(data.topSellers), inline: false },
+      ],
+      footer: { text: activityFooter(data.lastUpdated) },
+    };
+    await editFollowup(appId, token, { embeds: [embed] });
+  } catch (e: any) {
+    console.log(`[DISCORD] handleActivity error: ${e?.message || e}`);
+    await editFollowup(appId, token, { content: 'Gagal ambil data aktivitas pasar.' });
+  }
+}
+
+// ─── Auto Optimizer (Pabrik & Perusahaan) ─────────────────────────────────────
+
+function cleanName(value: string | undefined, max = 20): string {
+  return String(value || 'Tanpa nama').replace(/[\r\n`*_]/g, '').slice(0, max);
+}
+
+function optimizeSteps(report: OptimizeReport): string {
+  const steps = report.steps;
+  if (steps.length === 0) {
+    const d = report.diagnostics;
+    return [
+      'Sudah optimal. Tidak ada langkah dengan gain ≥ 3 BTC / 30 hari.',
+      `Karyawan ${d.employees} · company ${d.companies} (${d.fullCompanies} penuh) · ${d.countries} negara`,
+      `Peluang: ${d.candidateMoves} move · ${d.candidateSwaps} swap · ${d.pricedItems} harga item`,
+    ].join('\n');
+  }
+
+  const lines = steps.slice(0, 8).map((s) => {
+    const who =
+      s.kind === 'swap'
+        ? `${cleanName(s.name)} ⇄ ${cleanName(s.otherName)}`
+        : s.kind === 'tool'
+          ? `${s.toolAction === 'takeOff' ? 'Lepas' : 'Berikan'} ${cleanName(s.tool?.label || s.tool?.code, 12)}`
+          : cleanName(s.name);
+    const route = s.from && s.to ? ` · ${cleanName(s.from, 14)} → ${cleanName(s.to, 14)}` : '';
+    const gain = s.goldDelta ? ` · +${compactId(s.goldDelta)} G/hari` : '';
+    return `\`${s.order}\` ${who}${route}${gain}`;
+  });
+  if (steps.length > 8) lines.push(`_…${steps.length - 8} langkah lain di web_`);
+  return lines.join('\n');
+}
+
+async function handleOptimize(interaction: any, env: Env): Promise<void> {
+  const appId = env.DISCORD_APPLICATION_ID;
+  const token = interaction.token;
+
+  try {
+    const raw = getOption(interaction, 'username') ?? getOption(interaction, 'user');
+    if (!raw || !raw.trim()) {
+      await editFollowup(appId, token, { content: 'Isi username, ID, atau link WarEra.' });
+      return;
+    }
+
+    const userId = await resolveUserId(raw);
+    if (!userId) {
+      await editFollowup(appId, token, { content: `User \`${raw.trim()}\` tidak ditemukan.` });
+      return;
+    }
+
+    await editFollowup(appId, token, {
+      content: `Menjalankan optimizer untuk **${raw.trim()}**…`,
+    });
+
+    const report = await buildOptimization(COMPANION_BASE, userId);
+    if (!report || report.employees === 0) {
+      await editFollowup(appId, token, {
+        content: 'Data perusahaan/roster tidak tersedia. Perlu owner token aktif di server.',
+      });
+      return;
+    }
+
+    const gain = report.gainPerDay;
+    const embed = {
+      color: gain > 0 ? 0x22c55e : 0x64748b,
+      title: `Optimasi Pabrik · ${report.username}`,
+      url: `${COMPANION_BASE}/tools/pabrik`,
+      description: [
+        '**Snapshot**',
+        `• ${report.companies} company · ${report.employees} karyawan · ${report.countries} negara`,
+        `• Profit: ${compactId(report.baselineProfit)} → ${compactId(report.finalProfit)} G/hari`,
+        `• Gain: **+${compactId(gain)} G/hari** · +${compactId(gain * OPTIMIZE_DAYS)} G / ${OPTIMIZE_DAYS} hari`,
+        `• PP: ${compactId(report.baselinePP)} → ${compactId(report.finalPP)}`,
+      ].join('\n'),
+      fields: [{ name: 'Rencana mutasi', value: optimizeSteps(report), inline: false }],
+      footer: { text: `Auto-optimasi · detail lengkap: /tools/pabrik · ${userId.slice(0, 8)}` },
+    };
+    await editFollowup(appId, token, { embeds: [embed] });
+  } catch (e: any) {
+    console.log(`[DISCORD] handleOptimize error: ${e?.message || e}`);
+    await editFollowup(appId, token, { content: 'Gagal menjalankan optimizer perusahaan.' });
+  }
+}
+
+async function editFollowup(appId: string, token: string, payload: unknown): Promise<void> {
   const url = `https://discord.com/api/v10/webhooks/${appId}/${token}/messages/@original`;
   const res = await fetch(url, {
     method: 'PATCH',
@@ -417,25 +615,6 @@ async function editFollowup(appId: string, token: string, payload: unknown): Pro
   });
   if (!res.ok) {
     console.log(`[DISCORD] editFollowup HTTP ${res.status}: ${await res.text()}`);
-    return null;
-  }
-  try {
-    const msg: any = await res.json();
-    return String(msg?.id || '');
-  } catch {
-    return null;
-  }
-}
-
-async function autoDeleteAfter(appId: string, token: string, messageId: string | null, ms: number) {
-  if (!messageId || ms <= 0) return;
-  const url = `https://discord.com/api/v10/webhooks/${appId}/${token}/messages/${messageId}`;
-  await new Promise<void>((resolve) => setTimeout(resolve, ms));
-  try {
-    const res = await fetch(url, { method: 'DELETE' });
-    if (!res.ok) console.log(`[DISCORD] autoDelete HTTP ${res.status}: ${await res.text()}`);
-  } catch (e: any) {
-    console.log(`[DISCORD] autoDelete error: ${e?.message || e}`);
   }
 }
 
@@ -649,6 +828,8 @@ interface MarketOrder {
   _id?: string;
   user?: string;
   username?: string;
+  itemCode?: string;
+  type?: string;
   quantity?: number;
   price?: number;
   offerAt?: string;
@@ -911,8 +1092,7 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    const itemId = await editFollowup(appId, token, { embeds });
-    await autoDeleteAfter(appId, token, itemId, 15_000);
+    await editFollowup(appId, token, { embeds });
   } catch (e: any) {
     console.log(`[DISCORD] handleItem error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil detail item.' });
@@ -935,14 +1115,13 @@ function rankSide(orders: MarketOrder[], desc: boolean): Map<string, { pos: numb
   return out;
 }
 
-function orderLine(entry: { pos: number; order: MarketOrder }): string {
-  const o = entry.order;
+function formatOrderLine(posLabel: string, o: MarketOrder): string {
   const qty = fmtQtyK(Number(o?.quantity) || 0);
   const price = fmtPrice(Number(o?.price) || 0);
   const mu = String(o?.mu || '').trim();
   const country = String(o?.country || '').trim();
-  const tag = mu ? '🛡 MU' : country ? '🏛 Country' : '';
-  return `#${entry.pos} @${price} · ${qty}${tag ? ` · ${tag}` : ''}`;
+  const tag = mu ? '🛡 MU' : country ? '🏳 Country' : '';
+  return `${posLabel} @${price} · ${qty}${tag ? ` · ${tag}` : ''}`;
 }
 
 const TX_MODES: { key: LedgerEntityMode; label: string }[] = [
@@ -1124,6 +1303,87 @@ async function handleComponent(interaction: any, env: Env): Promise<void> {
   }
 }
 
+const ORDER_BOOK_DEPTH = 100;
+const MAX_ORDER_ITEMS = 8;
+const MAX_ORDER_LINES_PER_SIDE = 10;
+
+interface OwnerOrderGroup {
+  buys: MarketOrder[];
+  sells: MarketOrder[];
+}
+
+interface BookRanks {
+  buy: Map<string, { pos: number; order: MarketOrder }>;
+  sell: Map<string, { pos: number; order: MarketOrder }>;
+  buyCount: number;
+  sellCount: number;
+  available: boolean;
+}
+
+async function fetchBookRanks(itemCode: string): Promise<BookRanks> {
+  const data = await callProcedure<any>('tradingOrder.getTopOrders', {
+    itemCode,
+    limit: String(ORDER_BOOK_DEPTH),
+  });
+  const buy = Array.isArray(data?.buyOrders) ? (data.buyOrders as MarketOrder[]) : [];
+  const sell = Array.isArray(data?.sellOrders) ? (data.sellOrders as MarketOrder[]) : [];
+  return {
+    buy: rankSide(buy, true),
+    sell: rankSide(sell, false),
+    buyCount: buy.length,
+    sellCount: sell.length,
+    available: !!data,
+  };
+}
+
+function sumOrderQty(orders: MarketOrder[]): number {
+  return orders.reduce((s, o) => s + (Number(o?.quantity) || 0), 0);
+}
+
+function clipField(value: string, max = 950): string {
+  return value.length > max ? `${value.slice(0, max - 12)}\n…` : value;
+}
+
+function ownerOrderLines(
+  orders: MarketOrder[],
+  book: BookRanks | undefined,
+  side: 'buy' | 'sell',
+): string[] {
+  const ranks = side === 'buy' ? book?.buy : book?.sell;
+  const depth = side === 'buy' ? (book?.buyCount ?? 0) : (book?.sellCount ?? 0);
+  return orders.map((o) => {
+    const hit = ranks?.get(String(o?._id || ''));
+    if (hit) return formatOrderLine(`#${hit.pos}/${ORDER_BOOK_DEPTH}`, o);
+    const label = !book || !book.available || depth < ORDER_BOOK_DEPTH ? '#?' : '#>100';
+    return formatOrderLine(label, o);
+  });
+}
+
+function buildOwnerOrderField(group: OwnerOrderGroup, book: BookRanks | undefined): string {
+  const parts: string[] = [];
+  const buys = ownerOrderLines(group.buys, book, 'buy');
+  const sells = ownerOrderLines(group.sells, book, 'sell');
+
+  if (buys.length > 0) {
+    const extra = buys.length - MAX_ORDER_LINES_PER_SIDE;
+    parts.push(
+      `**Beli** · ${buys.length} order · ${fmtQtyK(sumOrderQty(group.buys))}\n` +
+        buys.slice(0, MAX_ORDER_LINES_PER_SIDE).join('\n') +
+        (extra > 0 ? `\n_…${extra} bid lagi_` : ''),
+    );
+  }
+  if (sells.length > 0) {
+    const extra = sells.length - MAX_ORDER_LINES_PER_SIDE;
+    parts.push(
+      `**Jual** · ${sells.length} order · ${fmtQtyK(sumOrderQty(group.sells))}\n` +
+        sells.slice(0, MAX_ORDER_LINES_PER_SIDE).join('\n') +
+        (extra > 0 ? `\n_…${extra} ask lagi_` : ''),
+    );
+  }
+
+  return clipField(parts.join('\n\n') || '—');
+}
+
 async function handleOrder(interaction: any, env: Env): Promise<void> {
   const appId = env.DISCORD_APPLICATION_ID;
   const token = interaction.token;
@@ -1131,20 +1391,18 @@ async function handleOrder(interaction: any, env: Env): Promise<void> {
   try {
     const rawItem = (getOption(interaction, 'item') || '').trim();
     const rawUser = (getOption(interaction, 'user') || '').trim();
-    if (!rawItem) {
-      await editFollowup(appId, token, { content: 'Pilih item dulu.' });
-      return;
-    }
     if (!rawUser) {
       await editFollowup(appId, token, { content: 'Isi username/ID yang ordermu mau dicari.' });
       return;
     }
 
     const q = rawItem.toLowerCase().replace(/\s+/g, '');
-    const match = ITEM_CHOICES.find(
-      (it) => it.code.toLowerCase() === q || it.name.toLowerCase().replace(/\s+/g, '') === q,
-    );
-    if (!match) {
+    const match = rawItem
+      ? ITEM_CHOICES.find(
+          (it) => it.code.toLowerCase() === q || it.name.toLowerCase().replace(/\s+/g, '') === q,
+        )
+      : null;
+    if (rawItem && !match) {
       await editFollowup(appId, token, { content: `Item \`${rawItem}\` tidak ada.` });
       return;
     }
@@ -1155,51 +1413,93 @@ async function handleOrder(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    const [orders, profile] = await Promise.all([
-      fetchOrders(match.code, 100),
+    const [owner, profile] = await Promise.all([
+      callProcedure<any>('tradingOrder.getPublicOrdersByOwner', { userId }),
       callProcedure<WareraProfile>('user.getUserById', { userId }),
     ]);
+    if (!owner) {
+      await editFollowup(appId, token, { content: 'Gagal ambil data order.' });
+      return;
+    }
 
-    const buys = orders.buy.filter((o) => String(o?.user || '') === userId);
-    const sells = orders.sell.filter((o) => String(o?.user || '') === userId);
-    const bidRank = rankSide(orders.buy, true);
-    const askRank = rankSide(orders.sell, false);
+    const rawBuys = Array.isArray(owner.buyOrders) ? (owner.buyOrders as MarketOrder[]) : [];
+    const rawSells = Array.isArray(owner.sellOrders) ? (owner.sellOrders as MarketOrder[]) : [];
 
-    const bidLines = buys
-      .map((o) => bidRank.get(String(o?._id || '')))
-      .filter((e): e is { pos: number; order: MarketOrder } => !!e)
-      .map(orderLine);
-    const askLines = sells
-      .map((o) => askRank.get(String(o?._id || '')))
-      .filter((e): e is { pos: number; order: MarketOrder } => !!e)
-      .map(orderLine);
+    const byItem = new Map<string, OwnerOrderGroup>();
+    const addOrder = (o: MarketOrder, side: 'buys' | 'sells') => {
+      const code = String(o?.itemCode || '').trim();
+      if (!code || (match && code !== match.code)) return;
+      let group = byItem.get(code);
+      if (!group) {
+        group = { buys: [], sells: [] };
+        byItem.set(code, group);
+      }
+      group[side].push(o);
+    };
+    rawBuys.forEach((o) => addOrder(o, 'buys'));
+    rawSells.forEach((o) => addOrder(o, 'sells'));
 
-    const bidTotal = buys.reduce((s, o) => s + (Number(o?.quantity) || 0), 0);
-    const askTotal = sells.reduce((s, o) => s + (Number(o?.quantity) || 0), 0);
+    const allItems = [...byItem.entries()]
+      .map(([code, group]) => ({
+        code,
+        ...group,
+        count: group.buys.length + group.sells.length,
+      }))
+      .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code));
+    const items = allItems.slice(0, MAX_ORDER_ITEMS);
+    const hiddenItems = allItems.length - items.length;
+
+    const books = new Map<string, BookRanks>();
+    await Promise.all(
+      items.map(async (it) => {
+        books.set(it.code, await fetchBookRanks(it.code));
+      }),
+    );
+
+    const totalBuys = allItems.reduce((s, it) => s + it.buys.length, 0);
+    const totalSells = allItems.reduce((s, it) => s + it.sells.length, 0);
 
     const affiliation: string[] = [];
     if (profile?.mu) affiliation.push('⚔ MU');
     if (profile?.party) affiliation.push('🏛 Partai');
     if (profile?.country) affiliation.push(`🏳 ${profile.country.slice(0, 6)}…`);
 
+    const fields: { name: string; value: string; inline: boolean }[] = items.map((it) => ({
+      name: `${itemName(it.code)} · ${it.code}`,
+      value: buildOwnerOrderField(it, books.get(it.code)),
+      inline: false,
+    }));
+    if (hiddenItems > 0) {
+      fields.push({
+        name: 'Lainnya',
+        value: `_${hiddenItems} item tidak ditampilkan (maks ${MAX_ORDER_ITEMS})._`,
+        inline: false,
+      });
+    }
+    if (affiliation.length > 0) {
+      fields.push({ name: 'Afiliasi', value: affiliation.join(' · '), inline: false });
+    }
+
+    const oneBook = match ? books.get(match.code) : undefined;
+    const footer = match
+      ? `Format #urutan/${ORDER_BOOK_DEPTH} · ${oneBook?.buyCount ?? 0} bid / ${oneBook?.sellCount ?? 0} ask di book`
+      : `Format #urutan/${ORDER_BOOK_DEPTH} per item · tak ketemu = #>100`;
+
     const embed = {
       color: 0x38bdf8,
-      title: `${match.name} · Order ${profile?.username || rawUser}`,
-      url: `${COMPANION_BASE}/bursa/item/${match.code}`,
-      description: [
-        bidLines.length > 0 ? `**Beli** ${fmtQtyK(bidTotal)}\n${bidLines.join('\n')}` : '**Beli** — tidak ada',
-        askLines.length > 0 ? `**Jual** ${fmtQtyK(askTotal)}\n${askLines.join('\n')}` : '**Jual** — tidak ada',
-      ].join('\n\n'),
-      fields: affiliation.length > 0
-        ? [{ name: 'Afiliasi', value: affiliation.join(' · '), inline: false }]
-        : [],
-      footer: {
-        text: `#posisi = antrian di book · ${orders.buy.length} bid / ${orders.sell.length} ask (maks 100)`,
-      },
+      title: `${match ? `${match.name} · ` : ''}Order ${profile?.username || rawUser}`,
+      url: `${COMPANION_BASE}/bursa/item${match ? `/${match.code}` : ''}`,
+      description:
+        totalBuys + totalSells === 0
+          ? match
+            ? `Tidak ada order ${match.name}.`
+            : 'Tidak ada order terbuka.'
+          : `${totalBuys + totalSells} order aktif · ${totalBuys} bid / ${totalSells} ask · ${allItems.length} item`,
+      fields,
+      footer: { text: footer },
     };
 
-    const orderMsgId = await editFollowup(appId, token, { embeds: [embed] });
-    await autoDeleteAfter(appId, token, orderMsgId, 15_000);
+    await editFollowup(appId, token, { embeds: [embed] });
   } catch (e: any) {
     console.log(`[DISCORD] handleOrder error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil data order.' });
@@ -1252,10 +1552,9 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
     const delta = computeDelta(current, baseline, today);
     await upsertToday(env.DB, profile._id, today, current);
 
-    const profilId = await editFollowup(appId, token, {
+    await editFollowup(appId, token, {
       embeds: [buildEmbed(profile, country, mu, party, delta, baseline?.snapshot_date ?? null)],
     });
-    await autoDeleteAfter(appId, token, profilId, 15_000);
   } catch (e: any) {
     console.log(`[DISCORD] handleProfil error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil data profil.' });
@@ -1321,6 +1620,14 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     }
     if (interaction.data?.name === 'market') {
       context.waitUntil(handleMarket(interaction, env));
+      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+    }
+    if (interaction.data?.name === 'activity') {
+      context.waitUntil(handleActivity(interaction, env));
+      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+    }
+    if (interaction.data?.name === 'optimize') {
+      context.waitUntil(handleOptimize(interaction, env));
       return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
     }
     if (interaction.data?.name === 'item') {

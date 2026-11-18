@@ -82,6 +82,7 @@ export default function NavigationHeader({ config, onOpenConfig }: NavigationHea
         { to: '/tools/pabrik', label: t('sub_tools_factories') },
         // { to: '/tools/roster', label: t('sub_tools_roster') },
         { to: '/tools/region', label: t('sub_tools_regions') },
+        { to: '/tools/perang', label: t('sub_tools_war') },
         // { to: '/tools/optimizer', label: t('sub_tools_optimizer') },
         // { to: '/tools/berita', label: t('sub_tools_news') },
       ],
@@ -122,7 +123,7 @@ export default function NavigationHeader({ config, onOpenConfig }: NavigationHea
             return (
               <NavLink
                 key={tab.to}
-                to={tab.subtabs.length > 0 ? `${tab.to}/${tab.subtabs[0].to.split('/')[2]}` : tab.to}
+                to={tab.to}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer whitespace-nowrap ${
                   isActive
                     ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shadow-sm'

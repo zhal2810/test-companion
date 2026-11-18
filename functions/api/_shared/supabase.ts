@@ -94,6 +94,7 @@ const TABLE_PROJECT_MAP: Record<string, SbProject> = {
   regions: 'bigdata',
   item_turnover: 'bigdata',
   item_turnover_users: 'bigdata',
+  player_damage_daily: 'bigdata',
 };
 
 export function getTableCreds(

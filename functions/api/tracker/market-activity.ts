@@ -39,7 +39,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     const rows: any[] = await sbSelect(
       creds,
       'item_turnover_users',
-      `bucket_start=gte.${fromIso}&select=user_id,buy_money,buy_quantity,buy_tx_count,sell_money,sell_quantity,sell_tx_count`,
+      `bucket_start=gte.${fromIso}&select=user_id,buy_money,buy_quantity,buy_tx_count,sell_money,sell_quantity,sell_tx_count,updated_at`,
     ).catch(() => []);
 
     const buyersMap = new Map<string, { userId: string; money: number; qty: number; tx: number }>();
@@ -47,8 +47,12 @@ export const onRequestGet: PagesFunction = async (context) => {
     let totalMoney = 0;
     let totalQty = 0;
     let totalTx = 0;
+    let lastUpdatedMs = 0;
 
     for (const r of rows) {
+      const updated = Date.parse(String(r.updated_at || ''));
+      if (Number.isFinite(updated) && updated > lastUpdatedMs) lastUpdatedMs = updated;
+
       const uId = String(r.user_id || '');
       if (!uId) continue;
 
@@ -101,6 +105,7 @@ export const onRequestGet: PagesFunction = async (context) => {
         success: true,
         data: {
           range,
+          lastUpdated: lastUpdatedMs ? new Date(lastUpdatedMs).toISOString() : null,
           totals: {
             money: totalMoney,
             quantity: totalQty,
