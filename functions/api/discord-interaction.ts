@@ -81,6 +81,11 @@ interface WareraProfile {
 interface CountryInfo { _id: string; name?: string; code?: string }
 interface MuInfo { _id: string; name?: string }
 interface PartyInfo { _id: string; name?: string; leader?: string }
+interface DamageTodayLite {
+  totalDamage?: number;
+  battles?: unknown[];
+  against?: Array<{ name?: string; code?: string; damage?: number; battles?: number }>;
+}
 
 const nl = (n: number | undefined): string =>
   typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString('id-ID') : '—';
@@ -124,6 +129,7 @@ function buildEmbed(
   party: PartyInfo | null,
   delta: SnapshotDelta | null,
   baselineDate: string | null,
+  damageToday: DamageTodayLite | null,
 ) {
   const wealth = p.rankings?.userWealth;
   const damage = p.rankings?.userDamages;
@@ -159,6 +165,24 @@ function buildEmbed(
   const dmgDelta = delta ? `\n${deltaLine(delta.damages, fmtSignedInt)}` : '';
   const wealthDelta = delta ? `\n${deltaLine(delta.wealth, fmtSignedMoney)}` : '';
   const weeklyDelta = delta ? `\n${deltaLine(delta.weeklyDamages, fmtSignedInt)}` : '';
+
+  const damageTodayRows: string[] = [];
+  if (damageToday && (Number(damageToday.totalDamage) > 0 || (damageToday.against?.length ?? 0) > 0)) {
+    const battleCount = Array.isArray(damageToday.battles) ? damageToday.battles.length : 0;
+    damageTodayRows.push(
+      `Total: ${nl(Number(damageToday.totalDamage) || 0)}${battleCount > 0 ? ` · ${battleCount} battle` : ''}`,
+    );
+    const top = [...(damageToday.against ?? [])]
+      .sort((a, b) => Number(b?.damage) - Number(a?.damage))
+      .slice(0, 5);
+    for (const row of top) {
+      const flag = flagEmoji(String(row?.code || '').toUpperCase());
+      const name = String(row?.name || row?.code || 'Unknown');
+      damageTodayRows.push(`${flag ? `${flag} ` : ''}${name}: ${nl(Number(row?.damage) || 0)}`);
+    }
+    const hidden = (damageToday.against?.length ?? 0) - top.length;
+    if (hidden > 0) damageTodayRows.push(`_…${hidden} negara lain_`);
+  }
 
   const fields: any[] = [
     {
@@ -196,6 +220,14 @@ function buildEmbed(
       inline: false,
     },
   ];
+
+  if (damageTodayRows.length > 0) {
+    fields.splice(2, 0, {
+      name: '🎯 Damage hari ini',
+      value: damageTodayRows.join('\n'),
+      inline: false,
+    });
+  }
 
   const embed: any = {
     color: p.isActive ? 0x22c55e : 0x64748b,
@@ -254,6 +286,19 @@ async function fetchWithTimeout(url: string, ms = 8000, init: RequestInit = {}):
     return await fetch(url, { ...init, signal: controller.signal, headers: { Accept: 'application/json', ...(init.headers ?? {}) } });
   } finally {
     clearTimeout(timer);
+  }
+}
+
+async function fetchDamageToday(userId: string): Promise<DamageTodayLite | null> {
+  try {
+    const qs = new URLSearchParams({ userId }).toString();
+    const res = await fetchWithTimeout(`${COMPANION_BASE}/api/tracker/player-damage?${qs}`, 8000);
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    return json?.success ? (json.data as DamageTodayLite) : null;
+  } catch (e) {
+    console.log(`[DISCORD] fetchDamageToday error: ${e}`);
+    return null;
   }
 }
 
@@ -1531,10 +1576,11 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    const [country, mu, party] = await Promise.all([
+    const [country, mu, party, damageToday] = await Promise.all([
       profile.country ? callProcedure<CountryInfo>('country.getCountryById', { countryId: profile.country }) : Promise.resolve(null),
       profile.mu ? callProcedure<MuInfo>('mu.getById', { muId: profile.mu }) : Promise.resolve(null),
       profile.party ? callProcedure<PartyInfo>('party.getById', { partyId: profile.party }) : Promise.resolve(null),
+      fetchDamageToday(profile._id),
     ]);
 
     // Delta pakai angka "hidup": stats.damagesCount & stats.wealth.total.
@@ -1553,7 +1599,7 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
     await upsertToday(env.DB, profile._id, today, current);
 
     await editFollowup(appId, token, {
-      embeds: [buildEmbed(profile, country, mu, party, delta, baseline?.snapshot_date ?? null)],
+      embeds: [buildEmbed(profile, country, mu, party, delta, baseline?.snapshot_date ?? null, damageToday)],
     });
   } catch (e: any) {
     console.log(`[DISCORD] handleProfil error: ${e?.message || e}`);

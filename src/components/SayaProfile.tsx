@@ -360,6 +360,12 @@ export default function SayaProfile({ config }: SayaProfileProps) {
   const ownProfile = selectedId !== null && selectedId !== ownUserId;
   const iso = country ? (isoForCountry(country.code, country.name) || country.code.toLowerCase()) : '';
 
+  // Total "Damage Hari Ini" pakai delta snapshot stat (stats.damagesCount) kalau
+  // tersedia — itu angka resmi. Hasil scan ranking dipakai untuk rincian battle.
+  const statDamageDelta = snapDelta?.damages != null ? Math.max(0, Math.round(snapDelta.damages)) : null;
+  const scanDamageTotal = damageToday?.totalDamage || 0;
+  const todayDamageTotal = statDamageDelta ?? scanDamageTotal;
+
   if (!activeId) {
     return (
       <div className="bg-[#0C0D13] border border-dashed border-slate-800/50 rounded-2xl p-8 text-center">
@@ -694,7 +700,16 @@ export default function SayaProfile({ config }: SayaProfileProps) {
                           {new Date(damageToday.scannedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
                         </span>
                       )}
-                      <span className="text-rose-300 font-black">{fmtNumber(damageToday?.totalDamage || 0)}</span>
+                      <span
+                        className="text-rose-300 font-black"
+                        title={
+                          statDamageDelta != null
+                            ? `Dari stat damages: +${fmtNumber(statDamageDelta)} sejak ${snapDelta?.label || 'snapshot terakhir'} · rincian battle ${fmtNumber(scanDamageTotal)}`
+                            : 'Hasil scan battle ranking'
+                        }
+                      >
+                        {fmtNumber(todayDamageTotal)}
+                      </span>
                     </div>
                   </div>
 
@@ -702,8 +717,9 @@ export default function SayaProfile({ config }: SayaProfileProps) {
                     <div className="mt-2 h-10 rounded-lg bg-slate-800/40 animate-pulse" />
                   ) : !damageToday || !Array.isArray(damageToday.battles) || damageToday.battles.length === 0 ? (
                     <p className="mt-2 text-[10px] text-slate-600">
-                      Belum ada damage tercatat hari ini
-                      {damageToday ? ` (${damageToday.candidateCount ?? 0} kandidat battle)` : ''}.
+                      {todayDamageTotal > 0
+                        ? `Rincian battle belum tersedia (scan ${fmtNumber(scanDamageTotal)} dari ${damageToday?.candidateCount ?? 0} kandidat).`
+                        : `Belum ada damage tercatat hari ini${damageToday ? ` (${damageToday.candidateCount ?? 0} kandidat battle)` : ''}.`}
                     </p>
                   ) : (
                     <div className="mt-2 grid grid-cols-1 lg:grid-cols-2 gap-2">
