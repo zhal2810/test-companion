@@ -4,7 +4,7 @@ import { useCompanyWorkforce } from '../../hooks/useCompanyWorkforce';
 import OptimizerBreakdown from './OptimizerBreakdown';
 import PlanEmployees from './PlanEmployees';
 import { GAME_ITEMS } from '../../data/gameConfig';
-import { computeCompanyDailyProduction } from '../production';
+import { computeCompanyDailyProduction, employeeDailyPP } from '../production';
 import {
   optimizeLabor,
   OPT_DAYS,
@@ -206,6 +206,25 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
   const disabledCompanies = (data?.companies ?? []).filter((c: any) =>
     Boolean(c?.disabledAt || c?.isDisabled || c?.disabled),
   ).length;
+  const disabledCompanyIds = new Set(
+    (data?.companies ?? [])
+      .filter((c: any) => Boolean(c?.disabledAt || c?.isDisabled || c?.disabled))
+      .map((c: any) => String(c?._id || c?.id || '')),
+  );
+  const pausedRosters = [...disabledCompanyIds].map((id) => data?.rosterByCompanyId[id]);
+  const pausedEmployees = pausedRosters.reduce(
+    (n, r) => n + (Array.isArray(r?.employees) ? r.employees.length : 0),
+    0,
+  );
+  const pausedPP = pausedRosters.reduce<number>(
+    (sum, r) =>
+      sum +
+      (Array.isArray(r?.employees)
+        ? r.employees.reduce((s: number, e: any) => s + employeeDailyPP(e), 0)
+        : 0),
+    0,
+  );
+  const pausedMoves = steps.filter((s) => s.fromId && disabledCompanyIds.has(String(s.fromId))).length;
 
   const diagHints: string[] = [];
   if (diag) {
@@ -276,6 +295,25 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
                   ? 'Semua karyawan sudah di seat paling menguntungkan.'
                   : 'Klik Mulai Search Optimizer untuk menghitung dari roster asli.'}
             </p>
+            {disabledCompanies > 0 && (
+              <p
+                className={`mt-1 text-[10px] ${
+                  pausedEmployees === 0
+                    ? 'text-amber-400/80'
+                    : pausedEmployees > 0 && pausedMoves === 0
+                      ? 'text-slate-500'
+                      : 'text-emerald-400/80'
+                }`}
+              >
+                Pabrik paused: {disabledCompanies} · karyawan terbaca: {pausedEmployees} ·{' '}
+                {pausedPP.toFixed(1)} PP · dipindah: {pausedMoves}
+                {pausedEmployees === 0
+                  ? ' — roster pabrik paused kosong/tidak terbaca, jadi tidak ada yang bisa dipindah dari sana.'
+                  : pausedMoves === 0
+                    ? ' — belum ada yang pindah: cek kursi pabrik aktif (penuh?), negara berbeda, atau PP karyawan 0.'
+                    : ''}
+              </p>
+            )}
           </div>
 
           {plan && steps.length > 0 && (
