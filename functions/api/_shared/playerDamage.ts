@@ -17,6 +17,10 @@ const MAX_CACHE_ENTRIES = 200;
 // damage kecil bisa ada di rank ratusan, jadi batas ini tidak terlalu dangkal.
 const MAX_RANKING_PAGES = 30;
 const BATCH_SIZE = 40;
+// Cloudflare membatasi ±50 subrequest per invocation. 19 battle x 2 sisi = 38
+// panggilan ranking per putaran → tetap 1 request per putaran (di bawah batch 40),
+// menyisakan anggaran untuk daftar battle + user + negara + retry.
+const MAX_CANDIDATES = 19;
 
 export interface PlayerDamageBattle {
   battleId: string;
@@ -166,10 +170,15 @@ function utcTodayStartMs(): number {
   return d.getTime();
 }
 
-async function collectBattleList(isActive: boolean, startMs: number, auth: ScanAuth = {}): Promise<any[]> {
+async function collectBattleList(
+  isActive: boolean,
+  startMs: number,
+  maxPages: number,
+  auth: ScanAuth = {},
+): Promise<any[]> {
   const out: any[] = [];
   let cursor = '';
-  for (let page = 0; page < 12; page++) {
+  for (let page = 0; page < maxPages; page++) {
     const data = await trpcPost('battle.getBattles', {
       isActive,
       limit: 100,
@@ -204,9 +213,11 @@ async function collectBattleList(isActive: boolean, startMs: number, auth: ScanA
 
 async function collectBattles(auth: ScanAuth = {}): Promise<any[]> {
   const startMs = utcTodayStartMs();
+  // Cloudflare membatasi ±50 subrequest per invocation. Daftar battle dibatasi
+  // supaya sisa anggaran cukup untuk ranking (bagian yang butuh banyak request).
   const [active, ended] = await Promise.all([
-    collectBattleList(true, startMs, auth),
-    collectBattleList(false, startMs, auth),
+    collectBattleList(true, startMs, 3, auth),
+    collectBattleList(false, startMs, 5, auth),
   ]);
 
   const byId = new Map<string, any>();
@@ -316,21 +327,41 @@ async function scan(userId: string, auth: ScanAuth = {}): Promise<PlayerDamageTo
 
   const countryId = String(user?.country || '');
   const muId = String(user?.mu || '');
-  // Battle selesai hari ini: countryOrders/muOrders sudah dikosongkan server,
-  // jadi tidak bisa difilter lewat order → ikutkan semua, lalu dicek via ranking.
-  const direct = allBattles.filter(
-    (b) => b.isActive === false || battleMatchesProfile(b, countryId, muId),
-  );
+  const matches = (b: any) => battleMatchesProfile(b, countryId, muId);
+  const sideHasCountry = (b: any) =>
+    String(b?.attacker?.country || '') === countryId || String(b?.defender?.country || '') === countryId;
 
-  // Perluas ke battle lain di perang yang sama (± maks 8) supaya damage di
-  // battle lain dalam perang yang sama tidak terlewat saat daftar order beda.
-  const matchedIds = new Set(direct.map((b) => String(b._id)));
-  const warIds = new Set(direct.map((b) => String(b.war || '')).filter(Boolean));
-  const extra = allBattles
-    .filter((b) => !matchedIds.has(String(b._id)) && warIds.has(String(b.war || '')))
-    .slice(0, 8);
+  // Prioritas kandidat (Cloudflare ±50 subrequest / invocation):
+  // 1. battle aktif yang cocok (order negara/MU) — baris LIVE.
+  // 2. battle selesai hari ini yang negara user ada di salah satu sisi.
+  // 3. battle selesai di perang yang sama dengan battle aktif.
+  // 4. sisa battle selesai, urut damage terbesar (kemungkinan user ikut).
+  const activeMatches = allBattles.filter((b) => b.isActive !== false && matches(b));
+  const endedBattles = allBattles.filter((b) => b.isActive === false).sort((a, b) => {
+    const da = num(a?.attacker?.damages) + num(a?.defender?.damages);
+    const db = num(b?.attacker?.damages) + num(b?.defender?.damages);
+    return db - da;
+  });
 
-  const candidates = [...direct, ...extra];
+  const picked: any[] = [];
+  const pickedIds = new Set<string>();
+  const take = (list: any[]) => {
+    for (const b of list) {
+      if (picked.length >= MAX_CANDIDATES) return;
+      const id = String(b._id);
+      if (pickedIds.has(id)) continue;
+      pickedIds.add(id);
+      picked.push(b);
+    }
+  };
+
+  take(activeMatches);
+  const directWarIds = new Set(activeMatches.map((b) => String(b.war || '')).filter(Boolean));
+  take(endedBattles.filter(sideHasCountry));
+  take(endedBattles.filter((b) => directWarIds.has(String(b.war || ''))));
+  take(endedBattles);
+
+  const candidates = picked;
   if (candidates.length === 0) {
     return {
       userId,
