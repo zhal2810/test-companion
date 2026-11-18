@@ -2979,8 +2979,23 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     const today = new Date().toISOString().slice(0, 10);
     const cached = await readPlayerDamageCache(userId);
     const cachedToday = cached && cached.data?.date === today ? cached : null;
+    const cachedHasBattles = !!cachedToday && Array.isArray(cachedToday.data?.battles) && cachedToday.data.battles.length > 0;
 
-    if (!force && cachedToday && cachedToday.ageMs < PLAYER_DAMAGE_FRESH_MS) {
+    if (!force && cachedHasBattles && cachedToday) {
+      if (cachedToday.ageMs >= PLAYER_DAMAGE_FRESH_MS) {
+        // Refresh di belakang; respons tetap instan pakai data tersimpan.
+        void (async () => {
+          try {
+            const fresh = await getPlayerDamageToday(userId, { force: true });
+            if (fresh.battles.length > 0) await writePlayerDamageCache(userId, fresh);
+          } catch {
+            /* diamkan */
+          }
+        })();
+      }
+      return res.json({ success: true, source: 'cache', data: cachedToday.data });
+    }
+    if (!force && !cachedHasBattles && cachedToday && cachedToday.ageMs < 60_000) {
       return res.json({ success: true, source: 'cache', data: cachedToday.data });
     }
 

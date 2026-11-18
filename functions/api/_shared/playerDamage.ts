@@ -12,9 +12,10 @@
 const API2 = 'https://api2.warera.io/trpc';
 const CACHE_TTL_MS = 90_000;
 const MAX_CACHE_ENTRIES = 200;
-// ~200 baris teratas per sisi. Paginasi tetap via nextCursor, jadi tiap
-// putaran = 1 HTTP request (di-batch). Batas ini menjaga latensi scan.
-const MAX_RANKING_PAGES = 10;
+// ~600 baris teratas per sisi (30 halaman x 20 baris). Paginasi tetap via
+// nextCursor, jadi tiap putaran = 1 HTTP request (di-batch). Pemain dengan
+// damage kecil bisa ada di rank ratusan, jadi batas ini tidak terlalu dangkal.
+const MAX_RANKING_PAGES = 30;
 const BATCH_SIZE = 40;
 
 export interface PlayerDamageBattle {
@@ -414,12 +415,15 @@ async function scan(userId: string): Promise<PlayerDamageToday> {
   };
 }
 
-export async function getPlayerDamageToday(userId: string): Promise<PlayerDamageToday> {
+export async function getPlayerDamageToday(
+  userId: string,
+  options: { force?: boolean } = {},
+): Promise<PlayerDamageToday> {
   const key = String(userId || '').trim();
   if (!key) throw new Error('userId wajib diisi');
 
   const cached = cache.get(key);
-  if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.data;
+  if (!options.force && cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.data;
 
   const running = inFlight.get(key);
   if (running) return running;

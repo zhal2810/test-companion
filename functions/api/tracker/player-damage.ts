@@ -22,6 +22,7 @@ const ALLOWED_ORIGINS = [
 ];
 
 const FRESH_MS = 5 * 60_000;
+const ZERO_FRESH_MS = 60_000;
 const TABLE = 'player_damage_daily';
 
 type Env = Record<string, any> & { DB?: D1Database };
@@ -120,10 +121,17 @@ async function writeCached(env: Env, userId: string, date: string, data: PlayerD
   }
 }
 
+async function refresh(env: Env, userId: string, date: string): Promise<void> {
+  const data = await getPlayerDamageToday(userId, { force: true });
+  if (data.battles.length === 0) return;
+  await writeCached(env, userId, data.date || date, data);
+}
+
 export const onRequestOptions: PagesFunction = async ({ request }) =>
   new Response(null, { status: 204, headers: corsHeaders(request) });
 
-export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
+export const onRequestGet: PagesFunction<Env> = async (context) => {
+  const { request, env, waitUntil } = context;
   const headers = { 'Content-Type': 'application/json', ...corsHeaders(request) };
   const url = new URL(request.url);
   const userId = (url.searchParams.get('userId') || '').trim();
@@ -134,8 +142,19 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   const date = utcToday();
   const cached = await readCached(env, userId, date);
+  const cachedHasBattles = !!cached && cached.data.battles.length > 0;
 
-  if (cached && cached.ageMs < FRESH_MS) {
+  // Ada data hari ini: langsung balas (instan), refresh di belakang kalau basi.
+  if (cached && cachedHasBattles) {
+    if (cached.ageMs >= FRESH_MS) {
+      waitUntil(refresh(env, userId, date).catch(() => undefined));
+    }
+    return Response.json({ success: true, source: 'db', data: cached.data }, { headers });
+  }
+
+  // Cache kosong (0 battle) hanya dipercaya sebentar — bisa jadi scan sebelumnya
+  // berhenti terlalu dangkal. Setelah itu scan ulang.
+  if (cached && !cachedHasBattles && cached.ageMs < ZERO_FRESH_MS) {
     return Response.json({ success: true, source: 'db', data: cached.data }, { headers });
   }
 
