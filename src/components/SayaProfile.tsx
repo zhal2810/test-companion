@@ -19,20 +19,36 @@ interface WealthBreakdown {
   total?: number;
 }
 
+interface PlayerDamageBattle {
+  battleId: string;
+  side: 'attacker' | 'defender';
+  damage: number;
+  rank: number;
+  totalParticipants: number;
+  isActive: boolean;
+  endedAt: string;
+  ownCountryId: string;
+  ownCountryName: string;
+  ownCountryCode: string;
+  opponentCountryId: string;
+  opponentCountryName: string;
+  opponentCountryCode: string;
+}
+
 interface PlayerDamageToday {
+  userId: string;
   date: string;
-  isToday: boolean;
+  scannedAt?: string;
+  candidateCount?: number;
   totalDamage: number;
-  weeklyDamage: number;
-  allTimeDamage: number;
+  battles: PlayerDamageBattle[];
   against: Array<{
     countryId: string;
     name: string;
     code: string;
     damage: number;
-    isTournament: boolean;
+    battles: number;
   }>;
-  daily: Array<{ date: string; damage: number }>;
 }
 
 interface DisplayProfile extends UserProfileRow {
@@ -309,7 +325,7 @@ export default function SayaProfile({ config }: SayaProfileProps) {
     return () => { cancelled = true; };
   }, [profile]);
 
-  // Damage hari ini per negara lawan — data battle ranking dari SPYWarera.
+  // Damage hari ini — hasil scan battle.getBattles + battleRanking.getRanking.
   useEffect(() => {
     const p = profile;
     if (!p?.userId) {
@@ -442,15 +458,17 @@ export default function SayaProfile({ config }: SayaProfileProps) {
               <div className="flex items-center gap-1 text-[10px] text-slate-500 uppercase tracking-wider font-bold">
                 <Star className="w-3 h-3" /> Level
               </div>
-              <div className="text-sm font-black text-center font-mono text-white mt-1">
-                {fmtNumber(profile?.level || 0)}
-                <div className="absolute bottom-3 right-3 max-w-[calc(100%-1.5rem)] truncate text-[10%] font-bold font-mono text-slate-300 bg-slate-800/80 rounded px-1.5 py-0.5"
-                title={profile?.rankLevelGlobal ? `#${fmtNumber(profile.rankLevelGlobal)}` : '—'}
-                >  
-                </div>
-                
+              <div className="mt-1 flex items-baseline justify-between gap-2">
+                <span className="text-sm font-black font-mono text-white">
+                  {fmtNumber(profile?.level || 0)}
+                </span>
+                <span
+                  className="max-w-[calc(100%-1.5rem)] truncate text-[10px] font-bold font-mono text-slate-300 bg-slate-800/80 rounded px-1.5 py-0.5"
+                  title="Rank Level Global"
+                >
+                  {profile?.rankLevelGlobal ? `#${fmtNumber(profile.rankLevelGlobal)}` : '—'}
+                </span>
               </div>
-              
             </div>
 
             {/* PRESTIGE */}
@@ -661,6 +679,68 @@ export default function SayaProfile({ config }: SayaProfileProps) {
                     )}
                   </div>
                 </div>
+
+                {/* DAMAGE HARI INI */}
+                <div className="col-span-full bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-[10px] text-slate-500 uppercase tracking-wider font-bold">
+                      <Swords className="w-3 h-3 text-rose-400" /> Damage Hari Ini
+                    </div>
+                    <div className="flex items-center gap-2 text-[10px] font-mono">
+                      {damageToday?.date && <span className="text-slate-500">{damageToday.date}</span>}
+                      {damageToday && <span className="text-slate-500">{(damageToday.battles || []).length} battle</span>}
+                      {damageToday?.scannedAt && (
+                        <span className="text-slate-600" title={`${damageToday.candidateCount ?? 0} kandidat battle`}>
+                          {new Date(damageToday.scannedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      )}
+                      <span className="text-rose-300 font-black">{fmtNumber(damageToday?.totalDamage || 0)}</span>
+                    </div>
+                  </div>
+
+                  {damageTodayLoading ? (
+                    <div className="mt-2 h-10 rounded-lg bg-slate-800/40 animate-pulse" />
+                  ) : !damageToday || !Array.isArray(damageToday.battles) || damageToday.battles.length === 0 ? (
+                    <p className="mt-2 text-[10px] text-slate-600">
+                      Belum ada damage tercatat hari ini
+                      {damageToday ? ` (${damageToday.candidateCount ?? 0} kandidat battle)` : ''}.
+                    </p>
+                  ) : (
+                    <div className="mt-2 grid grid-cols-1 lg:grid-cols-2 gap-2">
+                      {damageToday.battles.map((row) => {
+                        const ownIso = isoForCountry(row.ownCountryCode, row.ownCountryName) || row.ownCountryCode.toLowerCase();
+                        const oppIso = isoForCountry(row.opponentCountryCode, row.opponentCountryName) || row.opponentCountryCode.toLowerCase();
+                        return (
+                          <div
+                            key={row.battleId}
+                            className="flex items-center gap-1.5 rounded-lg border border-slate-800/50 bg-[#0A0B10] px-2.5 py-1.5 text-[10px] font-mono"
+                            title={`${row.ownCountryName || row.ownCountryCode} → ${row.opponentCountryName || row.opponentCountryCode}`}
+                          >
+                            <span className={`shrink-0 font-bold ${row.side === 'attacker' ? 'text-sky-400' : 'text-rose-400'}`}>
+                              {row.side === 'attacker' ? '⚔️' : '🛡️'}
+                            </span>
+                            {flagImgUrl(ownIso) && (
+                              <img src={flagImgUrl(ownIso)} alt="" loading="lazy" className="w-4 h-3 object-cover rounded-[2px] shrink-0" />
+                            )}
+                            <span className="shrink-0 text-slate-600">→</span>
+                            {flagImgUrl(oppIso) && (
+                              <img src={flagImgUrl(oppIso)} alt="" loading="lazy" className="w-4 h-3 object-cover rounded-[2px] shrink-0" />
+                            )}
+                            <span className="truncate min-w-0 text-slate-200">
+                              {row.opponentCountryName || row.opponentCountryCode || '—'}
+                            </span>
+                            <span className="shrink-0 text-slate-500">
+                              {row.rank > 0 ? `#${fmtNumber(row.rank)}` : '—'}/{fmtNumber(row.totalParticipants)}
+                            </span>
+                            <span className="ml-auto shrink-0 text-slate-200 font-bold">{fmtNumber(row.damage)}</span>
+                            {row.isActive && <span className="shrink-0 text-[8px] text-emerald-400">LIVE</span>}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
                 {/* AKTIVITAS */}
                 <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
 
