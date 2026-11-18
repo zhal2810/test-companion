@@ -185,9 +185,13 @@ async function collectBattleList(isActive: boolean, startMs: number): Promise<an
     if (!next || items.length === 0) break;
 
     if (!isActive) {
-      const last = items[items.length - 1];
-      const lastMs = Date.parse(last?.endedAt || last?.updatedAt || '');
-      if (Number.isFinite(lastMs) && lastMs < startMs) break;
+      // Urutan list "ended" tidak selalu rapi per endedAt, jadi pakai waktu
+      // terbaru di halaman ini sebagai penentu berhenti.
+      const newestMs = items.reduce((max: number, b: any) => {
+        const ms = Date.parse(b.endedAt || b.updatedAt || '');
+        return Number.isFinite(ms) && ms > max ? ms : max;
+      }, 0);
+      if (newestMs > 0 && newestMs < startMs) break;
     }
     cursor = next;
   }
