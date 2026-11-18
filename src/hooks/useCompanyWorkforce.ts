@@ -16,6 +16,11 @@ export interface CompanyWorkforceData {
   marketItems: any[];
   /** regionId → kode/nama negara */
   countryByRegion: Record<string, string>;
+  /** regionId → negara asli + status core (terhubung ibukota). */
+  regionInfo: Record<
+    string,
+    { countryId: string; countryCode: string; name?: string; core: boolean }
+  >;
 }
 
 /**
@@ -66,6 +71,7 @@ export function useCompanyWorkforce(userId: string | null, token: string | null 
       }
 
       const countryByRegion: Record<string, string> = {};
+      const regionInfo: CompanyWorkforceData['regionInfo'] = {};
       const regionPayload: any = regionRes?.success ? regionRes.data : null;
       const regionList = Array.isArray(regionPayload?.regions)
         ? regionPayload.regions
@@ -78,6 +84,12 @@ export function useCompanyWorkforce(userId: string | null, token: string | null 
         if (!regionId) continue;
         const country = region?.countryData?.code || region?.countryData?.name || region?.country || '';
         if (country) countryByRegion[regionId] = String(country);
+        regionInfo[regionId] = {
+          countryId: String(region?.countryData?._id || region?.country || ''),
+          countryCode: String(region?.countryData?.code || region?.countryCode || country || ''),
+          name: region?.name ? String(region.name) : undefined,
+          core: Boolean(region?.isLinkedToCapital),
+        };
       }
 
       setData({
@@ -87,6 +99,7 @@ export function useCompanyWorkforce(userId: string | null, token: string | null 
         userEco: ecoRes.success ? ecoRes.data : null,
         marketItems: marketRes.success ? (marketRes.data?.items || []) : [],
         countryByRegion,
+        regionInfo,
       });
       setLoading(false);
     })().catch((err: any) => {

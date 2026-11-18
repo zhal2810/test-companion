@@ -13,6 +13,7 @@ import {
   type PlanStep,
   type PlanEmployee,
   type OptDiagnostics,
+  type RelocationOption,
 } from '../../../src/services/optimizer/laborOptimizer';
 import { GAME_CONFIG_ITEMS } from '../../../src/data/gameConfigSnapshot';
 
@@ -30,6 +31,8 @@ export interface OptimizeReport {
   baselinePP: number;
   finalPP: number;
   steps: PlanStep[];
+  /** Opsi relokasi pabrik vs pecat karyawan bertrait geografis. */
+  relocations: RelocationOption[];
   /** Roster hasil optimasi (dipakai Discord untuk saran ganti karyawan). */
   roster: PlanEmployee[];
   diagnostics: OptDiagnostics;
@@ -100,10 +103,20 @@ export async function buildOptimization(base: string, userId: string): Promise<O
   );
 
   const countryByRegion: Record<string, string> = {};
+  const regionInfo: Record<
+    string,
+    { countryId: string; countryCode: string; name?: string; core: boolean }
+  > = {};
   if (regions && typeof regions === 'object') {
     for (const [regionId, region] of Object.entries(regions as Record<string, any>)) {
       const country = region?.countryData?.code || region?.countryData?.name || region?.country || '';
       if (country) countryByRegion[regionId] = String(country);
+      regionInfo[regionId] = {
+        countryId: String(region?.countryData?._id || region?.country || ''),
+        countryCode: String(region?.countryData?.code || region?.countryCode || country || ''),
+        name: region?.name ? String(region.name) : undefined,
+        core: Boolean(region?.isLinkedToCapital),
+      };
     }
   }
 
@@ -147,13 +160,16 @@ export async function buildOptimization(base: string, userId: string): Promise<O
     const region = String(comp?.region || '');
     const country = countryByRegion[region] || region || 'unknown';
     const roster = rosters[i];
+    const regionMeta = regionInfo[region];
     return {
       id: String(comp?._id || comp?.id || ''),
       name: String(comp?.name || 'Company'),
       itemCode: String(comp?.itemCode || ''),
       region,
       country,
-      countryCode: country,
+      countryCode: regionMeta?.countryCode || country,
+      countryId: regionMeta?.countryId || country,
+      isCoreRegion: Boolean(regionMeta?.core),
       disabled: Boolean(comp?.disabledAt || comp?.isDisabled || comp?.disabled),
       cap: typeof roster?.hourly?.cap === 'number' ? roster.hourly.cap : null,
       employees: Array.isArray(roster?.employees) ? roster.employees : [],
@@ -162,7 +178,7 @@ export async function buildOptimization(base: string, userId: string): Promise<O
 
   const result = optimizeLabor(
     companies,
-    { priceByItem, ppPerUnitByItem, countryByRegion, needsByItem },
+    { priceByItem, ppPerUnitByItem, countryByRegion, regionInfo, needsByItem },
     baselineProfit,
   );
 
@@ -180,6 +196,7 @@ export async function buildOptimization(base: string, userId: string): Promise<O
     baselinePP: result.baselinePPPerDay,
     finalPP: result.finalPPPerDay,
     steps: result.steps,
+    relocations: result.relocations,
     roster: result.employees,
     diagnostics: result.diagnostics,
   };

@@ -33,6 +33,11 @@ export function toolAllowedItems(toolCode: string | null | undefined): string[] 
   return TOOL_ALLOWED_ITEMS[toolFamily(toolCode)] ?? [];
 }
 
+/** Biaya pindah company dari config game (`company.moveCost`). */
+export const COMPANY_MOVE_COST = 5;
+/** Bonus produksi flat region core (terlihat di productionBonus: coreRegion 5%). */
+export const CORE_REGION_PERCENT = 5;
+
 export type PlanStepKind = 'move' | 'swap' | 'tool';
 export type EmployeeStatus = 'Bad' | 'Mediocre' | 'Good' | 'Excellent';
 
@@ -105,9 +110,51 @@ export interface OptDiagnostics {
   freeActiveSeats: number;
 }
 
+/** Data region minimum untuk menghitung trait geografis. */
+export interface OptRegionInfo {
+  countryId: string;
+  countryCode: string;
+  /** Nama region untuk tampilan opsi relokasi. */
+  name?: string;
+  /** Region inti: terhubung ke ibukota (`isLinkedToCapital`). */
+  core: boolean;
+}
+
+/**
+ * Pilihan untuk karyawan yang trait-nya bergantung negara/region:
+ * pindahkan pabrik ke homeland core, atau pecat karyawannya.
+ */
+export interface RelocationOption {
+  companyId: string;
+  companyName: string;
+  itemCode: string;
+  /** Kode negara tempat pabrik sekarang. */
+  currentCountry: string;
+  /** Kode negara asal karyawan yang memicu opsi. */
+  homeCountry: string;
+  targetRegion: string;
+  /** Nama karyawan yang trait-nya berubah. */
+  employees: string[];
+  currentPPPerDay: number;
+  targetPPPerDay: number;
+  ppDelta: number;
+  /** Gain pabrik per hari bila direlokasi (semua karyawan dihitung). */
+  relocateGainPerDay: number;
+  moveCost: number;
+  /** Gain 30 hari setelah biaya pindah. */
+  relocateNet30: number;
+  /** Gain per hari bila karyawan terdampak dipecat. */
+  fireGainPerDay: number;
+  fireNet30: number;
+  verdict: 'relocate' | 'fire' | 'keep';
+  reason: string;
+}
+
 export interface OptResult {
   steps: PlanStep[];
   employees: PlanEmployee[];
+  /** Opsi relokasi pabrik vs pecat karyawan bertrait geografis. */
+  relocations: RelocationOption[];
   /** Gain per hari (satuan gold), asumsi spesialisasi tumbuh s.d. cap 30 hari. */
   gainPerDay: number;
   /** Perkiraan gain langsung dengan spesialisasi saat ini (tanpa pertumbuhan). */
@@ -127,6 +174,10 @@ export interface OptCompany {
   region: string;
   country: string;
   countryCode: string;
+  /** ID negara (dibandingkan dengan `employee.nationality`). */
+  countryId?: string;
+  /** Region inti/terhubung ibukota. */
+  isCoreRegion?: boolean;
   disabled: boolean;
   cap: number | null;
   employees: WorkforceEmployee[];
@@ -136,6 +187,8 @@ export interface OptContext {
   priceByItem: Record<string, number>;
   ppPerUnitByItem: Record<string, number>;
   countryByRegion: Record<string, string>;
+  /** regionId → negara + status core. Dipakai trait patriot/expat/homesick. */
+  regionInfo?: Record<string, OptRegionInfo>;
   /** Resep bahan baku per item (code → rasio per unit output). */
   needsByItem?: Record<string, Record<string, number>>;
 }
@@ -148,6 +201,18 @@ interface EmpState {
   country: string;
   countryCode: string;
   companyDisabled: boolean;
+  /** ID negara company + status core region. */
+  countryId: string;
+  isCoreRegion: boolean;
+  /** Stat produksi total (termasuk kontribusi trait flat). */
+  statProduction: number;
+  /** Total bonus produksi persen saat ini (happiness, tool, trait persen, dll). */
+  bonusTotal: number;
+  happiness: number;
+  /** Kode trait mentah (lowercase). */
+  traits: string[];
+  /** Negara asal karyawan (ID), kalau tersedia. */
+  nationality: string | null;
   /** Produksi efektif sekarang — 0 kalau pabrik nonaktif (paused). */
   ppDay: number;
   /** Produksi bila seat aktif — dipakai untuk menghitung PP di seat tujuan. */
@@ -167,6 +232,50 @@ function traitCodes(emp: WorkforceEmployee): string[] {
   return Array.isArray(emp.traits)
     ? emp.traits.map((t) => String(t?.code || '').toLowerCase()).filter(Boolean)
     : [];
+}
+
+/**
+ * Efek trait yang bergantung negara/region.
+ * - patriot: +2 produksi, +10 happiness di core region negara sendiri.
+ * - expat: +2 produksi saat kerja di luar negara asal.
+ * - homesick: -2 produksi, -10 happiness saat kerja di luar negara asal.
+ * Efek flat masuk stat produksi; happiness dihitung sebagai +1% produksi/poin
+ * oleh `productionBonus`, jadi disimpan terpisah.
+ */
+function regionTraitEffect(
+  traits: string[],
+  nationality: string | null,
+  workCountryId: string,
+  workCore: boolean,
+): { flat: number; happy: number } {
+  let flat = 0;
+  let happy = 0;
+  if (!nationality || !workCountryId) return { flat, happy };
+
+  const abroad = nationality !== workCountryId;
+  if (abroad) {
+    if (traits.includes('expat')) flat += 2;
+    if (traits.includes('homesick')) {
+      flat -= 2;
+      happy -= 10;
+    }
+  } else if (workCore && traits.includes('patriot')) {
+    flat += 2;
+    happy += 10;
+  }
+  return { flat, happy };
+}
+
+/** PP/hari bila karyawan dipindah ke negara/region lain (trait region saja). */
+function ppForRegion(s: EmpState, countryId: string, isCore: boolean): number {
+  const cur = regionTraitEffect(s.traits, s.nationality, s.countryId, s.isCoreRegion);
+  const tgt = regionTraitEffect(s.traits, s.nationality, countryId, isCore);
+  const stat = Math.max(0, s.statProduction - cur.flat + tgt.flat);
+  const bonus =
+    s.bonusTotal +
+    (tgt.happy - cur.happy) +
+    ((isCore ? CORE_REGION_PERCENT : 0) - (s.isCoreRegion ? CORE_REGION_PERCENT : 0));
+  return PP_PER_PRODUCTION_POINT * stat * (1 + bonus / 100) * HOURS_PER_DAY;
 }
 
 function specEnd(start: number, quickStudy: boolean, days = OPT_DAYS): number {
@@ -211,6 +320,13 @@ function makeState(emp: WorkforceEmployee, company: OptCompany): EmpState {
     itemCode: company.itemCode,
     country: company.country,
     countryCode: company.countryCode,
+    countryId: String(company.countryId || ''),
+    isCoreRegion: Boolean(company.isCoreRegion),
+    statProduction: d.statProduction,
+    bonusTotal: Number(emp.productionBonus?.total) || 0,
+    happiness: d.happiness,
+    traits,
+    nationality: emp.nationality ? String(emp.nationality) : null,
     companyDisabled: company.disabled,
     // Pabrik nonaktif tidak memproduksi & tidak membayar upah, jadi kontribusi
     // sekarang nol. refPPDay menyimpan potensi produksi bila seat-nya aktif.
@@ -286,6 +402,119 @@ function statusBuckets(rows: PlanEmployee[]): PlanEmployee[] {
   });
 }
 
+const GEO_TRAITS = new Set(['patriot', 'expat', 'homesick']);
+
+/**
+ * Bandingkan: pindahkan pabrik ke core region negara asal karyawan, atau pecat
+ * karyawan yang trait geografisnya tidak aktif. Gain relokasi dihitung untuk
+ * seluruh karyawan company (bukan cuma yang terdampak), karena trait karyawan
+ * lain juga berubah saat negara pabrik berubah.
+ */
+function buildRelocationOptions(
+  companies: OptCompany[],
+  states: EmpState[],
+  ctx: OptContext,
+): RelocationOption[] {
+  const coreByCountry: Record<string, { id: string; name: string }[]> = {};
+  for (const [regionId, info] of Object.entries(ctx.regionInfo || {})) {
+    if (!info?.core || !info.countryId) continue;
+    (coreByCountry[info.countryId] ||= []).push({
+      id: regionId,
+      name: info.name || regionId,
+    });
+  }
+
+  const statesByCompany: Record<string, EmpState[]> = {};
+  for (const s of states) (statesByCompany[s.companyId] ||= []).push(s);
+
+  const options: RelocationOption[] = [];
+  for (const comp of companies) {
+    if (comp.disabled) continue;
+    const rows = statesByCompany[comp.id] || [];
+    if (rows.length === 0) continue;
+
+    const groups: Record<string, EmpState[]> = {};
+    for (const s of rows) {
+      if (!s.nationality || !s.countryId) continue;
+      if (!s.traits.some((t) => GEO_TRAITS.has(t))) continue;
+      const abroad = s.nationality !== s.countryId;
+      // Di luar negeri: expat/homesick aktif, patriot bisa aktif kalau pulang.
+      // Di dalam negeri tapi region non-core: hanya patriot yang terpengaruh.
+      const affected = abroad
+        ? s.traits.some((t) => t === 'expat' || t === 'homesick' || t === 'patriot')
+        : !s.isCoreRegion && s.traits.includes('patriot');
+      if (!affected) continue;
+      (groups[s.nationality] ||= []).push(s);
+    }
+
+    const valuePP = valuePerPP(comp.itemCode, ctx);
+    for (const [homeCountry, affectedStates] of Object.entries(groups)) {
+      if (comp.countryId === homeCountry && comp.isCoreRegion) continue;
+      const target = coreByCountry[homeCountry]?.[0];
+      if (!target) continue;
+
+      let currentPP = 0;
+      let targetPP = 0;
+      for (const s of rows) {
+        currentPP += s.companyDisabled ? 0 : s.ppDay;
+        targetPP += ppForRegion(s, homeCountry, true);
+      }
+      const gainPerDay = (targetPP - currentPP) * valuePP;
+      const fireGainPerDay = affectedStates.reduce(
+        (sum, s) => sum + (s.wageDay - s.ppDay * valuePP),
+        0,
+      );
+      const relocateNet30 = gainPerDay * OPT_DAYS - COMPANY_MOVE_COST;
+      const fireNet30 = fireGainPerDay * OPT_DAYS;
+
+      const verdict: RelocationOption['verdict'] =
+        relocateNet30 > 0 && relocateNet30 >= fireNet30
+          ? 'relocate'
+          : fireNet30 > 0
+            ? 'fire'
+            : 'keep';
+
+      const targetCode =
+        ctx.regionInfo?.[target.id]?.countryCode ||
+        affectedStates[0]?.nationality ||
+        '';
+      const reason =
+        verdict === 'relocate'
+          ? `Relokasi ke ${target.name} menambah ${gainPerDay.toFixed(2)} G/hari untuk seluruh pabrik, lebih baik dari pecat (${fireGainPerDay.toFixed(2)} G/hari).`
+          : verdict === 'fire'
+            ? `Pecat karyawan menghemat ${fireGainPerDay.toFixed(2)} G/hari; relokasi hanya ${gainPerDay.toFixed(2)} G/hari sebelum biaya pindah ${COMPANY_MOVE_COST} G.`
+            : `Tidak ada opsi yang untung dalam ${OPT_DAYS} hari.`;
+
+      options.push({
+        companyId: comp.id,
+        companyName: comp.name,
+        itemCode: comp.itemCode,
+        currentCountry: comp.countryCode || comp.country,
+        homeCountry: targetCode,
+        targetRegion: target.name,
+        employees: affectedStates.map((s) => String(s.emp.name || 'Tanpa nama')),
+        currentPPPerDay: currentPP,
+        targetPPPerDay: targetPP,
+        ppDelta: targetPP - currentPP,
+        relocateGainPerDay: gainPerDay,
+        moveCost: COMPANY_MOVE_COST,
+        relocateNet30,
+        fireGainPerDay,
+        fireNet30,
+        verdict,
+        reason,
+      });
+    }
+  }
+
+  return options
+    .sort(
+      (a, b) =>
+        Math.max(b.relocateNet30, b.fireNet30) - Math.max(a.relocateNet30, a.fireNet30),
+    )
+    .slice(0, 12);
+}
+
 export function optimizeLabor(
   companies: OptCompany[],
   ctx: OptContext,
@@ -333,6 +562,9 @@ export function optimizeLabor(
       .filter((c) => !c.disabled && c.cap != null)
       .reduce((sum, c) => sum + Math.max(0, (c.cap || 0) - (countByCompany[c.id] || 0)), 0),
   };
+
+  // Hitung dulu dari kondisi awal; states di bawah dimutasi oleh rencana.
+  const relocations = buildRelocationOptions(companies, states, ctx);
 
   for (let step = 0; step < iterations; step++) {
     let best: { s: EmpState; target: OptCompany; gain: number; newPP: number } | null = null;
@@ -605,6 +837,7 @@ export function optimizeLabor(
 
   return {
     steps: materiallyPositive ? ordered : [],
+    relocations,
     employees: statusBuckets(rawEmployees),
     gainPerDay: materiallyPositive ? totalGainPerDay : 0,
     immediateGainPerDay: materiallyPositive ? immediateGainPerDay : 0,

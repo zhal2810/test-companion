@@ -147,13 +147,16 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
         const roster = data.rosterByCompanyId[id];
         const region = String(comp?.region || '');
         const country = data.countryByRegion[region] || region || 'unknown';
+        const regionMeta = data.regionInfo?.[region];
         return {
           id,
           name: String(comp?.name || 'Company'),
           itemCode: String(comp?.itemCode || ''),
           region,
           country,
-          countryCode: country,
+          countryCode: regionMeta?.countryCode || country,
+          countryId: regionMeta?.countryId || country,
+          isCoreRegion: Boolean(regionMeta?.core),
           disabled: Boolean(comp?.disabledAt || comp?.isDisabled || comp?.disabled),
           cap: typeof roster?.hourly?.cap === 'number' ? roster.hourly.cap : null,
           employees: Array.isArray(roster?.employees) ? roster.employees : [],
@@ -163,7 +166,13 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
       setPlan(
         optimizeLabor(
           companies,
-          { priceByItem, ppPerUnitByItem, countryByRegion: data.countryByRegion, needsByItem },
+          {
+            priceByItem,
+            ppPerUnitByItem,
+            countryByRegion: data.countryByRegion,
+            regionInfo: data.regionInfo,
+            needsByItem,
+          },
           baseline.profit,
         ),
       );
@@ -370,6 +379,75 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
                 ))}
                 <p className="text-[9px] text-slate-500">
                    pindahkan karyawan paused ke company yang tersedia.
+                </p>
+              </div>
+            )}
+            {(plan?.relocations?.length ?? 0) > 0 && (
+              <div className="mt-2 rounded-lg border border-sky-500/20 bg-sky-500/5 p-2 space-y-1.5">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-sky-300/90">
+                  Relokasi pabrik vs pecat
+                </p>
+                {plan!.relocations.map((r) => (
+                  <div
+                    key={`${r.companyId}:${r.homeCountry}`}
+                    className="text-[10px] text-slate-400 border-b border-slate-800/40 pb-1.5 last:border-0 last:pb-0"
+                  >
+                    <p>
+                      <span className="text-slate-200">{r.companyName}</span>
+                      <span className="text-slate-500"> · {r.itemCode} · </span>
+                      <span className="text-slate-300">{r.employees.join(', ')}</span>
+                      <span className="text-slate-500"> ({r.currentCountry} → {r.homeCountry})</span>
+                    </p>
+                    <p className="mt-0.5">
+                      Pindah pabrik ke <span className="text-slate-300">{r.targetRegion}</span>:{' '}
+                      <span className={r.ppDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                        {r.ppDelta >= 0 ? '+' : ''}
+                        {r.ppDelta.toFixed(1)} PP/hari
+                      </span>
+                      {' · '}
+                      <span className={r.relocateGainPerDay >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                        {r.relocateGainPerDay >= 0 ? '+' : ''}
+                        {r.relocateGainPerDay.toFixed(2)} G/hari
+                      </span>
+                      <span className="text-slate-500">
+                        {' '}
+                        (net {OPT_DAYS}h {r.relocateNet30 >= 0 ? '+' : ''}
+                        {r.relocateNet30.toFixed(2)} G, biaya {r.moveCost} G)
+                      </span>
+                    </p>
+                    <p className="mt-0.5">
+                      Pecat:{' '}
+                      <span className={r.fireGainPerDay >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                        {r.fireGainPerDay >= 0 ? '+' : ''}
+                        {r.fireGainPerDay.toFixed(2)} G/hari
+                      </span>
+                      <span className="text-slate-500">
+                        {' '}
+                        (net {OPT_DAYS}h {r.fireNet30 >= 0 ? '+' : ''}
+                        {r.fireNet30.toFixed(2)} G)
+                      </span>
+                      {' · '}
+                      <span
+                        className={
+                          r.verdict === 'relocate'
+                            ? 'text-emerald-300 font-semibold'
+                            : r.verdict === 'fire'
+                              ? 'text-amber-300 font-semibold'
+                              : 'text-slate-500'
+                        }
+                      >
+                        {r.verdict === 'relocate'
+                          ? 'Pindahkan pabrik'
+                          : r.verdict === 'fire'
+                            ? 'Pecat karyawan'
+                            : 'Biarkan'}
+                      </span>
+                    </p>
+                  </div>
+                ))}
+                <p className="text-[9px] text-slate-500">
+                  Trait dihitung: patriot, expat, homesick. Region core = terhubung ibukota.
+                  Relokasi dihitung untuk seluruh karyawan pabrik.
                 </p>
               </div>
             )}

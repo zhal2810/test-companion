@@ -84,7 +84,7 @@ export interface WorkforceEmployee {
   age?: number;
   base?: { production?: number; luck?: number; responsibility?: number };
   trained?: { production?: number; luck?: number; responsibility?: number };
-  traits?: { code?: string }[];
+  traits?: { code?: string; arg?: string }[];
   potential?: number;
   potentialMax?: number;
   wage?: number; // per jam, dibayar otomatis tiap jam oleh company
