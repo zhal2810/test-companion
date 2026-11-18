@@ -646,7 +646,7 @@ function optimizeSteps(report: OptimizeReport): string {
       s.kind === 'swap'
         ? `${cleanName(s.name)} ⇄ ${cleanName(s.otherName)}`
         : s.kind === 'tool'
-          ? `${s.toolAction === 'takeOff' ? 'Lepas' : 'Berikan'} ${cleanName(s.tool?.label || s.tool?.code, 12)}`
+          ? `${s.toolAction === 'takeOff' ? 'Lepas' : 'Berikan'} ${cleanName(s.tool?.label || s.tool?.code, 12)} · ${cleanName(s.giverName, 14)} → ${cleanName(s.name, 14)}`
           : cleanName(s.name);
     const route = s.from && s.to ? ` · ${cleanName(s.from, 14)} → ${cleanName(s.to, 14)}` : '';
     const gain = s.goldDelta ? ` · +${compactId(s.goldDelta)} G/hari` : '';
