@@ -612,8 +612,8 @@ function optimizeSteps(report: OptimizeReport): string {
             ? 'Roster pabrik paused kosong/tidak terbaca.'
             : d.pausedMoves === 0
               ? d.freeActiveSeats === 0
-                ? 'Kursi aktif penuh — ganti karyawan aktif dulu (saran di bawah).'
-                : 'Belum ada yang pindah: cek negara, PP karyawan, atau alat.'
+                ? 'ganti karyawan dari companies yang tidak aktif (saran di bawah).'
+                : 'Belum ada yang pindah'
               : '',
         ]
           .filter(Boolean)
@@ -703,6 +703,9 @@ async function handleOptimize(interaction: any, env: Env): Promise<void> {
     }
 
     const gain = report.gainPerDay;
+    const d = report.diagnostics;
+    const activeCompanies = d.companies - d.pausedCompanies;
+    const activeEmployees = d.employees - d.pausedEmployees;
     const diagHints = optimizeDiagnostics(report);
     const fields: Array<{ name: string; value: string; inline: boolean }> = [
       { name: 'Rencana mutasi', value: clampField(optimizeSteps(report)), inline: false },
@@ -716,18 +719,15 @@ async function handleOptimize(interaction: any, env: Env): Promise<void> {
       url: `${COMPANION_BASE}/tools/pabrik`,
       description: [
         '**Snapshot**',
-        `• ${report.companies} company · ${report.employees} karyawan · ${report.countries} negara`,
+        `• ${activeCompanies}/${report.companies} company · ${activeEmployees}/${report.employees} karyawan · ${report.countries} negara`,
         `• Profit: ${compactId(report.baselineProfit)} → ${compactId(report.finalProfit)} G/hari`,
         `• Gain: **+${compactId(gain)} G/hari** · +${compactId(gain * OPTIMIZE_DAYS)} G / ${OPTIMIZE_DAYS} hari`,
         `• PP: ${compactId(report.baselinePP)} → ${compactId(report.finalPP)}`,
-        ...(report.diagnostics.pausedCompanies > 0
-          ? [
-              `• Paused: ${report.diagnostics.pausedCompanies} pabrik · ${report.diagnostics.pausedEmployees} karyawan · potensi ${compactId(report.diagnostics.pausedPPPerDay)} PP · dipindah ${report.diagnostics.pausedMoves} · kursi aktif kosong ${report.diagnostics.freeActiveSeats}`,
-            ]
-          : []),
       ].join('\n'),
       fields,
-      footer: { text: `Auto-optimasi · detail lengkap: /tools/pabrik · ${userId.slice(0, 8)}` },
+      footer: {
+        text: `Auto-optimasi · company/karyawan = aktif/total · detail: /tools/pabrik · ${userId.slice(0, 8)}`,
+      },
     };
     await editFollowup(appId, token, { embeds: [embed] });
   } catch (e: any) {
