@@ -22,3 +22,22 @@ supabase/cron-http.sql
 supabase/bigdata-item-turnover.sql
 d1/02_seed.sql
 scripts/check-battle-user.py
+scripts/pull_game_config.py
+scripts/game_config.json
+scripts/game_config_official.json
+scripts/traits.txt
+
+# Generated / local scratch (jangan commit)
+__pycache__/
+*.py[cod]
+*.tsbuildinfo
+.dev.vars
+.vscode/
+.idea/
+Thumbs.db
+tmp-*
+tmp_*
+temp_*
+*.tmp
+*.bak
+*.orig
