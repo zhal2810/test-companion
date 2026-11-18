@@ -576,12 +576,20 @@ function cleanName(value: string | undefined, max = 20): string {
 
 function optimizeSteps(report: OptimizeReport): string {
   const steps = report.steps;
+  const d = report.diagnostics;
+  const pausedNote =
+    d.pausedCompanies > 0
+      ? `\nPaused: ${d.pausedCompanies} pabrik · ${d.pausedEmployees} karyawan · potensi ${compactId(d.pausedPPPerDay)} PP · kursi aktif kosong ${d.freeActiveSeats}`
+      : '';
+  const replaceNote =
+    d.pausedEmployees > 0 && d.freeActiveSeats === 0
+      ? '\nKursi aktif penuh — ganti karyawan terlemah dulu; saran pasangan ada di web /tools/pabrik.'
+      : '';
   if (steps.length === 0) {
-    const d = report.diagnostics;
     return [
       'Sudah optimal. Tidak ada langkah dengan gain ≥ 3 BTC / 30 hari.',
       `Karyawan ${d.employees} · company ${d.companies} (${d.fullCompanies} penuh) · ${d.countries} negara`,
-      `Peluang: ${d.candidateMoves} move · ${d.candidateSwaps} swap · ${d.pricedItems} harga item`,
+      `Peluang: ${d.candidateMoves} move · ${d.candidateSwaps} swap · ${d.pricedItems} harga item${pausedNote}${replaceNote}`,
     ].join('\n');
   }
 
@@ -597,6 +605,7 @@ function optimizeSteps(report: OptimizeReport): string {
     return `\`${s.order}\` ${who}${route}${gain}`;
   });
   if (steps.length > 8) lines.push(`_…${steps.length - 8} langkah lain di web_`);
+  if (replaceNote) lines.push(replaceNote.trimStart());
   return lines.join('\n');
 }
 
@@ -640,6 +649,11 @@ async function handleOptimize(interaction: any, env: Env): Promise<void> {
         `• Profit: ${compactId(report.baselineProfit)} → ${compactId(report.finalProfit)} G/hari`,
         `• Gain: **+${compactId(gain)} G/hari** · +${compactId(gain * OPTIMIZE_DAYS)} G / ${OPTIMIZE_DAYS} hari`,
         `• PP: ${compactId(report.baselinePP)} → ${compactId(report.finalPP)}`,
+        ...(report.diagnostics.pausedCompanies > 0
+          ? [
+              `• Paused: ${report.diagnostics.pausedCompanies} pabrik · ${report.diagnostics.pausedEmployees} karyawan · potensi ${compactId(report.diagnostics.pausedPPPerDay)} PP · kursi aktif kosong ${report.diagnostics.freeActiveSeats}`,
+            ]
+          : []),
       ].join('\n'),
       fields: [{ name: 'Rencana mutasi', value: optimizeSteps(report), inline: false }],
       footer: { text: `Auto-optimasi · detail lengkap: /tools/pabrik · ${userId.slice(0, 8)}` },

@@ -1,5 +1,9 @@
 import type { WorkforceEmployee } from '../../types';
-import { computeEmployeeDaily } from '../../components/production';
+import {
+  computeEmployeeDaily,
+  HOURS_PER_DAY,
+  PP_PER_PRODUCTION_POINT,
+} from '../../components/production';
 
 /** Asumsi saat angka pasti belum tersedia dari game. */
 export const OPT_DAYS = 30;
@@ -54,6 +58,8 @@ export interface PlanEmployee {
   netProfitPerDay: number;
   trainingsLeft: number | null;
   productionPerDay: number;
+  /** Potensi PP/hari bila pindah ke seat aktif (khusus karyawan pabrik paused). */
+  potentialProductionPerDay: number;
   wagePerDay: number;
   toolCode: string | null;
 }
@@ -67,6 +73,15 @@ export interface OptDiagnostics {
   zeroPPEmployees: number;
   candidateMoves: number;
   candidateSwaps: number;
+  /** Pabrik nonaktif (paused) dan karyawannya. */
+  pausedCompanies: number;
+  pausedEmployees: number;
+  /** PP/hari potensial karyawan pabrik paused bila seat-nya aktif. */
+  pausedPPPerDay: number;
+  /** Jumlah langkah rencana yang memindahkan karyawan keluar dari pabrik paused. */
+  pausedMoves: number;
+  /** Total kursi kosong di pabrik aktif (yang bisa menerima mutasi). */
+  freeActiveSeats: number;
 }
 
 export interface OptResult {
@@ -149,6 +164,11 @@ function makeState(emp: WorkforceEmployee, company: OptCompany): EmpState {
   const toolItems = tool?.skills ? Object.keys(tool.skills) : [];
   const bonus = Number(emp.toolStatus?.bonusPercent ?? emp.toolStatus?.rolledPercent ?? 0) || 0;
 
+  // API mengosongkan estimate.production saat pabrik paused. Pakai stat
+  // produksi sebagai potensi supaya karyawannya tetap bisa dihitung pindah.
+  const statPP = d.statProduction * PP_PER_PRODUCTION_POINT * HOURS_PER_DAY;
+  const potentialPP = company.disabled && !(d.dailyPP > 0) ? statPP : d.dailyPP;
+
   return {
     emp,
     companyId: company.id,
@@ -160,7 +180,7 @@ function makeState(emp: WorkforceEmployee, company: OptCompany): EmpState {
     // Pabrik nonaktif tidak memproduksi & tidak membayar upah, jadi kontribusi
     // sekarang nol. refPPDay menyimpan potensi produksi bila seat-nya aktif.
     ppDay: company.disabled ? 0 : d.dailyPP,
-    refPPDay: d.dailyPP,
+    refPPDay: potentialPP,
     // PP tanpa spesialisasi & tool: production stat × 0.25 × 24.
     basePPDay: d.statProduction * 0.25 * 24,
     wageDay: d.dailyWage,
@@ -248,6 +268,15 @@ export function optimizeLabor(
     zeroPPEmployees: states.filter((s) => !s.companyDisabled && !(s.ppDay > 0)).length,
     candidateMoves: 0,
     candidateSwaps: 0,
+    pausedCompanies: companies.filter((c) => c.disabled).length,
+    pausedEmployees: states.filter((s) => s.companyDisabled).length,
+    pausedPPPerDay: states
+      .filter((s) => s.companyDisabled)
+      .reduce((sum, s) => sum + s.refPPDay, 0),
+    pausedMoves: 0,
+    freeActiveSeats: companies
+      .filter((c) => !c.disabled && c.cap != null)
+      .reduce((sum, c) => sum + Math.max(0, (c.cap || 0) - (countByCompany[c.id] || 0)), 0),
   };
 
   for (let step = 0; step < iterations; step++) {
@@ -458,6 +487,9 @@ export function optimizeLabor(
   const ordered: PlanStep[] = [...steps, ...tools]
     .filter(s => (s.goldDelta || 0) > 0 || s.kind !== 'tool') // Buang tool take-off yang ga guna
     .map((s, i) => ({ ...s, order: i + 1 }));
+  diagnostics.pausedMoves = ordered.filter(
+    (s) => s.fromId && companyById[String(s.fromId)]?.disabled,
+  ).length;
   const totalGainPerDay = ordered.reduce((sum, s) => sum + (s.goldDelta || 0), 0);
   const totalPPDelta = ordered.reduce((sum, s) => sum + (s.ppDelta || 0), 0);
 
@@ -479,6 +511,7 @@ export function optimizeLabor(
           ? Math.max(0, s.emp.potentialMax - s.emp.potential)
           : null,
       productionPerDay: s.ppDay,
+      potentialProductionPerDay: s.refPPDay,
       wagePerDay: wageDay,
       toolCode: s.toolCode,
     };

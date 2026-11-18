@@ -63,9 +63,16 @@ export default function PlanEmployees({ employees }: PlanEmployeesProps) {
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-slate-400">
                       <span className="text-slate-300 font-medium">{emp.company}</span>
-                      {emp.companyDisabled && <span className="text-slate-500">· paused</span>}
-                      <span className="text-slate-600">·</span>
-                      <span className="tabular-nums">{emp.productionPerDay.toFixed(1)} pp/day</span>
+                      {emp.companyDisabled ? (
+                        <span className="text-slate-500">
+                          · paused, potensi {emp.potentialProductionPerDay.toFixed(1)} pp/day
+                        </span>
+                      ) : (
+                        <>
+                          <span className="text-slate-600">·</span>
+                          <span className="tabular-nums">{emp.productionPerDay.toFixed(1)} pp/day</span>
+                        </>
+                      )}
                       <span className="text-slate-600">·</span>
                       <span className="tabular-nums text-rose-400/80">−{emp.wagePerDay.toFixed(2)}/day</span>
                       {emp.trainingsLeft !== null && (

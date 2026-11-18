@@ -4,7 +4,7 @@ import { useCompanyWorkforce } from '../../hooks/useCompanyWorkforce';
 import OptimizerBreakdown from './OptimizerBreakdown';
 import PlanEmployees from './PlanEmployees';
 import { GAME_ITEMS } from '../../data/gameConfig';
-import { computeCompanyDailyProduction, employeeDailyPP } from '../production';
+import { computeCompanyDailyProduction, employeeDailyPP, PP_PER_PRODUCTION_POINT } from '../production';
 import {
   optimizeLabor,
   OPT_DAYS,
@@ -220,11 +220,46 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
     (sum, r) =>
       sum +
       (Array.isArray(r?.employees)
-        ? r.employees.reduce((s: number, e: any) => s + employeeDailyPP(e), 0)
+        ? r.employees.reduce((s: number, e: any) => {
+            const estimate = employeeDailyPP(e);
+            // estimate.production = 0 saat pabrik paused → pakai stat produksi.
+            const fallback =
+              ((Number(e?.base?.production) || 0) + (Number(e?.trained?.production) || 0)) *
+              PP_PER_PRODUCTION_POINT *
+              24;
+            return s + (estimate > 0 ? estimate : fallback);
+          }, 0)
         : 0),
     0,
   );
   const pausedMoves = steps.filter((s) => s.fromId && disabledCompanyIds.has(String(s.fromId))).length;
+  const pausedEmployeeCount = diag ? diag.pausedEmployees : pausedEmployees;
+  const pausedPPValue = diag ? diag.pausedPPPerDay : pausedPP;
+  const pausedMoveCount = diag ? diag.pausedMoves : pausedMoves;
+  const freeActiveSeats = diag ? diag.freeActiveSeats : null;
+
+  // Kursi pabrik aktif penuh tapi masih ada karyawan pabrik paused: sarankan
+  // ganti karyawan aktif dengan net terendah (game tidak mengizinkan fire
+  // otomatis, jadi ini saran manual).
+  const replacePairs: Array<{ paused: any; active: any }> = [];
+  if (diag && diag.freeActiveSeats === 0 && pausedEmployeeCount > 0) {
+    const pausedList = (plan?.employees ?? [])
+      .filter((e) => e.companyDisabled && e.potentialProductionPerDay > 0)
+      .sort((a, b) => b.potentialProductionPerDay - a.potentialProductionPerDay);
+    const activeList = (plan?.employees ?? [])
+      .filter((e) => !e.companyDisabled)
+      .sort((a, b) => a.netProfitPerDay - b.netProfitPerDay);
+    const used = new Set<string>();
+    for (const paused of pausedList) {
+      const active = activeList.find(
+        (e) => !used.has(e.wareraId) && e.countryCode === paused.countryCode,
+      );
+      if (!active) continue;
+      used.add(active.wareraId);
+      replacePairs.push({ paused, active });
+      if (replacePairs.length >= 5) break;
+    }
+  }
 
   const diagHints: string[] = [];
   if (diag) {
@@ -298,21 +333,44 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
             {disabledCompanies > 0 && (
               <p
                 className={`mt-1 text-[10px] ${
-                  pausedEmployees === 0
+                  pausedEmployeeCount === 0
                     ? 'text-amber-400/80'
-                    : pausedEmployees > 0 && pausedMoves === 0
+                    : pausedEmployeeCount > 0 && pausedMoveCount === 0
                       ? 'text-slate-500'
                       : 'text-emerald-400/80'
                 }`}
               >
-                Pabrik paused: {disabledCompanies} · karyawan terbaca: {pausedEmployees} ·{' '}
-                {pausedPP.toFixed(1)} PP · dipindah: {pausedMoves}
-                {pausedEmployees === 0
+                Pabrik paused: {disabledCompanies} · karyawan: {pausedEmployeeCount} · potensi{' '}
+                {pausedPPValue.toFixed(1)} PP · dipindah: {pausedMoveCount}
+                {freeActiveSeats !== null && ` · kursi aktif kosong: ${freeActiveSeats}`}
+                {pausedEmployeeCount === 0
                   ? ' — roster pabrik paused kosong/tidak terbaca, jadi tidak ada yang bisa dipindah dari sana.'
-                  : pausedMoves === 0
-                    ? ' — belum ada yang pindah: cek kursi pabrik aktif (penuh?), negara berbeda, atau PP karyawan 0.'
+                  : pausedMoveCount === 0
+                    ? freeActiveSeats === 0
+                      ? ' — semua kursi pabrik aktif penuh; pindahkan/ganti karyawan aktif dulu (lihat saran di bawah).'
+                      : ' — belum ada yang pindah: cek negara berbeda, PP karyawan 0, atau alat tidak cocok.'
                     : ''}
               </p>
+            )}
+            {replacePairs.length > 0 && (
+              <div className="mt-2 rounded-lg border border-amber-500/20 bg-amber-500/5 p-2 space-y-1">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-300/90">
+                  Saran: kursi aktif penuh — ganti karyawan terlemah
+                </p>
+                {replacePairs.map(({ paused, active }) => (
+                  <p key={paused.wareraId} className="text-[10px] text-slate-400">
+                    <span className="text-slate-200">{paused.name}</span> (paused, potensi{' '}
+                    {paused.potentialProductionPerDay.toFixed(1)} pp) →{' '}
+                    <span className="text-slate-300">{active.company}</span>, ganti{' '}
+                    <span className="text-rose-300/90">{active.name}</span> (net{' '}
+                    {active.netProfitPerDay.toFixed(2)} G)
+                  </p>
+                ))}
+                <p className="text-[9px] text-slate-500">
+                  Game tidak punya aksi fire otomatis — lakukan manual: berhentikan/keluarkan karyawan
+                  terlemah, lalu pindahkan karyawan paused ke kursi itu.
+                </p>
+              </div>
             )}
           </div>
 
