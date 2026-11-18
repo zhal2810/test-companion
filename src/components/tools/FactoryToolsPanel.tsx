@@ -130,6 +130,7 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
     setTimeout(() => {
       const priceByItem: Record<string, number> = {};
       const ppPerUnitByItem: Record<string, number> = {};
+      const needsByItem: Record<string, Record<string, number>> = {};
       for (const it of data.marketItems) {
         const code = String(it?.item || it?.itemCode || '');
         const price = Number(it?.price);
@@ -138,6 +139,7 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
       for (const [code, meta] of Object.entries(GAME_ITEMS as Record<string, any>)) {
         priceByItem[code] = priceByItem[code] ?? 0;
         ppPerUnitByItem[code] = Number(meta?.productionPoints) || 1;
+        if (meta?.productionNeeds) needsByItem[code] = meta.productionNeeds;
       }
 
       const companies: OptCompany[] = data.companies.map((comp: any) => {
@@ -161,7 +163,7 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
       setPlan(
         optimizeLabor(
           companies,
-          { priceByItem, ppPerUnitByItem, countryByRegion: data.countryByRegion },
+          { priceByItem, ppPerUnitByItem, countryByRegion: data.countryByRegion, needsByItem },
           baseline.profit,
         ),
       );
@@ -533,6 +535,7 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
         stepsCount={steps.length}
         totalGain30D={gainPerDay * OPT_DAYS}
         gainPerDay={gainPerDay}
+        immediateGainPerDay={plan?.immediateGainPerDay ?? 0}
       />
 
       {/* EMPLOYEES */}

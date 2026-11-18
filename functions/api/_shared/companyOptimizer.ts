@@ -26,6 +26,7 @@ export interface OptimizeReport {
   baselineProfit: number;
   finalProfit: number;
   gainPerDay: number;
+  immediateGainPerDay: number;
   baselinePP: number;
   finalPP: number;
   steps: PlanStep[];
@@ -120,9 +121,11 @@ export async function buildOptimization(base: string, userId: string): Promise<O
   }
 
   const ppPerUnitByItem: Record<string, number> = {};
+  const needsByItem: Record<string, Record<string, number>> = {};
   for (const [code, meta] of Object.entries(GAME_CONFIG_ITEMS as Record<string, any>)) {
     ppPerUnitByItem[code] = Number(meta?.productionPoints) || 1;
     priceByItem[code] = priceByItem[code] ?? 0;
+    if (meta?.productionNeeds) needsByItem[code] = meta.productionNeeds;
   }
 
   // Baseline profit pakai rumus yang sama persis dengan web.
@@ -159,7 +162,7 @@ export async function buildOptimization(base: string, userId: string): Promise<O
 
   const result = optimizeLabor(
     companies,
-    { priceByItem, ppPerUnitByItem, countryByRegion },
+    { priceByItem, ppPerUnitByItem, countryByRegion, needsByItem },
     baselineProfit,
   );
 
@@ -173,6 +176,7 @@ export async function buildOptimization(base: string, userId: string): Promise<O
     baselineProfit,
     finalProfit: result.finalProfitPerDay,
     gainPerDay: result.gainPerDay,
+    immediateGainPerDay: result.immediateGainPerDay,
     baselinePP: result.baselinePPPerDay,
     finalPP: result.finalPPPerDay,
     steps: result.steps,

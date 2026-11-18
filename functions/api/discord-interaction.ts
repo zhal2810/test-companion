@@ -697,7 +697,7 @@ async function handleOptimize(interaction: any, env: Env): Promise<void> {
     const report = await buildOptimization(COMPANION_BASE, userId);
     if (!report || report.employees === 0) {
       await editFollowup(appId, token, {
-        content: 'Data perusahaan/roster tidak tersedia. Perlu owner token aktif di server.',
+        content: 'username tidak ditemukan.',
       });
       return;
     }
@@ -721,7 +721,7 @@ async function handleOptimize(interaction: any, env: Env): Promise<void> {
         '**Snapshot**',
         `• ${activeCompanies}/${report.companies} company · ${activeEmployees}/${report.employees} karyawan · ${report.countries} negara`,
         `• Profit: ${compactId(report.baselineProfit)} → ${compactId(report.finalProfit)} G/hari`,
-        `• Gain: **+${compactId(gain)} G/hari** · +${compactId(gain * OPTIMIZE_DAYS)} G / ${OPTIMIZE_DAYS} hari`,
+        `• Gain: **+${compactId(gain)} G/hari** (30 hari, spec max) · langsung +${compactId(report.immediateGainPerDay)} · +${compactId(gain * OPTIMIZE_DAYS)} G / ${OPTIMIZE_DAYS} hari`,
         `• PP: ${compactId(report.baselinePP)} → ${compactId(report.finalPP)}`,
       ].join('\n'),
       fields,

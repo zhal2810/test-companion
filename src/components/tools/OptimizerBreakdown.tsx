@@ -11,6 +11,7 @@ interface OptimizerBreakdownProps {
   stepsCount: number;
   totalGain30D: number;
   gainPerDay: number;
+  immediateGainPerDay: number;
 }
 
 export default function OptimizerBreakdown({
@@ -23,6 +24,7 @@ export default function OptimizerBreakdown({
   stepsCount,
   totalGain30D,
   gainPerDay,
+  immediateGainPerDay,
 }: OptimizerBreakdownProps) {
   const profitDelta = optimizedProfitPerDay - currentProfitPerDay;
   const ppDelta = optimizedPPPerDay - currentPPPerDay;
@@ -44,6 +46,10 @@ export default function OptimizerBreakdown({
           </span>
           <span className="block text-[10px] text-slate-500 font-mono">
             +{totalGain30D.toFixed(2)} BTC / 30 hari
+          </span>
+          <span className="block text-[10px] text-slate-500 font-mono">
+            langsung (spec sekarang): {immediateGainPerDay >= 0 ? '+' : ''}
+            {immediateGainPerDay.toFixed(2)} /hari
           </span>
         </div>
       </div>

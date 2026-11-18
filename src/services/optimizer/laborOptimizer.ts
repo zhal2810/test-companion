@@ -87,8 +87,10 @@ export interface OptDiagnostics {
 export interface OptResult {
   steps: PlanStep[];
   employees: PlanEmployee[];
-  /** Gain per hari (satuan gold). */
+  /** Gain per hari (satuan gold), asumsi spesialisasi tumbuh s.d. cap 30 hari. */
   gainPerDay: number;
+  /** Perkiraan gain langsung dengan spesialisasi saat ini (tanpa pertumbuhan). */
+  immediateGainPerDay: number;
   baselineProfitPerDay: number;
   finalProfitPerDay: number;
   baselinePPPerDay: number;
@@ -113,6 +115,8 @@ export interface OptContext {
   priceByItem: Record<string, number>;
   ppPerUnitByItem: Record<string, number>;
   countryByRegion: Record<string, string>;
+  /** Resep bahan baku per item (code → rasio per unit output). */
+  needsByItem?: Record<string, Record<string, number>>;
 }
 
 interface EmpState {
@@ -142,8 +146,8 @@ function traitCodes(emp: WorkforceEmployee): string[] {
     : [];
 }
 
-function specEnd(start: number, quickStudy: boolean): number {
-  return Math.min(SPEC_MAX, start + OPT_DAYS * (quickStudy ? 2 : 1));
+function specEnd(start: number, quickStudy: boolean, days = OPT_DAYS): number {
+  return Math.min(SPEC_MAX, start + days * (quickStudy ? 2 : 1));
 }
 
 function specFactor(points: number): number {
@@ -192,12 +196,12 @@ function makeState(emp: WorkforceEmployee, company: OptCompany): EmpState {
   };
 }
 
-function ppForCompany(s: EmpState, itemCode: string): number {
+function ppForCompanyAt(s: EmpState, itemCode: string, days: number): number {
   const curSpec = s.specByItem[s.itemCode] ?? 0;
   const tgtSpec = s.specByItem[itemCode] ?? 0;
 
-  const curPts = specEnd(curSpec, s.quickStudy);
-  const tgtPts = specEnd(tgtSpec, s.quickStudy);
+  const curPts = specEnd(curSpec, s.quickStudy, days);
+  const tgtPts = specEnd(tgtSpec, s.quickStudy, days);
 
   const toolWorksTarget = s.toolItems.length === 0 || s.toolItems.includes(itemCode);
   const toolWorksCurrent = s.toolItems.length === 0 || s.toolItems.includes(s.itemCode);
@@ -208,10 +212,22 @@ function ppForCompany(s: EmpState, itemCode: string): number {
   return s.refPPDay * (specFactor(tgtPts) / specFactor(curPts)) * (tgtTool / curTool);
 }
 
+function ppForCompany(s: EmpState, itemCode: string): number {
+  return ppForCompanyAt(s, itemCode, OPT_DAYS);
+}
+
 function valuePerPP(itemCode: string, ctx: OptContext): number {
   const price = ctx.priceByItem[itemCode] ?? 0;
   const ppu = ctx.ppPerUnitByItem[itemCode] ?? 1;
-  return ppu > 0 ? price / ppu : 0;
+  // Kurangi biaya bahan resep supaya mendekati profit in-game.
+  let material = 0;
+  const needs = ctx.needsByItem?.[itemCode];
+  if (needs) {
+    for (const [rawCode, ratio] of Object.entries(needs)) {
+      material += (Number(ratio) || 0) * (ctx.priceByItem[rawCode] ?? 0);
+    }
+  }
+  return ppu > 0 ? (price - material) / ppu : 0;
 }
 
 function statusBuckets(rows: PlanEmployee[]): PlanEmployee[] {
@@ -255,6 +271,7 @@ export function optimizeLabor(
 
   const baselinePPPerDay = states.reduce((sum, s) => sum + s.ppDay, 0);
   const applied: PlanStep[] = [];
+  let immediateGainPerDay = 0;
   const iterations = Math.min(200, Math.max(10, states.length * 2));
 
   const diagnostics: OptDiagnostics = {
@@ -339,6 +356,14 @@ export function optimizeLabor(
       const aHome = companyById[a.companyId];
       const bHome = companyById[b.companyId];
 
+      const aImm = ppForCompanyAt(a, b.itemCode, 0);
+      const bImm = ppForCompanyAt(b, a.itemCode, 0);
+      immediateGainPerDay +=
+        aImm * valuePerPP(b.itemCode, ctx) +
+        bImm * valuePerPP(a.itemCode, ctx) -
+        profitAt(a, a.itemCode) -
+        profitAt(b, b.itemCode);
+
       applied.push({
         order: applied.length + 1,
         kind: 'swap',
@@ -372,6 +397,9 @@ export function optimizeLabor(
     if (!best) break;
 
     const { s, target, gain, newPP } = best;
+    const immPP = ppForCompanyAt(s, target.itemCode, 0);
+    immediateGainPerDay +=
+      immPP * valuePerPP(target.itemCode, ctx) - profitAt(s, s.itemCode);
     applied.push({
       order: applied.length + 1,
       kind: 'move',
@@ -523,6 +551,7 @@ export function optimizeLabor(
     steps: materiallyPositive ? ordered : [],
     employees: statusBuckets(rawEmployees),
     gainPerDay: materiallyPositive ? totalGainPerDay : 0,
+    immediateGainPerDay: materiallyPositive ? immediateGainPerDay : 0,
     baselineProfitPerDay,
     finalProfitPerDay: baselineProfitPerDay + (materiallyPositive ? totalGainPerDay : 0),
     baselinePPPerDay,
