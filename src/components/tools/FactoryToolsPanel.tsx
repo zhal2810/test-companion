@@ -614,6 +614,8 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
         totalGain30D={gainPerDay * OPT_DAYS}
         gainPerDay={gainPerDay}
         immediateGainPerDay={plan?.immediateGainPerDay ?? 0}
+        activeCompanies={(data?.companies?.length ?? 0) - disabledCompanies}
+        totalCompanies={data?.companies?.length ?? 0}
       />
 
       {/* EMPLOYEES */}

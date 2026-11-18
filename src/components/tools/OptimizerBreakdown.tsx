@@ -12,6 +12,9 @@ interface OptimizerBreakdownProps {
   totalGain30D: number;
   gainPerDay: number;
   immediateGainPerDay: number;
+  /** Jumlah pabrik aktif vs total; pabrik paused tidak dihitung ke profit. */
+  activeCompanies?: number;
+  totalCompanies?: number;
 }
 
 export default function OptimizerBreakdown({
@@ -25,6 +28,8 @@ export default function OptimizerBreakdown({
   totalGain30D,
   gainPerDay,
   immediateGainPerDay,
+  activeCompanies,
+  totalCompanies,
 }: OptimizerBreakdownProps) {
   const profitDelta = optimizedProfitPerDay - currentProfitPerDay;
   const ppDelta = optimizedPPPerDay - currentPPPerDay;
@@ -69,6 +74,11 @@ export default function OptimizerBreakdown({
             <ArrowRight className="w-3.5 h-3.5 text-slate-600" />
             <span className="text-emerald-400 font-bold">{optimizedProfitPerDay.toFixed(2)}</span>
           </div>
+          {typeof totalCompanies === 'number' && totalCompanies > 0 && (
+            <div className="mt-1 text-[9px] text-slate-500 font-sans">
+              {activeCompanies ?? totalCompanies} pabrik aktif dari {totalCompanies}; pabrik paused = 0 PP & 0 upah
+            </div>
+          )}
         </div>
 
         {/* PP PER DAY */}
