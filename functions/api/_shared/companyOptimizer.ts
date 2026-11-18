@@ -152,8 +152,18 @@ export async function buildOptimization(base: string, userId: string): Promise<O
       itemsConfig: GAME_CONFIG_ITEMS as any,
     });
     const price = priceByItem[prod.itemCode] ?? 0;
-    const valuePerPP = prod.ppPerUnit > 0 ? price / prod.ppPerUnit : 0;
-    baselineProfit += (prod.totalPP || 0) * valuePerPP - (prod.wagesPerDay || 0);
+    const needs = (GAME_CONFIG_ITEMS as Record<string, any>)[prod.itemCode]?.productionNeeds as
+      | Record<string, number>
+      | undefined;
+    let material = 0;
+    if (needs) {
+      for (const [rawCode, ratio] of Object.entries(needs)) {
+        material += (Number(ratio) || 0) * (priceByItem[rawCode] ?? 0);
+      }
+    }
+    const valuePerPP = prod.ppPerUnit > 0 ? (price - material) / prod.ppPerUnit : 0;
+    // Samakan dengan ringkasan in-game: produksi karyawan saja, engine tidak.
+    baselineProfit += (prod.employeesPPPerDay || 0) * valuePerPP - (prod.wagesPerDay || 0);
   }
 
   const companies: OptCompany[] = rawCompanies.map((comp, i) => {

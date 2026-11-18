@@ -82,10 +82,21 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
         itemsConfig: GAME_ITEMS,
       });
       const price = priceByItem[prod.itemCode] ?? 0;
-      const valuePerPP = prod.ppPerUnit > 0 ? price / prod.ppPerUnit : 0;
+      let material = 0;
+      const needs = (GAME_ITEMS as Record<string, any>)[prod.itemCode]?.productionNeeds as
+        | Record<string, number>
+        | undefined;
+      if (needs) {
+        for (const [rawCode, ratio] of Object.entries(needs)) {
+          material += (Number(ratio) || 0) * (priceByItem[rawCode] ?? 0);
+        }
+      }
+      const valuePerPP = prod.ppPerUnit > 0 ? (price - material) / prod.ppPerUnit : 0;
       pp += prod.totalPP || 0;
       wages += prod.wagesPerDay || 0;
-      profit += (prod.totalPP || 0) * valuePerPP - (prod.wagesPerDay || 0);
+      // Ringkasan in-game menghitung produksi KARYAWAN saja (engine otomatis
+      // tidak masuk profit). Pakai employeesPPPerDay supaya angkanya cocok.
+      profit += (prod.employeesPPPerDay || 0) * valuePerPP - (prod.wagesPerDay || 0);
     }
     return { profit, pp, wages };
   }, [data]);

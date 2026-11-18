@@ -76,7 +76,8 @@ export default function OptimizerBreakdown({
           </div>
           {typeof totalCompanies === 'number' && totalCompanies > 0 && (
             <div className="mt-1 text-[9px] text-slate-500 font-sans">
-              {activeCompanies ?? totalCompanies} pabrik aktif dari {totalCompanies}; pabrik paused = 0 PP & 0 upah
+              {activeCompanies ?? totalCompanies} pabrik aktif dari {totalCompanies}; produksi karyawan saja
+              (engine tidak dihitung); pabrik paused = 0 PP & 0 upah
             </div>
           )}
         </div>
