@@ -11,6 +11,7 @@ import {
   OPT_DAYS,
   type OptCompany,
   type PlanStep,
+  type PlanEmployee,
   type OptDiagnostics,
 } from '../../../src/services/optimizer/laborOptimizer';
 import { GAME_CONFIG_ITEMS } from '../../../src/data/gameConfigSnapshot';
@@ -28,6 +29,8 @@ export interface OptimizeReport {
   baselinePP: number;
   finalPP: number;
   steps: PlanStep[];
+  /** Roster hasil optimasi (dipakai Discord untuk saran ganti karyawan). */
+  roster: PlanEmployee[];
   diagnostics: OptDiagnostics;
 }
 
@@ -173,6 +176,7 @@ export async function buildOptimization(base: string, userId: string): Promise<O
     baselinePP: result.baselinePPPerDay,
     finalPP: result.finalPPPerDay,
     steps: result.steps,
+    roster: result.employees,
     diagnostics: result.diagnostics,
   };
 }

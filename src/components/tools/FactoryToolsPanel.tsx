@@ -355,7 +355,7 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
             {replacePairs.length > 0 && (
               <div className="mt-2 rounded-lg border border-amber-500/20 bg-amber-500/5 p-2 space-y-1">
                 <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-300/90">
-                  Saran: kursi aktif penuh — ganti karyawan terlemah
+                  Sepertinya ada employee yang bisa diganti:
                 </p>
                 {replacePairs.map(({ paused, active }) => (
                   <p key={paused.wareraId} className="text-[10px] text-slate-400">
@@ -367,8 +367,7 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
                   </p>
                 ))}
                 <p className="text-[9px] text-slate-500">
-                  Game tidak punya aksi fire otomatis — lakukan manual: berhentikan/keluarkan karyawan
-                  terlemah, lalu pindahkan karyawan paused ke kursi itu.
+                   pindahkan karyawan paused ke company yang tersedia.
                 </p>
               </div>
             )}
