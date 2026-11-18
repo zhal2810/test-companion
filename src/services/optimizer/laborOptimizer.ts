@@ -585,7 +585,9 @@ export function optimizeLabor(
       }
     }
 
-    // Swap: tukar dua karyawan antar company (solusi saat semua kursi penuh).
+    // Swap: tukar dua karyawan antar company. Paused ↔ aktif juga sah:
+    // karyawan paused pindah ke company aktif, karyawan aktif pindah ke pabrik
+    // paused (produksinya jadi 0, jadi tidak butuh kursi kosong).
     let bestSwap: {
       a: EmpState;
       b: EmpState;
@@ -595,17 +597,23 @@ export function optimizeLabor(
     } | null = null;
 
     for (let i = 0; i < states.length; i++) {
-      const a = states[i];
       for (let j = i + 1; j < states.length; j++) {
-        const b = states[j];
+        let a = states[i];
+        let b = states[j];
         if (a.companyId === b.companyId) continue;
         if (a.country !== b.country) continue;
-        const aHome = companyById[a.companyId];
-        const bHome = companyById[b.companyId];
-        if (!aHome || !bHome || aHome.disabled || bHome.disabled) continue;
+        let aHome = companyById[a.companyId];
+        let bHome = companyById[b.companyId];
+        if (!aHome || !bHome || (aHome.disabled && bHome.disabled)) continue;
 
-        const aPP = ppForCompany(a, b.itemCode);
-        const bPP = ppForCompany(b, a.itemCode);
+        // Normalisasi: a selalu karyawan pabrik paused bila ada yang paused.
+        if (!aHome.disabled && bHome.disabled) {
+          [a, b] = [b, a];
+          [aHome, bHome] = [bHome, aHome];
+        }
+
+        const aPP = bHome.disabled ? 0 : ppForCompany(a, b.itemCode);
+        const bPP = aHome.disabled ? 0 : ppForCompany(b, a.itemCode);
         const gain =
           aPP * valuePerPP(b.itemCode, ctx) +
           bPP * valuePerPP(a.itemCode, ctx) -
@@ -624,8 +632,8 @@ export function optimizeLabor(
       const aHome = companyById[a.companyId];
       const bHome = companyById[b.companyId];
 
-      const aImm = ppForCompanyAt(a, b.itemCode, 0);
-      const bImm = ppForCompanyAt(b, a.itemCode, 0);
+      const aImm = bHome.disabled ? 0 : ppForCompanyAt(a, b.itemCode, 0);
+      const bImm = aHome.disabled ? 0 : ppForCompanyAt(b, a.itemCode, 0);
       immediateGainPerDay +=
         aImm * valuePerPP(b.itemCode, ctx) +
         bImm * valuePerPP(a.itemCode, ctx) -

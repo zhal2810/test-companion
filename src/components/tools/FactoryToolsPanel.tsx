@@ -258,13 +258,11 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
   const pausedEmployeeCount = diag ? diag.pausedEmployees : pausedEmployees;
   const pausedPPValue = diag ? diag.pausedPPPerDay : pausedPP;
   const pausedMoveCount = diag ? diag.pausedMoves : pausedMoves;
-  const freeActiveSeats = diag ? diag.freeActiveSeats : null;
 
-  // Kursi pabrik aktif penuh tapi masih ada karyawan pabrik paused: sarankan
-  // ganti karyawan aktif dengan net terendah (game tidak mengizinkan fire
-  // otomatis, jadi ini saran manual).
+  // Karyawan pabrik paused bisa diswap dengan karyawan company aktif tanpa
+  // menunggu kursi kosong. Sarankan pasangan dengan net aktif terendah.
   const replacePairs: Array<{ paused: any; active: any }> = [];
-  if (diag && diag.freeActiveSeats === 0 && pausedEmployeeCount > 0) {
+  if (diag && pausedEmployeeCount > 0) {
     const pausedList = (plan?.employees ?? [])
       .filter((e) => e.companyDisabled && e.potentialProductionPerDay > 0)
       .sort((a, b) => b.potentialProductionPerDay - a.potentialProductionPerDay);
@@ -280,28 +278,6 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
       used.add(active.wareraId);
       replacePairs.push({ paused, active });
       if (replacePairs.length >= 5) break;
-    }
-  }
-
-  const diagHints: string[] = [];
-  if (diag) {
-    if (diag.employees === 0) {
-      diagHints.push('Roster karyawan kosong — getCompanyRoster gagal atau company tanpa karyawan (butuh owner token).');
-    }
-    if (diag.pricedItems === 0) {
-      diagHints.push('Harga pasar tidak terbaca — semua item dianggap bernilai 0.');
-    }
-    if (diag.zeroPPEmployees > 0) {
-      diagHints.push(`${diag.zeroPPEmployees} karyawan PP/hari = 0 — roster tidak memuat estimate/base production.`);
-    }
-    if (diag.employees > 0 && diag.candidateMoves === 0 && diag.candidateSwaps === 0) {
-      diagHints.push('Tidak ada kombinasi seat yang lebih untung dari data sekarang.');
-      if (diag.fullCompanies > 0) {
-        diagHints.push('Swap antar karyawan sudah diuji; tetap tidak menambah profit.');
-      }
-      if (diag.countries > 1) {
-        diagHints.push(`Company tersebar di ${diag.countries} negara; mutasi dibatasi satu negara.`);
-      }
     }
   }
 
@@ -364,32 +340,29 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
               >
                 Pabrik paused: {disabledCompanies} · karyawan: {pausedEmployeeCount} · potensi{' '}
                 {pausedPPValue.toFixed(1)} PP · dipindah: {pausedMoveCount}
-                {freeActiveSeats !== null && ` · kursi aktif kosong: ${freeActiveSeats}`}
                 {pausedEmployeeCount === 0
                   ? ' — roster pabrik paused kosong/tidak terbaca, jadi tidak ada yang bisa dipindah dari sana.'
                   : pausedMoveCount === 0
-                    ? freeActiveSeats === 0
-                      ? ' — semua kursi pabrik aktif penuh; pindahkan/ganti karyawan aktif dulu (lihat saran di bawah).'
-                      : ' — belum ada yang pindah: cek negara berbeda, PP karyawan 0, atau alat tidak cocok.'
+                    ? ' — belum ada karyawan paused yang ikut swap/mutasi; pasangan ada di bawah.'
                     : ''}
               </p>
             )}
             {replacePairs.length > 0 && (
               <div className="mt-2 rounded-lg border border-amber-500/20 bg-amber-500/5 p-2 space-y-1">
                 <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-300/90">
-                  Sepertinya ada employee yang bisa diganti:
+                  Pasangan swap paused ↔ aktif:
                 </p>
                 {replacePairs.map(({ paused, active }) => (
                   <p key={paused.wareraId} className="text-[10px] text-slate-400">
                     <span className="text-slate-200">{paused.name}</span> (paused, potensi{' '}
-                    {paused.potentialProductionPerDay.toFixed(1)} pp) →{' '}
-                    <span className="text-slate-300">{active.company}</span>, ganti{' '}
+                    {paused.potentialProductionPerDay.toFixed(1)} pp) ⇄{' '}
                     <span className="text-rose-300/90">{active.name}</span> (net{' '}
-                    {active.netProfitPerDay.toFixed(2)} G)
+                    {active.netProfitPerDay.toFixed(2)} G) ·{' '}
+                    <span className="text-slate-300">{active.company}</span>
                   </p>
                 ))}
                 <p className="text-[9px] text-slate-500">
-                   pindahkan karyawan paused ke company yang tersedia.
+                  Swap langsung di game; tidak perlu menunggu kursi kosong.
                 </p>
               </div>
             )}
@@ -511,12 +484,6 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
                   {diag.countries} negara · {diag.pricedItems} harga item · PP karyawan{' '}
                   {plan.baselinePPPerDay.toFixed(1)}
                 </div>
-                <div className="font-mono">
-                  Peluang: {diag.candidateMoves} move · {diag.candidateSwaps} swap
-                </div>
-                {diagHints.map((hint) => (
-                  <div key={hint} className="text-amber-400/80">{hint}</div>
-                ))}
               </div>
             )}
           </div>

@@ -581,7 +581,7 @@ function clampField(value: string, max = 1000): string {
 
 function replacementPairs(report: OptimizeReport): Array<{ paused: PlanEmployee; active: PlanEmployee }> {
   const d = report.diagnostics;
-  if (d.pausedEmployees === 0 || d.freeActiveSeats !== 0) return [];
+  if (d.pausedEmployees === 0) return [];
   const pausedList = [...(report.roster ?? [])]
     .filter((e) => e.companyDisabled && e.potentialProductionPerDay > 0)
     .sort((a, b) => b.potentialProductionPerDay - a.potentialProductionPerDay);
@@ -600,20 +600,30 @@ function replacementPairs(report: OptimizeReport): Array<{ paused: PlanEmployee;
   return pairs;
 }
 
-function optimizeSteps(report: OptimizeReport): string {
-  const steps = report.steps;
+function formatStepLine(s: OptimizeReport['steps'][number]): string {
+  const who =
+    s.kind === 'swap'
+      ? `${cleanName(s.name)} ⇄ ${cleanName(s.otherName)}`
+      : s.kind === 'tool'
+        ? `${s.toolAction === 'takeOff' ? 'Lepas' : 'Berikan'} ${cleanName(s.tool?.label || s.tool?.code, 12)} · ${cleanName(s.giverName, 14)} → ${cleanName(s.name, 14)}`
+        : cleanName(s.name);
+  const route = s.from && s.to ? ` · ${cleanName(s.from, 14)} → ${cleanName(s.to, 14)}` : '';
+  const gain = s.goldDelta ? ` · +${compactId(s.goldDelta)} G/hari` : '';
+  return `\`${s.order}\` ${who}${route}${gain}`;
+}
+
+function optimizeMutation(report: OptimizeReport): string {
   const d = report.diagnostics;
+  const steps = report.steps.filter((s) => s.kind !== 'tool');
   const pairs = replacementPairs(report);
   const pausedNote =
     d.pausedCompanies > 0
       ? [
-          `Paused: ${d.pausedCompanies} pabrik · ${d.pausedEmployees} karyawan · potensi ${compactId(d.pausedPPPerDay)} PP · dipindah ${d.pausedMoves} · kursi aktif kosong ${d.freeActiveSeats}`,
+          `Paused: ${d.pausedCompanies} pabrik · ${d.pausedEmployees} karyawan · potensi ${compactId(d.pausedPPPerDay)} PP · dipindah ${d.pausedMoves}`,
           d.pausedEmployees === 0
             ? 'Roster pabrik paused kosong/tidak terbaca.'
             : d.pausedMoves === 0
-              ? d.freeActiveSeats === 0
-                ? 'ganti karyawan dari companies yang tidak aktif (saran di bawah).'
-                : 'Belum ada yang pindah'
+              ? 'Belum ada karyawan paused yang ikut swap/mutasi; pasangan ada di bawah.'
               : '',
         ]
           .filter(Boolean)
@@ -621,56 +631,44 @@ function optimizeSteps(report: OptimizeReport): string {
       : '';
   const replaceNote = pairs.length
     ? [
-        'Sepertinya ada employee yang bisa diganti:',
+        'Pasangan swap paused ↔ aktif:',
         ...pairs.map(({ paused, active }) =>
-          `• ${cleanName(paused.name, 14)} (${paused.potentialProductionPerDay.toFixed(1)} pp) → ${cleanName(active.company, 14)}, ganti ${cleanName(active.name, 14)} (${active.netProfitPerDay.toFixed(2)} G)`,
+          `• ${cleanName(paused.name, 14)} (${paused.potentialProductionPerDay.toFixed(1)} pp) ⇄ ${cleanName(active.name, 14)} (${active.netProfitPerDay.toFixed(2)} G) · ${cleanName(active.company, 14)}`,
         ),
-        'Pindahkan karyawan paused ke company yang tersedia.',
+        'Swap langsung di game; tidak perlu menunggu kursi kosong.',
       ].join('\n')
     : '';
   const notes = [pausedNote, replaceNote].filter(Boolean).join('\n');
 
   if (steps.length === 0) {
     return [
-      'Sudah optimal. Tidak ada langkah dengan gain ≥ 3 BTC / 30 hari.',
-      `Karyawan ${d.employees} · company ${d.companies} (${d.fullCompanies} penuh) · ${d.countries} negara`,
-      `Peluang: ${d.candidateMoves} move · ${d.candidateSwaps} swap · ${d.pricedItems} harga item`,
+      report.steps.length === 0
+        ? 'Sudah optimal. Tidak ada langkah dengan gain ≥ 3 BTC / 30 hari.'
+        : 'Tidak ada mutasi karyawan.',
+      ...(report.steps.length === 0
+        ? [
+            `Karyawan ${d.employees} · company ${d.companies} (${d.fullCompanies} penuh) · ${d.countries} negara`,
+            `Kandidat terhitung: ${d.candidateMoves} move · ${d.candidateSwaps} swap · ${d.pricedItems} harga item`,
+          ]
+        : []),
       notes,
     ]
       .filter(Boolean)
       .join('\n');
   }
 
-  const lines = steps.slice(0, 8).map((s) => {
-    const who =
-      s.kind === 'swap'
-        ? `${cleanName(s.name)} ⇄ ${cleanName(s.otherName)}`
-        : s.kind === 'tool'
-          ? `${s.toolAction === 'takeOff' ? 'Lepas' : 'Berikan'} ${cleanName(s.tool?.label || s.tool?.code, 12)} · ${cleanName(s.giverName, 14)} → ${cleanName(s.name, 14)}`
-          : cleanName(s.name);
-    const route = s.from && s.to ? ` · ${cleanName(s.from, 14)} → ${cleanName(s.to, 14)}` : '';
-    const gain = s.goldDelta ? ` · +${compactId(s.goldDelta)} G/hari` : '';
-    return `\`${s.order}\` ${who}${route}${gain}`;
-  });
-  if (steps.length > 8) lines.push(`_…${steps.length - 8} langkah lain di web_`);
+  const lines = steps.slice(0, 8).map(formatStepLine);
+  if (steps.length > 8) lines.push(`_…${steps.length - 8} mutasi lain di web_`);
   if (notes) lines.push(notes);
   return lines.join('\n');
 }
 
-function optimizeDiagnostics(report: OptimizeReport): string {
-  const d = report.diagnostics;
-  const hints: string[] = [];
-  if (d.employees === 0) hints.push('Roster karyawan kosong — butuh owner token aktif.');
-  if (d.pricedItems === 0) hints.push('Harga pasar tidak terbaca — item dianggap 0.');
-  if (d.zeroPPEmployees > 0) {
-    hints.push(`${d.zeroPPEmployees} karyawan PP/hari = 0 — roster tanpa estimate/base production.`);
-  }
-  if (d.employees > 0 && d.candidateMoves === 0 && d.candidateSwaps === 0) {
-    hints.push('Tidak ada kombinasi seat lebih untung dari data sekarang.');
-    if (d.fullCompanies > 0) hints.push('Swap sudah diuji, tetap tidak menambah profit.');
-    if (d.countries > 1) hints.push(`Company di ${d.countries} negara; mutasi dibatasi satu negara.`);
-  }
-  return hints.join('\n');
+function optimizeTools(report: OptimizeReport): string {
+  const steps = report.steps.filter((s) => s.kind === 'tool');
+  if (steps.length === 0) return 'Tidak ada handover tool.';
+  const lines = steps.slice(0, 8).map(formatStepLine);
+  if (steps.length > 8) lines.push(`_…${steps.length - 8} handover lain di web_`);
+  return lines.join('\n');
 }
 
 async function handleOptimize(interaction: any, env: Env): Promise<void> {
@@ -706,13 +704,10 @@ async function handleOptimize(interaction: any, env: Env): Promise<void> {
     const d = report.diagnostics;
     const activeCompanies = d.companies - d.pausedCompanies;
     const activeEmployees = d.employees - d.pausedEmployees;
-    const diagHints = optimizeDiagnostics(report);
     const fields: Array<{ name: string; value: string; inline: boolean }> = [
-      { name: 'Rencana mutasi', value: clampField(optimizeSteps(report)), inline: false },
+      { name: 'Mutasi karyawan', value: clampField(optimizeMutation(report)), inline: false },
+      { name: 'Handover tools', value: clampField(optimizeTools(report)), inline: false },
     ];
-    if (diagHints) {
-      fields.push({ name: 'Diagnostik', value: clampField(diagHints), inline: false });
-    }
     const embed = {
       color: gain > 0 ? 0x22c55e : 0x64748b,
       title: `Optimasi Pabrik · ${report.username}`,
@@ -721,7 +716,7 @@ async function handleOptimize(interaction: any, env: Env): Promise<void> {
         '**Snapshot**',
         `• ${activeCompanies}/${report.companies} company · ${activeEmployees}/${report.employees} karyawan · ${report.countries} negara`,
         `• Profit: ${compactId(report.baselineProfit)} → ${compactId(report.finalProfit)} G/hari`,
-        `• Gain: **+${compactId(gain)} G/hari** (30 hari, spec max) · langsung +${compactId(report.immediateGainPerDay)} · +${compactId(gain * OPTIMIZE_DAYS)} G / ${OPTIMIZE_DAYS} hari`,
+        `• Gain: **+${compactId(gain)} G/hari** (30 hari+${compactId(report.immediateGainPerDay)} · +${compactId(gain * OPTIMIZE_DAYS)} G / ${OPTIMIZE_DAYS} hari`,
         `• PP: ${compactId(report.baselinePP)} → ${compactId(report.finalPP)}`,
       ].join('\n'),
       fields,
