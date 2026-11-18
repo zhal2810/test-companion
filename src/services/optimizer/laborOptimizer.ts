@@ -136,8 +136,8 @@ interface EmpState {
   specByItem: Record<string, number>;
   quickStudy: boolean;
   toolCode: string | null;
+  /** Bonus produksi tool dalam persen, berlaku di semua company. */
   toolBonusPct: number;
-  toolItems: string[];
 }
 
 function traitCodes(emp: WorkforceEmployee): string[] {
@@ -164,14 +164,18 @@ function makeState(emp: WorkforceEmployee, company: OptCompany): EmpState {
     if (Number.isFinite(n)) specByItem[code] = n;
   }
 
+  // Tool WarEra bukan tool khusus item: `skills.production` = bonus produksi
+  // universal (persen), jadi satu tool bisa dipakai di company item apa pun.
   const tool = emp.toolItem || null;
-  const toolItems = tool?.skills ? Object.keys(tool.skills) : [];
   const bonus = Number(emp.toolStatus?.bonusPercent ?? emp.toolStatus?.rolledPercent ?? 0) || 0;
 
   // API mengosongkan estimate.production saat pabrik paused. Pakai stat
   // produksi sebagai potensi supaya karyawannya tetap bisa dihitung pindah.
   const statPP = d.statProduction * PP_PER_PRODUCTION_POINT * HOURS_PER_DAY;
-  const potentialPP = company.disabled && !(d.dailyPP > 0) ? statPP : d.dailyPP;
+  const potentialPP =
+    company.disabled && !(d.dailyPP > 0)
+      ? statPP * (1 + bonus / 100)
+      : d.dailyPP;
 
   return {
     emp,
@@ -192,7 +196,6 @@ function makeState(emp: WorkforceEmployee, company: OptCompany): EmpState {
     quickStudy: traits.includes('quickstudy'),
     toolCode: tool?.code ? String(tool.code) : null,
     toolBonusPct: bonus,
-    toolItems,
   };
 }
 
@@ -203,13 +206,10 @@ function ppForCompanyAt(s: EmpState, itemCode: string, days: number): number {
   const curPts = specEnd(curSpec, s.quickStudy, days);
   const tgtPts = specEnd(tgtSpec, s.quickStudy, days);
 
-  const toolWorksTarget = s.toolItems.length === 0 || s.toolItems.includes(itemCode);
-  const toolWorksCurrent = s.toolItems.length === 0 || s.toolItems.includes(s.itemCode);
-
-  const curTool = toolWorksCurrent ? 1 + s.toolBonusPct / 100 : 1;
-  const tgtTool = toolWorksTarget ? 1 + s.toolBonusPct / 100 : 1;
-
-  return s.refPPDay * (specFactor(tgtPts) / specFactor(curPts)) * (tgtTool / curTool);
+  // `refPPDay` (estimate.production) sudah termasuk bonus tool. Tool berlaku
+  // universal, jadi pindah company tidak mengubah faktor tool — cukup hitung
+  // perubahan spesialisasi.
+  return s.refPPDay * (specFactor(tgtPts) / specFactor(curPts));
 }
 
 function ppForCompany(s: EmpState, itemCode: string): number {
@@ -263,9 +263,6 @@ export function optimizeLabor(
   const companyById: Record<string, OptCompany> = {};
   for (const c of companies) companyById[c.id] = c;
 
-  const canTakeTool = (s: EmpState, itemCode: string) =>
-    s.toolItems.length === 0 || s.toolItems.includes(itemCode);
-
   const profitAt = (s: EmpState, itemCode: string) =>
     s.ppDay * valuePerPP(itemCode, ctx);
 
@@ -305,7 +302,6 @@ export function optimizeLabor(
         if (target.country !== s.country) continue;
         if (target.disabled) continue;
         if (target.cap != null && (countByCompany[target.id] || 0) >= target.cap) continue;
-        if (!canTakeTool(s, target.itemCode)) continue;
 
         const newPP = ppForCompany(s, target.itemCode);
         const dailyDelta =
@@ -334,7 +330,6 @@ export function optimizeLabor(
         const aHome = companyById[a.companyId];
         const bHome = companyById[b.companyId];
         if (!aHome || !bHome || aHome.disabled || bHome.disabled) continue;
-        if (!canTakeTool(a, b.itemCode) || !canTakeTool(b, a.itemCode)) continue;
 
         const aPP = ppForCompany(a, b.itemCode);
         const bPP = ppForCompany(b, a.itemCode);
@@ -464,50 +459,68 @@ export function optimizeLabor(
     }
   }
 
-  // Alat: lepas dari karyawan yang alatnya tidak cocok, atau serahkan ke seat yang cocok.
-  const tools: PlanStep[] = [];
-  const claimedReceivers = new Set<string>();
+  // Handover tool: tool WarEra memberi bonus produksi universal, jadi pindahkan
+  // dari pemegang dengan kontribusi rendah ke karyawan tanpa tool yang lebih
+  // produktif. Bisa lintas company/negara; yang berpindah hanya tool, bukan
+  // karyawan. Hitung juga kehilangan produksi pemegang lama.
+  type ToolMove = { holder: EmpState; receiver: EmpState; gain: number; ppDelta: number };
+  const toolCandidates: ToolMove[] = [];
   for (const holder of states) {
-    if (!holder.toolCode || holder.toolItems.length === 0) continue;
-    if (holder.toolItems.includes(holder.itemCode)) continue; // alat sudah cocok di seat ini
+    if (!holder.toolCode || !(holder.toolBonusPct > 0)) continue;
+    const bonus = holder.toolBonusPct / 100;
+    const holderLossPP = holder.ppDay * (bonus / (1 + bonus));
+    const holderLossGold = holderLossPP * valuePerPP(holder.itemCode, ctx);
 
-    const targetItem = holder.toolItems[0];
-    const targetCompany = companies.find(
-      (c) => c.itemCode === targetItem && !c.disabled && c.id !== holder.companyId,
-    );
-    const receiver =
-      targetCompany && targetCompany.country === holder.country
-        ? targetCompany.employees
-            .map((e) => ({ e, d: computeEmployeeDaily(e) }))
-            .filter((x) => !x.e.toolItem && !claimedReceivers.has(String(x.e._id || '')))
-            .sort((a, b) => b.d.dailyPP - a.d.dailyPP)[0]
-        : undefined;
+    for (const receiver of states) {
+      if (receiver === holder) continue;
+      if (receiver.toolCode) continue;
+      // Tool di karyawan pabrik paused tidak menghasilkan apa pun sekarang.
+      if (receiver.companyDisabled || !(receiver.ppDay > 0)) continue;
 
-    if (receiver && targetCompany) {
-      const gain = receiver.d.dailyPP * (holder.toolBonusPct / 100) * valuePerPP(targetItem, ctx);
-      if (!(gain > 0)) continue;
-      claimedReceivers.add(String(receiver.e._id || ''));
-      tools.push({
-        order: 0,
-        kind: 'tool',
-        name: String(receiver.e.name || 'Tanpa nama'),
-        from: holder.companyName,
-        to: targetCompany.name,
-        fromId: holder.companyId,
-        toId: targetCompany.id,
-        fromItem: holder.itemCode,
-        toItem: targetItem,
-        tool: { code: holder.toolCode, label: holder.toolCode, percent: holder.toolBonusPct },
-        toolAction: 'handOver', // Tambahkan aksi eksplisit
-        giverName: String(holder.emp.name || 'Tanpa nama'),
-        ppDelta: receiver.d.dailyPP * (holder.toolBonusPct / 100),
-        goldDelta: gain,
+      const receiverGainPP = receiver.ppDay * bonus;
+      const gain =
+        receiverGainPP * valuePerPP(receiver.itemCode, ctx) - holderLossGold;
+      if (gain <= 1e-9) continue;
+
+      toolCandidates.push({
+        holder,
+        receiver,
+        gain,
+        ppDelta: receiverGainPP - holderLossPP,
       });
-    } else {
-      // Hanya tampilkan takeOff jika alat itu benar-benar menghambat (misal ada trait/logic khusus)
-      // atau jika kita ingin membersihkan seat untuk orang baru. 
-      // Untuk sekarang, kita filter takeOff yang tidak menghasilkan gain.
     }
+  }
+
+  toolCandidates.sort((a, b) => b.gain - a.gain);
+  const usedToolHolders = new Set<EmpState>();
+  const usedToolReceivers = new Set<EmpState>();
+  const tools: PlanStep[] = [];
+  for (const c of toolCandidates) {
+    if (usedToolHolders.has(c.holder) || usedToolReceivers.has(c.receiver)) continue;
+    usedToolHolders.add(c.holder);
+    usedToolReceivers.add(c.receiver);
+    tools.push({
+      order: 0,
+      kind: 'tool',
+      name: String(c.receiver.emp.name || 'Tanpa nama'),
+      from: c.holder.companyName,
+      to: c.receiver.companyName,
+      fromId: c.holder.companyId,
+      toId: c.receiver.companyId,
+      fromItem: c.holder.itemCode,
+      toItem: c.receiver.itemCode,
+      tool: {
+        code: c.holder.toolCode!,
+        label: c.holder.toolCode!,
+        percent: c.holder.toolBonusPct,
+      },
+      toolAction: 'handOver',
+      giverName: String(c.holder.emp.name || 'Tanpa nama'),
+      ppDelta: c.ppDelta,
+      goldDelta: c.gain,
+    });
+    // Handover langsung terasa (tidak menunggu spesialisasi tumbuh).
+    immediateGainPerDay += c.gain;
   }
 
   // Ambang 3 BTC/30 hari diterapkan pada total rencana, bukan per langkah —
@@ -516,7 +529,7 @@ export function optimizeLabor(
     .filter(s => (s.goldDelta || 0) > 0 || s.kind !== 'tool') // Buang tool take-off yang ga guna
     .map((s, i) => ({ ...s, order: i + 1 }));
   diagnostics.pausedMoves = ordered.filter(
-    (s) => s.fromId && companyById[String(s.fromId)]?.disabled,
+    (s) => s.kind !== 'tool' && s.fromId && companyById[String(s.fromId)]?.disabled,
   ).length;
   const totalGainPerDay = ordered.reduce((sum, s) => sum + (s.goldDelta || 0), 0);
   const totalPPDelta = ordered.reduce((sum, s) => sum + (s.ppDelta || 0), 0);
