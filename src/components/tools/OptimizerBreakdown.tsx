@@ -101,7 +101,7 @@ export default function OptimizerBreakdown({
           <CheckCircle2 className="w-4 h-4 text-emerald-400" />
           Rencana optimasi siap dengan <b>{stepsCount} langkah</b> efisien.
         </span>
-        <span className="text-[10px] text-slate-500">Asumsi spesialisasi max 30 hari</span>
+        <span className="text-[10px] text-slate-500">Asumsi spesialisasi max 20 poin (≈20 hari)</span>
       </div>
     </div>
   );
