@@ -310,7 +310,11 @@ async function scan(userId: string): Promise<PlayerDamageToday> {
 
   const countryId = String(user?.country || '');
   const muId = String(user?.mu || '');
-  const direct = allBattles.filter((b) => battleMatchesProfile(b, countryId, muId));
+  // Battle selesai hari ini: countryOrders/muOrders sudah dikosongkan server,
+  // jadi tidak bisa difilter lewat order → ikutkan semua, lalu dicek via ranking.
+  const direct = allBattles.filter(
+    (b) => b.isActive === false || battleMatchesProfile(b, countryId, muId),
+  );
 
   // Perluas ke battle lain di perang yang sama (± maks 8) supaya damage di
   // battle lain dalam perang yang sama tidak terlewat saat daftar order beda.
