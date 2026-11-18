@@ -108,7 +108,10 @@ interface EmpState {
   country: string;
   countryCode: string;
   companyDisabled: boolean;
+  /** Produksi efektif sekarang — 0 kalau pabrik nonaktif (paused). */
   ppDay: number;
+  /** Produksi bila seat aktif — dipakai untuk menghitung PP di seat tujuan. */
+  refPPDay: number;
   basePPDay: number;
   wageDay: number;
   specByItem: Record<string, number>;
@@ -154,7 +157,10 @@ function makeState(emp: WorkforceEmployee, company: OptCompany): EmpState {
     country: company.country,
     countryCode: company.countryCode,
     companyDisabled: company.disabled,
-    ppDay: d.dailyPP,
+    // Pabrik nonaktif tidak memproduksi & tidak membayar upah, jadi kontribusi
+    // sekarang nol. refPPDay menyimpan potensi produksi bila seat-nya aktif.
+    ppDay: company.disabled ? 0 : d.dailyPP,
+    refPPDay: d.dailyPP,
     // PP tanpa spesialisasi & tool: production stat × 0.25 × 24.
     basePPDay: d.statProduction * 0.25 * 24,
     wageDay: d.dailyWage,
@@ -179,7 +185,7 @@ function ppForCompany(s: EmpState, itemCode: string): number {
   const curTool = toolWorksCurrent ? 1 + s.toolBonusPct / 100 : 1;
   const tgtTool = toolWorksTarget ? 1 + s.toolBonusPct / 100 : 1;
 
-  return s.ppDay * (specFactor(tgtPts) / specFactor(curPts)) * (tgtTool / curTool);
+  return s.refPPDay * (specFactor(tgtPts) / specFactor(curPts)) * (tgtTool / curTool);
 }
 
 function valuePerPP(itemCode: string, ctx: OptContext): number {
@@ -225,7 +231,7 @@ export function optimizeLabor(
     s.toolItems.length === 0 || s.toolItems.includes(itemCode);
 
   const profitAt = (s: EmpState, itemCode: string) =>
-    ppForCompany(s, itemCode) * valuePerPP(itemCode, ctx);
+    s.ppDay * valuePerPP(itemCode, ctx);
 
   const baselinePPPerDay = states.reduce((sum, s) => sum + s.ppDay, 0);
   const applied: PlanStep[] = [];
@@ -239,7 +245,7 @@ export function optimizeLabor(
     ).length,
     countries: new Set(companies.map((c) => c.country)).size,
     pricedItems: Object.values(ctx.priceByItem).filter((v) => v > 0).length,
-    zeroPPEmployees: states.filter((s) => !(s.ppDay > 0)).length,
+    zeroPPEmployees: states.filter((s) => !s.companyDisabled && !(s.ppDay > 0)).length,
     candidateMoves: 0,
     candidateSwaps: 0,
   };
@@ -456,23 +462,27 @@ export function optimizeLabor(
   const totalPPDelta = ordered.reduce((sum, s) => sum + (s.ppDelta || 0), 0);
 
   // Distribusi akhir untuk tabel karyawan (pakai state terbaru).
-  const rawEmployees: PlanEmployee[] = states.map((s) => ({
-    wareraId: String(s.emp._id || ''),
-    name: String(s.emp.name || 'Tanpa nama'),
-    countryCode: s.countryCode,
-    company: s.companyName,
-    companyDisabled: s.companyDisabled,
-    status: 'Mediocre',
-    baseProductionPerDay: s.basePPDay,
-    netProfitPerDay: s.ppDay * valuePerPP(s.itemCode, ctx) - s.wageDay,
-    trainingsLeft:
-      typeof s.emp.potential === 'number' && typeof s.emp.potentialMax === 'number'
-        ? Math.max(0, s.emp.potentialMax - s.emp.potential)
-        : null,
-    productionPerDay: s.ppDay,
-    wagePerDay: s.wageDay,
-    toolCode: s.toolCode,
-  }));
+  const rawEmployees: PlanEmployee[] = states.map((s) => {
+    // Pabrik paused: tidak ada output & upah, jadi net 0 (bukan minus upah).
+    const wageDay = s.companyDisabled ? 0 : s.wageDay;
+    return {
+      wareraId: String(s.emp._id || ''),
+      name: String(s.emp.name || 'Tanpa nama'),
+      countryCode: s.countryCode,
+      company: s.companyName,
+      companyDisabled: s.companyDisabled,
+      status: 'Mediocre',
+      baseProductionPerDay: s.basePPDay,
+      netProfitPerDay: s.ppDay * valuePerPP(s.itemCode, ctx) - wageDay,
+      trainingsLeft:
+        typeof s.emp.potential === 'number' && typeof s.emp.potentialMax === 'number'
+          ? Math.max(0, s.emp.potentialMax - s.emp.potential)
+          : null,
+      productionPerDay: s.ppDay,
+      wagePerDay: wageDay,
+      toolCode: s.toolCode,
+    };
+  });
 
   const materiallyPositive = totalGainPerDay >= MIN_PLAN_GAIN_PER_DAY;
 

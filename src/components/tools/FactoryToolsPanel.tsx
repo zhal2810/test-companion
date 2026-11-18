@@ -203,6 +203,9 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
   const progress = steps.length ? Math.min(100, (done.size / steps.length) * 100) : 0;
   const gainPerDay = plan?.gainPerDay ?? 0;
   const diag = plan?.diagnostics;
+  const disabledCompanies = (data?.companies ?? []).filter((c: any) =>
+    Boolean(c?.disabledAt || c?.isDisabled || c?.disabled),
+  ).length;
 
   const diagHints: string[] = [];
   if (diag) {
@@ -238,6 +241,12 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
             <h2 className="text-sm font-bold text-white uppercase tracking-wider">Pabrik & Perusahaan</h2>
             <p className="text-[11px] text-slate-400">
               Snapshot output, biaya, manajer, dan karyawan — beserta rencana mutasi terbaik.
+              {disabledCompanies > 0 && (
+                <span className="text-slate-500">
+                  {' '}· {disabledCompanies} pabrik paused: produksi/upah dihitung 0, karyawannya tetap
+                  diikutkan sebagai kandidat pindah.
+                </span>
+              )}
             </p>
           </div>
         </div>
