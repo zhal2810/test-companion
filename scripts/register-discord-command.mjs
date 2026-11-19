@@ -100,6 +100,29 @@ const commands = [
     ],
   },
   {
+    name: 'combat',
+    description: 'Saran skill & gear unit tempur: damage/hari, per hit, atau hemat gold',
+    options: [
+      {
+        type: 3, // STRING
+        name: 'user',
+        description: 'Username, ID user, atau link app.warera.io/user/...',
+        required: true,
+      },
+      {
+        type: 3, // STRING
+        name: 'goal',
+        description: 'Tujuan optimasi (default: damage per hari)',
+        required: false,
+        choices: [
+          { name: 'Damage per hari', value: 'harian' },
+          { name: 'Damage per hit', value: 'damage' },
+          { name: 'Paling hemat gold', value: 'hemat' },
+        ],
+      },
+    ],
+  },
+  {
     name: 'tx',
     description: 'Ringkasan transaksi FIFO 1 hari terakhir (Personal, MU, Negara, Partai)',
     options: [

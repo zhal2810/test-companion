@@ -124,8 +124,7 @@ export default function App() {
               <Route path="/tools/pabrik" element={<FactoryToolsPanel config={config} />} />
               <Route path="/tools/region" element={<PlayerLocations token={activeToken} />} />
               <Route path="/tools/perang" element={<LiveBattles userId={activeUserId} />} />
-              {/* HIDDEN: Skill & Optimizer (perlu dirapikan dulu) */}
-              {/* <Route path="/tools/optimizer" element={<CombatUnitOptimizer userId={activeUserId} token={activeToken} />} /> */}
+              <Route path="/tools/optimizer" element={<CombatUnitOptimizer userId={activeUserId} token={activeToken} />} />
               {/* HIDDEN: Berita & Event + Roster Pekerja (belum dipakai) */}
               {/* <Route path="/tools/berita" element={<NewsEvents token={activeToken} />} /> */}
               <Route path="/tools/*" element={<ToolsEmpty />} />

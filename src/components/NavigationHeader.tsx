@@ -83,7 +83,7 @@ export default function NavigationHeader({ config, onOpenConfig }: NavigationHea
         // { to: '/tools/roster', label: t('sub_tools_roster') },
         { to: '/tools/region', label: t('sub_tools_regions') },
         { to: '/tools/perang', label: t('sub_tools_war') },
-        // { to: '/tools/optimizer', label: t('sub_tools_optimizer') },
+        { to: '/tools/optimizer', label: t('sub_tools_optimizer') },
         // { to: '/tools/berita', label: t('sub_tools_news') },
       ],
     },

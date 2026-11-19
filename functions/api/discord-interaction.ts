@@ -35,6 +35,10 @@ import {
   OPTIMIZE_DAYS,
   type OptimizeReport,
 } from './_shared/companyOptimizer';
+import {
+  buildCombatReport,
+  type CombatObjective,
+} from './_shared/combatOptimizer';
 import type { PlanEmployee } from '../../src/services/optimizer/laborOptimizer';
 
 const COMPANION_BASE = 'https://test-companion.pages.dev';
@@ -812,6 +816,107 @@ async function handleOptimizeAll(appId: string, token: string, userId: string): 
       content: 'Gagal menampilkan semua mutasi.',
       components: optimizeComponents(userId, 9),
     });
+  }
+}
+
+async function handleCombat(interaction: any, env: Env): Promise<void> {
+  const appId = env.DISCORD_APPLICATION_ID;
+  const token = interaction.token;
+
+  try {
+    const raw = getOption(interaction, 'user') ?? getOption(interaction, 'username');
+    if (!raw || !raw.trim()) {
+      await editFollowup(appId, token, { content: 'Isi username, ID, atau link WarEra.' });
+      return;
+    }
+    const userId = await resolveUserId(raw);
+    if (!userId) {
+      await editFollowup(appId, token, { content: `User \`${raw.trim()}\` tidak ditemukan.` });
+      return;
+    }
+
+    const goalRaw = getOption(interaction, 'goal') ?? 'harian';
+    const objective: CombatObjective =
+      goalRaw === 'damage' ? 'dph' : goalRaw === 'hemat' ? 'roi' : 'dpd';
+    const goalLabel =
+      objective === 'dph' ? 'Damage per hit' : objective === 'roi' ? 'Damage per gold' : 'Damage per hari';
+
+    await editFollowup(appId, token, {
+      content: `Menghitung build combat **${raw.trim()}** (${goalLabel})…`,
+    });
+
+    const report = await buildCombatReport(COMPANION_BASE, userId, objective);
+    if (!report) {
+      await editFollowup(appId, token, { content: 'Profil combat tidak ditemukan.' });
+      return;
+    }
+
+    const pct = (n: number) => `${(Number(n) || 0).toFixed(1)}%`;
+    const current = report.current;
+    const recommended = report.recommended;
+    const sim = report.simulation;
+    const skillLines = report.skillChanges.length
+      ? report.skillChanges.slice(0, 6).map((c) => `• ${c.name}: ${c.from} → ${c.to}`)
+      : ['Skill sudah paling pas untuk tujuan ini.'];
+    const gearLines = report.gearSuggestion.length
+      ? report.gearSuggestion.slice(0, 5)
+      : ['Gear belum terbaca dari server.'];
+
+    const fields = [
+      {
+        name: 'Build saat ini',
+        value: clampField([
+          `• DPH: ${compactId(current.eDPHBurst)} · DPD: ${compactId(current.dPD)}`,
+          `• Hit ${pct(current.precision)} · Crit ${pct(current.critChance)} · Dodge ${pct(current.dodgeRate * 100)}`,
+          `• Biaya/hit: ${current.costPerHit.toFixed(2)} G · damage/G: ${current.damagePerGold.toFixed(2)}`,
+        ].join('\n')),
+        inline: false,
+      },
+      {
+        name: 'Saran skill',
+        value: clampField([
+          `Target DPH ${compactId(recommended.eDPHBurst)} · DPD ${compactId(recommended.dPD)}`,
+          ...skillLines,
+          `Sisa poin: ${report.points.available} dari ${report.points.total}`,
+        ].join('\n')),
+        inline: false,
+      },
+      {
+        name: 'Gear disarankan',
+        value: clampField([
+          ...gearLines,
+          `Estimasi biaya: ${compactId(report.gearCost)} G`,
+        ].join('\n')),
+        inline: false,
+      },
+      {
+        name: `Simulasi ${sim.hits} hit`,
+        value: clampField([
+          `• Damage: ${compactId(sim.damage)} · Crit ${pct(sim.critPct)}`,
+          `• Biaya ${compactId(sim.cost)} G · hasil ${compactId(sim.revenue)} G`,
+          `• Net ${sim.net >= 0 ? '+' : '−'}${compactId(Math.abs(sim.net))} G · ROI ${pct(sim.roi)}`,
+        ].join('\n')),
+        inline: false,
+      },
+    ];
+
+    const embed = {
+      color: 0xa78bfa,
+      title: `Combat Optimizer · ${cleanName(report.username, 32)}`,
+      url: `${COMPANION_BASE}/tools/optimizer`,
+      description: [
+        `Level ${report.level}${report.prestigeLevel ? ` · Prestige ${report.prestigeLevel}` : ''} · Rank +${report.militaryRankPercent}%`,
+        `Tujuan: **${goalLabel}** · ${report.points.spent}/${report.points.total} poin combat · ${report.points.locked} poin non-combat`,
+      ].join('\n'),
+      fields,
+      footer: {
+        text: 'Skill & gear publik · bonus strategi/bounty belum dihitung · detail: /tools/optimizer',
+      },
+    };
+    await editFollowup(appId, token, { embeds: [embed] });
+  } catch (e: any) {
+    console.log(`[DISCORD] handleCombat error: ${e?.message || e}`);
+    await editFollowup(appId, token, { content: 'Gagal menghitung build combat.' });
   }
 }
 
@@ -1830,6 +1935,10 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     }
     if (interaction.data?.name === 'optimize') {
       context.waitUntil(handleOptimize(interaction, env));
+      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+    }
+    if (interaction.data?.name === 'combat') {
+      context.waitUntil(handleCombat(interaction, env));
       return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
     }
     if (interaction.data?.name === 'item') {

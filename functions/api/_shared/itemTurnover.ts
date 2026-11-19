@@ -376,7 +376,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   }
 
   // 6. Write-through agregat user (item_turnover_users)
-  if (options.creds && (buyerAgg.size > 0 || sellerAgg.size > 0)) {
+  if (options.creds && !partial && (buyerAgg.size > 0 || sellerAgg.size > 0)) {
     const nowMs2 = Date.now();
     const userRows: any[] = [];
     
@@ -430,7 +430,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   }
 
   // 7. Write-through agregat jam (item_turnover) — retensi 3 hari via cron.
-  if (options.creds && hourAgg.size > 0) {
+  if (options.creds && !partial && hourAgg.size > 0) {
     const nowMs2 = Date.now();
     const rows = [...hourAgg.entries()]
       .filter(([bucket]) => bucket >= fromMs && bucket + 3600000 <= nowMs2 - 60000)

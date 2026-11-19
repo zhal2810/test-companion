@@ -154,26 +154,30 @@ select cron.schedule(
   $$
 );
 
--- B9. Ingest turnover 4 item paling basi tiap 5 menit (butuh app ter-deploy).
---     Ganti <APP_BASE_URL>. Endpoint menulis agregat jam ke item_turnover.
+select cron.unschedule(jobid) from cron.job where jobname = 'discover-bursa-items-5min';
+select cron.unschedule(jobid) from cron.job where jobname = 'ingest-turnover-5min';
+select cron.schedule(
+  'discover-bursa-items-5min',
+  '0-59/5 * * * *',
+  $$
+  select net.http_get(url := 'https://<APP_BASE_URL>/api/tracker/bursa-ingest')
+  $$
+);
+
+-- B9. Ingest turnover semua item tiap 5 menit (butuh app ter-deploy).
+--     Ganti <APP_BASE_URL>. Endpoint menulis agregat jam ke item_turnover & item_turnover_users.
 create extension if not exists pg_net;
 select cron.schedule(
   'ingest-turnover-5min',
   '3-59/5 * * * *',
   $$
   select net.http_get(
-    url := 'https://<APP_BASE_URL>/api/tracker/item-turnover?itemCode=' || f.item_code || '&hours=6&pages=10'
+    url := 'https://<APP_BASE_URL>/api/tracker/item-turnover?itemCode=' || f.item_code || '&hours=24&pages=30'
   )
   from (
-    select bf.item_code
-    from bursa_frontier bf
-    left join (
-      select item_code, max(bucket_start) as last_bucket
-      from item_turnover
-      group by item_code
-    ) t on t.item_code = bf.item_code
-    order by t.last_bucket asc nulls first
-    limit 4
+    select item_code
+    from bursa_frontier
+    order by item_code
   ) f;
   $$
 );

@@ -8,7 +8,7 @@
 //   dedupe alami via merge per-bucket). Frontend/cron poll per item sampai done.
 import { callCommunity } from '../_shared/community';
 import { callApi2OrCommunity } from '../_shared/api2';
-import { getSupabaseCreds, sbSelect, sbUpsert } from '../_shared/supabase';
+import { getSupabaseCreds, sbSelect, sbUpsert, sbUpsertNew } from '../_shared/supabase';
 import {
   BURSA_ITEMS_FALLBACK,
   CandleRow,
@@ -68,6 +68,14 @@ export const onRequestGet: PagesFunction = async (context) => {
         if (keys.length > 0) items = keys.sort();
       } catch {
         // fallback statis
+      }
+      if (items.length > 0) {
+        await sbUpsertNew(
+          creds,
+          'bursa_frontier',
+          items.map((item_code) => ({ item_code })),
+          'item_code',
+        ).catch(() => null);
       }
       return Response.json({ success: true, data: { items } }, { headers });
     }
