@@ -516,12 +516,19 @@ function compactId(n: number): string {
   return Math.round(v).toLocaleString('id-ID');
 }
 
+const MEDALS = ['🥇', '🥈', '🥉'];
+
+const safe = (s: string) => (s.length > 1024 ? s.slice(0, 1020) + '…' : s);
+
 function activityLines(users: ActivityUser[]): string {
-  if (users.length === 0) return 'Belum ada data.';
-  return users.slice(0, 10).map((u, i) => {
-    const name = String(u.username || u.userId.slice(0, 8)).replace(/[\r\n`*_]/g, '').slice(0, 20);
-    return `\`${i + 1}\` **${name}** · ${compactId(u.money)} G · ${compactId(u.quantity)} item · ${compactId(u.txCount)} tx`;
-  }).join('\n');
+  if (users.length === 0) return '_Belum ada data_';
+  return safe(
+    users.slice(0, 10).map((u, i) => {
+      const name = String(u.username || u.userId.slice(0, 8)).replace(/[\r\n`*_]/g, '').slice(0, 20);
+      const rank = MEDALS[i] ?? `\`${String(i + 1).padStart(2, ' ')}\``;
+      return `${rank} **${name}** · ${compactId(u.money)} G\n┗ ${compactId(u.quantity)} item · ${compactId(u.txCount)} tx`;
+    }).join('\n')
+  );
 }
 
 function activityFooter(lastUpdated: string | null): string {
@@ -550,29 +557,31 @@ async function handleActivity(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    const embed = {
+    const label = range === '24h' ? '24 jam' : '7 hari';
+    const ms = data.lastUpdated ? Date.parse(data.lastUpdated) : NaN;
+    const validTs = Number.isFinite(ms);
+
+    const embed: any = {
       color: 0x38bdf8,
-      title: `Aktivitas Pasar · ${range === '24h' ? '24 jam' : '7 hari'}`,
+      title: `Aktivitas Pasar · ${label}`,
       url: `${COMPANION_BASE}/bursa/activity`,
-      description: [
-        '**Ringkasan**',
-        `• Transaksi: **${nl(data.totals.txCount)}**`,
-        `• Volume: **${compactId(data.totals.money)} G** · ${compactId(data.totals.quantity)} item`,
-        `• Pelaku: ${data.totals.uniqueBuyers} buyer · ${data.totals.uniqueSellers} seller`,
-      ].join('\n'),
       fields: [
+        { name: '🔁 Transaksi', value: `**${nl(data.totals.txCount)}**`, inline: true },
+        { name: '💰 Volume', value: `**${compactId(data.totals.money)} G**\n${compactId(data.totals.quantity)} item`, inline: true },
+        { name: '👥 Pelaku', value: `${nl(data.totals.uniqueBuyers)} buyer\n${nl(data.totals.uniqueSellers)} seller`, inline: true },
         { name: '🟢 Top Buyer', value: activityLines(data.topBuyers), inline: false },
         { name: '🔴 Top Seller', value: activityLines(data.topSellers), inline: false },
       ],
-      footer: { text: activityFooter(data.lastUpdated) },
+      footer: { text: validTs ? `Data ${label} terakhir` : activityFooter(data.lastUpdated) },
     };
+    if (validTs) embed.timestamp = new Date(ms).toISOString();
+
     await editFollowup(appId, token, { embeds: [embed] });
   } catch (e: any) {
     console.log(`[DISCORD] handleActivity error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil data aktivitas pasar.' });
   }
 }
-
 // ─── Auto Optimizer (Pabrik & Perusahaan) ─────────────────────────────────────
 
 function cleanName(value: string | undefined, max = 20): string {
