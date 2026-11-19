@@ -1,4 +1,4 @@
-import { getTableCreds, sbRpc } from '../_shared/supabase';
+import { getTableCreds, sbRpc, sbSelect } from '../_shared/supabase';
 import { batchGetUsers } from '../_shared/batchUsers';
 
 const ALLOWED_ORIGINS = [
@@ -47,17 +47,53 @@ export const onRequestGet: PagesFunction = async (context) => {
     ];
     const usersInfo = userIds.length ? await batchGetUsers(userIds, 10000, creds).catch(() => new Map()) : new Map();
 
-    const formatUser = (u: any) => {
+    const countryCreds = getTableCreds((context as any)?.env || {}, 'countries');
+    const countryIds = [
+      ...new Set(
+        [
+          ...[...usersInfo.values()].map((u: any) => String(u?.country || '')),
+          ...topBuyersRaw.map((u: any) => String(u?.countryId || '')),
+          ...topSellersRaw.map((u: any) => String(u?.countryId || '')),
+        ].filter(Boolean),
+      ),
+    ];
+    const countries = new Map<string, string>();
+    if (countryCreds && countryIds.length) {
+      try {
+        const rows: any[] = await sbSelect(
+          countryCreds,
+          'countries',
+          `country_id=in.(${countryIds.join(',')})&select=country_id,name,code`,
+        );
+        for (const row of rows || []) {
+          const id = String(row?.country_id || '');
+          if (!id) continue;
+          const label = row.code ? String(row.code).toUpperCase() : String(row.name || '');
+          countries.set(id, label);
+        }
+      } catch {}
+    }
+
+    const formatUser = (u: any, mode: 'buy' | 'sell') => {
       const userId = String(u?.userId || '');
       const info = usersInfo.get(userId);
       const money = Number(u?.money) || 0;
       const quantity = Number(u?.quantity) || 0;
+      const muMoney = Number(u?.muMoney) || 0;
+      const countryMoney = Number(u?.countryMoney) || 0;
+      const countryId = String(u?.countryId || info?.country || '');
+      const source = muMoney > 0 && muMoney >= countryMoney
+        ? 'mu'
+        : countryMoney > 0
+          ? 'country'
+          : 'personal';
       return {
         userId,
         username: info?.username || userId.slice(0, 8),
         avatarUrl: info?.avatarUrl || '',
-        country: info?.country || '',
-        mu: '',
+        source,
+        country: source === 'country' ? (countries.get(countryId) || countryId) : '',
+        mu: source === 'mu' ? '(mu)' : '',
         money,
         quantity,
         txCount: Number(u?.txCount) || 0,
@@ -78,8 +114,8 @@ export const onRequestGet: PagesFunction = async (context) => {
             uniqueBuyers: Number(totalsRaw.uniqueBuyers) || 0,
             uniqueSellers: Number(totalsRaw.uniqueSellers) || 0,
           },
-          topBuyers: topBuyersRaw.map(formatUser),
-          topSellers: topSellersRaw.map(formatUser),
+          topBuyers: topBuyersRaw.map((u) => formatUser(u, 'buy')),
+          topSellers: topSellersRaw.map((u) => formatUser(u, 'sell')),
         },
       },
       { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=60', ...headers } },

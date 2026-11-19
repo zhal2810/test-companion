@@ -477,6 +477,7 @@ interface ActivityUser {
   avatarUrl: string;
   country?: string;
   mu?: string;
+  source?: 'mu' | 'country' | 'personal';
   money: number;
   quantity: number;
   txCount: number;
@@ -528,9 +529,12 @@ function activityLines(users: ActivityUser[]): string {
     users.slice(0, 10).map((u, i) => {
       const name = String(u.username || u.userId.slice(0, 8)).replace(/[\r\n`*_]/g, '').slice(0, 20);
       const rank = MEDALS[i] ?? `\`${String(i + 1).padStart(2, ' ')}\``;
-      const country = String(u.country || '').replace(/[\r\n`*_]/g, '') || '(country)';
-      const mu = String(u.mu || '').replace(/[\r\n`*_]/g, '') || '(mu)';
-      return `${rank} **${name}** · ${country} · ${mu} · ${compactId(u.money)} G\n┗ ${compactId(u.quantity)} item · ${compactId(u.txCount)} tx`;
+      const sourceLabel = u.source === 'mu'
+        ? '(mu)'
+        : u.source === 'country'
+          ? (String(u.country || '').replace(/[\r\n`*_]/g, '') || '(country)')
+          : 'Pribadi';
+      return `${rank} **${name}** · ${sourceLabel} · ${compactId(u.money)} G\n┗ ${compactId(u.quantity)} item · ${compactId(u.txCount)} tx`;
     }).join('\n')
   );
 }

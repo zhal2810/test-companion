@@ -381,7 +381,10 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
     const userRows: any[] = [];
     
     // Karena kita perlu per jam (bucket), re-iterate merged tx.
-    const hourUserAgg = new Map<number, Map<string, { bM: number, bQ: number, bT: number, sM: number, sQ: number, sT: number }>>();
+    const hourUserAgg = new Map<number, Map<string, {
+      bM: number, bQ: number, bT: number, bMuM: number, bCM: number, bCid: string,
+      sM: number, sQ: number, sT: number, sMuM: number, sCM: number, sCid: string,
+    }>>();
 
     for (const tx of merged) {
       const t = txTime(tx);
@@ -390,18 +393,26 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
       const sId = String(tx?.sellerId || '');
       const money = toNum(tx?.money);
       const quantity = toNum(tx?.quantity);
+      const bMu = String(tx?.buyerMuId || '');
+      const bCountry = String(tx?.buyerCountryId || '');
+      const sMu = String(tx?.sellerMuId || '');
+      const sCountry = String(tx?.sellerCountryId || '');
       
       if (bId) {
         const h = hourUserAgg.get(bucket) || new Map();
-        const u = h.get(bId) || { bM:0, bQ:0, bT:0, sM:0, sQ:0, sT:0 };
+        const u = h.get(bId) || { bM:0, bQ:0, bT:0, bMuM:0, bCM:0, bCid:'', sM:0, sQ:0, sT:0, sMuM:0, sCM:0, sCid:'' };
         u.bM += money; u.bQ += quantity; u.bT += 1;
+        if (bMu) u.bMuM += money;
+        else if (bCountry) { u.bCM += money; u.bCid = bCountry; }
         h.set(bId, u);
         hourUserAgg.set(bucket, h);
       }
       if (sId) {
         const h = hourUserAgg.get(bucket) || new Map();
-        const u = h.get(sId) || { bM:0, bQ:0, bT:0, sM:0, sQ:0, sT:0 };
+        const u = h.get(sId) || { bM:0, bQ:0, bT:0, bMuM:0, bCM:0, bCid:'', sM:0, sQ:0, sT:0, sMuM:0, sCM:0, sCid:'' };
         u.sM += money; u.sQ += quantity; u.sT += 1;
+        if (sMu) u.sMuM += money;
+        else if (sCountry) { u.sCM += money; u.sCid = sCountry; }
         h.set(sId, u);
         hourUserAgg.set(bucket, h);
       }
@@ -414,7 +425,9 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
           bucket_start: new Date(bucket).toISOString(),
           user_id: userId,
           buy_money: agg.bM, buy_quantity: agg.bQ, buy_tx_count: agg.bT,
+          buy_mu_money: agg.bMuM, buy_country_money: agg.bCM, buy_country_id: agg.bCid,
           sell_money: agg.sM, sell_quantity: agg.sQ, sell_tx_count: agg.sT,
+          sell_mu_money: agg.sMuM, sell_country_money: agg.sCM, sell_country_id: agg.sCid,
           updated_at: new Date(nowMs2).toISOString(),
         });
       }
