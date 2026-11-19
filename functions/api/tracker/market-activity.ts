@@ -45,7 +45,7 @@ export const onRequestGet: PagesFunction = async (context) => {
           .filter(Boolean),
       ),
     ];
-    const usersInfo = userIds.length ? await batchGetUsers(userIds).catch(() => new Map()) : new Map();
+    const usersInfo = userIds.length ? await batchGetUsers(userIds, 10000, creds).catch(() => new Map()) : new Map();
 
     const formatUser = (u: any) => {
       const userId = String(u?.userId || '');

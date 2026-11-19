@@ -461,7 +461,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
     ...topSellers.map((u) => u.userId),
     ...recentRaw.flatMap((tx) => [String(tx?.buyerId || ''), String(tx?.sellerId || '')]),
   ].filter(Boolean);
-  const users = await batchGetUsers([...new Set(userIds)]);
+  const users = await batchGetUsers([...new Set(userIds)], 10000, options.creds);
   const nameOf = (id: string) => {
     const user = users.get(id);
     return user?.username || id.slice(0, 8) || 'Unknown';
