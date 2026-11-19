@@ -56,6 +56,8 @@ export const onRequestGet: PagesFunction = async (context) => {
         userId,
         username: info?.username || userId.slice(0, 8),
         avatarUrl: info?.avatarUrl || '',
+        country: info?.country || '',
+        mu: '',
         money,
         quantity,
         txCount: Number(u?.txCount) || 0,
