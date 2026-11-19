@@ -173,6 +173,13 @@ export function sbUpsert(
 }
 
 // Update by filter + kembalikan baris terpengaruh (untuk rekonsiliasi).
+export function sbRpc(creds: SbCreds, fn: string, args: Record<string, any> = {}): Promise<any> {
+  return sbFetch(creds, `rpc/${fn}`, {
+    method: 'POST',
+    body: JSON.stringify(args),
+  });
+}
+
 export function sbUpdateReturn(
   creds: SbCreds,
   table: string,

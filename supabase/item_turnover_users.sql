@@ -22,3 +22,74 @@ create index if not exists item_turnover_users_bucket_idx
 
 create index if not exists item_turnover_users_user_idx
   on item_turnover_users (user_id, bucket_start desc);
+
+-- Agregasi global top buyer/seller langsung di Postgres.
+-- Dipakai endpoint /api/tracker/market-activity via RPC (hindari cap 1000 baris PostgREST).
+create or replace function market_activity(p_hours int default 24)
+returns jsonb
+language sql
+stable
+as $$
+with win as (
+  select user_id, buy_money, buy_quantity, buy_tx_count,
+         sell_money, sell_quantity, sell_tx_count, updated_at
+  from item_turnover_users
+  where bucket_start >= now() - make_interval(hours => greatest(1, least(p_hours, 168)))
+),
+buyers as (
+  select user_id,
+         sum(buy_money)::float8 as money,
+         sum(buy_quantity)::float8 as quantity,
+         sum(buy_tx_count)::bigint as tx_count
+  from win
+  group by user_id
+  having sum(buy_money) > 0 or sum(buy_quantity) > 0
+),
+sellers as (
+  select user_id,
+         sum(sell_money)::float8 as money,
+         sum(sell_quantity)::float8 as quantity,
+         sum(sell_tx_count)::bigint as tx_count
+  from win
+  group by user_id
+  having sum(sell_money) > 0 or sum(sell_quantity) > 0
+),
+totals as (
+  select coalesce(sum(buy_money), 0)::float8 as money,
+         coalesce(sum(buy_quantity), 0)::float8 as quantity,
+         coalesce(sum(buy_tx_count), 0)::bigint as tx_count,
+         (select count(*) from buyers) as unique_buyers,
+         (select count(*) from sellers) as unique_sellers,
+         (select max(updated_at) from win) as last_updated
+  from win
+)
+select jsonb_build_object(
+  'totals', jsonb_build_object(
+    'money', totals.money,
+    'quantity', totals.quantity,
+    'txCount', totals.tx_count,
+    'uniqueBuyers', totals.unique_buyers,
+    'uniqueSellers', totals.unique_sellers
+  ),
+  'lastUpdated', totals.last_updated,
+  'topBuyers', coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'userId', x.user_id,
+      'money', x.money,
+      'quantity', x.quantity,
+      'txCount', x.tx_count
+    ) order by x.money desc)
+    from (select user_id, money, quantity, tx_count from buyers order by money desc limit 10) x
+  ), '[]'::jsonb),
+  'topSellers', coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'userId', x.user_id,
+      'money', x.money,
+      'quantity', x.quantity,
+      'txCount', x.tx_count
+    ) order by x.money desc)
+    from (select user_id, money, quantity, tx_count from sellers order by money desc limit 10) x
+  ), '[]'::jsonb)
+)
+from totals;
+$$;
