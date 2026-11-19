@@ -671,6 +671,61 @@ function optimizeTools(report: OptimizeReport): string {
   return lines.join('\n');
 }
 
+function optimizeComponents(userId: string, mutationCount: number) {
+  if (mutationCount <= 8) return [];
+  return [{
+    type: 1,
+    components: [{
+      type: 2,
+      style: 2,
+      label: `Lihat semua mutasi (${mutationCount})`,
+      custom_id: `opt_all_${userId}`,
+    }],
+  }];
+}
+
+function chunkMutationText(header: string, lines: string[], max = 1900): string[] {
+  const chunks: string[] = [];
+  let current = header;
+  for (const line of lines) {
+    const addition = `\n${line}`;
+    if (current.length + addition.length > max) {
+      chunks.push(current);
+      current = `**Semua mutasi (lanjutan)**\n${line}`;
+    } else {
+      current += addition;
+    }
+  }
+  chunks.push(current);
+  return chunks;
+}
+
+function buildOptimizeEmbed(report: OptimizeReport) {
+  const gain = report.gainPerDay;
+  const d = report.diagnostics;
+  const activeCompanies = d.companies - d.pausedCompanies;
+  const activeEmployees = d.employees - d.pausedEmployees;
+  return {
+    color: gain > 0 ? 0x22c55e : 0x64748b,
+    title: `Optimasi Pabrik · ${report.username}`,
+    url: `${COMPANION_BASE}/tools/pabrik`,
+    description: [
+      '**Snapshot**',
+      `• ${activeCompanies}/${report.companies} company · ${activeEmployees}/${report.employees} karyawan · ${report.countries} negara`,
+      `• Profit: ${compactId(report.baselineProfit)} → ${compactId(report.finalProfit)} G/hari`,
+      `• Gain: **+${compactId(gain)} G/hari** (30 hari+${compactId(report.immediateGainPerDay)} · +${compactId(gain * OPTIMIZE_DAYS)} G / ${OPTIMIZE_DAYS} hari`,
+      `• PP: ${compactId(report.baselinePP)} → ${compactId(report.finalPP)}`,
+    ].join('\n'),
+    fields: [
+      { name: 'Mutasi karyawan', value: clampField(optimizeMutation(report)), inline: false },
+      { name: 'Handover tools', value: clampField(optimizeTools(report)), inline: false },
+    ],
+    footer: {
+      text: `Auto-optimasi · company/karyawan = aktif/total · detail: /tools/pabrik · ${report.userId.slice(0, 8)}`,
+    },
+  };
+}
+
 async function handleOptimize(interaction: any, env: Env): Promise<void> {
   const appId = env.DISCORD_APPLICATION_ID;
   const token = interaction.token;
@@ -700,31 +755,11 @@ async function handleOptimize(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    const gain = report.gainPerDay;
-    const d = report.diagnostics;
-    const activeCompanies = d.companies - d.pausedCompanies;
-    const activeEmployees = d.employees - d.pausedEmployees;
-    const fields: Array<{ name: string; value: string; inline: boolean }> = [
-      { name: 'Mutasi karyawan', value: clampField(optimizeMutation(report)), inline: false },
-      { name: 'Handover tools', value: clampField(optimizeTools(report)), inline: false },
-    ];
-    const embed = {
-      color: gain > 0 ? 0x22c55e : 0x64748b,
-      title: `Optimasi Pabrik · ${report.username}`,
-      url: `${COMPANION_BASE}/tools/pabrik`,
-      description: [
-        '**Snapshot**',
-        `• ${activeCompanies}/${report.companies} company · ${activeEmployees}/${report.employees} karyawan · ${report.countries} negara`,
-        `• Profit: ${compactId(report.baselineProfit)} → ${compactId(report.finalProfit)} G/hari`,
-        `• Gain: **+${compactId(gain)} G/hari** (30 hari+${compactId(report.immediateGainPerDay)} · +${compactId(gain * OPTIMIZE_DAYS)} G / ${OPTIMIZE_DAYS} hari`,
-        `• PP: ${compactId(report.baselinePP)} → ${compactId(report.finalPP)}`,
-      ].join('\n'),
-      fields,
-      footer: {
-        text: `Auto-optimasi · company/karyawan = aktif/total · detail: /tools/pabrik · ${userId.slice(0, 8)}`,
-      },
-    };
-    await editFollowup(appId, token, { embeds: [embed] });
+    const mutationCount = report.steps.filter((s) => s.kind !== 'tool').length;
+    await editFollowup(appId, token, {
+      embeds: [buildOptimizeEmbed(report)],
+      components: optimizeComponents(userId, mutationCount),
+    });
   } catch (e: any) {
     console.log(`[DISCORD] handleOptimize error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal menjalankan optimizer perusahaan.' });
@@ -740,6 +775,43 @@ async function editFollowup(appId: string, token: string, payload: unknown): Pro
   });
   if (!res.ok) {
     console.log(`[DISCORD] editFollowup HTTP ${res.status}: ${await res.text()}`);
+  }
+}
+
+async function createFollowup(appId: string, token: string, payload: unknown): Promise<void> {
+  const url = `https://discord.com/api/v10/webhooks/${appId}/${token}`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    console.log(`[DISCORD] createFollowup HTTP ${res.status}: ${await res.text()}`);
+  }
+}
+
+async function handleOptimizeAll(appId: string, token: string, userId: string): Promise<void> {
+  try {
+    const report = await buildOptimization(COMPANION_BASE, userId);
+    if (!report || report.employees === 0) {
+      await editFollowup(appId, token, { content: 'Data optimizer tidak tersedia.' });
+      return;
+    }
+    const steps = report.steps.filter((s) => s.kind !== 'tool');
+    await editFollowup(appId, token, {
+      embeds: [buildOptimizeEmbed(report)],
+      components: optimizeComponents(userId, steps.length),
+    });
+    const header = `**Semua mutasi karyawan · ${cleanName(report.username, 40)}** · ${steps.length} langkah`;
+    for (const chunk of chunkMutationText(header, steps.map(formatStepLine))) {
+      await createFollowup(appId, token, { content: chunk });
+    }
+  } catch (e: any) {
+    console.log(`[DISCORD] handleOptimizeAll error: ${e?.message || e}`);
+    await editFollowup(appId, token, {
+      content: 'Gagal menampilkan semua mutasi.',
+      components: optimizeComponents(userId, 9),
+    });
   }
 }
 
@@ -1367,6 +1439,10 @@ async function handleComponent(interaction: any, env: Env): Promise<void> {
   const token = interaction.token;
   const customId = String(interaction.data?.custom_id || '');
   const parts = customId.split('_');
+  if (parts[0] === 'opt' && parts[1] === 'all' && parts.length === 3 && /^[a-f0-9]{24}$/i.test(parts[2])) {
+    await handleOptimizeAll(appId, token, parts[2]);
+    return;
+  }
   if (parts[0] !== 'tx' || parts.length < 3) return;
 
   const mode = parts[1] as LedgerEntityMode;
