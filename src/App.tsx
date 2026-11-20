@@ -24,6 +24,7 @@ import DatabaseSettingsPanel from './components/DatabaseSettingsPanel';
 import SayaProfile from './components/SayaProfile';
 import ToolsEmpty from './components/ToolsEmpty';
 import FactoryToolsPanel from './components/tools/FactoryToolsPanel';
+import LeagueToolsPanel from './components/tools/LeagueToolsPanel';
 import PlayerLocations from './components/PlayerLocations';
 import CombatUnitOptimizer from './components/CombatUnitOptimizer';
 
@@ -125,6 +126,7 @@ export default function App() {
               <Route path="/tools/region" element={<PlayerLocations token={activeToken} />} />
               <Route path="/tools/perang" element={<LiveBattles userId={activeUserId} />} />
               <Route path="/tools/optimizer" element={<CombatUnitOptimizer userId={activeUserId} token={activeToken} />} />
+              <Route path="/tools/liga" element={<LeagueToolsPanel config={config} />} />
               {/* HIDDEN: Berita & Event + Roster Pekerja (belum dipakai) */}
               {/* <Route path="/tools/berita" element={<NewsEvents token={activeToken} />} /> */}
               <Route path="/tools/*" element={<ToolsEmpty />} />

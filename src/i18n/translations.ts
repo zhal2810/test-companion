@@ -36,6 +36,7 @@ export const translations = {
     sub_tools_regions: 'Lokasi Mu',
     sub_tools_war: 'Pertempuran Live',
     sub_tools_optimizer: 'Skill & Optimizer',
+    sub_tools_league: 'Liga Mingguan',
     sub_tools_news: 'Berita & Event',
 
     // Header & Global
@@ -105,6 +106,7 @@ export const translations = {
     sub_tools_regions: 'Your Location',
     sub_tools_war: 'Live Battles',
     sub_tools_optimizer: 'Skill & Optimizer',
+    sub_tools_league: 'Weekly League',
     sub_tools_news: 'News & Events',
 
     // Header & Global
