@@ -158,17 +158,6 @@ const commands = [
         required: true,
       },
       {
-        type: 3, // STRING
-        name: 'goal',
-        description: 'Tujuan optimasi (default: damage per hari)',
-        required: false,
-        choices: [
-          { name: 'Damage per hari', value: 'harian' },
-          { name: 'Damage per hit', value: 'damage' },
-          { name: 'Paling hemat gold', value: 'hemat' },
-        ],
-      },
-      {
         type: 10, // NUMBER
         name: 'rate',
         description: 'Bounty G per 1k damage (default 0.08, max 2)',

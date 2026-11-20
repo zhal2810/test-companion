@@ -42,10 +42,7 @@ import {
   profitFooter,
   profitTable,
 } from './_shared/profitRanking';
-import {
-  buildCombatReport,
-  type CombatObjective,
-} from './_shared/combatOptimizer';
+import { buildCombatReport } from './_shared/combatOptimizer';
 import type { PlanEmployee } from '../../src/services/optimizer/laborOptimizer';
 import { REMOVED_ITEM_CODES } from './_shared/candles';
 
@@ -1002,11 +999,8 @@ async function handleCombat(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    const goalRaw = getOption(interaction, 'goal') ?? 'harian';
-    const objective: CombatObjective =
-      goalRaw === 'damage' ? 'dph' : goalRaw === 'hemat' ? 'roi' : 'dpd';
-    const goalLabel =
-      objective === 'dph' ? 'Damage per hit' : objective === 'roi' ? 'Damage per gold' : 'Damage per hari';
+    const objective = 'dpd' as const;
+    const goalLabel = 'Damage / 8h';
 
     await editFollowup(appId, token, {
       content: `Menghitung build combat **${raw.trim()}** (${goalLabel}, rate ${rate})…`,
@@ -1044,7 +1038,7 @@ async function handleCombat(interaction: any, env: Env): Promise<void> {
         : ['Bisa reset. Skill sudah paling pas untuk tujuan ini.'];
 
     const gearLines = report.gearSuggestion.length
-      ? report.gearSuggestion.slice(0, 6).map((line) => `• ${line}`)
+      ? report.gearSuggestion.slice(0, 8).map((line) => `• ${line}`)
       : ['Gear belum terbaca dari server.'];
 
     const fields = [
@@ -1702,7 +1696,7 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
             '`/optimize <user>` — optimasi pabrik & rencana mutasi karyawan.',
             '`/profit <user> [limit]` — item paling profit kalau PP kamu dipindah. limit: 5/10/20.',
             '`/ae level:6` — ranking 20 item dari engine AE level 1-7 (tanpa user, tanpa upah).',
-            '`/combat user:... rate:0.08 [goal]` — saran skill & gear. rate 0–2 (default 0.08). goal: `harian`, `damage`, `hemat`.',
+            '`/combat user:... rate:0.08` — saran gear/ammo/food untuk window 8h. rate 0–2 (default 0.08).',
           ].join('\n'),
           inline: false,
         },
