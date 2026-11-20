@@ -511,6 +511,51 @@ async function fetchMarketActivity(range: '24h' | '7d'): Promise<ActivityData | 
   }
 }
 
+interface TurnoverUser {
+  userId: string;
+  username: string;
+  avatarUrl: string;
+  quantity: number;
+  money: number;
+  txCount: number;
+  avgPrice: number;
+}
+
+interface TurnoverData {
+  itemCode: string;
+  windowHours: number;
+  totals: {
+    money: number;
+    quantity: number;
+    txCount: number;
+    uniqueBuyers: number;
+    uniqueSellers: number;
+    avgPrice: number;
+  };
+  topBuyers: TurnoverUser[];
+  topSellers: TurnoverUser[];
+  partial: boolean;
+  partialReason: 'page-cap' | 'api-failed' | null;
+  scanned: number;
+  pages: number;
+}
+
+async function fetchItemTurnover(itemCode: string): Promise<TurnoverData | null> {
+  try {
+    const qs = new URLSearchParams({ itemCode, hours: '24', pages: '30' }).toString();
+    const res = await fetchWithTimeout(
+      `${COMPANION_BASE}/api/tracker/item-turnover?${qs}`,
+      15000,
+    );
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    return json?.success && json?.data ? (json.data as TurnoverData) : null;
+  } catch (e) {
+    console.log(`[DISCORD] fetchItemTurnover error: ${e}`);
+    return null;
+  }
+}
+
 function compactId(n: number): string {
   const v = Number(n) || 0;
   const abs = Math.abs(v);
@@ -1418,6 +1463,71 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
   }
 }
 
+// ─── Turnover per item (sumber sama dengan tab Turnover /bursa/item/:code) ──
+
+async function handleTurnover(interaction: any, env: Env): Promise<void> {
+  const appId = env.DISCORD_APPLICATION_ID;
+  const token = interaction.token;
+
+  try {
+    const raw = (getOption(interaction, 'item') || '').trim();
+    if (!raw) {
+      await editFollowup(appId, token, { content: 'Pilih item dulu.' });
+      return;
+    }
+
+    const q = raw.toLowerCase().replace(/\s+/g, '');
+    const match = ITEM_CHOICES.find(
+      (it) => it.code.toLowerCase() === q || it.name.toLowerCase().replace(/\s+/g, '') === q,
+    );
+    if (!match) {
+      await editFollowup(appId, token, {
+        content: `Item \`${raw}\` tidak ada. Pilihan: ${ITEM_CHOICES.map((i) => i.code).join(', ')}`,
+      });
+      return;
+    }
+
+    const data = await fetchItemTurnover(match.code);
+    if (!data) {
+      await editFollowup(appId, token, { content: 'Data turnover tidak tersedia.' });
+      return;
+    }
+
+    const totals = data.totals ?? ({} as TurnoverData['totals']);
+    const embed = {
+      color: 0x22c55e,
+      title: `${match.name} · Turnover 24 jam`,
+      url: `${COMPANION_BASE}/bursa/item/${match.code}`,
+      fields: [
+        { name: 'Volume', value: money(totals.money), inline: true },
+        { name: 'Quantity', value: compactId(totals.quantity), inline: true },
+        { name: 'Transaksi', value: nl(totals.txCount), inline: true },
+        { name: 'Avg Price', value: money(totals.avgPrice), inline: true },
+        {
+          name: 'Buyer / Seller',
+          value: `${compactId(totals.uniqueBuyers)} / ${compactId(totals.uniqueSellers)}`,
+          inline: true,
+        },
+        {
+          name: 'Sumber',
+          value: data.partial ? `Parsial (${data.partialReason ?? 'page-cap'})` : 'Lengkap',
+          inline: true,
+        },
+        { name: 'Top Buyer', value: activityLines(data.topBuyers), inline: false },
+        { name: 'Top Seller', value: activityLines(data.topSellers), inline: false },
+      ],
+      footer: {
+        text: `item=${match.code} · window=${data.windowHours ?? 24}h · scan=${nl(data.scanned ?? 0)} tx · pages=${data.pages ?? 0}`,
+      },
+    };
+
+    await editFollowup(appId, token, { embeds: [embed] });
+  } catch (e: any) {
+    console.log(`[DISCORD] handleTurnover error: ${e?.message || e}`);
+    await editFollowup(appId, token, { content: 'Gagal ambil turnover item.' });
+  }
+}
+
 // ─── Order (posisi antrian user) ─────────────────────────────────────────────
 
 function rankSide(orders: MarketOrder[], desc: boolean): Map<string, { pos: number; order: MarketOrder }> {
@@ -1948,6 +2058,10 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     }
     if (interaction.data?.name === 'activity') {
       context.waitUntil(handleActivity(interaction, env));
+      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+    }
+    if (interaction.data?.name === 'turnover') {
+      context.waitUntil(handleTurnover(interaction, env));
       return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
     }
     if (interaction.data?.name === 'optimize') {

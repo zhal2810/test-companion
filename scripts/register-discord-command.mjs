@@ -56,6 +56,19 @@ const commands = [
     ],
   },
   {
+    name: 'turnover',
+    description: 'Ringkasan turnover 24 jam satu item (top buyer & seller)',
+    options: [
+      {
+        type: 3, // STRING
+        name: 'item',
+        description: 'Kode/nama item (ketik untuk cari)',
+        required: true,
+        autocomplete: true,
+      },
+    ],
+  },
+  {
     name: 'item',
     description: 'Grafik candle harga + kedalaman market satu item',
     options: [
