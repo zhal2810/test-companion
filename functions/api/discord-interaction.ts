@@ -1528,6 +1528,70 @@ async function handleTurnover(interaction: any, env: Env): Promise<void> {
   }
 }
 
+// ─── Help ─────────────────────────────────────────────────────────────────────
+
+async function handleHelp(interaction: any, env: Env): Promise<void> {
+  const appId = env.DISCORD_APPLICATION_ID;
+  const token = interaction.token;
+
+  try {
+    const embed = {
+      color: 0x8b5cf6,
+      title: 'Panduan Bot WarEra',
+      url: COMPANION_BASE,
+      description: 'Semua command tersedia lewat slash command di server ini.',
+      fields: [
+        {
+          name: 'Umum',
+          value: '`/profil <user>` — profil dari username, ID, atau link WarEra.\n`/help` — tampilkan panduan ini.',
+          inline: false,
+        },
+        {
+          name: 'Bursa',
+          value: [
+            '`/market [item]` — harga, likuiditas, tren 24h/7d, spread. Kosong = semua item.',
+            '`/turnover <item>` — volume 24 jam + top buyer/seller per item.',
+            '`/activity [24h|7d]` — top buyer/seller global.',
+            '`/item <item>` — grafik candle + kedalaman market.',
+          ].join('\n'),
+          inline: false,
+        },
+        {
+          name: 'Akun',
+          value: [
+            '`/tx <user>` — FIFO 1 hari: personal, MU, negara, partai.',
+            '`/order <user> [item]` — order terbuka + posisi antrian.',
+          ].join('\n'),
+          inline: false,
+        },
+        {
+          name: 'Strategi',
+          value: [
+            '`/optimize <user>` — optimasi pabrik & rencana mutasi karyawan.',
+            '`/combat <user> [goal]` — saran skill & gear. goal: `harian`, `damage`, `hemat`.',
+          ].join('\n'),
+          inline: false,
+        },
+        {
+          name: 'Tips',
+          value: [
+            'Item bisa ditulis pakai kode atau nama. Autocomplete tersedia.',
+            'Contoh: `/turnover ammo`, `/market steel`, `/activity 7d`.',
+            `Web: ${COMPANION_BASE}/bursa/item`,
+          ].join('\n'),
+          inline: false,
+        },
+      ],
+      footer: { text: 'Sumber data: companion · update otomatis tiap 5 menit' },
+    };
+
+    await editFollowup(appId, token, { embeds: [embed] });
+  } catch (e: any) {
+    console.log(`[DISCORD] handleHelp error: ${e?.message || e}`);
+    await editFollowup(appId, token, { content: 'Gagal menampilkan panduan.' });
+  }
+}
+
 // ─── Order (posisi antrian user) ─────────────────────────────────────────────
 
 function rankSide(orders: MarketOrder[], desc: boolean): Map<string, { pos: number; order: MarketOrder }> {
@@ -2044,6 +2108,10 @@ export const onRequest: PagesFunction<Env> = async (context) => {
   }
 
   if (interaction.type === InteractionType.APPLICATION_COMMAND) {
+    if (interaction.data?.name === 'help') {
+      context.waitUntil(handleHelp(interaction, env));
+      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+    }
     if (interaction.data?.name === 'profil') {
       context.waitUntil(handleProfil(interaction, env));
       return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });

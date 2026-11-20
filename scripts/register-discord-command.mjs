@@ -147,6 +147,10 @@ const commands = [
       },
     ],
   },
+  {
+    name: 'help',
+    description: 'Tampilkan daftar command & contoh penggunaan bot',
+  },
 ];
 
 const url = guildId
