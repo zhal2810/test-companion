@@ -100,7 +100,8 @@ export function buildRows(items: any[]): BursaRow[] {
         ? Number(bookSell.find((level: any) => Number(level?.price) === bestOffer)?.quantity) || 0
         : 0;
 
-      const turnover24h = (Number(item?.volume24h) || 0) * price;
+      // volume24h dari bursa_candles sudah berupa omzet (money), bukan quantity.
+      const turnover24h = Number(item?.volume24h) || 0;
       const depthValue = buySummary.value + sellSummary.value;
       const mid = bestBid !== null && bestOffer !== null ? (bestBid + bestOffer) / 2 : 0;
       const spreadPct = bestBid !== null && bestOffer !== null && mid > 0

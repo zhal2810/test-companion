@@ -161,6 +161,12 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
   const [importUserId, setImportUserId] = useState('');
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  const [skillReset, setSkillReset] = useState<{
+    lastAt: string | null;
+    availableAt: string | null;
+    locked: boolean;
+    daysLeft: number;
+  } | null>(null);
 
   const [playerLevel, setPlayerLevel] = useState(45);
   const [pointsPerLevel, setPointsPerLevel] = useState(DEFAULT_POINTS_PER_LEVEL);
@@ -256,7 +262,29 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
       Math.floor(Number(p.leveling?.prestigeLevel ?? p.prestigeLevel) || 0)
     );
     const importedMaxLevel = maxSkillLevelForPrestige(importedPrestige);
-    setSettings((s) => ({ ...s, prestigeLevel: importedPrestige }));
+    const rawReset = p.dates?.lastSkillsResetAt ?? p.lastSkillsResetAt;
+    const resetTs = typeof rawReset === 'string' ? Date.parse(rawReset) : NaN;
+    if (Number.isFinite(resetTs)) {
+      const availableTs = resetTs + 7 * 24 * 60 * 60 * 1000;
+      setSkillReset({
+        lastAt: new Date(resetTs).toISOString(),
+        availableAt: new Date(availableTs).toISOString(),
+        locked: Date.now() < availableTs,
+        daysLeft: Math.max(0, (availableTs - Date.now()) / (24 * 60 * 60 * 1000)),
+      });
+    } else {
+      setSkillReset(null);
+    }
+    const strategicFromProfile = {
+      precision: Number(p.skills?.precision?.strategic) || 0,
+      health: Number(p.skills?.health?.strategic) || 0,
+      lootChance: Number(p.skills?.lootChance?.strategic) || 0,
+    };
+    setSettings((s) => ({
+      ...s,
+      prestigeLevel: importedPrestige,
+      strategicBonus: { ...s.strategicBonus, ...strategicFromProfile },
+    }));
 
     const newLevels = emptySkillLevels();
     COMBAT_SKILLS.forEach((def) => {
@@ -323,6 +351,7 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
 
   function resetUnit() {
     setProfile(null);
+    setSkillReset(null);
     setPlayerLevel(1);
     setSkillLevels(emptySkillLevels());
     setEconomicSkillLevels(emptyEconomicSkillLevels());
@@ -351,6 +380,7 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
   );
 
   function runOptimize() {
+    if (skillReset?.locked) return;
     setOptimizing(true);
     // beri jeda agar spinner render
     setTimeout(() => {
@@ -370,7 +400,7 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
   }
 
   function applyRecommendation() {
-    if (recoLevels) setSkillLevels({ ...recoLevels });
+    if (recoLevels && !skillReset?.locked) setSkillLevels({ ...recoLevels });
   }
 
   function runGenerate() {
@@ -719,6 +749,20 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
           icon={<SlidersHorizontal className="w-4 h-4" />}
         />
 
+        {skillReset?.locked && (
+          <div className="mb-4 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300">
+            Skill terkunci sampai{' '}
+            <b>
+              {skillReset.availableAt
+                ? new Date(skillReset.availableAt).toLocaleString('id-ID', {
+                    timeZone: 'UTC', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false,
+                  }) + ' UTC'
+                : '—'}
+            </b>{' '}
+            (sisa {skillReset.daysLeft.toFixed(1)} hari). Rekomendasi skill dinonaktifkan; gear, ammo, dan food tetap dihitung.
+          </div>
+        )}
+
         <div className="flex flex-wrap items-end gap-3 mb-4">
           <label className="block">
             <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold">Tujuan</span>
@@ -744,7 +788,7 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
           </label>
           <button
             onClick={runOptimize}
-            disabled={optimizing}
+            disabled={optimizing || Boolean(skillReset?.locked)}
             className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold px-4 py-2 rounded-lg text-xs transition duration-150 cursor-pointer disabled:opacity-60"
           >
             {optimizing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
@@ -753,7 +797,8 @@ export default function CombatUnitOptimizer({ userId, token }: CombatUnitOptimiz
           {recoLevels && (
             <button
               onClick={applyRecommendation}
-              className="flex items-center gap-1.5 bg-slate-900 border border-emerald-500/40 hover:bg-slate-800 text-emerald-400 font-bold px-4 py-2 rounded-lg text-xs transition duration-150 cursor-pointer"
+              disabled={Boolean(skillReset?.locked)}
+              className="flex items-center gap-1.5 bg-slate-900 border border-emerald-500/40 hover:bg-slate-800 text-emerald-400 font-bold px-4 py-2 rounded-lg text-xs transition duration-150 cursor-pointer disabled:opacity-60"
             >
               <Check className="w-3.5 h-3.5" /> Terapkan Rekomendasi
             </button>

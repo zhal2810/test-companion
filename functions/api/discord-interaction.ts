@@ -36,10 +36,18 @@ import {
   type OptimizeReport,
 } from './_shared/companyOptimizer';
 import {
+  buildEngineRanking,
+  buildProfitRanking,
+  clip,
+  profitFooter,
+  profitTable,
+} from './_shared/profitRanking';
+import {
   buildCombatReport,
   type CombatObjective,
 } from './_shared/combatOptimizer';
 import type { PlanEmployee } from '../../src/services/optimizer/laborOptimizer';
+import { REMOVED_ITEM_CODES } from './_shared/candles';
 
 const COMPANION_BASE = 'https://test-companion.pages.dev';
 const ID_REGEX = /(?:user\/)?([a-f0-9]{24})/i;
@@ -256,6 +264,14 @@ function getOption(interaction: any, name: string): string | null {
   return typeof found?.value === 'string' ? found.value : null;
 }
 
+function getNumberOption(interaction: any, name: string): number | null {
+  const options: any[] = interaction?.data?.options ?? [];
+  const found = options.find((o) => o.name === name);
+  if (found?.value === undefined || found.value === null) return null;
+  const value = Number(found.value);
+  return Number.isFinite(value) ? value : null;
+}
+
 // ─── Market ──────────────────────────────────────────────────────────────────
 
 interface MarketItem {
@@ -313,7 +329,9 @@ async function fetchMarketItems(): Promise<MarketItem[]> {
     if (!res.ok) return [];
     const json: any = await res.json();
     const items = json?.data?.items;
-    return Array.isArray(items) ? (items as MarketItem[]) : [];
+    return Array.isArray(items)
+      ? (items as MarketItem[]).filter((it) => !REMOVED_ITEM_CODES.has(String(it?.itemCode)))
+      : [];
   } catch (e) {
     console.log(`[DISCORD] fetchMarketItems error: ${e}`);
     return [];
@@ -359,7 +377,8 @@ function buildMarketRows(items: MarketItem[]): MarketRow[] {
       const mid = topBid && topAsk ? (topBid + topAsk) / 2 : 0;
       const spreadPct = topBid && topAsk && mid > 0 ? ((topAsk - topBid) / mid) * 100 : null;
       const depthValue = sumBook(it.bookBuy) + sumBook(it.bookSell);
-      const turnover = (Number(it.volume24h) || 0) * price;
+      // volume24h dari candle = omzet (money), jangan dikali price lagi.
+      const turnover = Number(it.volume24h) || 0;
       return {
         code: String(it.itemCode || ''),
         name: itemName(String(it.itemCode || '')),
@@ -444,7 +463,7 @@ async function handleMarket(interaction: any, env: Env): Promise<void> {
           { name: 'Spread', value: row.spreadPct === null ? '—' : `${row.spreadPct.toFixed(2)}%`, inline: true },
           { name: '24h', value: fmtPct(row.change24h), inline: true },
           { name: '7d', value: fmtPct(row.change7d), inline: true },
-          { name: 'Volume 24h', value: nl(row.volume24h), inline: true },
+          { name: 'Omzet 24h', value: money(row.volume24h), inline: true },
           { name: 'Top Bid', value: row.topBid ? `${fmtPrice(row.topBid)} G` : '—', inline: true },
           { name: 'Top Ask', value: row.topAsk ? `${fmtPrice(row.topAsk)} G` : '—', inline: true },
           { name: 'Kedalaman Book', value: `${fmtPrice(row.depthValue)} G`, inline: true },
@@ -832,6 +851,85 @@ async function handleOptimize(interaction: any, env: Env): Promise<void> {
   }
 }
 
+// ─── Profit ranking ───────────────────────────────────────────────────────────
+
+async function handleProfit(interaction: any, env: Env): Promise<void> {
+  const appId = env.DISCORD_APPLICATION_ID;
+  const token = interaction.token;
+
+  try {
+    const rawUser = (getOption(interaction, 'user') || '').trim();
+    if (!rawUser) {
+      await editFollowup(appId, token, { content: 'User wajib diisi.' });
+      return;
+    }
+
+    // getOption() hanya menerima value string; opsi INTEGER Discord bertipe number.
+    const limitValue = (interaction?.data?.options ?? []).find(
+      (o: any) => o.name === 'limit',
+    )?.value;
+    const rawLimit = Number(limitValue ?? 10);
+    const limit = [5, 10, 20].includes(rawLimit) ? rawLimit : 10;
+
+    const report = await buildProfitRanking(COMPANION_BASE, rawUser, limit);
+    if (!report) {
+      await editFollowup(appId, token, {
+        content: `User \`${clip(rawUser, 80)}\` tidak ditemukan atau tidak punya company aktif.`,
+      });
+      return;
+    }
+
+    const table = profitTable(report);
+    const embed = {
+      color: 0x22c55e,
+      title: clip(`Profit/Hari — ${report.username}`, 256),
+      description: `\`\`\`\n${clip(table, 4080)}\n\`\`\``,
+      footer: { text: clip(profitFooter(report), 2048) },
+    };
+    await editFollowup(appId, token, { embeds: [embed] });
+  } catch (e: any) {
+    console.log(`[DISCORD] handleProfit error: ${e?.message || e}`);
+    await editFollowup(appId, token, { content: 'Gagal menghitung profit.' });
+  }
+}
+
+// ─── AE engine-only ranking ───────────────────────────────────────────────────
+
+async function handleAe(interaction: any, env: Env): Promise<void> {
+  const appId = env.DISCORD_APPLICATION_ID;
+  const token = interaction.token;
+
+  try {
+    // getOption() hanya menerima value string; opsi INTEGER Discord bertipe number.
+    const rawLevel = (interaction?.data?.options ?? []).find(
+      (o: any) => o.name === 'level',
+    )?.value;
+    const level = Number(rawLevel);
+    if (!Number.isInteger(level) || level < 1 || level > 7) {
+      await editFollowup(appId, token, { content: 'AE cuma 1–7 KOCAK' });
+      return;
+    }
+
+    const report = await buildEngineRanking(COMPANION_BASE, level);
+    if (!report) {
+      await editFollowup(appId, token, { content: 'Data market tidak tersedia.' });
+      return;
+    }
+
+    const table = profitTable(report, true);
+    const embed = {
+      color: 0x38bdf8,
+      title: clip(`${report.username} — ${Math.round(report.ppPerDay)} PP/hari`, 256),
+      description: `\`\`\`\n${clip(table, 4080)}\n\`\`\``,
+      footer: { text: clip(profitFooter(report), 2048) },
+    };
+    await editFollowup(appId, token, { embeds: [embed] });
+  } catch (e: any) {
+    console.log(`[DISCORD] handleAe error: ${e?.message || e}`);
+    await editFollowup(appId, token, { content: 'Gagal menghitung ranking AE.' });
+  }
+}
+
 async function editFollowup(appId: string, token: string, payload: unknown): Promise<void> {
   const url = `https://discord.com/api/v10/webhooks/${appId}/${token}/messages/@original`;
   const res = await fetch(url, {
@@ -891,6 +989,13 @@ async function handleCombat(interaction: any, env: Env): Promise<void> {
       await editFollowup(appId, token, { content: 'Isi username, ID, atau link WarEra.' });
       return;
     }
+    const rate = getNumberOption(interaction, 'rate') ?? 0.08;
+    if (!Number.isFinite(rate) || rate < 0 || rate > 2) {
+      await editFollowup(appId, token, {
+        content: 'Rate harus angka 0–2 G per 1k damage. Contoh: `rate:0.08`.',
+      });
+      return;
+    }
     const userId = await resolveUserId(raw);
     if (!userId) {
       await editFollowup(appId, token, { content: `User \`${raw.trim()}\` tidak ditemukan.` });
@@ -904,42 +1009,59 @@ async function handleCombat(interaction: any, env: Env): Promise<void> {
       objective === 'dph' ? 'Damage per hit' : objective === 'roi' ? 'Damage per gold' : 'Damage per hari';
 
     await editFollowup(appId, token, {
-      content: `Menghitung build combat **${raw.trim()}** (${goalLabel})…`,
+      content: `Menghitung build combat **${raw.trim()}** (${goalLabel}, rate ${rate})…`,
     });
 
-    const report = await buildCombatReport(COMPANION_BASE, userId, objective);
+    const report = await buildCombatReport(COMPANION_BASE, userId, objective, rate);
     if (!report) {
       await editFollowup(appId, token, { content: 'Profil combat tidak ditemukan.' });
       return;
     }
 
-    const pct = (n: number) => `${(Number(n) || 0).toFixed(1)}%`;
+    const g = (n: number) => (Number(n) || 0).toLocaleString('id-ID', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    const pct = (n: number) => `${(Number(n) || 0).toFixed(0)}%`;
+    const dateLabel = (iso: string | null) => iso
+      ? `${new Date(iso).toLocaleString('id-ID', {
+          timeZone: 'UTC', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false,
+        })} UTC`
+      : '—';
     const current = report.current;
     const recommended = report.recommended;
-    const sim = report.simulation;
-    const skillLines = report.skillChanges.length
-      ? report.skillChanges.slice(0, 6).map((c) => `• ${c.name}: ${c.from} → ${c.to}`)
-      : ['Skill sudah paling pas untuk tujuan ini.'];
+    const eco = report.economy;
+    const curEco = report.currentEconomy;
+
+    const skillLines = report.skillReset.locked
+      ? [
+          `Terkunci s/d **${dateLabel(report.skillReset.availableAt)}** (sisa ${report.skillReset.daysLeft.toFixed(1)} hari)`,
+          `Reset terakhir: ${dateLabel(report.skillReset.lastAt)}`,
+          'Memakai skill profil. Tanpa rekomendasi skill.',
+        ]
+      : report.skillChanges.length
+        ? report.skillChanges.slice(0, 6).map((c) => `• ${c.name}: ${c.from} → ${c.to}`)
+        : ['Bisa reset. Skill sudah paling pas untuk tujuan ini.'];
+
     const gearLines = report.gearSuggestion.length
-      ? report.gearSuggestion.slice(0, 5)
+      ? report.gearSuggestion.slice(0, 6).map((line) => `• ${line}`)
       : ['Gear belum terbaca dari server.'];
 
     const fields = [
       {
         name: 'Build saat ini',
         value: clampField([
-          `• DPH: ${compactId(current.eDPHBurst)} · DPD: ${compactId(current.dPD)}`,
+          `• DPH ${compactId(current.eDPHBurst)} · damage ${compactId(curEco.damage)} / ${curEco.hours}h`,
           `• Hit ${pct(current.precision)} · Crit ${pct(current.critChance)} · Dodge ${pct(current.dodgeRate * 100)}`,
-          `• Biaya/hit: ${current.costPerHit.toFixed(2)} G · damage/G: ${current.damagePerGold.toFixed(2)}`,
+          `• Cost ${g(curEco.totalCost)} G · kredit ${g(curEco.totalRevenue)} G · NET ${curEco.net >= 0 ? '+' : '−'}${g(Math.abs(curEco.net))} G`,
         ].join('\n')),
         inline: false,
       },
       {
-        name: 'Saran skill',
+        name: report.skillReset.locked ? 'Skill terkunci' : 'Saran skill',
         value: clampField([
-          `Target DPH ${compactId(recommended.eDPHBurst)} · DPD ${compactId(recommended.dPD)}`,
           ...skillLines,
-          `Sisa poin: ${report.points.available} dari ${report.points.total}`,
+          `Poin combat: ${report.points.spent}/${report.points.total} · sisa ${report.points.available}`,
         ].join('\n')),
         inline: false,
       },
@@ -947,16 +1069,28 @@ async function handleCombat(interaction: any, env: Env): Promise<void> {
         name: 'Gear disarankan',
         value: clampField([
           ...gearLines,
-          `Estimasi biaya: ${compactId(report.gearCost)} G`,
+          `Biaya gear: ${g(report.gearCost)} G`,
         ].join('\n')),
         inline: false,
       },
       {
-        name: `Simulasi ${sim.hits} hit`,
+        name: `Estimasi ${Math.round(eco.hits)} hit · bar penuh`,
         value: clampField([
-          `• Damage: ${compactId(sim.damage)} · Crit ${pct(sim.critPct)}`,
-          `• Biaya ${compactId(sim.cost)} G · hasil ${compactId(sim.revenue)} G`,
-          `• Net ${sim.net >= 0 ? '+' : '−'}${compactId(Math.abs(sim.net))} G · ROI ${pct(sim.roi)}`,
+          `• ${g(eco.foodUnits)} makan · ammo ${g(eco.ammoCost)} G · pill ${g(eco.pillCost)} G`,
+          `• Damage ${compactId(eco.damage)} · DPH ${compactId(eco.dph)}`,
+          `• Hit ${pct(recommended.precision)} · Crit ${pct(recommended.critChance)} · Crit dmg ${pct(recommended.critDamage)}`,
+          `• Armor ${recommended.armorTotal} · Dodge ${pct(recommended.dodgeRate * 100)} · HP ${recommended.maxHealth} · Loot ${pct(eco.lootRate * 100)}`,
+        ].join('\n')),
+        inline: false,
+      },
+      {
+        name: `Kredit ${report.rate < 1 ? report.rate.toFixed(2) : report.rate}/1k damage`,
+        value: clampField([
+          `• Scrap ${g(eco.scrapUnits)} × ${fmtPrice(eco.scrapPrice)} = ${g(eco.scrapRevenue)} G`,
+          `• Case1 ${g(eco.case1Drops)} × ${fmtPrice(eco.case1Price)} = ${g(eco.case1Drops * eco.case1Price)} G`,
+          `• Case2 ${g(eco.case2Drops)} × ${fmtPrice(eco.case2Price)} = ${g(eco.case2Drops * eco.case2Price)} G`,
+          `• Rate ${report.rate} · ${g(eco.damage / 1000)}/1k = ${g(eco.bountyRevenue)} G`,
+          `• Fixed income ${g(eco.fixedIncome)} G · total kredit ${g(eco.totalRevenue)} G`,
         ].join('\n')),
         inline: false,
       },
@@ -967,13 +1101,12 @@ async function handleCombat(interaction: any, env: Env): Promise<void> {
       title: `Combat Optimizer · ${cleanName(report.username, 32)}`,
       url: `${COMPANION_BASE}/tools/optimizer`,
       description: [
-        `Level ${report.level}${report.prestigeLevel ? ` · Prestige ${report.prestigeLevel}` : ''} · Rank +${report.militaryRankPercent}%`,
-        `Tujuan: **${goalLabel}** · ${report.points.spent}/${report.points.total} poin combat · ${report.points.locked} poin non-combat`,
+        `Level ${report.level}${report.prestigeLevel ? ` · Prestige ${report.prestigeLevel}` : ''} · Rank +${report.militaryRankPercent}% · ${report.rate}/1k`,
+        `Tujuan: **${goalLabel}** · window ${eco.hours}h · bar penuh · pill ON · battle +75%`,
+        `NET **${eco.net >= 0 ? '+' : '−'}${g(Math.abs(eco.net))} G** · ROI ${eco.roi >= 0 ? '+' : '−'}${Math.abs(eco.roi).toFixed(2)}%`,
       ].join('\n'),
       fields,
-      footer: {
-        text: 'Skill & gear publik · bonus strategi/bounty belum dihitung · detail: /tools/optimizer',
-      },
+      footer: { text: 'Expected value · harga live · detail: /tools/optimizer' },
     };
     await editFollowup(appId, token, { embeds: [embed] });
   } catch (e: any) {
@@ -1442,7 +1575,7 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
           { name: 'Spread', value: row.spreadPct === null ? '—' : `${row.spreadPct.toFixed(2)}`, inline: true },
           { name: '24h', value: fmtPct(row.change24h), inline: true },
           { name: '7d', value: fmtPct(row.change7d), inline: true },
-          { name: 'Volume 24h', value: nl(row.volume24h), inline: true },
+          { name: 'Omzet 24h', value: money(row.volume24h), inline: true },
           { name: 'Top Bid', value: row.topBid ? `${fmtPrice(row.topBid)} G` : '—', inline: true },
           { name: 'Top Ask', value: row.topAsk ? `${fmtPrice(row.topAsk)} G` : '—', inline: true },
           { name: 'Kedalaman Book', value: `${fmtPrice(row.depthValue)} G`, inline: true },
@@ -1567,7 +1700,9 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
           name: 'Strategi',
           value: [
             '`/optimize <user>` — optimasi pabrik & rencana mutasi karyawan.',
-            '`/combat <user> [goal]` — saran skill & gear. goal: `harian`, `damage`, `hemat`.',
+            '`/profit <user> [limit]` — item paling profit kalau PP kamu dipindah. limit: 5/10/20.',
+            '`/ae level:6` — ranking 20 item dari engine AE level 1-7 (tanpa user, tanpa upah).',
+            '`/combat user:... rate:0.08 [goal]` — saran skill & gear. rate 0–2 (default 0.08). goal: `harian`, `damage`, `hemat`.',
           ].join('\n'),
           inline: false,
         },
@@ -2133,6 +2268,14 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     }
     if (interaction.data?.name === 'optimize') {
       context.waitUntil(handleOptimize(interaction, env));
+      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+    }
+    if (interaction.data?.name === 'profit') {
+      context.waitUntil(handleProfit(interaction, env));
+      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+    }
+    if (interaction.data?.name === 'ae') {
+      context.waitUntil(handleAe(interaction, env));
       return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
     }
     if (interaction.data?.name === 'combat') {

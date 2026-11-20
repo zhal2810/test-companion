@@ -5,10 +5,11 @@
 // GET /api/tracker/market-overview
 // -> { items: [{ itemCode, price, change24h, change7d, volume24h, spark }], fetchedAt }
 // price dari itemTrading.getPrices; change/volume/spark dari bursa_candles (1H).
+// volume24h = omzet (money) dari candle, BUKAN quantity — jangan dikali price lagi.
 import { callCommunity } from '../_shared/community';
 import { batchApi2, callApi2OrCommunity, getOwnerToken } from '../_shared/api2';
 import { getSupabaseCreds, sbSelect } from '../_shared/supabase';
-import { isValidItemCode } from '../_shared/candles';
+import { isValidItemCode, REMOVED_ITEM_CODES } from '../_shared/candles';
 
 const ALLOWED_ORIGINS = [
   'https://test-companion.pages.dev',
@@ -106,7 +107,9 @@ export const onRequestGet: PagesFunction = async (context) => {
       }
     }
     const priceMap: Record<string, any> = priceJson?.result?.data ?? {};
-    const codes = Object.keys(priceMap).filter(isValidItemCode).sort();
+    const codes = Object.keys(priceMap)
+      .filter((code) => isValidItemCode(code) && !REMOVED_ITEM_CODES.has(code))
+      .sort();
     const priceOf = (code: string): number => {
       const v = priceMap[code] ?? priceMap[code.toLowerCase()];
       return typeof v === 'number' ? v : toNum((v as any)?.price ?? (v as any)?.avg ?? (v as any)?.value);

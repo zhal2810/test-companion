@@ -1,30 +1,40 @@
 import {
   COMBAT_SKILLS,
   DEFAULT_SETTINGS,
-  DEFAULT_SIM_SETTINGS,
   MAX_SKILL_LEVEL,
   MILITARY_RANKS,
   SLOT_LABEL,
   buildGearOptions,
   clampLevel,
+  computeCombatEconomy,
   computeCombatStats,
   emptySkillLevels,
-  generateBuilds,
   maxSkillLevelForPrestige,
-  simulateCombat,
   skillPointCost,
   skillTotalCost,
   sumSkillCost,
   type CombatSettings,
   type CombatSkillKey,
   type CombatStats,
+  type CombatEconomy,
   type GearPiece,
   type GearSlot,
+  type SimSettings,
   type UnitGear,
 } from '../../../src/data/combatConfig';
-import { EMPTY_STRATEGIC_BONUS } from '../../../src/data/strategicResources';
+import {
+  EMPTY_STRATEGIC_BONUS,
+  type StrategicBonus,
+} from '../../../src/data/strategicResources';
 
 export type CombatObjective = 'dph' | 'dpd' | 'roi';
+
+export interface SkillResetStatus {
+  lastAt: string | null;
+  availableAt: string | null;
+  locked: boolean;
+  daysLeft: number;
+}
 
 export interface CombatReport {
   username: string;
@@ -32,6 +42,8 @@ export interface CombatReport {
   level: number;
   prestigeLevel: number;
   militaryRankPercent: number;
+  rate: number;
+  skillReset: SkillResetStatus;
   objective: CombatObjective;
   points: { total: number; spent: number; locked: number; available: number };
   current: CombatStats;
@@ -48,6 +60,8 @@ export interface CombatReport {
     net: number;
     roi: number;
   };
+  economy: CombatEconomy;
+  currentEconomy: CombatEconomy;
 }
 
 async function proc(base: string, name: string, input: Record<string, unknown>): Promise<any | null> {
@@ -78,6 +92,40 @@ function normalizePrices(raw: any): Record<string, number> {
     }
   }
   return prices;
+}
+
+/** Fixed income dari buildOptimization (68.70966472871396 G/hari) untuk window 8h. */
+const FIXED_INCOME_PER_DAY = 68.70966472871396;
+const SKILL_RESET_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
+
+function getStrategicBonus(profile: any): StrategicBonus {
+  const skill = profile?.skills ?? {};
+  const num = (value: unknown) => Math.max(0, Number(value) || 0);
+  return {
+    ...EMPTY_STRATEGIC_BONUS,
+    production: num(skill.production?.strategic),
+    management: num(skill.management?.strategic),
+    energy: num(skill.energy?.strategic),
+    precision: num(skill.precision?.strategic),
+    health: num(skill.health?.strategic),
+    lootChance: num(skill.lootChance?.strategic),
+  };
+}
+
+function getSkillResetStatus(profile: any, now = Date.now()): SkillResetStatus {
+  const raw = profile?.dates?.lastSkillsResetAt ?? profile?.lastSkillsResetAt;
+  const ts = typeof raw === 'string' ? Date.parse(raw) : NaN;
+  if (!Number.isFinite(ts)) {
+    return { lastAt: null, availableAt: null, locked: false, daysLeft: 0 };
+  }
+  const availableTs = ts + SKILL_RESET_COOLDOWN_MS;
+  const locked = now < availableTs;
+  return {
+    lastAt: new Date(ts).toISOString(),
+    availableAt: new Date(availableTs).toISOString(),
+    locked,
+    daysLeft: locked ? (availableTs - now) / (24 * 60 * 60 * 1000) : 0,
+  };
 }
 
 function getMilitaryRankPercent(profile: any): number {
@@ -173,10 +221,65 @@ function recommendSkills(opts: {
   return next;
 }
 
+function searchGearBuild(opts: {
+  skillLevels: Record<CombatSkillKey, number>;
+  gearOptions: Record<GearSlot, GearPiece[]>;
+  settings: CombatSettings;
+  simSettings: SimSettings;
+  fixedIncome: number;
+  objective: CombatObjective;
+}): { gear: UnitGear; stats: CombatStats; economy: CombatEconomy } | null {
+  const slots: GearSlot[] = ['weapon', 'helmet', 'chest', 'pants', 'boots', 'gloves', 'ammo', 'food'];
+  const optionsBySlot = slots.map((slot) => opts.gearOptions[slot] ?? []);
+  const gear: UnitGear = {};
+  let best: { gear: UnitGear; stats: CombatStats; economy: CombatEconomy } | null = null;
+
+  const score = (stats: CombatStats, economy: CombatEconomy): number => {
+    if (opts.objective === 'dph') return stats.eDPHBurst;
+    if (opts.objective === 'roi') return economy.roi;
+    return stats.dPD;
+  };
+
+  const recurse = (idx: number): void => {
+    if (idx === slots.length) {
+      if (!gear.weapon) return;
+      const stats = computeCombatStats(opts.skillLevels, gear, opts.settings);
+      const economy = computeCombatEconomy(
+        stats,
+        gear,
+        opts.simSettings,
+        opts.settings,
+        opts.skillLevels.lootChance ?? 0,
+        opts.fixedIncome,
+      );
+      // Firearm tanpa ammo sudah invalid di computeCombatStats; ini jaga-jaga net.
+      if (economy.net < 0) return;
+      if (!best || score(stats, economy) > score(best.stats, best.economy)) {
+        best = { gear: { ...gear }, stats, economy };
+      }
+      return;
+    }
+    const slot = slots[idx];
+    if (slot === 'ammo' && (!gear.weapon || gear.weapon.code === 'knife')) {
+      recurse(idx + 1);
+      return;
+    }
+    for (const piece of optionsBySlot[idx]) {
+      gear[slot] = piece;
+      recurse(idx + 1);
+    }
+    delete gear[slot];
+  };
+
+  recurse(0);
+  return best;
+}
+
 export async function buildCombatReport(
   base: string,
   userId: string,
   objective: CombatObjective = 'dpd',
+  rate = 0.08,
 ): Promise<CombatReport | null> {
   const [profile, equipment, pricesRaw] = await Promise.all([
     proc(base, 'user.getUserById', { userId }),
@@ -209,57 +312,68 @@ export async function buildCombatReport(
     0,
   );
 
+  const gearOptions = buildGearOptions(prices);
   const gear = parseGear(equipment ?? profile.equipment, prices);
+  // Makanan tidak disimpan di equipment API; default steak (bar penuh).
+  if (!gear.food) {
+    gear.food = gearOptions.food.find((p) => p.code === 'steak') ?? gearOptions.food[0];
+  }
   const militaryRankPercent = getMilitaryRankPercent(profile);
+  const skillReset = getSkillResetStatus(profile);
   const settings: CombatSettings = {
     ...DEFAULT_SETTINGS,
     militaryRankPercent,
     prestigeLevel,
-    strategicBonus: { ...EMPTY_STRATEGIC_BONUS },
+    bountyPer1000: rate,
+    strategicBonus: getStrategicBonus(profile),
   };
 
   const current = computeCombatStats(skillLevels, gear, settings);
-  const recommendedLevels = recommendSkills({
-    current: skillLevels,
-    playerLevel,
-    lockedPoints,
-    gear,
-    settings,
-    objective,
-  });
+  // Cooldown respec 7 hari: saat masih locked, pakai skill profil apa adanya.
+  const recommendedLevels = skillReset.locked
+    ? skillLevels
+    : recommendSkills({
+        current: skillLevels,
+        playerLevel,
+        lockedPoints,
+        gear,
+        settings,
+        objective,
+      });
   const recommended = computeCombatStats(recommendedLevels, gear, settings);
 
-  const builds = generateBuilds({
-    skillLevels: recommendedLevels,
-    gearOptions: buildGearOptions(prices),
-    objective,
+  const simSettings: SimSettings = {
+    numHits: Math.max(1, Math.round(current.hitsPerDay)),
+    bountyPer1000: rate,
+    case1Price: prices.case1 || 3.92,
+    case2Price: prices.case2 || 25.9,
+    scrapPrice: prices.scraps || 0.2554,
+    steelPrice: prices.steel || 0.5,
+    scrapConsumedPrice: 0.15,
+  };
+  const fixedIncome = FIXED_INCOME_PER_DAY * (settings.hoursPerDay / 24);
+  const currentEconomy = computeCombatEconomy(
+    current,
+    gear,
+    simSettings,
     settings,
-    budget: 0,
-    maxRarity: 'mythic',
-    topKPerSlot: 2,
-    maxResults: 1,
-    requireWeapon: true,
+    skillLevels.lootChance,
+    fixedIncome,
+  );
+  const best = searchGearBuild({
+    skillLevels: recommendedLevels,
+    gearOptions,
+    settings,
+    simSettings,
+    fixedIncome,
+    objective,
   });
-  const best = builds[0] ?? null;
   const gearSuggestion = best
     ? Object.entries(best.gear).map(
         ([slot, piece]) => `${SLOT_LABEL[slot as GearSlot] ?? slot}: ${piece?.name ?? piece?.code ?? '?'}`,
       )
     : [];
-
-  const sim = simulateCombat(
-    best?.stats ?? recommended,
-    best?.gear ?? gear,
-    {
-      ...DEFAULT_SIM_SETTINGS,
-      case1Price: prices.case1 ?? DEFAULT_SIM_SETTINGS.case1Price,
-      case2Price: prices.case2 ?? DEFAULT_SIM_SETTINGS.case2Price,
-      scrapPrice: prices.scraps ?? DEFAULT_SIM_SETTINGS.scrapPrice,
-      steelPrice: prices.steel ?? DEFAULT_SIM_SETTINGS.steelPrice,
-    },
-    settings,
-    recommendedLevels.lootChance,
-  );
+  const economy = best?.economy ?? currentEconomy;
 
   const totalPoints = Math.max(0, Math.round(playerLevel * 4));
   const spent = sumSkillCost(skillLevels, maxLevel);
@@ -278,6 +392,8 @@ export async function buildCombatReport(
     level: playerLevel,
     prestigeLevel,
     militaryRankPercent,
+    rate,
+    skillReset,
     objective,
     points: {
       total: totalPoints,
@@ -289,15 +405,17 @@ export async function buildCombatReport(
     recommended,
     skillChanges,
     gearSuggestion,
-    gearCost: best?.cost ?? 0,
+    gearCost: best?.stats.buildCost ?? 0,
     simulation: {
-      hits: sim.totalHits,
-      damage: sim.totalDamage,
-      critPct: sim.critPct,
-      cost: sim.costs.total,
-      revenue: sim.revenue.total,
-      net: sim.netProfit,
-      roi: sim.roi,
+      hits: economy.hits,
+      damage: economy.damage,
+      critPct: recommended.critChance,
+      cost: economy.totalCost,
+      revenue: economy.totalRevenue,
+      net: economy.net,
+      roi: economy.roi,
     },
+    economy,
+    currentEconomy,
   };
 }

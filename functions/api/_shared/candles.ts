@@ -84,6 +84,10 @@ export const BURSA_ITEMS_FALLBACK = [
   'oil', 'paper', 'petroleum', 'scraps', 'steel', 'steak', 'wood',
 ];
 
+// Item yang sudah dihapus dari game. API getPrices masih mengembalikannya,
+// jadi harus difilter di semua jalur baca.
+export const REMOVED_ITEM_CODES = new Set(['woodenCase']);
+
 export function isValidItemCode(v: string): boolean {
   return /^[a-zA-Z0-9]{1,32}$/.test(v);
 }

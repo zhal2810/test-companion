@@ -373,7 +373,9 @@ export interface CombatSettings {
   tournamentAttackPoints: number;
   /** Total battle bonus dalam persen (multiplicative, cap +95). */
   battleBonusPercent: number;
-  /** Window simulasi regen per hari (default 24; 8 = window pill). */
+  /** Harga pil/cocain per window (market live: 35.15 G). */
+  pillPrice: number;
+  /** Window simulasi regen per hari (default 8; 8 = window pill). */
   hoursPerDay: number;
   /** Level prestige user: tiap level menambah batas maksimal skill. */
   prestigeLevel: number;
@@ -384,16 +386,17 @@ export interface CombatSettings {
 export const DEFAULT_SETTINGS: CombatSettings = {
   militaryRankPercent: 0,
   ammoPerHit: 1,
-  bountyPer1000: 0,
+  bountyPer1000: 0.08,
   pillEnabled: true,
+  pillPrice: 35.15,
   regenPerHourPercent: REGEN_PER_HOUR_PERCENT,
   healthCostPerHit: BASE_HEALTH_COST_PER_HIT,
   armorDenom: 40,
   dodgeDenom: 40,
   dmgReductionCap: 0.9,
   tournamentAttackPoints: 0,
-  battleBonusPercent: 0,
-  hoursPerDay: 24,
+  battleBonusPercent: 75,
+  hoursPerDay: 8,
   prestigeLevel: 0,
   strategicBonus: { ...EMPTY_STRATEGIC_BONUS },
 };
@@ -571,13 +574,15 @@ export function computeCombatStats(
   // eDPH = attack * (0.5 + 0.5*P + P*C*critDmg)
   const eDPHBurst = critProb * attackBurst * critMult + normalProb * attackBurst + missProb * (attackBurst / 2);
 
-  // Sustain — window regen default 24 jam (8 jam = window pill).
+  // Sustain — bar dianggap PENUH di awal window, lalu dapat regen selama window.
+  // 8h + 10%/jam -> multiplier 1 + 0.8 = 1.8 (HP dan hunger).
   const regenHours = Math.max(0, Math.min(24, settings.hoursPerDay ?? 24));
   const regenRate = settings.regenPerHourPercent / 100; // 0.10
-  const passiveHealthPerDay = maxHealth * regenRate * regenHours;
+  const fullBarMultiplier = 1 + regenHours * regenRate;
+  const passiveHealthPerDay = maxHealth * fullBarMultiplier;
   const foodHealPct = gear.food?.healPercent ?? 0;
   const foodBonus = (foodHealPct / 100) * maxHealth;
-  const foodRegenPerDay = gear.food ? maxHunger * regenRate * regenHours * foodBonus : 0;
+  const foodRegenPerDay = gear.food ? maxHunger * fullBarMultiplier * foodBonus : 0;
   const totalHealthPerDay = passiveHealthPerDay + foodRegenPerDay;
   const hitsPerDay = totalHealthPerDay / Math.max(1e-6, expectedHealthPerHit);
 
@@ -598,14 +603,12 @@ export function computeCombatStats(
   const ammoCostPerHit = gear.ammo ? (gear.ammo.price ?? 0) * settings.ammoPerHit : 0;
   const ammoCostPerDay = ammoCostPerHit * hitsPerDay;
 
-  // Food cost: price × hungerLevel × dayMultiplier (pill reduces multiplier)
-  const dayMultiplier = hasPill ? 1.8 : 2.4;
-  const foodCostPerDay = gear.food ? gear.food.price * maxHunger * dayMultiplier : 0;
+  // Food cost: price × (bar hunger penuh + regen window)
+  const foodCostPerDay = gear.food ? gear.food.price * maxHunger * fullBarMultiplier : 0;
   const foodCostPerHit = hitsPerDay > 0 ? foodCostPerDay / hitsPerDay : 0;
 
-  // Pill cost: flat price per day (36cc)
-  const PILL_PRICE = 36;
-  const pillCostPerDay = hasPill ? PILL_PRICE : 0;
+  // Pill cost: flat price per window
+  const pillCostPerDay = hasPill ? Math.max(0, settings.pillPrice ?? 35.15) : 0;
   const pillCostPerHit = hitsPerDay > 0 ? pillCostPerDay / hitsPerDay : 0;
 
   // Gear wear cost: weapon decay = price/100 × hits, armor decay = price/100 × hits × (1-dodge/(dodge+40))
@@ -1033,15 +1036,15 @@ export function simulateCombat(
      (gear.gloves ? gear.gloves.price : 0)) / 100 * armorDecayMult;
   const ammoCostPerHit = gear.ammo ? gear.ammo.price * combatSettings.ammoPerHit : 0;
 
-  // Food cost: harga × hunger regen per window (10%/jam, tidak terpengaruh pill).
+  // Food cost: bar hunger penuh + regen window.
   const hasPill = combatSettings.pillEnabled;
-  const dayMultiplier = Math.max(0, Math.min(1, (combatSettings.hoursPerDay ?? 24) / 24));
-  const foodCostPerDay = gear.food ? gear.food.price * stats.maxHunger * dayMultiplier : 0;
+  const regenHours = Math.max(0, Math.min(24, combatSettings.hoursPerDay ?? 24));
+  const fullBarMultiplier = 1 + regenHours * (combatSettings.regenPerHourPercent / 100);
+  const foodCostPerDay = gear.food ? gear.food.price * stats.maxHunger * fullBarMultiplier : 0;
   const foodCostPerHit = stats.hitsPerDay > 0 ? foodCostPerDay / stats.hitsPerDay : 0;
 
-  // Pill cost: flat price per day (36cc)
-  const PILL_PRICE = 36;
-  const pillCostPerDay = hasPill ? PILL_PRICE : 0;
+  // Pill cost: flat price per window
+  const pillCostPerDay = hasPill ? Math.max(0, combatSettings.pillPrice ?? 36) : 0;
   const pillCostPerHit = stats.hitsPerDay > 0 ? pillCostPerDay / stats.hitsPerDay : 0;
 
   const weaponTotal = weaponCostPerHit * N;
@@ -1058,9 +1061,16 @@ export function simulateCombat(
     (combatSettings.strategicBonus?.lootChance ?? 0);
   const lootRate = Math.min(0.25, 0.05 + 0.02 * lootChanceLevel + lootBonusPercent / 100);
   const successfulHitsForLoot = successfulHits;
-  const case1Drops = Math.round(lootRate * successfulHitsForLoot);
-  const case2Drops = Math.round((lootRate / 100) * successfulHitsForLoot);
-  const scrapDrops = Math.round(lootRate * 5 * successfulHitsForLoot);
+  const case1Drops = lootRate * successfulHitsForLoot;
+  const case2Drops = (lootRate / 100) * successfulHitsForLoot;
+  // Scrap berasal dari durability gear yang terpakai, bukan dari loot rate.
+  const qWeaponSim = Math.max(0.01, Math.round(N) / 100);
+  const qArmorSim = Math.max(0.01, Math.round(N * armorDecayMult) / 100);
+  const armorScrapSim =
+    scrapForPiece(gear.helmet) + scrapForPiece(gear.chest) + scrapForPiece(gear.pants) +
+    scrapForPiece(gear.boots) + scrapForPiece(gear.gloves);
+  const scrapDrops =
+    (scrapForPiece(gear.weapon) / 3) * qWeaponSim + (armorScrapSim / 3) * qArmorSim;
 
   const case1Revenue = case1Drops * simSettings.case1Price;
   const case2Revenue = case2Drops * simSettings.case2Price;
@@ -1118,5 +1128,136 @@ export function simulateCombat(
     costPer1kDmg: Math.round(costPer1kDmg * 1000) / 1000,
     netProfit: Math.round(netProfit * 1000) / 1000,
     roi: Math.round(roi * 10) / 10,
+  };
+}
+
+// ============================================================================
+// Ekonomi deterministik (expected value) — dipakai embed Discord & gear search.
+// ============================================================================
+
+/** Scrap per durability penuh: 6 × 3^(tier-1). */
+export const SCRAP_BY_RARITY: Record<string, number> = {
+  common: 6,
+  uncommon: 18,
+  rare: 54,
+  epic: 162,
+  legendary: 486,
+  mythic: 1458,
+};
+
+function scrapForPiece(piece?: GearPiece): number {
+  if (!piece) return 0;
+  return SCRAP_BY_RARITY[piece.rarity] ?? 6;
+}
+
+export interface CombatEconomy {
+  hours: number;
+  hits: number;
+  landedHits: number;
+  damage: number;
+  dph: number;
+  gearCost: number;
+  wearCost: number;
+  ammoCost: number;
+  foodCost: number;
+  pillCost: number;
+  totalCost: number;
+  foodUnits: number;
+  lootRate: number;
+  scrapUnits: number;
+  scrapPrice: number;
+  scrapRevenue: number;
+  case1Drops: number;
+  case1Price: number;
+  case2Drops: number;
+  case2Price: number;
+  caseRevenue: number;
+  bountyRevenue: number;
+  fixedIncome: number;
+  totalRevenue: number;
+  net: number;
+  roi: number;
+}
+
+export function computeCombatEconomy(
+  stats: CombatStats,
+  gear: UnitGear,
+  simSettings: SimSettings,
+  combatSettings: CombatSettings,
+  lootChanceLevel: number,
+  fixedIncome = 0,
+): CombatEconomy {
+  const hours = Math.max(0, Math.min(24, combatSettings.hoursPerDay ?? 24));
+  const hits = Math.max(0, stats.hitsPerDay);
+  const landedHits = hits * Math.min(1, stats.precision / 100);
+  const dph = stats.eDPHBurst;
+  const damage = hits * dph;
+
+  const armorMultiplier = 1 - stats.dodgeRate;
+  const weaponCost = gear.weapon ? (gear.weapon.price / 100) * hits : 0;
+  const armorPrice =
+    (gear.helmet?.price ?? 0) +
+    (gear.chest?.price ?? 0) +
+    (gear.pants?.price ?? 0) +
+    (gear.boots?.price ?? 0) +
+    (gear.gloves?.price ?? 0);
+  const armorCost = (armorPrice / 100) * hits * armorMultiplier;
+  const ammoCost = gear.ammo ? gear.ammo.price * combatSettings.ammoPerHit * hits : 0;
+
+  const regenHours = Math.max(0, Math.min(24, combatSettings.hoursPerDay ?? 24));
+  const fullBarMultiplier = 1 + regenHours * (combatSettings.regenPerHourPercent / 100);
+  const foodUnits = gear.food ? stats.maxHunger * fullBarMultiplier : 0;
+  const foodCost = gear.food ? gear.food.price * foodUnits : 0;
+  const pillCost = combatSettings.pillEnabled ? Math.max(0, combatSettings.pillPrice ?? 35.15) : 0;
+  const totalCost = weaponCost + armorCost + ammoCost + foodCost + pillCost;
+
+  const qWeapon = Math.max(0.01, Math.round(hits) / 100);
+  const qArmor = Math.max(0.01, Math.round(hits * armorMultiplier) / 100);
+  const armorScrap =
+    scrapForPiece(gear.helmet) + scrapForPiece(gear.chest) + scrapForPiece(gear.pants) +
+    scrapForPiece(gear.boots) + scrapForPiece(gear.gloves);
+  const scrapUnits =
+    (scrapForPiece(gear.weapon) / 3) * qWeapon + (armorScrap / 3) * qArmor;
+  const scrapRevenue = scrapUnits * simSettings.scrapPrice;
+
+  const lootRate = Math.min(
+    0.25,
+    0.05 + 0.02 * lootChanceLevel + (combatSettings.strategicBonus?.lootChance ?? 0) / 100,
+  );
+  const case1Drops = landedHits * lootRate;
+  const case2Drops = landedHits * (lootRate / 100);
+  const caseRevenue =
+    case1Drops * simSettings.case1Price + case2Drops * simSettings.case2Price;
+  const bountyRevenue = (simSettings.bountyPer1000 * damage) / 1000;
+  const totalRevenue = scrapRevenue + caseRevenue + bountyRevenue + fixedIncome;
+  const net = totalRevenue - totalCost;
+
+  return {
+    hours,
+    hits,
+    landedHits,
+    damage,
+    dph,
+    gearCost: stats.buildCost,
+    wearCost: weaponCost + armorCost,
+    ammoCost,
+    foodCost,
+    pillCost,
+    totalCost,
+    foodUnits,
+    lootRate,
+    scrapUnits,
+    scrapPrice: simSettings.scrapPrice,
+    scrapRevenue,
+    case1Drops,
+    case1Price: simSettings.case1Price,
+    case2Drops,
+    case2Price: simSettings.case2Price,
+    caseRevenue,
+    bountyRevenue,
+    fixedIncome,
+    totalRevenue,
+    net,
+    roi: totalCost > 0 ? (net / totalCost) * 100 : 0,
   };
 }

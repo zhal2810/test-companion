@@ -113,6 +113,41 @@ const commands = [
     ],
   },
   {
+    name: 'profit',
+    description: 'Item paling profitable kalau PP kamu dipindah (profit/hari)',
+    options: [
+      {
+        type: 3, // STRING
+        name: 'user',
+        description: 'Username, ID user, atau link app.warera.io/user/...',
+        required: true,
+      },
+      {
+        type: 4, // INTEGER
+        name: 'limit',
+        description: 'Jumlah item: 5 / 10 / 20 (default 10)',
+        required: false,
+        choices: [
+          { name: '5', value: 5 },
+          { name: '10', value: 10 },
+          { name: '20', value: 20 },
+        ],
+      },
+    ],
+  },
+  {
+    name: 'ae',
+    description: 'Ranking 20 item produksi dari engine AE level 1-7 (tanpa user, tanpa upah)',
+    options: [
+      {
+        type: 4, // INTEGER
+        name: 'level',
+        description: 'Level AE 1-7, ketik manual (1 = 24 PP/hari)',
+        required: true,
+      },
+    ],
+  },
+  {
     name: 'combat',
     description: 'Saran skill & gear unit tempur: damage/hari, per hit, atau hemat gold',
     options: [
@@ -132,6 +167,14 @@ const commands = [
           { name: 'Damage per hit', value: 'damage' },
           { name: 'Paling hemat gold', value: 'hemat' },
         ],
+      },
+      {
+        type: 10, // NUMBER
+        name: 'rate',
+        description: 'Bounty G per 1k damage (default 0.08, max 2)',
+        required: false,
+        min_value: 0,
+        max_value: 2,
       },
     ],
   },

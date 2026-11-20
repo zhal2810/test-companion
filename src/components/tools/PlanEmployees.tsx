@@ -19,7 +19,7 @@ export default function PlanEmployees({ employees }: PlanEmployeesProps) {
   if (employees.length === 0) {
     return (
       <div className="bg-[#10121A] border border-slate-800/50 rounded-xl p-8 text-center text-xs text-slate-500">
-        Roster karyawan belum terbaca. Pastikan token API milik akun ini.
+        Belum ada hasil. Jalankan optimizer untuk melihat rencana.
       </div>
     );
   }

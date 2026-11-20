@@ -627,7 +627,7 @@ async function startServer() {
     price: number;
     change24h: number | null;
     change7d: number | null;
-    volume24h: number;
+    volume24h: number; // omzet (money), bukan quantity
     spark: number[];
   }
 
@@ -667,7 +667,7 @@ async function startServer() {
         price: last.avg,
         change24h: prev ? change(prev.avg) : null,
         change7d: change(base7.avg),
-        volume24h: last.qty,
+        volume24h: last.qty * last.avg, // samakan dengan candle: omzet (money), bukan quantity
         spark: points.slice(-24).map((point) => point.avg),
       });
     }
