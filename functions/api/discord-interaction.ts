@@ -986,7 +986,6 @@ const ITEM_CHOICES: { code: string; name: string }[] = [
   'ammo', 'bread', 'case1', 'case2', 'coca', 'cocain', 'concrete', 'cookedFish',
   'fish', 'grain', 'heavyAmmo', 'iron', 'lead', 'lightAmmo', 'limestone',
   'livestock', 'oil', 'paper', 'petroleum', 'scraps', 'steak', 'steel', 'wood',
-  'woodenCase',
 ].map((code) => ({ code, name: itemName(code) }));
 
 interface Candle {

@@ -240,7 +240,7 @@ def process_item_deep(item, depth_hours, settle_s=0, max_loops=60):
 ALL_ITEMS = [
     "ammo", "bread", "case1", "case2", "coca", "cocain", "concrete", "cookedFish",
     "fish", "grain", "heavyAmmo", "iron", "lead", "lightAmmo", "limestone", "livestock",
-    "oil", "paper", "petroleum", "scraps", "steel", "steak", "wood", "woodenCase",
+    "oil", "paper", "petroleum", "scraps", "steel", "steak", "wood",
 ]
 
 

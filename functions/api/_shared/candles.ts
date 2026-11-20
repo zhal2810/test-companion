@@ -81,7 +81,7 @@ export function mergeTxIntoRow(
 export const BURSA_ITEMS_FALLBACK = [
   'ammo', 'bread', 'case1', 'case2', 'coca', 'cocain', 'concrete', 'cookedFish',
   'fish', 'grain', 'heavyAmmo', 'iron', 'lead', 'lightAmmo', 'limestone', 'livestock',
-  'oil', 'paper', 'petroleum', 'scraps', 'steel', 'steak', 'wood', 'woodenCase',
+  'oil', 'paper', 'petroleum', 'scraps', 'steel', 'steak', 'wood',
 ];
 
 export function isValidItemCode(v: string): boolean {

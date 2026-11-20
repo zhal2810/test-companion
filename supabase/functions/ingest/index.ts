@@ -26,7 +26,7 @@ const RECONCILE_LIMIT = 200;
 const BURSA_ITEMS = [
   'ammo', 'bread', 'case1', 'case2', 'coca', 'cocain', 'concrete', 'cookedFish',
   'fish', 'grain', 'heavyAmmo', 'iron', 'lead', 'lightAmmo', 'limestone', 'livestock',
-  'oil', 'paper', 'petroleum', 'scraps', 'steel', 'steak', 'wood', 'woodenCase',
+  'oil', 'paper', 'petroleum', 'scraps', 'steel', 'steak', 'wood',
 ];
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
