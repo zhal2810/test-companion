@@ -1050,21 +1050,29 @@ function buildCombatPageEmbed(data: CombatPageData, index: number): any {
   const pageTag = data.selection.mode === 'all'
     ? `#${index + 1}/${total}`
     : `RATE · ${data.totalCandidates} kandidat`;
+  const variantTag = build.variant === 'smallest'
+    ? ' · DPD terkecil'
+    : build.variant === 'largest'
+      ? ' · DPD terbesar'
+      : build.variant === 'transition'
+        ? ' · transisi +/−'
+        : '';
   const rateLabel = data.rateAuto
     ? `Rate auto ${combatRate(data.rate)}/1k`
     : `Rate ${combatRate(data.rate)}/1k`;
 
   return {
     color: 0xa78bfa,
-    title: `Combat Build · ${pageTag} · ${cleanName(data.username, 32)}${goldTag}`,
+    title: `Combat Build · ${pageTag}${variantTag} · ${cleanName(data.username, 32)}${goldTag}`,
     url: `${COMPANION_BASE}/tools/optimizer`,
     description: [
       `Lv ${data.level}${data.prestigeLevel ? ` · Prestige ${data.prestigeLevel}` : ''} · Rank +${data.militaryRankPercent}% · ${rateLabel}`,
       `Goal **Soldier** · window ${build.hours}h · bar penuh · pill ON · battle +75%`,
       data.selection.mode === 'all'
-        ? 'Sorted by damage · DPD tertinggi → terendah'
+        ? `3 build pilihan dari ${data.totalCandidates} kandidat · DPD terkecil · DPD terbesar · transisi netCost +/−`
         : `Satu build terbaik · netCost negatif terbesar dari ${data.totalCandidates} kandidat`,
       `Reset skill: ${reset}`,
+      ...(data.warnings.length ? [`Catatan: ${data.warnings.join(' · ')}`] : []),
     ].join('\n'),
     fields: [
       {
@@ -1090,6 +1098,23 @@ function buildCombatPageEmbed(data: CombatPageData, index: number): any {
         inline: false,
       },
       {
+        name: 'Cost breakdown',
+        value: clampField([
+          `• ammo ${combatGold(build.economy.breakdown.ammo)} G · food ${combatGold(build.economy.breakdown.food)} G`,
+          `• pill ${combatGold(build.economy.breakdown.pill)} G · wear ${combatGold(build.economy.breakdown.gear)} G`,
+        ].join('\n')),
+        inline: false,
+      },
+      {
+        name: 'Income breakdown',
+        value: clampField([
+          `• case ${combatGold(build.economy.breakdown.cases)} G · red case ${combatGold(build.economy.breakdown.redCases)} G · scrap ${combatGold(build.economy.breakdown.scrap)} G`,
+          `• battle loot ${combatGold(build.economy.breakdown.battleLoot)} G · rate bounty ${combatGold(build.economy.breakdown.rate)} G`,
+          `• company ${combatGold(build.economy.breakdown.companies)} G · manager work ${combatGold(build.economy.breakdown.managerWork)} G · self-work ${combatGold(build.economy.breakdown.selfWork)} G`,
+        ].join('\n')),
+        inline: false,
+      },
+      {
         name: 'Poin',
         value: clampField([
           `• SP ${data.budget.spent}/${data.budget.total} terpakai · sisa ${data.budget.available}`,
@@ -1106,33 +1131,6 @@ function buildCombatPageEmbed(data: CombatPageData, index: number): any {
     ],
     footer: { text: 'Soldier · engine /tools/optimizer · harga live' },
   };
-}
-
-function buildCombatDetailText(data: CombatPageData, index: number): string {
-  const build = data.builds[index];
-  const b = build.economy.breakdown;
-  const goldTag = build.gold ? ' · GOLD' : '';
-  const changes = combatSkillLines(data, build);
-  return [
-    `BUILD #${index + 1}/${data.builds.length} · SOLDIER${goldTag}`,
-    `Rate ${data.rateAuto ? 'auto' : 'override'} ${combatRate(data.rate)}/1k · netCost ${build.money.netCostPer1k >= 0 ? '+' : '−'}${combatGold(Math.abs(build.money.netCostPer1k))}/1k`,
-    `DPD ${compactId(build.stats.dPD)} · DPH ${compactId(build.stats.eDPHBurst)} · NET ${build.money.net >= 0 ? '+' : '−'}${combatGold(Math.abs(build.money.net))} G · ROI ${build.money.roi >= 0 ? '+' : '−'}${Math.abs(build.money.roi).toFixed(2)}%`,
-    '',
-    'Skill berubah:',
-    ...changes.map((line) => line.replace(/\*\*/g, '')),
-    '',
-    `Gear: ${build.gearLines.map((line) => line.split(': ').slice(1).join(': ')).join(' + ') || '—'}`,
-    '',
-    'Cost:',
-    `• ammo ${combatGold(b.ammo)} G · food ${combatGold(b.food)} G`,
-    `• pill ${combatGold(b.pill)} G · wear ${combatGold(b.gear)} G`,
-    '',
-    'Income:',
-    `• case ${combatGold(b.cases)} G · red case ${combatGold(b.redCases)} G · scrap ${combatGold(b.scrap)} G`,
-    `• battle loot ${combatGold(b.battleLoot)} G · rate bounty ${combatGold(b.rate)} G`,
-    `• company ${combatGold(b.companies)} G · manager work ${combatGold(b.managerWork)} G · self-work ${combatGold(b.selfWork)} G`,
-    ...(data.warnings.length ? ['', `Catatan: ${data.warnings.join(' · ')}`] : []),
-  ].join('\n').slice(0, 1900);
 }
 
 function combatPageComponents(
@@ -1171,8 +1169,11 @@ async function editCombatPage(
   index: number,
   rateX1000: number,
 ): Promise<void> {
+  const pageLine = data.selection.mode === 'all'
+    ? `Halaman ${index + 1}/${data.builds.length} · gunakan Prev/Next`
+    : `Build terpilih · rate ${combatRate(data.rate)}/1k`;
   await editFollowup(appId, token, {
-    content: buildCombatDetailText(data, index),
+    content: pageLine,
     embeds: [buildCombatPageEmbed(data, index)],
     components: data.selection.mode === 'all'
       ? combatPageComponents(data.userId, rateX1000, index, data.builds.length)

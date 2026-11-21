@@ -74,6 +74,8 @@ export interface CombatMoney {
 }
 
 export interface CombatBuildView {
+  key: string;
+  variant?: 'smallest' | 'largest' | 'transition';
   hours: number;
   gear: UnitGear;
   gearLines: string[];
@@ -437,6 +439,7 @@ function toBuildView(
   const stats = computeCombatStats(effectiveLevels(build.plan), build.gear, settings);
   const economy = economyFor(buildCtx, build.plan, build.gear, stats, 'combat');
   return {
+    key: build.key,
     hours: settings.hoursPerDay,
     gear: build.gear,
     gearLines: gearLines(build.gear),
@@ -616,6 +619,31 @@ async function loadInput(base: string, userId: string): Promise<CombatInput | nu
   return data;
 }
 
+function pickTransition(builds: CombatBuildView[]): CombatBuildView | undefined {
+  if (builds.length === 0) return undefined;
+  const sorted = [...builds].sort(
+    (a, b) => a.money.netCostPer1k - b.money.netCostPer1k,
+  );
+  let best = sorted[0];
+  let bestAbs = Math.abs(best.money.netCostPer1k);
+  for (let i = 1; i < sorted.length; i += 1) {
+    const prev = sorted[i - 1];
+    const cur = sorted[i];
+    const crosses = (prev.money.netCostPer1k < 0 && cur.money.netCostPer1k >= 0)
+      || (prev.money.netCostPer1k <= 0 && cur.money.netCostPer1k > 0);
+    if (!crosses) continue;
+    const pick = Math.abs(prev.money.netCostPer1k) <= Math.abs(cur.money.netCostPer1k)
+      ? prev
+      : cur;
+    const pickAbs = Math.abs(pick.money.netCostPer1k);
+    if (pickAbs < bestAbs) {
+      best = pick;
+      bestAbs = pickAbs;
+    }
+  }
+  return best;
+}
+
 function pickByNetCost(builds: CombatBuildView[]): CombatBuildView {
   const negatives = builds.filter((build) => build.money.netCostPer1k < 0);
   const preferNegative = negatives.length > 0;
@@ -655,10 +683,24 @@ export async function buildCombatCandidateList(
   builds.sort((a, b) => b.stats.dPD - a.stats.dPD);
   const totalCandidates = builds.length;
 
-  let mode: CombatSelection['mode'] = 'all';
-  if (!rateAuto && rate > 0 && builds.length > 0) {
+  const mode: CombatSelection['mode'] = rateAuto ? 'all' : 'single';
+  if (rateAuto && builds.length > 0) {
+    const smallest = builds[builds.length - 1];
+    const largest = builds[0];
+    const transition = pickTransition(builds);
+    const picked: CombatBuildView[] = [];
+    const candidates: [CombatBuildView | undefined, CombatBuildView['variant']][] = [
+      [smallest, 'smallest'],
+      [largest, 'largest'],
+      [transition, 'transition'],
+    ];
+    for (const [build, variant] of candidates) {
+      if (!build || picked.some((item) => item.key === build.key)) continue;
+      picked.push({ ...build, variant });
+    }
+    builds = picked;
+  } else if (!rateAuto && rate > 0 && builds.length > 0) {
     builds = [pickByNetCost(builds)];
-    mode = 'single';
   }
 
   const usage = planUsage(ctx, input.imported.combat);
