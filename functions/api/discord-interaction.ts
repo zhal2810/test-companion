@@ -1003,6 +1003,13 @@ function combatPct(n: number): string {
   return `${(Number(n) || 0).toFixed(0)}%`;
 }
 
+function combatRate(n: number): string {
+  const v = Number(n) || 0;
+  if (v === 0) return '0';
+  if (v < 0.01) return v.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
+  return String(parseFloat(v.toFixed(4)));
+}
+
 function combatDateLabel(iso: string | null): string {
   return iso
     ? `${new Date(iso).toLocaleString('id-ID', {
@@ -1029,6 +1036,7 @@ function combatMoneyLines(money: CombatMoney): string[] {
     `• Cost ${combatGold(money.totalCost)} G · Revenue ${combatGold(money.totalRevenue)} G`,
     `• NET ${money.net >= 0 ? '+' : '−'}${combatGold(Math.abs(money.net))} G · ROI ${money.roi >= 0 ? '+' : '−'}${Math.abs(money.roi).toFixed(2)}%`,
     `• net/1k ${money.netPer1k >= 0 ? '+' : '−'}${combatGold(Math.abs(money.netPer1k))} G · cost/1k ${combatGold(money.costPer1k)} G`,
+    `• netCost ${money.netCostPer1k >= 0 ? '+' : '−'}${combatGold(Math.abs(money.netCostPer1k))}/1k`,
   ];
 }
 
@@ -1039,15 +1047,23 @@ function buildCombatPageEmbed(data: CombatPageData, index: number): any {
   const reset = data.skillReset.locked
     ? `terkunci s/d ${combatDateLabel(data.skillReset.availableAt)}`
     : 'unlocked';
+  const pageTag = data.selection.mode === 'all'
+    ? `#${index + 1}/${total}`
+    : `RATE · ${data.totalCandidates} kandidat`;
+  const rateLabel = data.rateAuto
+    ? `Rate auto ${combatRate(data.rate)}/1k`
+    : `Rate ${combatRate(data.rate)}/1k`;
 
   return {
     color: 0xa78bfa,
-    title: `Combat Build · #${index + 1}/${total} · ${cleanName(data.username, 32)}${goldTag}`,
+    title: `Combat Build · ${pageTag} · ${cleanName(data.username, 32)}${goldTag}`,
     url: `${COMPANION_BASE}/tools/optimizer`,
     description: [
-      `Lv ${data.level}${data.prestigeLevel ? ` · Prestige ${data.prestigeLevel}` : ''} · Rank +${data.militaryRankPercent}% · Rate ${data.rate}/1k`,
+      `Lv ${data.level}${data.prestigeLevel ? ` · Prestige ${data.prestigeLevel}` : ''} · Rank +${data.militaryRankPercent}% · ${rateLabel}`,
       `Goal **Soldier** · window ${build.hours}h · bar penuh · pill ON · battle +75%`,
-      'Sorted by damage · DPD tertinggi → terendah',
+      data.selection.mode === 'all'
+        ? 'Sorted by damage · DPD tertinggi → terendah'
+        : `Satu build terbaik · netCost negatif terbesar dari ${data.totalCandidates} kandidat`,
       `Reset skill: ${reset}`,
     ].join('\n'),
     fields: [
@@ -1099,6 +1115,7 @@ function buildCombatDetailText(data: CombatPageData, index: number): string {
   const changes = combatSkillLines(data, build);
   return [
     `BUILD #${index + 1}/${data.builds.length} · SOLDIER${goldTag}`,
+    `Rate ${data.rateAuto ? 'auto' : 'override'} ${combatRate(data.rate)}/1k · netCost ${build.money.netCostPer1k >= 0 ? '+' : '−'}${combatGold(Math.abs(build.money.netCostPer1k))}/1k`,
     `DPD ${compactId(build.stats.dPD)} · DPH ${compactId(build.stats.eDPHBurst)} · NET ${build.money.net >= 0 ? '+' : '−'}${combatGold(Math.abs(build.money.net))} G · ROI ${build.money.roi >= 0 ? '+' : '−'}${Math.abs(build.money.roi).toFixed(2)}%`,
     '',
     'Skill berubah:',
@@ -1157,7 +1174,9 @@ async function editCombatPage(
   await editFollowup(appId, token, {
     content: buildCombatDetailText(data, index),
     embeds: [buildCombatPageEmbed(data, index)],
-    components: combatPageComponents(data.userId, rateX1000, index, data.builds.length),
+    components: data.selection.mode === 'all'
+      ? combatPageComponents(data.userId, rateX1000, index, data.builds.length)
+      : [],
   });
 }
 
@@ -1171,10 +1190,10 @@ async function handleCombat(interaction: any, env: Env): Promise<void> {
       await editFollowup(appId, token, { content: 'Isi username, ID, atau link WarEra.' });
       return;
     }
-    const rate = getNumberOption(interaction, 'rate') ?? 0.08;
+    const rate = getNumberOption(interaction, 'rate') ?? 0;
     if (!Number.isFinite(rate) || rate < 0 || rate > 2) {
       await editFollowup(appId, token, {
-        content: 'Rate harus angka 0–2 G per 1k damage. Contoh: `rate:0.08`.',
+        content: 'Rate harus angka 0–2 G per 1k damage. `0` = auto dari profil.',
       });
       return;
     }
@@ -1185,11 +1204,12 @@ async function handleCombat(interaction: any, env: Env): Promise<void> {
     }
 
     const rateX1000 = Math.round(rate * COMBAT_RATE_SCALE);
+    const rateAuto = rate <= 0;
     await editFollowup(appId, token, {
-      content: `Menghitung build Soldier **${raw.trim()}** (rate ${rate})…`,
+      content: `Menghitung build Soldier **${raw.trim()}** (${rateAuto ? 'rate auto' : `rate ${rate}`})…`,
     });
 
-    const data = await buildCombatCandidateList(COMPANION_BASE, userId, rate);
+    const data = await buildCombatCandidateList(COMPANION_BASE, userId, rate, rateAuto);
     if (!data) {
       await editFollowup(appId, token, { content: 'Profil combat tidak ditemukan.' });
       return;
@@ -1794,7 +1814,7 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
             '`/optimize <user>` — optimasi pabrik & rencana mutasi karyawan.',
             '`/profit <user> [limit]` — item paling profit kalau PP kamu dipindah. limit: 5/10/20.',
             '`/ae level:6` — ranking 20 item dari engine AE level 1-7 (tanpa user, tanpa upah).',
-            '`/combat user:... rate:0.08` — build Soldier dari /tools/optimizer, urut DPD tertinggi, tombol Prev/Next. rate 0–2 (default 0.08).',
+            '`/combat user:... rate:0` — build Soldier dari /tools/optimizer. rate 0 = auto + semua kandidat + Prev/Next; rate >0 = satu build netCost terbaik.',
           ].join('\n'),
           inline: false,
         },
@@ -2057,8 +2077,8 @@ async function handleComponent(interaction: any, env: Env): Promise<void> {
     try {
       const userId = parts[1].toLowerCase();
       const rate = rateX1000 / COMBAT_RATE_SCALE;
-      const data = await buildCombatCandidateList(COMPANION_BASE, userId, rate);
-      if (!data || data.builds.length === 0) {
+      const data = await buildCombatCandidateList(COMPANION_BASE, userId, rate, rateX1000 === 0);
+      if (!data || data.builds.length === 0 || data.selection.mode !== 'all') {
         await editFollowup(appId, token, { content: 'Data build combat sudah tidak tersedia.' });
         return;
       }

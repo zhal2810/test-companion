@@ -149,7 +149,7 @@ const commands = [
   },
   {
     name: 'combat',
-    description: 'Build soldier dari /tools/optimizer · urut DPD tertinggi · tombol Prev/Next',
+    description: 'Build Soldier dari /tools/optimizer · rate 0 = auto + Prev/Next; rate >0 = satu build terbaik',
     options: [
       {
         type: 3, // STRING
@@ -160,7 +160,7 @@ const commands = [
       {
         type: 10, // NUMBER
         name: 'rate',
-        description: 'Bounty G per 1k damage (default 0.08, max 2)',
+        description: 'Bounty G per 1k. 0 = auto + semua kandidat (default); >0 = satu build netCost terbaik',
         required: false,
         min_value: 0,
         max_value: 2,

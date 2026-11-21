@@ -6,11 +6,9 @@ import {
   MILITARY_RANKS,
   SLOT_LABEL,
   buildGearOptions,
-  clampLevel,
   computeCombatStats,
   skillTotalCost,
   type CombatSettings,
-  type CombatSkillKey,
   type CombatStats,
   type EconomicSkillKey,
   type GearPiece,
@@ -34,6 +32,7 @@ import {
   planUsage,
   settingsForPlan,
   type GeneratedBuild,
+  type ImportedPlans,
   type OptimizerContext,
   type SkillPlan,
   type EconomyView,
@@ -70,6 +69,7 @@ export interface CombatMoney {
   net: number;
   roi: number;
   netPer1k: number;
+  netCostPer1k: number;
   costPer1k: number;
 }
 
@@ -95,6 +95,12 @@ export interface CombatIncome {
   pillPrice: number;
 }
 
+export interface CombatSelection {
+  mode: 'all' | 'single';
+  index: number;
+  total: number;
+}
+
 export interface CombatPageData {
   username: string;
   userId: string;
@@ -102,6 +108,10 @@ export interface CombatPageData {
   prestigeLevel: number;
   militaryRankPercent: number;
   rate: number;
+  rateAuto: boolean;
+  autoRate: number;
+  totalCandidates: number;
+  selection: CombatSelection;
   skillReset: SkillResetStatus;
   budget: CombatBudget;
   income: CombatIncome;
@@ -111,31 +121,72 @@ export interface CombatPageData {
   warnings: string[];
 }
 
+interface CombatInput {
+  username: string;
+  userId: string;
+  level: number;
+  prestigeLevel: number;
+  militaryRankPercent: number;
+  strategicBonus: StrategicBonus;
+  skillReset: SkillResetStatus;
+  imported: ImportedPlans;
+  lockedPoints: number;
+  totalSp: number;
+  prices: Record<string, number>;
+  currentGear: UnitGear;
+  companyProfit: number;
+  bestNetPerPP: number;
+  topOffer: number;
+  selfWorkPP: number;
+  autoRate: number;
+  warnings: string[];
+}
+
 const SKILL_RESET_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 const CACHE_TTL_MS = 5 * 60 * 1000;
+const EQUIPMENT_TTL_MS = 24 * 60 * 60 * 1000;
 const GEAR_SLOTS: GearSlot[] = [
   'weapon', 'helmet', 'chest', 'pants', 'boots', 'gloves', 'ammo', 'food',
 ];
-const pageCache = new Map<string, { at: number; data: CombatPageData }>();
+const PRICE_SLOTS: GearSlot[] = [
+  'weapon', 'helmet', 'chest', 'pants', 'boots', 'gloves',
+];
 
-function cacheKey(userId: string, rate: number): string {
-  return `${userId}:${Math.round(rate * 1000)}`;
+const pageCache = new Map<string, { at: number; data: CombatPageData }>();
+const inputCache = new Map<string, { at: number; data: CombatInput }>();
+const generatedCache = new Map<string, { at: number; builds: GeneratedBuild[] }>();
+const equipmentPriceCache = new Map<string, { at: number; value: number }>();
+
+const GEAR_PRICE_CODES = [...new Set(
+  PRICE_SLOTS.flatMap((slot) => buildGearOptions({})[slot].map((piece) => piece.code)),
+)];
+
+interface ProcedureCall {
+  procedure: string;
+  input: Record<string, unknown>;
 }
 
-async function proc(base: string, name: string, input: Record<string, unknown>): Promise<any | null> {
+async function batchProcedures(base: string, calls: ProcedureCall[]): Promise<any[]> {
+  if (calls.length === 0) return [];
   try {
-    const qs = new URLSearchParams(
-      Object.entries(input).map(([k, v]) => [k, String(v)]),
-    ).toString();
-    const res = await fetch(`${base}/api/players/${name}?${qs}`, {
-      headers: { Accept: 'application/json' },
+    const name = calls.map((call) => call.procedure).join(',');
+    const body: Record<string, Record<string, unknown>> = {};
+    calls.forEach((call, index) => { body[String(index)] = call.input; });
+    const res = await fetch(`${base}/api/players/${name}?batch=1`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(body),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      console.log(`[COMBAT] batch HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      return calls.map(() => null);
+    }
     const json: any = await res.json();
-    return json?.result?.data ?? null;
+    const results: any[] = Array.isArray(json?.results) ? json.results : [];
+    return calls.map((_, index) => results[index]?.result?.data ?? null);
   } catch (err) {
-    console.log(`[COMBAT] proc ${name} error: ${err}`);
-    return null;
+    console.log(`[COMBAT] batch error: ${err}`);
+    return calls.map(() => null);
   }
 }
 
@@ -149,6 +200,26 @@ function normalizePrices(raw: any): Record<string, number> {
       prices[key] = Number(v.avg ?? v.price ?? v.value ?? 0) || 0;
     }
   }
+  return prices;
+}
+
+async function equipmentPrices(base: string): Promise<Record<string, number>> {
+  const now = Date.now();
+  const missing = GEAR_PRICE_CODES.filter((code) => {
+    const hit = equipmentPriceCache.get(code);
+    return !hit || now - hit.at > EQUIPMENT_TTL_MS;
+  });
+  if (missing.length > 0) {
+    const values = await batchProcedures(base, missing.map((itemCode) => ({
+      procedure: 'gameStat.getEquipmentAvgByCode',
+      input: { itemCode },
+    })));
+    missing.forEach((code, index) => {
+      equipmentPriceCache.set(code, { at: now, value: Number(values[index]) || 0 });
+    });
+  }
+  const prices: Record<string, number> = {};
+  for (const code of GEAR_PRICE_CODES) prices[code] = equipmentPriceCache.get(code)?.value ?? 0;
   return prices;
 }
 
@@ -201,6 +272,21 @@ function getMilitaryRankPercent(profile: any): number {
 
   const idx = Math.max(0, Math.min(MILITARY_RANKS.length - 1, Math.round(Number(profile?.militaryRank) || 0)));
   return MILITARY_RANKS[idx]?.bonus ?? 0;
+}
+
+function getAutoRate(profile: any): number {
+  const bounty = Number(
+    profile?.rankings?.userBounty?.value ?? profile?.stats?.bounty ?? profile?.bounty ?? 0,
+  ) || 0;
+  const damage = Number(
+    profile?.stats?.damagesCount ??
+      profile?.damagesCount ??
+      profile?.rankings?.userDamages?.value ??
+      0,
+  ) || 0;
+  const raw = damage > 0 ? (bounty / damage) * 1000 : 0;
+  const clamped = Math.min(2, Math.max(0, raw));
+  return clamped > 0 ? clamped : 0.08;
 }
 
 function parseGear(equipment: any, prices: Record<string, number>): UnitGear {
@@ -281,11 +367,12 @@ function moneyView(economy: EconomyView): CombatMoney {
   const totalCost = b.ammo + b.food + b.pill + b.gear;
   return {
     totalCost,
-    totalRevenue: economy.breakdown.cases + b.redCases + b.scrap + b.battleLoot + b.rate
+    totalRevenue: b.cases + b.redCases + b.scrap + b.battleLoot + b.rate
       + b.companies + b.managerWork + b.selfWork,
     net: economy.net,
     roi: totalCost > 0 ? (economy.net / totalCost) * 100 : 0,
     netPer1k: economy.netPer1k,
+    netCostPer1k: economy.netCostPer1k,
     costPer1k: economy.costPer1k,
   };
 }
@@ -297,6 +384,46 @@ function gearLines(gear: UnitGear): string[] {
       const piece = gear[slot]!;
       return `${SLOT_LABEL[slot] ?? slot}: ${piece.name ?? piece.code}`;
     });
+}
+
+function contextFor(input: CombatInput, rate: number): OptimizerContext {
+  const settings: CombatSettings = {
+    ...DEFAULT_SETTINGS,
+    militaryRankPercent: input.militaryRankPercent,
+    prestigeLevel: input.prestigeLevel,
+    bountyPer1000: rate,
+    pillPrice: input.prices.cocain || DEFAULT_SETTINGS.pillPrice,
+    strategicBonus: input.strategicBonus,
+  };
+  const assumptions = {
+    ...DEFAULT_INCOME,
+    ratePer1k: rate,
+    cases: input.prices.case1 || 0,
+    redCases: input.prices.case2 || 0,
+    scrap: input.prices.scraps || 0,
+    work: input.topOffer * 24,
+    loot: input.selfWorkPP * input.bestNetPerPP,
+  };
+  return {
+    level: input.level,
+    pointsPerLevel: DEFAULT_POINTS_PER_LEVEL,
+    totalSkillPoints: input.totalSp,
+    economicPlan: input.imported.economic,
+    lockedNonCombatPoints: input.lockedPoints,
+    prestigePoints: input.prestigeLevel,
+    settings,
+    gearOptions: buildGearOptions(input.prices),
+    assumptions,
+    companies: [
+      { ...emptyCompanySlot(), override: input.companyProfit },
+      ...Array.from({ length: 18 }, () => emptyCompanySlot()),
+    ],
+    unlimitedCompanies: false,
+    windowHours: null,
+    pins: {},
+    costFactors: { ...DEFAULT_COST_FACTORS },
+    goal: 'soldier',
+  };
 }
 
 function toBuildView(
@@ -322,17 +449,17 @@ function toBuildView(
   };
 }
 
-function fallbackBuild(
-  ctx: OptimizerContext,
-  current: SkillPlan,
-  currentEconomic: Record<EconomicSkillKey, number> | null,
-): GeneratedBuild | null {
+function fallbackBuild(ctx: OptimizerContext, current: SkillPlan): GeneratedBuild | null {
   try {
     const combined = optimizeCombinedPlan(ctx, current, ctx.economicPlan ?? null, {});
     return {
       key: 'fallback',
       gear: {},
-      stats: computeCombatStats(effectiveLevels(combined.combat), {}, settingsForPlan({ ...ctx, economicPlan: combined.economic }, combined.combat)),
+      stats: computeCombatStats(
+        effectiveLevels(combined.combat),
+        {},
+        settingsForPlan({ ...ctx, economicPlan: combined.economic }, combined.combat),
+      ),
       cost: 0,
       plan: combined.combat,
       economic: combined.economic,
@@ -347,36 +474,77 @@ function fallbackBuild(
   }
 }
 
-async function buildUncached(
+function generatedKey(input: CombatInput): string {
+  const gearKey = Object.entries(input.currentGear)
+    .map(([slot, piece]) => `${slot}:${piece?.code ?? ''}`)
+    .sort()
+    .join('|');
+  return [
+    input.userId,
+    input.level,
+    input.prestigeLevel,
+    gearKey,
+    JSON.stringify(input.imported.combat),
+    GEAR_PRICE_CODES.map((code) => `${code}:${Math.round((input.prices[code] || 0) * 100)}`).join(','),
+  ].join('::');
+}
+
+async function getGenerated(
   base: string,
-  userId: string,
-  rate: number,
-): Promise<CombatPageData | null> {
-  const [profile, equipment, pricesRaw, companiesRaw, wageRaw] = await Promise.all([
-    proc(base, 'user.getUserById', { userId }),
-    proc(base, 'inventory.fetchCurrentEquipment', { userId }),
-    proc(base, 'itemTrading.getPrices', {}),
-    proc(base, 'company.getCompanies', { userId, perPage: 100 }),
-    proc(base, 'managerOffer.getWageStats', {}),
+  input: CombatInput,
+  ctx: OptimizerContext,
+): Promise<{ builds: GeneratedBuild[]; warning: string | null }> {
+  const key = generatedKey(input);
+  const hit = generatedCache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return { builds: hit.builds, warning: null };
+
+  let builds: GeneratedBuild[] = [];
+  let warning: string | null = null;
+  try {
+    const result = await generateOptimizedBuildsDetailed(
+      ctx,
+      input.imported.combat,
+      0,
+      input.currentGear,
+      !input.skillReset.locked,
+      true,
+    );
+    builds = result.builds ?? [];
+  } catch (err) {
+    console.log(`[COMBAT] generator error: ${err}`);
+    warning = 'Generator gagal; pakai fallback.';
+  }
+  if (builds.length === 0) {
+    const build = fallbackBuild(ctx, input.imported.combat);
+    if (build) builds = [build];
+  }
+  generatedCache.set(key, { at: Date.now(), builds });
+  return { builds, warning };
+}
+
+async function loadInput(base: string, userId: string): Promise<CombatInput | null> {
+  const hit = inputCache.get(userId);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.data;
+
+  const [profile, equipment, pricesRaw, companiesRaw, wageRaw] = await batchProcedures(base, [
+    { procedure: 'user.getUserById', input: { userId } },
+    { procedure: 'inventory.fetchCurrentEquipment', input: { userId } },
+    { procedure: 'itemTrading.getPrices', input: {} },
+    { procedure: 'company.getCompanies', input: { userId, perPage: 100 } },
+    { procedure: 'managerOffer.getWageStats', input: {} },
   ]);
   if (!profile) return null;
 
   const warnings: string[] = [];
   const prices = normalizePrices(pricesRaw);
-  const gearOptionsWithMarket = buildGearOptions(prices);
-  const gearCodes = [...new Set(
-    Object.values(gearOptionsWithMarket).flat().map((piece) => piece.code),
-  )];
-  await Promise.all(gearCodes.map(async (code) => {
-    const value = Number(await proc(base, 'gameStat.getEquipmentAvgByCode', { itemCode: code })) || 0;
+  const gearPrices = await equipmentPrices(base);
+  for (const [code, value] of Object.entries(gearPrices)) {
     if (value > 0) prices[code] = value;
-  }));
+  }
   if (!companiesRaw) warnings.push('Data company tidak tersedia.');
   if (!wageRaw) warnings.push('Data upah manager tidak tersedia.');
 
-  const gearOptions = buildGearOptions(prices);
   const currentGear = parseGear(equipment ?? profile.equipment, prices);
-
   const level = Math.max(1, Math.round(Number(profile.leveling?.level ?? profile.level) || 1));
   const prestigeLevel = Math.max(
     0,
@@ -400,40 +568,22 @@ async function buildUncached(
     ? Math.max(0, totalSp - combatCost - economicCost - Math.round(availableSp))
     : 0;
 
-  const militaryRankPercent = getMilitaryRankPercent(profile);
-  const settings: CombatSettings = {
-    ...DEFAULT_SETTINGS,
-    militaryRankPercent,
-    prestigeLevel,
-    bountyPer1000: rate,
-    pillPrice: prices.cocain || DEFAULT_SETTINGS.pillPrice,
-    strategicBonus: getStrategicBonus(profile),
-  };
-
   const companyIds = collectCompanyIds(companiesRaw);
-  const companyDetails = await Promise.all(
-    companyIds.map((id) => proc(base, 'company.getById', { companyId: id })),
-  );
-  const rosters = await Promise.all(companyDetails.map(async (company: any) => {
-    const id = String(company?._id ?? company?.id ?? '');
-    return id ? proc(base, 'employee.getCompanyRoster', { companyId: id }) : null;
-  }));
+  const companyCalls: ProcedureCall[] = [
+    ...companyIds.map((companyId) => ({ procedure: 'company.getById', input: { companyId } })),
+    ...companyIds.map((companyId) => ({ procedure: 'employee.getCompanyRoster', input: { companyId } })),
+  ];
+  const companyResults = await batchProcedures(base, companyCalls);
+  const companyDetails = companyResults.slice(0, companyIds.length).filter(Boolean);
+  const rosters = companyResults.slice(companyIds.length);
   const rosterByCompanyId = Object.fromEntries(
     companyIds.map((id, index) => [String(id), rosters[index]]),
   );
-  const marketRes: any = await fetch(`${base}/api/tracker/market-overview`, {
-    headers: { Accept: 'application/json' },
-  }).then((res) => res.ok ? res.json() : null).catch(() => null);
-  const marketItems = Array.isArray(marketRes?.data?.items)
-    ? marketRes.data.items
-    : Array.isArray(marketRes?.items)
-      ? marketRes.items
-      : [];
-
   const companyIncome = computeCompanyIncome(
-    { companies: companyDetails.filter(Boolean), rosterByCompanyId, marketItems },
+    { companies: companyDetails, rosterByCompanyId, marketItems: [] },
     prices,
   );
+
   const regen = Math.max(0, Number(profile.skills?.energy?.hourlyBarRegen) || 0);
   const production = Math.max(0, Number(profile.skills?.production?.value) || 0);
   const selfWorkPP = (regen * 24 / 10) * production;
@@ -442,103 +592,125 @@ async function buildUncached(
     Number(wageRaw?.topOffer ?? wageRaw?.topEligibleOffer) || 0,
   );
 
-  const assumptions = {
-    ...DEFAULT_INCOME,
-    ratePer1k: rate,
-    cases: prices.case1 || 0,
-    redCases: prices.case2 || 0,
-    scrap: prices.scraps || 0,
-    work: topOffer * 24,
-    loot: selfWorkPP * companyIncome.bestNetPerPP,
-  };
-  const ctx: OptimizerContext = {
-    level,
-    pointsPerLevel: DEFAULT_POINTS_PER_LEVEL,
-    totalSkillPoints: totalSp,
-    economicPlan: imported.economic,
-    lockedNonCombatPoints: lockedPoints,
-    prestigePoints: prestigeLevel,
-    settings,
-    gearOptions,
-    assumptions,
-    companies: [
-      { ...emptyCompanySlot(), override: companyIncome.profit },
-      ...Array.from({ length: 18 }, () => emptyCompanySlot()),
-    ],
-    unlimitedCompanies: false,
-    windowHours: null,
-    pins: {},
-    costFactors: { ...DEFAULT_COST_FACTORS },
-    goal: 'soldier',
-  };
-
-  const usage = planUsage(ctx, imported.combat);
-  const reset = getSkillResetStatus(profile);
-  let generated: GeneratedBuild[] = [];
-  try {
-    const result = await generateOptimizedBuildsDetailed(ctx, imported.combat, 0, currentGear, !reset.locked);
-    generated = result.builds ?? [];
-  } catch (err) {
-    console.log(`[COMBAT] generator error: ${err}`);
-    warnings.push('Generator gagal; pakai fallback.');
-    const build = fallbackBuild(ctx, imported.combat, imported.economic.level);
-    if (build) generated = [build];
-  }
-
-  let builds = generated.map((build) => toBuildView(build, ctx, imported.combat, imported.economic.level));
-  if (builds.length === 0) {
-    const build = fallbackBuild(ctx, imported.combat, imported.economic.level);
-    if (build) builds = [toBuildView(build, ctx, imported.combat, imported.economic.level)];
-  }
-  builds.sort((a, b) => b.stats.dPD - a.stats.dPD);
-
-  const currentSettings = settingsForPlan(ctx, imported.combat);
-  const currentStats = computeCombatStats(effectiveLevels(imported.combat), currentGear, currentSettings);
-  const currentEconomy = economyFor(ctx, imported.combat, currentGear, currentStats, 'combat');
-
-  return {
+  const data: CombatInput = {
     username,
     userId,
     level,
     prestigeLevel,
-    militaryRankPercent,
-    rate,
-    skillReset: reset,
-    budget: {
-      total: usage.skillPointsTotal,
-      spent: usage.skillPointsUsed,
-      available: usage.skillPointsLeft,
-      locked: lockedPoints,
-      ppTotal: usage.prestigeTotal,
-      ppSpent: usage.prestigeUsed,
-      ppAvailable: usage.prestigeLeft,
-    },
-    income: {
-      company: companyIncome.profit,
-      managerWork: assumptions.work,
-      selfWork: assumptions.loot,
-      cases: assumptions.cases,
-      redCases: assumptions.redCases,
-      scrap: assumptions.scrap,
-      pillPrice: settings.pillPrice,
-    },
-    currentStats,
-    currentEconomy,
-    builds,
+    militaryRankPercent: getMilitaryRankPercent(profile),
+    strategicBonus: getStrategicBonus(profile),
+    skillReset: getSkillResetStatus(profile),
+    imported,
+    lockedPoints,
+    totalSp,
+    prices,
+    currentGear,
+    companyProfit: companyIncome.profit,
+    bestNetPerPP: companyIncome.bestNetPerPP,
+    topOffer,
+    selfWorkPP,
+    autoRate: getAutoRate(profile),
     warnings,
   };
+  inputCache.set(userId, { at: Date.now(), data });
+  return data;
+}
+
+function pickByNetCost(builds: CombatBuildView[]): CombatBuildView {
+  const negatives = builds.filter((build) => build.money.netCostPer1k < 0);
+  const preferNegative = negatives.length > 0;
+  const pool = preferNegative ? negatives : builds;
+  return pool.reduce((best, build) => {
+    const a = build.money.netCostPer1k;
+    const b = best.money.netCostPer1k;
+    if (a !== b) return preferNegative ? (a > b ? build : best) : (a < b ? build : best);
+    if (build.stats.dPD !== best.stats.dPD) {
+      return build.stats.dPD > best.stats.dPD ? build : best;
+    }
+    return build.gold && !best.gold ? build : best;
+  });
 }
 
 export async function buildCombatCandidateList(
   base: string,
   userId: string,
   rate: number,
+  rateAuto = false,
 ): Promise<CombatPageData | null> {
-  const key = cacheKey(userId, rate);
+  const key = `${userId}:${rateAuto ? 'auto' : Math.round(rate * 1000)}`;
   const hit = pageCache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.data;
 
-  const data = await buildUncached(base, userId, rate);
-  if (data) pageCache.set(key, { at: Date.now(), data });
+  const input = await loadInput(base, userId);
+  if (!input) return null;
+
+  const effectiveRate = rateAuto || rate <= 0 ? input.autoRate : rate;
+  const ctx = contextFor(input, effectiveRate);
+  const generated = await getGenerated(base, input, ctx);
+  const warnings = [...input.warnings];
+  if (generated.warning) warnings.push(generated.warning);
+
+  let builds = generated.builds
+    .map((build) => toBuildView(build, ctx, input.imported.combat, input.imported.economic.level));
+  builds.sort((a, b) => b.stats.dPD - a.stats.dPD);
+  const totalCandidates = builds.length;
+
+  let mode: CombatSelection['mode'] = 'all';
+  if (!rateAuto && rate > 0 && builds.length > 0) {
+    builds = [pickByNetCost(builds)];
+    mode = 'single';
+  }
+
+  const usage = planUsage(ctx, input.imported.combat);
+  const currentSettings = settingsForPlan(ctx, input.imported.combat);
+  const currentStats = computeCombatStats(
+    effectiveLevels(input.imported.combat),
+    input.currentGear,
+    currentSettings,
+  );
+  const currentEconomy = economyFor(
+    ctx,
+    input.imported.combat,
+    input.currentGear,
+    currentStats,
+    'combat',
+  );
+
+  const data: CombatPageData = {
+    username: input.username,
+    userId,
+    level: input.level,
+    prestigeLevel: input.prestigeLevel,
+    militaryRankPercent: input.militaryRankPercent,
+    rate: effectiveRate,
+    rateAuto,
+    autoRate: input.autoRate,
+    totalCandidates,
+    selection: { mode, index: 0, total: builds.length },
+    skillReset: input.skillReset,
+    budget: {
+      total: usage.skillPointsTotal,
+      spent: usage.skillPointsUsed,
+      available: usage.skillPointsLeft,
+      locked: input.lockedPoints,
+      ppTotal: usage.prestigeTotal,
+      ppSpent: usage.prestigeUsed,
+      ppAvailable: usage.prestigeLeft,
+    },
+    income: {
+      company: input.companyProfit,
+      managerWork: input.topOffer * 24,
+      selfWork: input.selfWorkPP * input.bestNetPerPP,
+      cases: input.prices.case1 || 0,
+      redCases: input.prices.case2 || 0,
+      scrap: input.prices.scraps || 0,
+      pillPrice: currentSettings.pillPrice,
+    },
+    currentStats,
+    currentEconomy,
+    builds,
+    warnings,
+  };
+  pageCache.set(key, { at: Date.now(), data });
   return data;
 }

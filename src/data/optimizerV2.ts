@@ -1246,6 +1246,7 @@ export async function generateOptimizedBuildsDetailed(
   _budget = 0,
   currentGear: UnitGear = {},
   optimizeSkills = true,
+  allCandidates = false,
 ): Promise<OptimizedBuildResult> {
   const sourceEconomic = ctx.economicPlan ?? emptyEconomicPlan();
   const rand = makeRandom(
@@ -1369,6 +1370,22 @@ export async function generateOptimizedBuildsDetailed(
     setTier: item.genome.setTier,
     gold,
   });
+
+  if (allCandidates) {
+    const unique = new Map<string, Evaluated>();
+    for (const item of eligible.length ? eligible : evaluated) {
+      if (!unique.has(item.key)) unique.set(item.key, item);
+    }
+    const all = [...unique.values()];
+    const topDamage = all.reduce<Evaluated | null>(
+      (best, item) => (!best || item.stats.dPD > best.stats.dPD ? item : best),
+      null,
+    );
+    const builds = all
+      .map((item) => toBuild(item, item === topDamage, item.eco.netCostPer1k))
+      .sort((a, b) => b.stats.dPD - a.stats.dPD);
+    return { builds, plan: best.plan, economicPlan: best.economic };
+  }
 
   // Pass deterministik: gear tier tertinggi + ammo/food terbaik + damage maksimum.
   let goldItem: Evaluated | null = null;

@@ -6,7 +6,7 @@
 //   3. Tanpa key (prosedur publik) — jika kedua di atas tidak ada.
 // TIDAK ada fallback ke community (realmarijn.nl). 100% Official API.
 
-import { callApi2, getOwnerToken } from '../_shared/api2';
+import { batchApi2, callApi2, getOwnerToken } from '../_shared/api2';
 
 // ─── Konstanta ────────────────────────────────────────────────────────────────
 
@@ -69,8 +69,9 @@ async function parseBodyInput(request: Request): Promise<Record<string, unknown>
 // ─── Helper: validasi procedure name ─────────────────────────────────────────
 
 function validateProcedure(procedure: string): boolean {
-  // Format valid: "namespace.methodName" (alfanumerik + titik + camelCase)
-  return /^[a-zA-Z][a-zA-Z0-9]*\.[a-zA-Z][a-zA-Z0-9]*$/.test(procedure);
+  // Format valid: "namespace.methodName", atau beberapa nama dipisah koma untuk batch tRPC.
+  return procedure.split(',').every((part) =>
+    /^[a-zA-Z][a-zA-Z0-9]*\.[a-zA-Z][a-zA-Z0-9]*$/.test(part));
 }
 
 // ─── Handler: OPTIONS (CORS preflight) ───────────────────────────────────────
@@ -138,6 +139,31 @@ export const onRequest: PagesFunction = async (context) => {
 
   const callerKey = request.headers.get('X-API-Key') || '';
   const ownerKey = getOwnerToken(env) || '';
+
+  if (procedure.includes(',')) {
+    const names = procedure.split(',');
+    const effectiveKey = callerKey || ownerKey;
+    if (names.some((name) => PRIVATE_PROCEDURES.has(name)) && !effectiveKey) {
+      console.warn('[AUTH_REFUSED] [players] batch mengandung prosedur privat tanpa key');
+      return Response.json(
+        { success: false, error: 'Endpoint ini memerlukan token API. Hubungkan akun terlebih dahulu.', code: 401 },
+        { status: 401, headers },
+      );
+    }
+    const calls = names.map((name, index) => ({
+      procedure: name,
+      input: (input[String(index)] ?? {}) as Record<string, unknown>,
+    }));
+    console.log(`[API_REQUEST] [players] batch ${names.length} prosedur key:${callerKey ? 'user' : effectiveKey ? 'owner' : 'none'}`);
+    try {
+      const results = await batchApi2(calls, effectiveKey || null, 15000);
+      return Response.json({ success: true, results }, { status: 200, headers });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`[SYS_ERROR] [players] batch exception: ${msg}`);
+      return Response.json({ success: false, error: 'Gagal memanggil batch WarEra', code: 500 }, { status: 500, headers });
+    }
+  }
 
   try {
     const result = await callWithKeyStrategy(procedure, input, callerKey, ownerKey);
