@@ -28,7 +28,7 @@ Projek ini adalah platform analitik dan manajemen produksi/kas negara untuk game
 
 ### Protocol & Routing Game API (`functions/api/_shared/`)
 - **`api2.ts`**: Helper utama untuk mengirim `POST /trpc/{procedure}` langsung ke `https://api2.warera.io`. Menggunakan header `X-API-Key` dari token pengguna atau `OWNER_API_TOKEN` server.
-- **`community.ts`**: Fallback ke proxy komunitas (`warera.realmarijn.nl`) jika API utama membalas non-200/401.
+
 - **`week.ts`**: Standar bucketing waktu game. Semua perhitungan mingguan memakai patokan **Senin 00:00 UTC** (`weekStart`).
 
 ---
@@ -88,5 +88,4 @@ Edge Function yang berjalan terjadwal atau dipicu manual:
 2. **Handling Token & Key**:
    - Token sensitif (`OWNER_API_TOKEN`, Supabase Service Key) dilarang dikirim ke client browser. Hanya diproses di Cloudflare Pages Functions.
 3. **Resiliency**:
-   - Selalu sediakan fallback saat memanggil tRPC WarEra (`callApi2OrCommunity`).
    - Bila data live API gagal, gunakan data ter-ingest di Supabase DB.

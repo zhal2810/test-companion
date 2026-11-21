@@ -98,6 +98,14 @@ export function emptyEconomicSkillLevels(): Record<EconomicSkillKey, number> {
   };
 }
 
+/** Red case = 1% dari case biasa. Dipakai sim & ekonomi deterministik. */
+export const CASE2_DROP_RATE = 0.01;
+/**
+ * Batas total loot chance. Game memperbolehkan loot >100% (multiple case),
+ * jadi tidak ada clamp total. 25% itu batas skill level 10, bukan batas total.
+ */
+export const LOOT_CHANCE_CAP = Number.POSITIVE_INFINITY;
+
 export const MAX_SKILL_LEVEL = 10;
 export const DEFAULT_POINTS_PER_LEVEL = 4;
 /** Config prestige: tiap prestige menambah 1 level maksimal skill. */
@@ -349,7 +357,8 @@ export function buildGearOptions(
     for (const code of itemCodes) {
       const item = items[code] || items[code.toLowerCase()];
       if (!item) continue;
-      result[slot].push(makeGearPiece(item, marketPrices));
+      const piece = makeGearPiece(item, marketPrices);
+      if (piece.price > 0) result[slot].push(piece);
     }
   }
   return result;
@@ -373,12 +382,32 @@ export interface CombatSettings {
   tournamentAttackPoints: number;
   /** Total battle bonus dalam persen (multiplicative, cap +95). */
   battleBonusPercent: number;
-  /** Harga pil/cocain per window (market live: 35.15 G). */
+  /** Harga pil/cocain per window; fallback saat market tidak tersedia. */
   pillPrice: number;
   /** Window simulasi regen per hari (default 8; 8 = window pill). */
   hoursPerDay: number;
   /** Level prestige user: tiap level menambah batas maksimal skill. */
   prestigeLevel: number;
+  /**
+   * Mode optimizer v2: prestige dialokasikan per skill.
+   * Level efektif = base level + prestige skill ini.
+   * Kalau tidak diisi, perilaku lama dipakai (prestige global = cap).
+   */
+  prestigeBySkill?: Partial<Record<CombatSkillKey, number>>;
+  /**
+   * Mode optimizer v2: crit hanya terjadi pada hit yang kena.
+   * Default false dipakai caller lama (Discord) supaya output tidak berubah.
+   */
+  critOnLandedHit?: boolean;
+  /**
+   * Mode optimizer v2: pil ×1,60 selama 8 jam lalu ×0,40 selama cooldown.
+   * Default false dipakai caller lama supaya output Discord tidak berubah.
+   */
+  twoPhasePill?: boolean;
+  /** Cooldown tetap pil menurut codex (jam). */
+  pillCooldownHours?: number;
+  /** Attack multiplier saat cooldown pil. */
+  pillCooldownMult?: number;
   /** Bonus strategic resource (alliance / negara). */
   strategicBonus: StrategicBonus;
 }
@@ -388,7 +417,7 @@ export const DEFAULT_SETTINGS: CombatSettings = {
   ammoPerHit: 1,
   bountyPer1000: 0.08,
   pillEnabled: true,
-  pillPrice: 35.15,
+  pillPrice: 36,
   regenPerHourPercent: REGEN_PER_HOUR_PERCENT,
   healthCostPerHit: BASE_HEALTH_COST_PER_HIT,
   armorDenom: 40,
@@ -397,6 +426,9 @@ export const DEFAULT_SETTINGS: CombatSettings = {
   tournamentAttackPoints: 0,
   battleBonusPercent: 75,
   hoursPerDay: 8,
+  twoPhasePill: false,
+  pillCooldownHours: 15.5,
+  pillCooldownMult: 0.4,
   prestigeLevel: 0,
   strategicBonus: { ...EMPTY_STRATEGIC_BONUS },
 };
@@ -422,6 +454,12 @@ export interface CombatStats {
   missProb: number;
   eDPHBurst: number;
   eDPH: number;
+  /** eDPH fase cooldown pil (×0,40 relatif terhadap fase aktif). */
+  eDPHCooldown: number;
+  /** Hit yang dijalani selama cooldown pil dalam siklus 24 jam. */
+  hitsCooldown: number;
+  /** Damage 24 jam termasuk cooldown pil. Sama dengan dPD kalau twoPhasePill off. */
+  dPDCycle: number;
   passiveHealthPerDay: number;
   foodPerDay: number;
   healthFromFoodPerDay: number;
@@ -477,18 +515,22 @@ export function computeCombatStats(
   gear: UnitGear,
   settings: CombatSettings
 ): CombatStats {
-  const maxLevel = maxSkillLevelForPrestige(settings.prestigeLevel);
+  const globalMaxLevel = maxSkillLevelForPrestige(settings.prestigeLevel);
   const bonus = settings.strategicBonus ?? EMPTY_STRATEGIC_BONUS;
-  const lv = (k: CombatSkillKey) => clampLevel(skillLevels[k] ?? 0, maxLevel);
+  const maxFor = (k: CombatSkillKey): number =>
+    settings.prestigeBySkill
+      ? MAX_SKILL_LEVEL + Math.max(0, Math.round(settings.prestigeBySkill[k] ?? 0))
+      : globalMaxLevel;
+  const lv = (k: CombatSkillKey) => clampLevel(skillLevels[k] ?? 0, maxFor(k));
 
-  const attackSkill = skillValue(SKILL_MAP.attack, lv('attack'), maxLevel);
-  const precisionSkill = skillValue(SKILL_MAP.precision, lv('precision'), maxLevel);
-  const critChanceSkill = skillValue(SKILL_MAP.criticalChance, lv('criticalChance'), maxLevel);
-  const critDmgSkill = skillValue(SKILL_MAP.criticalDamages, lv('criticalDamages'), maxLevel);
-  const armorSkill = skillValue(SKILL_MAP.armor, lv('armor'), maxLevel);
-  const dodgeSkill = skillValue(SKILL_MAP.dodge, lv('dodge'), maxLevel);
-  const maxHealth = skillValue(SKILL_MAP.health, lv('health'), maxLevel) + Math.max(0, bonus.health);
-  const maxHunger = skillValue(SKILL_MAP.hunger, lv('hunger'), maxLevel);
+  const attackSkill = skillValue(SKILL_MAP.attack, lv('attack'), maxFor('attack'));
+  const precisionSkill = skillValue(SKILL_MAP.precision, lv('precision'), maxFor('precision'));
+  const critChanceSkill = skillValue(SKILL_MAP.criticalChance, lv('criticalChance'), maxFor('criticalChance'));
+  const critDmgSkill = skillValue(SKILL_MAP.criticalDamages, lv('criticalDamages'), maxFor('criticalDamages'));
+  const armorSkill = skillValue(SKILL_MAP.armor, lv('armor'), maxFor('armor'));
+  const dodgeSkill = skillValue(SKILL_MAP.dodge, lv('dodge'), maxFor('dodge'));
+  const maxHealth = skillValue(SKILL_MAP.health, lv('health'), maxFor('health')) + Math.max(0, bonus.health);
+  const maxHunger = skillValue(SKILL_MAP.hunger, lv('hunger'), maxFor('hunger'));
 
   // Ammo & senjata: firearm tanpa ammo turun ke level pisau (40 attack) dan
   // kehilangan crit chance + precision bawaan senjata. Pisau tidak butuh ammo.
@@ -566,7 +608,10 @@ export function computeCombatStats(
 
   // Distribusi pukulan: crit hanya terjadi pada hit yang kena (precision).
   const hitProb = Math.min(1, precisionTotal / 100);
-  const critProb = Math.min(hitProb, critChanceTotal / 100);
+  const rawCritProb = Math.max(0, Math.min(1, critChanceTotal / 100));
+  const critProb = settings.critOnLandedHit
+    ? hitProb * rawCritProb
+    : Math.min(hitProb, rawCritProb);
   const normalProb = hitProb - critProb;
   const missProb = Math.max(0, 1 - hitProb);
 
@@ -584,9 +629,29 @@ export function computeCombatStats(
   const foodBonus = (foodHealPct / 100) * maxHealth;
   const foodRegenPerDay = gear.food ? maxHunger * fullBarMultiplier * foodBonus : 0;
   const totalHealthPerDay = passiveHealthPerDay + foodRegenPerDay;
+  const hitsPerUnit = (maxHealth + (gear.food ? maxHunger * foodBonus : 0))
+    / Math.max(1e-6, expectedHealthPerHit);
   const hitsPerDay = totalHealthPerDay / Math.max(1e-6, expectedHealthPerHit);
 
   const dPD = hitsPerDay * eDPHBurst;
+
+  // Siklus 24 jam untuk perbandingan pill / non-pill. Kartu tetap memakai
+  // `dPD` (window aktif), tapi ranking optimizer memakai `dPDCycle`.
+  const fullDayMult = 1 + 24 * regenRate;
+  let hitsCooldown = 0;
+  let eDPHCooldown = eDPHBurst;
+  let dPDCycle = hitsPerUnit * fullDayMult * eDPHBurst;
+  if (settings.twoPhasePill && hasPill) {
+    const activeHours = Math.min(8, 24);
+    const cooldownHours = Math.max(
+      0,
+      Math.min(settings.pillCooldownHours ?? 15.5, 24 - activeHours),
+    );
+    const activeHits = hitsPerUnit * (1 + activeHours * regenRate);
+    hitsCooldown = hitsPerUnit * (cooldownHours * regenRate);
+    eDPHCooldown = eDPHBurst * ((settings.pillCooldownMult ?? 0.4) / pillMult);
+    dPDCycle = activeHits * eDPHBurst + hitsCooldown * eDPHCooldown;
+  }
 
   // Ekonomi per hari (matching war planner)
   const buildCost =
@@ -608,7 +673,7 @@ export function computeCombatStats(
   const foodCostPerHit = hitsPerDay > 0 ? foodCostPerDay / hitsPerDay : 0;
 
   // Pill cost: flat price per window
-  const pillCostPerDay = hasPill ? Math.max(0, settings.pillPrice ?? 35.15) : 0;
+  const pillCostPerDay = hasPill ? Math.max(0, settings.pillPrice ?? DEFAULT_SETTINGS.pillPrice) : 0;
   const pillCostPerHit = hitsPerDay > 0 ? pillCostPerDay / hitsPerDay : 0;
 
   // Gear wear cost: weapon decay = price/100 × hits, armor decay = price/100 × hits × (1-dodge/(dodge+40))
@@ -649,6 +714,9 @@ export function computeCombatStats(
     missProb,
     eDPHBurst,
     eDPH: eDPHBurst,
+    eDPHCooldown,
+    hitsCooldown,
+    dPDCycle,
     passiveHealthPerDay,
     foodPerDay: foodRegenPerDay,
     healthFromFoodPerDay: foodRegenPerDay,
@@ -805,10 +873,17 @@ export function generateBuilds(opts: {
   objective: BuildObjective;
   settings: CombatSettings;
   budget: number;
+  /** @deprecated Dipakai caller lama. Filter rarity sekarang lewat rarityLocks/gearOptions. */
   maxRarity?: string;
+  /** Lock rarity per slot. Slot tanpa lock boleh memakai rarity apa pun. */
+  rarityLocks?: Partial<Record<GearSlot, string>>;
   topKPerSlot?: number;
   maxResults?: number;
   requireWeapon?: boolean;
+  /** Custom scorer, dipakai optimizer v2 untuk goal ekonomi. Signature lama tetap didukung. */
+  score?: (stats: CombatStats, gear: UnitGear) => number;
+  /** Biaya operasional per 1k damage. Kalau ada, `budget` membatasi ini, bukan harga beli. */
+  costPer1k?: (stats: CombatStats, gear: UnitGear) => number;
 }): BuildCandidate[] {
   const K = opts.topKPerSlot ?? 3;
   const maxResults = opts.maxResults ?? 12;
@@ -816,7 +891,8 @@ export function generateBuilds(opts: {
   const skillLevels = opts.skillLevels;
   const gearOptions = opts.gearOptions;
 
-  const metric = (stats: CombatStats): number => {
+  const metric = (stats: CombatStats, gear: UnitGear = {}): number => {
+    if (opts.score) return opts.score(stats, gear);
     switch (opts.objective) {
       case 'dph':
         return stats.eDPHBurst;
@@ -831,29 +907,41 @@ export function generateBuilds(opts: {
 
   const slots: GearSlot[] = ['weapon', 'helmet', 'chest', 'pants', 'boots', 'gloves', 'ammo', 'food'];
 
-  const RARITY_ORDER = ['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythic'];
-  const selectedRarity = opts.maxRarity ?? 'mythic';
+  const rarityLocks = opts.rarityLocks ?? {};
 
-  // Ranking tiap slot: ambil top-K untuk slot gear (senjata & armor);
-  // consumable diikutkan semua karena jumlahnya sedikit.
-  // Filter: gear harus EXACT rarity yang dipilih (kecuali ammo & food).
+  // Build referensi: semua slot terisi supaya firearm tidak dinilai tanpa ammo.
+  // Tanpa ini, senjata bagus terbuang dari top-K karena kena penalty unloaded.
+  const reference: UnitGear = {};
+  const pickMax = (slot: GearSlot, key: keyof GearPiece['stats']): GearPiece | undefined =>
+    (gearOptions[slot] ?? []).reduce<GearPiece | undefined>(
+      (best, p) => (!best || (p.stats[key] ?? 0) > (best.stats[key] ?? 0) ? p : best),
+      undefined,
+    );
+  reference.weapon = pickMax('weapon', 'attack');
+  reference.ammo = pickMax('ammo', 'percentAttack');
+  reference.food = pickMax('food', 'healthRegenPercent');
+  reference.helmet = pickMax('helmet', 'criticalDamages');
+  reference.chest = pickMax('chest', 'armor');
+  reference.pants = pickMax('pants', 'armor');
+  reference.boots = pickMax('boots', 'dodge');
+  reference.gloves = pickMax('gloves', 'precision');
+
+  // Ranking tiap slot dalam konteks build lengkap. Semua rarity boleh masuk;
+  // rarity yang di-lock user jadi filter.
   const slotCandidates: { slot: GearSlot; options: GearPiece[] }[] = [];
   for (const slot of slots) {
-    const options = (gearOptions[slot] ?? []).filter((p) => {
-      if (slot === 'ammo' || slot === 'food') return true;
-      return p.rarity === selectedRarity;
-    });
+    const options = (gearOptions[slot] ?? []).filter(
+      (p) => !rarityLocks[slot] || p.rarity === rarityLocks[slot],
+    );
     const scored = options
-      .map((piece) => ({
-        piece,
-        score: metric(computeCombatStats(skillLevels, { [slot]: piece } as UnitGear, opts.settings)),
-      }))
+      .map((piece) => {
+        const full = { ...reference, [slot]: piece } as UnitGear;
+        return { piece, score: metric(computeCombatStats(skillLevels, full, opts.settings), full) };
+      })
       .sort((a, b) => b.score - a.score);
 
-    const keep =
-      slot === 'ammo' || slot === 'food'
-        ? options
-        : scored.slice(0, K).map((s) => s.piece);
+    // Konsumable tetap semua; gear diambil top-K dari konteks build lengkap.
+    const keep = slot === 'ammo' || slot === 'food' ? options : scored.slice(0, K).map((s) => s.piece);
     slotCandidates.push({ slot, options: keep });
   }
 
@@ -863,6 +951,7 @@ export function generateBuilds(opts: {
   const recurse = (idx: number, costSoFar: number) => {
     if (idx === slotCandidates.length) {
       const stats = computeCombatStats(skillLevels, gear, opts.settings);
+      if (opts.costPer1k && opts.budget > 0 && opts.costPer1k(stats, gear) > opts.budget) return;
       results.push({ gear: { ...gear }, stats, cost: stats.buildCost });
       return;
     }
@@ -877,7 +966,8 @@ export function generateBuilds(opts: {
     // Setiap slot WAJIB diisi (tidak ada opsi "tanpa gear")
     for (const piece of options) {
       const c = costSoFar + piece.price;
-      if (opts.budget > 0 && c > opts.budget) continue;
+      // Tanpa costPer1k, budget lama = harga beli. Dengan costPer1k, budget = biaya operasional.
+      if (!opts.costPer1k && opts.budget > 0 && c > opts.budget) continue;
       gear[slot] = piece;
       recurse(idx + 1, c);
     }
@@ -885,7 +975,7 @@ export function generateBuilds(opts: {
   };
 
   recurse(0, 0);
-  results.sort((a, b) => metric(b.stats) - metric(a.stats));
+  results.sort((a, b) => metric(b.stats, b.gear) - metric(a.stats, a.gear));
   return results.slice(0, maxResults);
 }
 
@@ -917,11 +1007,12 @@ export interface SimSettings {
 export const DEFAULT_SIM_SETTINGS: SimSettings = {
   numHits: 100,
   bountyPer1000: 0,
-  case1Price: 3.2,
-  case2Price: 2.1,
-  scrapPrice: 0.22,
-  steelPrice: 0.5,
-  scrapConsumedPrice: 0.15,
+  // Harga diisi dari live market (getItemPrices) oleh caller. 0 = belum tersedia.
+  case1Price: 0,
+  case2Price: 0,
+  scrapPrice: 0,
+  steelPrice: 0,
+  scrapConsumedPrice: 0,
 };
 
 export interface SimHit {
@@ -987,41 +1078,43 @@ export function simulateCombat(
   let dodgeHits = 0;
 
   const hitProb = Math.min(1, stats.precision / 100);
-  const critProb = Math.min(hitProb, stats.critChance / 100);
+  // Crit diroll dari semua attempt, independen dari miss. Miss yang bersamaan
+  // dengan crit menang (critical tersembunyi) — sesuai patch note game.
+  const critProb = stats.critChance / 100;
   const dodgeProb = stats.dodgeRate;
-  const missProb = Math.max(0, 1 - hitProb);
 
   const critMult = 1 + stats.critDamage / 100;
 
   for (let i = 0; i < N; i++) {
-    const roll = Math.random();
-    const dodgeRoll = Math.random();
+    // Dodge hanya statistik HP/wear; tidak membatalkan damage atau loot.
+    const dodged = Math.random() < dodgeProb;
+    const missed = Math.random() >= hitProb;
+    const crit = Math.random() < critProb;
+    const jitter = 0.9 + Math.random() * 0.2;
 
-    if (dodgeRoll < dodgeProb) {
-      hits.push({ outcome: 'dodge', damage: 0, crit: false });
-      dodgeHits++;
-      continue;
-    }
-
-    if (roll < missProb) {
-      hits.push({ outcome: 'miss', damage: 0, crit: false });
-      missHits++;
-      continue;
-    }
-
-    if (roll < missProb + critProb) {
-      const dmg = Math.round(stats.attackBurst * critMult * (0.9 + Math.random() * 0.2));
-      hits.push({ outcome: 'crit', damage: dmg, crit: true });
-      totalDamage += dmg;
-      critHits++;
+    let dmg: number;
+    let outcome: SimHit['outcome'];
+    if (missed) {
+      dmg = stats.attackBurst * 0.5;
+      outcome = 'miss';
+    } else if (crit) {
+      dmg = stats.attackBurst * critMult;
+      outcome = 'crit';
     } else {
-      const dmg = Math.round(stats.attackBurst * (0.9 + Math.random() * 0.2));
-      hits.push({ outcome: 'normal', damage: dmg, crit: false });
-      totalDamage += dmg;
-      normalHits++;
+      dmg = stats.attackBurst;
+      outcome = 'normal';
     }
+    dmg = Math.round(dmg * jitter);
+
+    hits.push({ outcome, damage: dmg, crit: outcome === 'crit' });
+    totalDamage += dmg;
+    if (dodged) dodgeHits++;
+    if (outcome === 'miss') missHits++;
+    else if (outcome === 'crit') critHits++;
+    else normalHits++;
   }
 
+  // Miss tetap damage setengah, tapi tidak loot (patch v0.24.1).
   const successfulHits = normalHits + critHits;
 
   // Costs — matching war planner model
@@ -1044,7 +1137,7 @@ export function simulateCombat(
   const foodCostPerHit = stats.hitsPerDay > 0 ? foodCostPerDay / stats.hitsPerDay : 0;
 
   // Pill cost: flat price per window
-  const pillCostPerDay = hasPill ? Math.max(0, combatSettings.pillPrice ?? 36) : 0;
+  const pillCostPerDay = hasPill ? Math.max(0, combatSettings.pillPrice ?? DEFAULT_SETTINGS.pillPrice) : 0;
   const pillCostPerHit = stats.hitsPerDay > 0 ? pillCostPerDay / stats.hitsPerDay : 0;
 
   const weaponTotal = weaponCostPerHit * N;
@@ -1054,15 +1147,18 @@ export function simulateCombat(
   const boosterTotal = pillCostPerHit * N;
   const totalCosts = weaponTotal + armorTotal + ammoTotal + foodTotal + boosterTotal;
 
-  // Loot chance: 5% di level 0, +2%/level, max 25% (v0.24.1+).
-  // Bonus Uranium (+2% per level) ditambahkan sebelum cap.
-  // Hanya hit yang landed yang loot; miss tidak loot.
+  // Loot chance: 5% di level 0, +2%/level + bonus strategis.
+  // Tidak ada cap total: loot bisa >100% dan memberi multiple case.
+  // Miss tidak loot (patch v0.24.1). Dodge tidak mengurangi loot.
   const lootBonusPercent =
     (combatSettings.strategicBonus?.lootChance ?? 0);
-  const lootRate = Math.min(0.25, 0.05 + 0.02 * lootChanceLevel + lootBonusPercent / 100);
+  const lootRate = Math.min(
+    LOOT_CHANCE_CAP,
+    0.05 + 0.02 * lootChanceLevel + lootBonusPercent / 100,
+  );
   const successfulHitsForLoot = successfulHits;
   const case1Drops = lootRate * successfulHitsForLoot;
-  const case2Drops = (lootRate / 100) * successfulHitsForLoot;
+  const case2Drops = case1Drops * CASE2_DROP_RATE;
   // Scrap berasal dari durability gear yang terpakai, bukan dari loot rate.
   const qWeaponSim = Math.max(0.01, Math.round(N) / 100);
   const qArmorSim = Math.max(0.01, Math.round(N * armorDecayMult) / 100);
@@ -1104,7 +1200,7 @@ export function simulateCombat(
     critPct: N > 0 ? (critHits / N) * 100 : 0,
     missPct: N > 0 ? (missHits / N) * 100 : 0,
     dodgePct: N > 0 ? (dodgeHits / N) * 100 : 0,
-    avgDamage: successfulHits > 0 ? Math.round(totalDamage / successfulHits) : 0,
+    avgDamage: N > 0 ? Math.round(totalDamage / N) : 0,
     burstDamage: Math.round(stats.attackBurst),
     costs: {
       weapon: Math.round(weaponTotal * 1000) / 1000,
@@ -1189,9 +1285,13 @@ export function computeCombatEconomy(
 ): CombatEconomy {
   const hours = Math.max(0, Math.min(24, combatSettings.hoursPerDay ?? 24));
   const hits = Math.max(0, stats.hitsPerDay);
+  // Loot dihitung dari hit yang mendarat (non-miss). Dodge hanya menghemat
+  // HP dan durability armor; tidak mengurangi damage maupun loot.
   const landedHits = hits * Math.min(1, stats.precision / 100);
+  // Satu sumber angka damage: kartu, peringkat, dan net/1k memakai angka yang
+  // sama persis. `hits` tetap dipakai untuk biaya.
   const dph = stats.eDPHBurst;
-  const damage = hits * dph;
+  const damage = stats.dPD;
 
   const armorMultiplier = 1 - stats.dodgeRate;
   const weaponCost = gear.weapon ? (gear.weapon.price / 100) * hits : 0;
@@ -1208,7 +1308,7 @@ export function computeCombatEconomy(
   const fullBarMultiplier = 1 + regenHours * (combatSettings.regenPerHourPercent / 100);
   const foodUnits = gear.food ? stats.maxHunger * fullBarMultiplier : 0;
   const foodCost = gear.food ? gear.food.price * foodUnits : 0;
-  const pillCost = combatSettings.pillEnabled ? Math.max(0, combatSettings.pillPrice ?? 35.15) : 0;
+  const pillCost = combatSettings.pillEnabled ? Math.max(0, combatSettings.pillPrice ?? DEFAULT_SETTINGS.pillPrice) : 0;
   const totalCost = weaponCost + armorCost + ammoCost + foodCost + pillCost;
 
   const qWeapon = Math.max(0.01, Math.round(hits) / 100);
@@ -1221,11 +1321,11 @@ export function computeCombatEconomy(
   const scrapRevenue = scrapUnits * simSettings.scrapPrice;
 
   const lootRate = Math.min(
-    0.25,
+    LOOT_CHANCE_CAP,
     0.05 + 0.02 * lootChanceLevel + (combatSettings.strategicBonus?.lootChance ?? 0) / 100,
   );
   const case1Drops = landedHits * lootRate;
-  const case2Drops = landedHits * (lootRate / 100);
+  const case2Drops = case1Drops * CASE2_DROP_RATE;
   const caseRevenue =
     case1Drops * simSettings.case1Price + case2Drops * simSettings.case2Price;
   const bountyRevenue = (simSettings.bountyPer1000 * damage) / 1000;

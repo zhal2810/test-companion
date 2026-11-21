@@ -1,6 +1,6 @@
 // src/components/TransactionLedger.tsx
 import React, { useState, useEffect, useMemo } from 'react';
-import { FileText, TrendingUp, Wallet } from 'lucide-react';
+import { ChevronDown, FileText, TrendingUp, Wallet } from 'lucide-react';
 import CurrencyIcon from './CurrencyIcon';
 import ItemIcon from './ItemIcon';
 import { GAME_ITEMS } from '../data/gameConfig';
@@ -74,10 +74,18 @@ interface LedgerItemTotal {
   untrackedQty: number;
 }
 
+interface InventoryItem {
+  itemCode: string;
+  qty: number;
+  totalCost: number;
+  avgCost: number;
+}
+
 interface LedgerResult {
   rows: any[];
   items: LedgerItemTotal[];
   untrackedItems: LedgerItemTotal[];
+  inventoryItems: InventoryItem[];
   totalRealizedProfit: number;
   totalInvested: number;
   untrackedTotalQty: number;
@@ -208,11 +216,24 @@ function calculateLedger(
     console.warn('[LedgerCalc] transaksi dengan data angka tidak valid (profit NaN sebelumnya):', malformed);
   }
 
-  // Nilai sisa stok = sisa lot FIFO (bukan rata-rata).
-  const totalInvested = Object.values(lots).reduce(
-    (sum, queue) => sum + queue.reduce((s, lot) => s + (Number.isFinite(lot.qty * lot.unitCost) ? lot.qty * lot.unitCost : 0), 0),
-    0,
-  );
+  // Nilai sisa stok = sisa lot FIFO (bukan rata-rata), dikelompokkan per item
+  // supaya bisa ditampilkan sebagai detail di kartu Inventory Value.
+  const inventoryItems: InventoryItem[] = [];
+  let totalInvested = 0;
+  for (const [code, queue] of Object.entries(lots)) {
+    let qty = 0;
+    let totalCost = 0;
+    for (const lot of queue) {
+      if (lot.qty <= 1e-9) continue;
+      const value = Number.isFinite(lot.qty * lot.unitCost) ? lot.qty * lot.unitCost : 0;
+      qty += lot.qty;
+      totalCost += value;
+    }
+    if (qty <= 1e-9) continue;
+    totalInvested += totalCost;
+    inventoryItems.push({ itemCode: code, qty, totalCost, avgCost: totalCost / qty });
+  }
+  inventoryItems.sort((a, b) => b.totalCost - a.totalCost);
   const items = Object.values(itemTotals)
     .filter((i) => i.buyQty > 0 && i.sellQty > 0)
     .sort((a, b) => (b.buyMoney + b.sellMoney) - (a.buyMoney + a.sellMoney));
@@ -224,6 +245,7 @@ function calculateLedger(
     rows: rows.reverse(),
     items,
     untrackedItems,
+    inventoryItems,
     totalRealizedProfit,
     totalInvested,
     untrackedTotalQty,
@@ -321,6 +343,7 @@ if (privateUserIds.length === 0) {
 
   // Fallback: bila parent tidak mengirim handler periode, kelola + saring sendiri.
   const [internalPeriod, setInternalPeriod] = useState<LedgerPeriod>('1d');
+  const [inventoryOpen, setInventoryOpen] = useState(false);
   const effectivePeriod = onPeriodChange ? period : internalPeriod;
   const handlePeriod = (p: LedgerPeriod) => {
     if (onPeriodChange) onPeriodChange(p);
@@ -335,7 +358,7 @@ if (privateUserIds.length === 0) {
     () => calculateLedger(transactions || [], userId, entityMode, cutoff),
     [transactions, userId, entityMode, cutoff],
   );
-  const { items, untrackedItems, totalRealizedProfit, totalInvested, untrackedTotalQty } = ledger;
+  const { items, untrackedItems, inventoryItems, totalRealizedProfit, totalInvested, untrackedTotalQty } = ledger;
   const rows = useMemo(() => ledger.rows.filter((r: any) => r.inPeriod), [ledger.rows]);
 
   // Top profit & top losing item (hanya item yang benar-benar ada realisasi jual).
@@ -403,7 +426,7 @@ if (privateUserIds.length === 0) {
       </div>
 
       {/* RINGKASAN P&L */}
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-2 gap-3 items-start">
         <div className="bg-[#0C0D13] border border-slate-800/50 rounded-xl p-4 flex items-center justify-between">
           <div>
             <div className="text-[10px] text-slate-500 uppercase font-bold">Realized Profit</div>
@@ -413,14 +436,71 @@ if (privateUserIds.length === 0) {
           </div>
           <TrendingUp className="w-8 h-8 text-slate-800" />
         </div>
-        <div className="bg-[#0C0D13] border border-slate-800/50 rounded-xl p-4 flex items-center justify-between">
-          <div>
-            <div className="text-[10px] text-slate-500 uppercase font-bold">Inventory Value</div>
-            <div className="text-lg font-black font-mono text-white">
-              {formatMoney(totalInvested)} <CurrencyIcon className="inline w-4 h-4" />
+        <div className="bg-[#0C0D13] border border-slate-800/50 rounded-xl overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setInventoryOpen((v) => !v)}
+            aria-expanded={inventoryOpen}
+            aria-controls="inventory-value-detail"
+            className="w-full p-4 flex items-center justify-between text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500/50"
+          >
+            <span>
+              <span className="block text-[10px] text-slate-500 uppercase font-bold">Inventory Value</span>
+              <span className="block text-lg font-black font-mono text-white">
+                {formatMoney(totalInvested)} <CurrencyIcon className="inline w-4 h-4" />
+              </span>
+            </span>
+            <span className="flex items-center gap-2 shrink-0">
+              <ChevronDown className={`w-4 h-4 text-slate-500 transition-transform ${inventoryOpen ? 'rotate-180' : ''}`} />
+              <Wallet className="w-8 h-8 text-slate-800" />
+            </span>
+          </button>
+          {inventoryOpen && (
+            <div id="inventory-value-detail" className="border-t border-slate-800/50">
+              {inventoryItems.length === 0 ? (
+                <div className="px-4 py-3 text-[10px] text-slate-600 italic">Tidak ada sisa stok</div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-[1fr_auto] gap-2 px-4 py-1.5 text-[9px] font-bold text-slate-500 uppercase border-b border-slate-800/25">
+                    <span>Item</span>
+                    <span className="text-right">Nilai</span>
+                  </div>
+                  <div className="max-h-64 overflow-y-auto">
+                    {inventoryItems.map((item) => {
+                      const cfg = GAME_ITEMS[item.itemCode] || GAME_ITEMS[item.itemCode.toLowerCase()];
+                      return (
+                        <div
+                          key={item.itemCode}
+                          className="grid grid-cols-[1fr_auto] gap-2 items-center px-4 py-1.5 border-b border-slate-800/25 last:border-b-0 hover:bg-slate-900/40"
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <ItemIcon itemCode={item.itemCode} size="sm" className="w-5 h-5 object-contain shrink-0" />
+                            <span className="min-w-0">
+                              <span className="block text-[10px] font-semibold text-slate-200 truncate" title={cfg?.name || item.itemCode}>
+                                {cfg?.name || item.itemCode}
+                              </span>
+                              <span className="block text-[9px] font-mono text-slate-500">
+                                {formatMoney(item.qty)} × {formatPrice(item.avgCost)}
+                              </span>
+                            </span>
+                          </span>
+                          <span className="text-right text-[10px] font-mono text-slate-300">
+                            {formatMoney(item.totalCost)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="flex items-center justify-between px-4 py-2 border-t border-slate-800/50 bg-[#0E1016]">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase">Total</span>
+                    <span className="text-xs font-black font-mono text-white">
+                      {formatMoney(totalInvested)} <CurrencyIcon className="inline w-3.5 h-3.5" />
+                    </span>
+                  </div>
+                </>
+              )}
             </div>
-          </div>
-          <Wallet className="w-8 h-8 text-slate-800" />
+          )}
         </div>
       </div>
 

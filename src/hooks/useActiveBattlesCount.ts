@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { fetchWarera } from '../api/apiClient';
+import { isWarBattle } from '../utils/battleStatus';
 
-const POLL_MS = 60_000;
+const POLL_MS = 30_000;
 
-// Jumlah battle aktif global dari battle.getBattles.
+// Jumlah perang aktif (tanpa tournament) dari battle.getBattles.
 // Response API tidak punya field total/count → hitung dari items.
 export function useActiveBattlesCount(): number | null {
   const [count, setCount] = useState<number | null>(null);
@@ -23,7 +24,7 @@ export function useActiveBattlesCount(): number | null {
         if (cancelled || !res.success) return;
         const items = Array.isArray(res.data?.items) ? res.data.items : [];
         for (const b of items) {
-          if (b?._id && b.isActive !== false) ids.add(String(b._id));
+          if (b?._id && isWarBattle(b)) ids.add(String(b._id));
         }
         cursor = res.data?.nextCursor || null;
         if (!cursor || items.length === 0) break;
@@ -34,9 +35,16 @@ export function useActiveBattlesCount(): number | null {
 
     load();
     const timer = setInterval(load, POLL_MS);
+    // Timer di tab background sering di-throttle browser → refresh saat tab aktif lagi.
+    const onFocus = () => { load(); };
+    const onVisibility = () => { if (document.visibilityState === 'visible') load(); };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       cancelled = true;
       clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);
 

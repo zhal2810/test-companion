@@ -149,7 +149,7 @@ const commands = [
   },
   {
     name: 'combat',
-    description: 'Saran skill & gear unit tempur: damage/hari, per hit, atau hemat gold',
+    description: 'Build soldier dari /tools/optimizer · urut DPD tertinggi · tombol Prev/Next',
     options: [
       {
         type: 3, // STRING
@@ -169,12 +169,30 @@ const commands = [
   },
   {
     name: 'tx',
-    description: 'Ringkasan transaksi FIFO 1 hari terakhir (Personal, MU, Negara, Partai)',
+    description: 'Ringkasan FIFO trading 1–30 hari (default 1, max = 30), mulai Personal',
     options: [
       {
         type: 3, // STRING
         name: 'user',
         description: 'Username, ID user, atau link WarEra',
+        required: true,
+      },
+      {
+        type: 3, // STRING
+        name: 'durasi',
+        description: 'Durasi 1–30 hari atau "max" (30 hari). Default: 1',
+        required: false,
+      },
+    ],
+  },
+  {
+    name: 'search',
+    description: 'Cari transaksi pembelian item 30 hari dari user/country/MU/party',
+    options: [
+      {
+        type: 3, // STRING
+        name: 'query',
+        description: 'Format: <nama> <item>. Contoh: zxz steel, indonesia iron',
         required: true,
       },
     ],

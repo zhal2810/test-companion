@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { fetchWarera, fetchGevechtenBattles } from '../api/apiClient';
+import { isLiveBattle, isTournamentBattle } from '../utils/battleStatus';
 import { Swords, RefreshCw, AlertCircle, Shield, Crosshair, Clock, X, ChevronRight, Target, Pin } from 'lucide-react';
 
 const INDONESIA_COUNTRY_ID = '6813b6d546e731854c7ac829';
@@ -272,6 +273,7 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
   const [countryFlags, setCountryFlags] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [category, setCategory] = useState<'war' | 'tournament'>('war');
   const [filter, setFilter] = useState<'all' | 'indonesia' | 'saya'>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<BattleDetail | null>(null);
@@ -377,7 +379,7 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
 
       const items = Array.isArray(battlesRes.data?.items) ? battlesRes.data.items : [];
       const list: BattleListItem[] = items
-        .filter((b: any) => b?.attacker && b?.defender)
+        .filter((b: any) => b?.attacker && b?.defender && isLiveBattle(b, gNext[b?._id || '']))
         .map((b: any) => {
           const attackerCountryId = b.attacker?.country || '';
           const defenderCountryId = b.defender?.country || '';
@@ -734,13 +736,19 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
     };
   }, [detail, muNames, myOrders]);
 
+  const warCount = useMemo(() => battles.filter((b) => !isTournamentBattle(b)).length, [battles]);
+  const tournamentCount = battles.length - warCount;
+
   const filteredBattles = useMemo(() => {
+    const categoryBase = battles.filter((b) =>
+      category === 'tournament' ? isTournamentBattle(b) : !isTournamentBattle(b),
+    );
     const base = (() => {
       if (filter === 'indonesia') {
-        return battles.filter((b) => b.involvesIndonesia || b.hasIndonesiaOrder);
+        return categoryBase.filter((b) => b.involvesIndonesia || b.hasIndonesiaOrder);
       }
       if (filter === 'saya' && myProfile) {
-        return battles.filter(
+        return categoryBase.filter(
           (b) =>
             b.attackerCountryId === myProfile.countryId ||
             b.defenderCountryId === myProfile.countryId ||
@@ -748,7 +756,7 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
             (!!myProfile.muId && b.muOrders.includes(myProfile.muId)),
         );
       }
-      return [...battles];
+      return [...categoryBase];
     })();
     const originalIndex = new Map(battles.map((b, i) => [b.id, i]));
     return base.sort((a, b) => {
@@ -757,7 +765,7 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
       if (pa !== pb) return pb - pa;
       return (originalIndex.get(a.id) ?? 0) - (originalIndex.get(b.id) ?? 0);
     });
-  }, [battles, filter, myOrderBattleIds, myProfile]);
+  }, [battles, category, filter, myOrderBattleIds, myProfile]);
 
   const selectedBattle = battles.find((b) => b.id === selectedId) || null;
 
@@ -772,15 +780,35 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
               <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" />
             </span>
             <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider">
-              Pertempuran Aktif
+              {category === 'tournament' ? 'Turnamen Aktif' : 'Pertempuran Aktif'}
             </span>
           </div>
           <span className="text-xs font-mono text-slate-400">
-            {loading ? 'memuat…' : `${filteredBattles.length} pertempuran`}
+            {loading
+              ? 'memuat…'
+              : `${filteredBattles.length} ${category === 'tournament' ? 'turnamen' : 'pertempuran'}`}
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex bg-[#0C0D13] border border-slate-800/50 rounded-lg overflow-hidden">
+            <button
+              onClick={() => { setCategory('war'); setSelectedId(null); }}
+              className={`px-3 py-1.5 text-[11px] font-bold transition duration-150 cursor-pointer ${
+                category === 'war' ? 'bg-emerald-500/15 text-emerald-400' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Perang <span className="ml-1 font-mono text-[9px] opacity-70">{warCount}</span>
+            </button>
+            <button
+              onClick={() => { setCategory('tournament'); setSelectedId(null); }}
+              className={`px-3 py-1.5 text-[11px] font-bold transition duration-150 cursor-pointer ${
+                category === 'tournament' ? 'bg-emerald-500/15 text-emerald-400' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Turnamen <span className="ml-1 font-mono text-[9px] opacity-70">{tournamentCount}</span>
+            </button>
+          </div>
           <div className="flex bg-[#0C0D13] border border-slate-800/50 rounded-lg overflow-hidden">
             <button
               onClick={() => setFilter('all')}
@@ -864,7 +892,7 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
         <div className="bg-[#0C0D13] border border-dashed border-slate-800/50 rounded-xl p-8 text-center">
           <Swords className="w-8 h-8 text-slate-600 mx-auto mb-2" />
           <p className="text-xs text-slate-500">
-            Tidak ada pertempuran aktif
+            Tidak ada {category === 'tournament' ? 'turnamen aktif' : 'pertempuran aktif'}
             {filter === 'indonesia'
               ? ' yang melibatkan Indonesia atau menerima order dari Indonesia'
               : filter === 'saya'

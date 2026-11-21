@@ -10,10 +10,12 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Star,
   Trophy,
   Users,
 } from 'lucide-react';
 import { fetchWarera } from '../../api/apiClient';
+import CurrencyIcon from '../CurrencyIcon';
 
 // Panel Liga Mingguan.
 // - league.getUserLeague({ userId })
@@ -178,6 +180,22 @@ function StatCard({ label, value, hint }: { label: string; value: React.ReactNod
   );
 }
 
+function moveGroup(move: unknown): 'up' | 'down' | 'stay' {
+  const m = String(move || 'stay');
+  return m === 'up' ? 'up' : m === 'down' ? 'down' : 'stay';
+}
+
+function MoveArrow({ move }: { move: unknown }) {
+  const group = moveGroup(move);
+  const Icon = group === 'up' ? ArrowUp : group === 'down' ? ArrowDown : Minus;
+  const color = group === 'up'
+    ? 'text-emerald-400'
+    : group === 'down'
+      ? 'text-rose-400'
+      : 'text-slate-500';
+  return <Icon className={`w-3 h-3 shrink-0 ${color}`} strokeWidth={2.5} />;
+}
+
 function MoveBadge({ move }: { move: unknown }) {
   const m = String(move || 'stay');
   const cls =
@@ -187,24 +205,44 @@ function MoveBadge({ move }: { move: unknown }) {
         ? 'text-rose-400 border-rose-500/25 bg-rose-500/10'
         : 'text-slate-400 border-slate-700/50 bg-slate-800/40';
   const Icon = m === 'up' ? ArrowUp : m === 'down' ? ArrowDown : Minus;
+  const label = m === 'up' ? 'Promosi' : m === 'down' ? 'Demosi' : 'Tetap';
   return (
     <span className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase border ${cls}`}>
       <Icon className="w-2.5 h-2.5" />
-      {m}
+      {label}
     </span>
   );
 }
 
 function PotCell({ pot }: { pot: any }) {
   if (!pot) return <span className="text-slate-600">—</span>;
+  const case1 = Number(pot.case1) || 0;
+  const case2 = Number(pot.case2) || 0;
   return (
-    <div className="flex flex-col leading-tight">
-      <span className="text-amber-300 font-semibold">{fmtNum(pot.money)}</span>
-      {(Number(pot.case1) > 0 || Number(pot.case2) > 0 || pot.hasBadge) && (
-        <span className="text-[9px] text-slate-500">
-          {Number(pot.case1) > 0 ? `C1 ${pot.case1} ` : ''}
-          {Number(pot.case2) > 0 ? `C2 ${pot.case2} ` : ''}
-          {pot.hasBadge ? '★' : ''}
+    <div className="flex flex-col leading-tight gap-0.5">
+      <span className="inline-flex items-center gap-1 text-amber-300 font-semibold" title="Uang hadiah">
+        <CurrencyIcon className="w-3 h-3 inline-block shrink-0" />
+        {fmtNum(pot.money)}
+      </span>
+      {(case1 > 0 || case2 > 0 || pot.hasBadge) && (
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9px] text-slate-400">
+          {case1 > 0 && (
+            <span className="inline-flex items-center gap-1" title="Case biasa">
+              <img src="/assets/items/case1.png" alt="C1" className="w-3.5 h-3.5 object-contain" draggable={false} />
+              <span className="font-mono text-slate-300">{fmtNum(case1)}</span>
+            </span>
+          )}
+          {case2 > 0 && (
+            <span className="inline-flex items-center gap-1" title="Case merah">
+              <img src="/assets/items/case2.png" alt="C2" className="w-3.5 h-3.5 object-contain" draggable={false} />
+              <span className="font-mono text-slate-300">{fmtNum(case2)}</span>
+            </span>
+          )}
+          {pot.hasBadge && (
+            <span className="inline-flex items-center" title="Badge pemenang liga">
+              <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-300" />
+            </span>
+          )}
         </span>
       )}
     </div>
@@ -637,7 +675,7 @@ export default function LeagueToolsPanel({ config }: { config: any }) {
         <div className="flex items-center gap-2">
           <Trophy className="w-4 h-4 text-emerald-400" />
           <h3 className="text-sm font-bold text-white uppercase tracking-wider">Liga Mingguan</h3>
-          <span className="text-[10px] text-slate-500">WarEra · api2 resmi</span>
+          
         </div>
         <WeekBadge data={tab === 'player' ? playerData : tab === 'mu' ? muData : divisionData} />
       </div>
@@ -715,7 +753,7 @@ export default function LeagueToolsPanel({ config }: { config: any }) {
                       <tr className="border-b border-slate-800/25 text-[9.5px] text-slate-500 uppercase tracking-wider">
                         <th className="px-3.5 py-2.5 font-bold">#</th>
                         <th className="px-3.5 py-2.5 font-bold">Player</th>
-                        <th className="px-3.5 py-2.5 font-bold text-right">Poin</th>
+                        <th className="px-3.5 py-2.5 font-bold text-right">Damage</th>
                         <th className="px-3.5 py-2.5 font-bold">Status</th>
                         <th className="px-3.5 py-2.5 font-bold text-right">Hadiah</th>
                       </tr>
@@ -813,7 +851,7 @@ export default function LeagueToolsPanel({ config }: { config: any }) {
                   }
                   hint={`Multiplier x${fmtNum(muData.me?.multiplier)}`}
                 />
-                <StatCard label="Pergerakan" value={<MoveBadge move={muData.me?.move} />} />
+                <StatCard label="Status" value={<MoveBadge move={muData.me?.move} />} />
                 <StatCard
                   label="Grup"
                   value={`${fmtNum(muData.league?.groupIndex)}/${fmtNum(muData.league?.groupsCount)}`}
@@ -831,31 +869,43 @@ export default function LeagueToolsPanel({ config }: { config: any }) {
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300">Klasemen MU</span>
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs min-w-[880px]">
+                  <table className="w-full text-left text-xs min-w-[640px]">
                     <thead>
                       <tr className="border-b border-slate-800/25 text-[9.5px] text-slate-500 uppercase tracking-wider">
                         <th className="px-3.5 py-2.5 font-bold">#</th>
                         <th className="px-3.5 py-2.5 font-bold">MU</th>
-                        <th className="px-3.5 py-2.5 font-bold text-right">Poin</th>
+                        <th className="px-3.5 py-2.5 font-bold text-right">Damage</th>
                         <th className="px-3.5 py-2.5 font-bold text-right">Seats</th>
                         <th className="px-3.5 py-2.5 font-bold">Pot</th>
-                        <th className="px-3.5 py-2.5 font-bold">Div</th>
-                        <th className="px-3.5 py-2.5 font-bold text-right">Multiplier</th>
-                        <th className="px-3.5 py-2.5 font-bold">Move</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {(muData.rows || []).map((row: any) => {
+                      {(muData.rows || []).map((row: any, index: number) => {
                         const isMe = String(row.mu) === String(muId);
                         const pot = row.pot || (muData.placePots || [])[Number(row.rank) - 1];
+                        const rows = muData.rows || [];
+                        const group = moveGroup(row.move);
+                        const prevGroup = index > 0 ? moveGroup(rows[index - 1].move) : null;
+                        const divider = prevGroup && prevGroup !== group
+                          ? group === 'up'
+                            ? 'border-t-2 border-t-emerald-500/40'
+                            : group === 'down'
+                              ? 'border-t-2 border-t-rose-500/40'
+                              : 'border-t-2 border-t-slate-500/50'
+                          : '';
                         return (
                           <tr
                             key={String(row.mu)}
-                            className={`border-b border-slate-800/25 transition-colors ${
+                            className={`${divider} border-b border-slate-800/25 transition-colors ${
                               isMe ? 'bg-emerald-500/10' : 'hover:bg-slate-800/20'
                             }`}
                           >
-                            <td className="px-3.5 py-2.5 font-mono text-slate-400">{fmtNum(row.rank)}</td>
+                            <td className="px-3.5 py-2.5 font-mono text-slate-400">
+                              <span className="inline-flex items-center gap-1" title={group === 'up' ? 'Promosi' : group === 'down' ? 'Demosi' : 'Tetap'}>
+                                {fmtNum(row.rank)}
+                                <MoveArrow move={row.move} />
+                              </span>
+                            </td>
                             <td className="px-3.5 py-2.5">
                               <div className="flex items-center gap-2 min-w-0">
                                 <Avatar src={muAvatar(row.mu)} name={muName(row.mu)} className="w-5 h-5" />
@@ -868,15 +918,6 @@ export default function LeagueToolsPanel({ config }: { config: any }) {
                             <td className="px-3.5 py-2.5 text-right font-mono text-slate-300">{fmtNum(row.points)}</td>
                             <td className="px-3.5 py-2.5 text-right font-mono text-slate-400">{fmtNum(row.seats)}</td>
                             <td className="px-3.5 py-2.5"><PotCell pot={pot} /></td>
-                            <td className="px-3.5 py-2.5">
-                              <span className={`inline-flex rounded px-1.5 py-0.5 text-[9px] font-bold border whitespace-nowrap ${divisionTone(row.division)}`}>
-                                {divisionName(row.division)}
-                              </span>
-                            </td>
-                            <td className="px-3.5 py-2.5 text-right font-mono text-amber-300/90">
-                              x{divisionMultiplier(row.division) ?? '—'}
-                            </td>
-                            <td className="px-3.5 py-2.5"><MoveBadge move={row.move} /></td>
                           </tr>
                         );
                       })}

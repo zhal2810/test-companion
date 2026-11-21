@@ -402,6 +402,62 @@ export const getMarketOrders = async (
   }
 };
 
+export interface MarketHistoryTrade {
+  _id?: string;
+  id?: string;
+  itemCode?: string;
+  quantity: number;
+  money: number;
+  price: number;
+  createdAt?: string;
+  transactionType?: string;
+  /** Roll item dari transaksi itemMarket. */
+  skills?: Record<string, number>;
+  item?: {
+    skills?: Record<string, number>;
+    state?: number | null;
+    maxState?: number | null;
+  };
+  state?: number | null;
+  maxState?: number | null;
+  buyerId?: string;
+  sellerId?: string;
+  username?: string;
+  usernameSeller?: string;
+  avatarUrl?: string;
+  avatarUrlSeller?: string;
+}
+
+/** Riwayat transaksi itemMarket (termasuk roll item) untuk tooltip gear. */
+export const getMarketItemHistory = async (
+  itemCode: string,
+  limit: number = 500,
+): Promise<{ trades: MarketHistoryTrade[] }> => {
+  try {
+    const capped = Math.max(1, Math.min(Math.floor(limit) || 500, 500));
+    const response = await fetch(
+      `/api/market/offers/${encodeURIComponent(itemCode)}?limit=${capped}`,
+    );
+    if (!response.ok) {
+      throw new Error(`Market history API returned ${response.status}`);
+    }
+
+    const json: any = await response.json();
+    // `data` array dipakai konsumen lama; varian lain membungkus di trades.
+    const raw = Array.isArray(json?.trades)
+      ? json.trades
+      : Array.isArray(json?.data?.trades)
+        ? json.data.trades
+        : Array.isArray(json?.data)
+          ? json.data
+          : [];
+
+    return { trades: raw as MarketHistoryTrade[] };
+  } catch {
+    return { trades: [] };
+  }
+};
+
 export const getItemPrices = async (): Promise<{ success: boolean; error: string | null; data: Record<string, number> }> => {
   try {
     const res = await fetchWarera('itemTrading.getPrices', {});
@@ -419,6 +475,59 @@ export const getItemPrices = async (): Promise<{ success: boolean; error: string
     return { success: true, error: null, data: prices };
   } catch (err: any) {
     return { success: false, error: err.message, data: {} };
+  }
+};
+
+const equipmentAvgCache = new Map<string, number>();
+
+/**
+ * Harga rata-rata equipment dari gameStat. Endpoint ini hanya mengembalikan
+ * angka untuk equipment; consumable tetap dari itemTrading.getPrices.
+ */
+export const getEquipmentAvgPrices = async (
+  itemCodes: string[],
+): Promise<{ success: boolean; error: string | null; data: Record<string, number> }> => {
+  const codes = [...new Set(itemCodes.filter(Boolean))];
+  const missing = codes.filter((code) => !equipmentAvgCache.has(code));
+  try {
+    await Promise.all(missing.map(async (itemCode) => {
+      const res = await fetchWarera('gameStat.getEquipmentAvgByCode', { itemCode });
+      const value = Number(res.success ? res.data : 0);
+      equipmentAvgCache.set(itemCode, Number.isFinite(value) && value > 0 ? value : 0);
+    }));
+    const prices: Record<string, number> = {};
+    for (const code of codes) {
+      const value = equipmentAvgCache.get(code) ?? 0;
+      if (value > 0) prices[code] = value;
+    }
+    return { success: true, error: null, data: prices };
+  } catch (err: any) {
+    return { success: false, error: err.message, data: {} };
+  }
+};
+
+/** Upah manager terbaik pasar. Dipakai optimizer sebagai pendapatan work/hari. */
+export const getManagerWageStats = async (token: string | null = null): Promise<{
+  success: boolean;
+  error: string | null;
+  data: { topOffer: number; average: number; min: number; max: number } | null;
+}> => {
+  try {
+    const res = await fetchWarera('managerOffer.getWageStats', {}, token);
+    if (!res.success) throw new Error(res.error || 'Gagal mengambil upah manager');
+    const raw: any = res.data ?? {};
+    return {
+      success: true,
+      error: null,
+      data: {
+        topOffer: Number(raw.topOffer ?? raw.topEligibleOffer ?? 0) || 0,
+        average: Number(raw.allowedRange?.average ?? 0) || 0,
+        min: Number(raw.allowedRange?.min ?? 0) || 0,
+        max: Number(raw.allowedRange?.max ?? 0) || 0,
+      },
+    };
+  } catch (err: any) {
+    return { success: false, error: err.message, data: null };
   }
 };
 

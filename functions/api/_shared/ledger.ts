@@ -40,10 +40,18 @@ export interface LedgerItemTotal {
   untrackedQty: number;
 }
 
+export interface InventoryItem {
+  itemCode: string;
+  qty: number;
+  totalCost: number;
+  avgCost: number;
+}
+
 export interface LedgerResult {
   rows: any[];
   items: LedgerItemTotal[];
   untrackedItems: LedgerItemTotal[];
+  inventoryItems: InventoryItem[];
   totalRealizedProfit: number;
   totalInvested: number;
   untrackedTotalQty: number;
@@ -59,13 +67,14 @@ export function calculateLedger(
   userId: string,
   entityMode: LedgerEntityMode = 'personal',
   cutoffMs = 0,
+  types: string[] = ['trading', 'itemMarket'],
 ): LedgerResult {
   const sortedTx = [...transactions]
-    .filter((tx) => tx.transactionType === 'trading' || tx.transactionType === 'itemMarket')
+    .filter((tx) => types.includes(tx.transactionType))
     .filter((tx) => matchEntity(tx, userId, entityMode))
     .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
 
-  const lots: Record<string, { qty: number; unitCost: number }[]> = {};
+  const lots: Record<string, { qty: number; unitCost: number; boughtAt: number }[]> = {};
   const itemTotals: Record<string, LedgerItemTotal> = {};
   let totalRealizedProfit = 0;
   let untrackedTotalQty = 0;
@@ -93,7 +102,7 @@ export function calculateLedger(
     if (!lots[code]) lots[code] = [];
 
     if (isBuy && Number.isFinite(price) && qty > 0) {
-      lots[code].push({ qty, unitCost: price });
+      lots[code].push({ qty, unitCost: price, boughtAt: createdAtMs });
       costBasis = price;
     } else if (isSell && Number.isFinite(price) && qty > 0) {
       const queue = lots[code];
@@ -151,10 +160,25 @@ export function calculateLedger(
     };
   });
 
-  const totalInvested = Object.values(lots).reduce(
-    (sum, queue) => sum + queue.reduce((s, lot) => s + (Number.isFinite(lot.qty * lot.unitCost) ? lot.qty * lot.unitCost : 0), 0),
-    0,
-  );
+  // Inventory Value mengikuti durasi: hanya lot yang dibeli dalam window yang
+  // dihitung. FIFO tetap memakai seluruh histori untuk cost basis.
+  const inventoryItems: InventoryItem[] = [];
+  let totalInvested = 0;
+  for (const [code, queue] of Object.entries(lots)) {
+    let qty = 0;
+    let totalCost = 0;
+    for (const lot of queue) {
+      if (lot.qty <= 1e-9) continue;
+      if (cutoffMs > 0 && !(Number.isFinite(lot.boughtAt) && lot.boughtAt >= cutoffMs)) continue;
+      const value = Number.isFinite(lot.qty * lot.unitCost) ? lot.qty * lot.unitCost : 0;
+      qty += lot.qty;
+      totalCost += value;
+    }
+    if (qty <= 1e-9) continue;
+    totalInvested += totalCost;
+    inventoryItems.push({ itemCode: code, qty, totalCost, avgCost: totalCost / qty });
+  }
+  inventoryItems.sort((a, b) => b.totalCost - a.totalCost);
   const items = Object.values(itemTotals)
     .filter((i) => i.buyQty > 0 && i.sellQty > 0)
     .sort((a, b) => (b.buyMoney + b.sellMoney) - (a.buyMoney + a.sellMoney));
@@ -166,6 +190,7 @@ export function calculateLedger(
     rows: rows.reverse(),
     items,
     untrackedItems,
+    inventoryItems,
     totalRealizedProfit,
     totalInvested,
     untrackedTotalQty,

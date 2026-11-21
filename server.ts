@@ -3087,25 +3087,39 @@ app.get('/api/tracker/state-costs', async (req, res) => {
   app.get('/api/market/offers/:itemCode', async (req, res) => {
     try {
       const { itemCode } = req.params;
-      const rawLimit = Number(req.query.limit || 20);
-      const limit = Math.max(1, Math.min(Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 20, 100));
+      const rawLimit = Number(req.query.limit || 500);
+      const limit = Math.max(1, Math.min(Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 500, 500));
 
       if (!itemCode) {
         return res.status(400).json({ error: "itemCode is required" });
       }
 
-      const data = await callApi2OrCommunity(
-        'transaction.getPaginatedTransactions',
-        { itemCode, limit, transactionType: 'trading' },
-        null,
-        6000,
-      );
+      // API membatasi limit per halaman ke 100; ambil sampai 5 halaman.
+      const rawTransactions: any[] = [];
+      let cursor: string | null = null;
+      for (let page = 0; page < 5 && rawTransactions.length < limit; page++) {
+        const pageLimit = Math.min(100, limit - rawTransactions.length);
+        const data = await callApi2OrCommunity(
+          'transaction.getPaginatedTransactions',
+          {
+            itemCode,
+            limit: pageLimit,
+            transactionType: 'itemMarket',
+            ...(cursor ? { cursor } : {}),
+          },
+          null,
+          6000,
+        );
+        const items = Array.isArray(data?.result?.data?.items)
+          ? data.result.data.items
+          : [];
+        rawTransactions.push(...items);
+        const next = data?.result?.data?.nextCursor;
+        if (!next || next === cursor || items.length === 0) break;
+        cursor = next;
+      }
 
       const dataSource = 'api2.warera.io';
-
-      const rawTransactions = Array.isArray(data?.result?.data?.items)
-        ? data.result.data.items
-        : [];
 
       if (rawTransactions.length === 0) {
         console.warn(`[Offers] No trades found for ${itemCode} from ${dataSource || 'any source'}`);
@@ -3146,8 +3160,19 @@ app.get('/api/tracker/state-costs', async (req, res) => {
             money,
             price: quantity > 0 ? money / quantity : 0,
             createdAt: tx?.createdAt,
-            transactionType: tx?.transactionType || 'trading',
+            transactionType: tx?.transactionType || 'itemMarket',
             type: 'buy',
+            skills: tx?.item?.skills || tx?.skills || {},
+            state: tx?.item?.state ?? tx?.state ?? null,
+            maxState: tx?.item?.maxState ?? tx?.maxState ?? null,
+            item: tx?.item
+              ? {
+                  code: tx.item.code,
+                  skills: tx.item.skills || {},
+                  state: tx.item.state ?? null,
+                  maxState: tx.item.maxState ?? null,
+                }
+              : undefined,
             buyerId,
             sellerId,
             username: buyer?.username || 'Unknown',

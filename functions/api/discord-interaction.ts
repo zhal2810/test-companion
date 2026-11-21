@@ -27,6 +27,7 @@ import {
 } from './_shared/profileSnapshot';
 import {
   calculateLedger,
+  type InventoryItem,
   type LedgerEntityMode,
   type LedgerItemTotal,
 } from './_shared/ledger';
@@ -42,7 +43,20 @@ import {
   profitFooter,
   profitTable,
 } from './_shared/profitRanking';
-import { buildCombatReport } from './_shared/combatOptimizer';
+import {
+  buildCombatCandidateList,
+  type CombatBuildView,
+  type CombatMoney,
+  type CombatPageData,
+  type CombatSkillChange,
+} from './_shared/combatOptimizer';
+import { getOwnerToken } from './_shared/api2';
+import {
+  fetchPurchases,
+  type Purchase,
+  type PurchaseEntityType,
+  type PurchaseSearchTarget,
+} from './_shared/purchaseSearch';
 import type { PlanEmployee } from '../../src/services/optimizer/laborOptimizer';
 import { REMOVED_ITEM_CODES } from './_shared/candles';
 
@@ -976,6 +990,177 @@ async function handleOptimizeAll(appId: string, token: string, userId: string): 
   }
 }
 
+const COMBAT_RATE_SCALE = 1000;
+
+function combatGold(n: number): string {
+  return (Number(n) || 0).toLocaleString('id-ID', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+function combatPct(n: number): string {
+  return `${(Number(n) || 0).toFixed(0)}%`;
+}
+
+function combatDateLabel(iso: string | null): string {
+  return iso
+    ? `${new Date(iso).toLocaleString('id-ID', {
+        timeZone: 'UTC', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false,
+      })} UTC`
+    : '—';
+}
+
+function combatSkillLines(data: CombatPageData, build: CombatBuildView): string[] {
+  if (data.skillReset.locked) {
+    return [
+      `Terkunci s/d **${combatDateLabel(data.skillReset.availableAt)}** (sisa ${data.skillReset.daysLeft.toFixed(1)} hari)`,
+      `Reset terakhir: ${combatDateLabel(data.skillReset.lastAt)}`,
+      'Memakai skill profil. Tanpa rekomendasi skill.',
+    ];
+  }
+  if (build.skillChanges.length === 0) return ['Skill sudah sesuai untuk Soldier.'];
+  return build.skillChanges.slice(0, 12).map((change: CombatSkillChange) =>
+    `• ${change.name}: ${change.from} → ${change.to}${change.kind === 'economic' ? ' (ekonomi)' : ''}`);
+}
+
+function combatMoneyLines(money: CombatMoney): string[] {
+  return [
+    `• Cost ${combatGold(money.totalCost)} G · Revenue ${combatGold(money.totalRevenue)} G`,
+    `• NET ${money.net >= 0 ? '+' : '−'}${combatGold(Math.abs(money.net))} G · ROI ${money.roi >= 0 ? '+' : '−'}${Math.abs(money.roi).toFixed(2)}%`,
+    `• net/1k ${money.netPer1k >= 0 ? '+' : '−'}${combatGold(Math.abs(money.netPer1k))} G · cost/1k ${combatGold(money.costPer1k)} G`,
+  ];
+}
+
+function buildCombatPageEmbed(data: CombatPageData, index: number): any {
+  const build = data.builds[index];
+  const total = data.builds.length;
+  const goldTag = build.gold ? ' · GOLD' : '';
+  const reset = data.skillReset.locked
+    ? `terkunci s/d ${combatDateLabel(data.skillReset.availableAt)}`
+    : 'unlocked';
+
+  return {
+    color: 0xa78bfa,
+    title: `Combat Build · #${index + 1}/${total} · ${cleanName(data.username, 32)}${goldTag}`,
+    url: `${COMPANION_BASE}/tools/optimizer`,
+    description: [
+      `Lv ${data.level}${data.prestigeLevel ? ` · Prestige ${data.prestigeLevel}` : ''} · Rank +${data.militaryRankPercent}% · Rate ${data.rate}/1k`,
+      `Goal **Soldier** · window ${build.hours}h · bar penuh · pill ON · battle +75%`,
+      'Sorted by damage · DPD tertinggi → terendah',
+      `Reset skill: ${reset}`,
+    ].join('\n'),
+    fields: [
+      {
+        name: 'Damage',
+        value: clampField([
+          `• DPD ${compactId(build.stats.dPD)} · DPH ${compactId(build.stats.eDPHBurst)} · ${combatGold(build.economy.hits)} hit`,
+          `• Precision ${combatPct(build.stats.precision)} · Crit ${combatPct(build.stats.critChance)} · Crit dmg ${combatPct(build.stats.critDamage)}`,
+          `• Armor ${Math.round(build.stats.armorTotal)} · Dodge ${combatPct(build.stats.dodgeRate * 100)} · HP ${Math.round(build.stats.maxHealth)}`,
+        ].join('\n')),
+        inline: false,
+      },
+      {
+        name: 'Gear',
+        value: clampField([
+          ...build.gearLines.map((line) => `• ${line}`),
+          `Biaya gear: ${combatGold(build.buildCost)} G`,
+        ].join('\n')),
+        inline: false,
+      },
+      {
+        name: 'Economy',
+        value: clampField(combatMoneyLines(build.money).join('\n')),
+        inline: false,
+      },
+      {
+        name: 'Poin',
+        value: clampField([
+          `• SP ${data.budget.spent}/${data.budget.total} terpakai · sisa ${data.budget.available}`,
+          `• PP ${data.budget.ppSpent}/${data.budget.ppTotal} · locked non-combat ${data.budget.locked}`,
+          `• Mode: ${data.skillReset.locked ? 'profil' : 'respec'}`,
+        ].join('\n')),
+        inline: false,
+      },
+      {
+        name: data.skillReset.locked ? 'Skill terkunci' : 'Saran skill',
+        value: clampField(combatSkillLines(data, build).join('\n')),
+        inline: false,
+      },
+    ],
+    footer: { text: 'Soldier · engine /tools/optimizer · harga live' },
+  };
+}
+
+function buildCombatDetailText(data: CombatPageData, index: number): string {
+  const build = data.builds[index];
+  const b = build.economy.breakdown;
+  const goldTag = build.gold ? ' · GOLD' : '';
+  const changes = combatSkillLines(data, build);
+  return [
+    `BUILD #${index + 1}/${data.builds.length} · SOLDIER${goldTag}`,
+    `DPD ${compactId(build.stats.dPD)} · DPH ${compactId(build.stats.eDPHBurst)} · NET ${build.money.net >= 0 ? '+' : '−'}${combatGold(Math.abs(build.money.net))} G · ROI ${build.money.roi >= 0 ? '+' : '−'}${Math.abs(build.money.roi).toFixed(2)}%`,
+    '',
+    'Skill berubah:',
+    ...changes.map((line) => line.replace(/\*\*/g, '')),
+    '',
+    `Gear: ${build.gearLines.map((line) => line.split(': ').slice(1).join(': ')).join(' + ') || '—'}`,
+    '',
+    'Cost:',
+    `• ammo ${combatGold(b.ammo)} G · food ${combatGold(b.food)} G`,
+    `• pill ${combatGold(b.pill)} G · wear ${combatGold(b.gear)} G`,
+    '',
+    'Income:',
+    `• case ${combatGold(b.cases)} G · red case ${combatGold(b.redCases)} G · scrap ${combatGold(b.scrap)} G`,
+    `• battle loot ${combatGold(b.battleLoot)} G · rate bounty ${combatGold(b.rate)} G`,
+    `• company ${combatGold(b.companies)} G · manager work ${combatGold(b.managerWork)} G · self-work ${combatGold(b.selfWork)} G`,
+    ...(data.warnings.length ? ['', `Catatan: ${data.warnings.join(' · ')}`] : []),
+  ].join('\n').slice(0, 1900);
+}
+
+function combatPageComponents(
+  userId: string,
+  rateX1000: number,
+  index: number,
+  total: number,
+): any[] {
+  const customId = (nextIndex: number) =>
+    `cob_${userId}_${rateX1000}_${nextIndex}`;
+  return [{
+    type: 1,
+    components: [
+      {
+        type: 2,
+        style: 2,
+        label: 'Prev',
+        custom_id: customId(index - 1),
+        disabled: index <= 0,
+      },
+      {
+        type: 2,
+        style: 2,
+        label: 'Next',
+        custom_id: customId(index + 1),
+        disabled: index >= total - 1,
+      },
+    ],
+  }];
+}
+
+async function editCombatPage(
+  appId: string,
+  token: string,
+  data: CombatPageData,
+  index: number,
+  rateX1000: number,
+): Promise<void> {
+  await editFollowup(appId, token, {
+    content: buildCombatDetailText(data, index),
+    embeds: [buildCombatPageEmbed(data, index)],
+    components: combatPageComponents(data.userId, rateX1000, index, data.builds.length),
+  });
+}
+
 async function handleCombat(interaction: any, env: Env): Promise<void> {
   const appId = env.DISCORD_APPLICATION_ID;
   const token = interaction.token;
@@ -999,110 +1184,22 @@ async function handleCombat(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    const objective = 'dpd' as const;
-    const goalLabel = 'Damage / 8h';
-
+    const rateX1000 = Math.round(rate * COMBAT_RATE_SCALE);
     await editFollowup(appId, token, {
-      content: `Menghitung build combat **${raw.trim()}** (${goalLabel}, rate ${rate})…`,
+      content: `Menghitung build Soldier **${raw.trim()}** (rate ${rate})…`,
     });
 
-    const report = await buildCombatReport(COMPANION_BASE, userId, objective, rate);
-    if (!report) {
+    const data = await buildCombatCandidateList(COMPANION_BASE, userId, rate);
+    if (!data) {
       await editFollowup(appId, token, { content: 'Profil combat tidak ditemukan.' });
       return;
     }
+    if (data.builds.length === 0) {
+      await editFollowup(appId, token, { content: 'Tidak ada build combat yang bisa dihitung.' });
+      return;
+    }
 
-    const g = (n: number) => (Number(n) || 0).toLocaleString('id-ID', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
-    const pct = (n: number) => `${(Number(n) || 0).toFixed(0)}%`;
-    const dateLabel = (iso: string | null) => iso
-      ? `${new Date(iso).toLocaleString('id-ID', {
-          timeZone: 'UTC', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false,
-        })} UTC`
-      : '—';
-    const current = report.current;
-    const recommended = report.recommended;
-    const eco = report.economy;
-    const curEco = report.currentEconomy;
-
-    const skillLines = report.skillReset.locked
-      ? [
-          `Terkunci s/d **${dateLabel(report.skillReset.availableAt)}** (sisa ${report.skillReset.daysLeft.toFixed(1)} hari)`,
-          `Reset terakhir: ${dateLabel(report.skillReset.lastAt)}`,
-          'Memakai skill profil. Tanpa rekomendasi skill.',
-        ]
-      : report.skillChanges.length
-        ? report.skillChanges.slice(0, 6).map((c) => `• ${c.name}: ${c.from} → ${c.to}`)
-        : ['Bisa reset. Skill sudah paling pas untuk tujuan ini.'];
-
-    const gearLines = report.gearSuggestion.length
-      ? report.gearSuggestion.slice(0, 8).map((line) => `• ${line}`)
-      : ['Gear belum terbaca dari server.'];
-
-    const fields = [
-      {
-        name: 'Build saat ini',
-        value: clampField([
-          `• DPH ${compactId(current.eDPHBurst)} · damage ${compactId(curEco.damage)} / ${curEco.hours}h`,
-          `• Hit ${pct(current.precision)} · Crit ${pct(current.critChance)} · Dodge ${pct(current.dodgeRate * 100)}`,
-          `• Cost ${g(curEco.totalCost)} G · kredit ${g(curEco.totalRevenue)} G · NET ${curEco.net >= 0 ? '+' : '−'}${g(Math.abs(curEco.net))} G`,
-        ].join('\n')),
-        inline: false,
-      },
-      {
-        name: report.skillReset.locked ? 'Skill terkunci' : 'Saran skill',
-        value: clampField([
-          ...skillLines,
-          `Poin combat: ${report.points.spent}/${report.points.total} · sisa ${report.points.available}`,
-        ].join('\n')),
-        inline: false,
-      },
-      {
-        name: 'Gear disarankan',
-        value: clampField([
-          ...gearLines,
-          `Biaya gear: ${g(report.gearCost)} G`,
-        ].join('\n')),
-        inline: false,
-      },
-      {
-        name: `Estimasi ${Math.round(eco.hits)} hit · bar penuh`,
-        value: clampField([
-          `• ${g(eco.foodUnits)} makan · ammo ${g(eco.ammoCost)} G · pill ${g(eco.pillCost)} G`,
-          `• Damage ${compactId(eco.damage)} · DPH ${compactId(eco.dph)}`,
-          `• Hit ${pct(recommended.precision)} · Crit ${pct(recommended.critChance)} · Crit dmg ${pct(recommended.critDamage)}`,
-          `• Armor ${recommended.armorTotal} · Dodge ${pct(recommended.dodgeRate * 100)} · HP ${recommended.maxHealth} · Loot ${pct(eco.lootRate * 100)}`,
-        ].join('\n')),
-        inline: false,
-      },
-      {
-        name: `Kredit ${report.rate < 1 ? report.rate.toFixed(2) : report.rate}/1k damage`,
-        value: clampField([
-          `• Scrap ${g(eco.scrapUnits)} × ${fmtPrice(eco.scrapPrice)} = ${g(eco.scrapRevenue)} G`,
-          `• Case1 ${g(eco.case1Drops)} × ${fmtPrice(eco.case1Price)} = ${g(eco.case1Drops * eco.case1Price)} G`,
-          `• Case2 ${g(eco.case2Drops)} × ${fmtPrice(eco.case2Price)} = ${g(eco.case2Drops * eco.case2Price)} G`,
-          `• Rate ${report.rate} · ${g(eco.damage / 1000)}/1k = ${g(eco.bountyRevenue)} G`,
-          `• Fixed income ${g(eco.fixedIncome)} G · total kredit ${g(eco.totalRevenue)} G`,
-        ].join('\n')),
-        inline: false,
-      },
-    ];
-
-    const embed = {
-      color: 0xa78bfa,
-      title: `Combat Optimizer · ${cleanName(report.username, 32)}`,
-      url: `${COMPANION_BASE}/tools/optimizer`,
-      description: [
-        `Level ${report.level}${report.prestigeLevel ? ` · Prestige ${report.prestigeLevel}` : ''} · Rank +${report.militaryRankPercent}% · ${report.rate}/1k`,
-        `Tujuan: **${goalLabel}** · window ${eco.hours}h · bar penuh · pill ON · battle +75%`,
-        `NET **${eco.net >= 0 ? '+' : '−'}${g(Math.abs(eco.net))} G** · ROI ${eco.roi >= 0 ? '+' : '−'}${Math.abs(eco.roi).toFixed(2)}%`,
-      ].join('\n'),
-      fields,
-      footer: { text: 'Expected value · harga live · detail: /tools/optimizer' },
-    };
-    await editFollowup(appId, token, { embeds: [embed] });
+    await editCombatPage(appId, token, data, 0, rateX1000);
   } catch (e: any) {
     console.log(`[DISCORD] handleCombat error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal menghitung build combat.' });
@@ -1685,7 +1782,8 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
         {
           name: 'Akun',
           value: [
-            '`/tx <user>` — FIFO 1 hari: personal, MU, negara, partai.',
+            '`/tx <user> [durasi]` — FIFO 1–30 hari (default 1, `max` = 30), mulai Personal; tombol untuk MU/negara/partai.',
+            '`/search <nama> <item>` — pembelian item 30 hari dari user/country/MU/party (nama atau ID).',
             '`/order <user> [item]` — order terbuka + posisi antrian.',
           ].join('\n'),
           inline: false,
@@ -1696,7 +1794,7 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
             '`/optimize <user>` — optimasi pabrik & rencana mutasi karyawan.',
             '`/profit <user> [limit]` — item paling profit kalau PP kamu dipindah. limit: 5/10/20.',
             '`/ae level:6` — ranking 20 item dari engine AE level 1-7 (tanpa user, tanpa upah).',
-            '`/combat user:... rate:0.08` — saran gear/ammo/food untuk window 8h. rate 0–2 (default 0.08).',
+            '`/combat user:... rate:0.08` — build Soldier dari /tools/optimizer, urut DPD tertinggi, tombol Prev/Next. rate 0–2 (default 0.08).',
           ].join('\n'),
           inline: false,
         },
@@ -1752,14 +1850,23 @@ const TX_MODES: { key: LedgerEntityMode; label: string }[] = [
   { key: 'party', label: 'Party' },
 ];
 
-function txComponents(userId: string, active: LedgerEntityMode | null) {
+function parseTxDuration(raw: unknown): number | null {
+  const value = String(raw ?? '').trim().toLowerCase();
+  if (!value) return 1;
+  if (value === 'max') return 30;
+  if (!/^\d+$/.test(value)) return null;
+  const days = Number(value);
+  return Number.isInteger(days) && days >= 1 && days <= 30 ? days : null;
+}
+
+function txComponents(userId: string, active: LedgerEntityMode | null, days: number) {
   return [{
     type: 1,
     components: TX_MODES.map((m) => ({
       type: 2,
       style: active === m.key ? 3 : 2,
       label: m.label,
-      custom_id: `tx_${m.key}_${userId}`,
+      custom_id: `tx_${m.key}_${userId}_${days}`,
     })),
   }];
 }
@@ -1770,11 +1877,14 @@ const fmtGold = (n: number): string => {
   return parseFloat(n.toFixed(2)).toString();
 };
 
+// Histori lebih panjang dari window tampilan: dipakai untuk cost basis FIFO.
+const TX_LOOKBACK_DAYS = 60;
+
 async function fetchWareraTxs(userId: string): Promise<any[]> {
   const all: any[] = [];
   let cursor: string | null = null;
   const seen = new Set<string>();
-  for (let page = 0; page < 6; page++) {
+  for (let page = 0; page < 12; page++) {
     const params: Record<string, string> = { userId, limit: '100' };
     if (cursor) params.cursor = cursor;
     const qs = new URLSearchParams(params).toString();
@@ -1801,16 +1911,17 @@ async function fetchWareraTxs(userId: string): Promise<any[]> {
     if (!next || added === 0) break;
     cursor = String(next);
 
-    // Cukup histori untuk cost basis FIFO — hentikan bila sudah > 30 hari.
+    // Cukup histori untuk cost basis FIFO — hentikan bila sudah > lookback.
     const oldest = items[items.length - 1]?.createdAt;
-    if (oldest && Date.now() - new Date(oldest).getTime() > 30 * 86400000) break;
+    if (oldest && Date.now() - new Date(oldest).getTime() > TX_LOOKBACK_DAYS * 86400000) break;
   }
   return all;
 }
 
 async function fetchAccountTxs(userId: string): Promise<any[]> {
   try {
-    const qs = new URLSearchParams({ userId, from: '2026-10-01', limit: '20000' }).toString();
+    const from = new Date(Date.now() - TX_LOOKBACK_DAYS * 86400000).toISOString().slice(0, 10);
+    const qs = new URLSearchParams({ userId, from, limit: '20000' }).toString();
     const res = await fetchWithTimeout(`${COMPANION_BASE}/api/tracker/account-txs?${qs}`, 15000);
     if (res.ok) {
       const json: any = await res.json();
@@ -1831,6 +1942,73 @@ async function fetchAccountTxs(userId: string): Promise<any[]> {
   }
 }
 
+async function sendTxResult(
+  appId: string,
+  token: string,
+  userId: string,
+  mode: LedgerEntityMode,
+  days: number,
+): Promise<void> {
+  const txs = await fetchAccountTxs(userId);
+  const cutoff = Date.now() - days * 86400000;
+  const ledger = calculateLedger(txs, userId, mode, cutoff, ['trading']);
+
+  const topProfit = ledger.items
+    .filter((i) => i.profit > 0)
+    .sort((a, b) => b.profit - a.profit)[0] || null;
+  const topLosing = ledger.items
+    .filter((i) => i.profit < 0)
+    .sort((a, b) => a.profit - b.profit)[0] || null;
+
+  const itemLine = (i: LedgerItemTotal): string =>
+    `${itemName(i.itemCode)} · ${i.sellQty.toLocaleString('id-ID')} qty · ${i.profit >= 0 ? '+' : '−'}${fmtGold(Math.abs(i.profit))} G`;
+  const inventoryLine = (i: InventoryItem): string =>
+    `${itemName(i.itemCode)} · ${fmtGold(i.qty)} qty × ${fmtGold(i.avgCost)} G · ${fmtGold(i.totalCost)} G`;
+
+  const inventoryValue = ledger.inventoryItems.length === 0
+    ? 'Tidak ada sisa stok'
+    : [
+        ...ledger.inventoryItems.slice(0, 8).map(inventoryLine),
+        ledger.inventoryItems.length > 8 ? `+${ledger.inventoryItems.length - 8} item lain` : '',
+        `Total: ${fmtGold(ledger.totalInvested)} G`,
+      ].filter(Boolean).join('\n');
+
+  const dateRange = ledger.firstAt && ledger.lastAt
+    ? `${new Date(ledger.firstAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })} → ${new Date(ledger.lastAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })}`
+    : '—';
+  const modeLabel = TX_MODES.find((m) => m.key === mode)?.label || mode;
+  // ledger.rows berisi seluruh histori yang diambil untuk cost basis FIFO.
+  // Yang ditampilkan di header harus hanya transaksi dalam window durasi.
+  const inPeriodRows = ledger.rows.filter((r: any) => r.inPeriod);
+  const durationLabel = days === 1 ? '24 Jam' : `${days} Hari`;
+
+  const fields: any[] = [
+    { name: 'Realized Profit', value: `${ledger.totalRealizedProfit >= 0 ? '+' : '−'}${fmtGold(Math.abs(ledger.totalRealizedProfit))} G`, inline: true },
+    { name: 'Inventory Value (Trading)', value: `${fmtGold(ledger.totalInvested)} G`, inline: true },
+    { name: 'Arus Gold (Beli − Jual)', value: `${fmtGold(ledger.netGold)} G\nB ${fmtGold(ledger.buyGold)} · J ${fmtGold(ledger.sellGold)}`, inline: true },
+    { name: `Sisa Inventaris · ${days}h`, value: inventoryValue, inline: false },
+    { name: 'Top Profit', value: topProfit ? itemLine(topProfit) : '—', inline: false },
+    { name: 'Top Losing', value: topLosing ? itemLine(topLosing) : '—', inline: false },
+  ];
+
+  const embed = {
+    color: mode === 'country' ? 0x38bdf8 : mode === 'mu' ? 0xa78bfa : mode === 'party' ? 0xf59e0b : 0x22c55e,
+    title: `Transaksi FIFO ${durationLabel} · Trading · ${modeLabel}`,
+    url: `${COMPANION_BASE}/saya/transaksi`,
+    description: inPeriodRows.length === 0
+      ? `Tidak ada transaksi dalam ${durationLabel.toLowerCase()} terakhir.`
+      : `**${inPeriodRows.length} transaksi** · ${dateRange}`,
+    fields,
+    footer: { text: `User ${userId} · FIFO lot · trading saja · durasi ${durationLabel.toLowerCase()}` },
+  };
+
+  await editFollowup(appId, token, {
+    content: '',
+    embeds: [embed],
+    components: txComponents(userId, mode, days),
+  });
+}
+
 async function handleTx(interaction: any, env: Env): Promise<void> {
   const appId = env.DISCORD_APPLICATION_ID;
   const token = interaction.token;
@@ -1841,19 +2019,24 @@ async function handleTx(interaction: any, env: Env): Promise<void> {
       await editFollowup(appId, token, { content: 'Isi username, ID, atau link WarEra.' });
       return;
     }
+    // Discord kadang mengirim value opsi sebagai number walaupun tipenya STRING.
+    const rawDuration = (interaction?.data?.options ?? []).find((o: any) => o?.name === 'durasi')?.value;
+    const days = parseTxDuration(rawDuration);
+    console.log(`[DISCORD] tx duration raw=${JSON.stringify(rawDuration)} parsed=${days}`);
+    if (days === null) {
+      await editFollowup(appId, token, { content: "Durasi harus 1–30 hari atau 'max'." });
+      return;
+    }
     const userId = await resolveUserId(rawUser);
     if (!userId) {
       await editFollowup(appId, token, { content: `User \`${rawUser}\` tidak ditemukan.` });
       return;
     }
 
-    await editFollowup(appId, token, {
-      content: `Pilih entity untuk riwayat transaksi **FIFO 1 hari**: \`${userId}\``,
-      components: txComponents(userId, null),
-    });
+    await sendTxResult(appId, token, userId, 'personal', days);
   } catch (e: any) {
     console.log(`[DISCORD] handleTx error: ${e?.message || e}`);
-    await editFollowup(appId, token, { content: 'Gagal buka pilihan entity.' });
+    await editFollowup(appId, token, { content: 'Gagal hitung FIFO transaksi.' });
   }
 }
 
@@ -1867,63 +2050,62 @@ async function handleComponent(interaction: any, env: Env): Promise<void> {
     await handleOptimizeAll(appId, token, parts[2]);
     return;
   }
+  if (parts[0] === 'cob' && parts.length === 4 && /^[a-f0-9]{24}$/i.test(parts[1])) {
+    const rateX1000 = Number(parts[2]);
+    const requestedIndex = Number(parts[3]);
+    if (!Number.isFinite(rateX1000) || !Number.isFinite(requestedIndex)) return;
+    try {
+      const userId = parts[1].toLowerCase();
+      const rate = rateX1000 / COMBAT_RATE_SCALE;
+      const data = await buildCombatCandidateList(COMPANION_BASE, userId, rate);
+      if (!data || data.builds.length === 0) {
+        await editFollowup(appId, token, { content: 'Data build combat sudah tidak tersedia.' });
+        return;
+      }
+      const index = Math.max(0, Math.min(data.builds.length - 1, Math.round(requestedIndex)));
+      await editCombatPage(appId, token, data, index, rateX1000);
+    } catch (e: any) {
+      console.log(`[DISCORD] handleComponent combat error: ${e?.message || e}`);
+      await editFollowup(appId, token, { content: 'Gagal memuat halaman build combat.' });
+    }
+    return;
+  }
+  if (parts[0] === 'search' && parts.length === 5 && /^[a-f0-9]{24}$/i.test(parts[2])) {
+    const type = parts[1] as PurchaseEntityType;
+    if (!['user', 'mu', 'country', 'party'].includes(type)) return;
+    const id = parts[2].toLowerCase();
+    try {
+      const resolved = await resolveSearchTargets(id).catch(() => []);
+      const label = resolved.find((t) => t.type === type && t.id === id)?.label
+        ?? `\`${id.slice(0, 8)}…\``;
+      await sendSearchResult(
+        appId,
+        token,
+        { type, id, label },
+        parts[3],
+        Math.max(0, Number(parts[4]) || 0),
+        env,
+        true,
+      );
+    } catch (e: any) {
+      console.log(`[DISCORD] handleComponent search error: ${e?.message || e}`);
+      await editFollowup(appId, token, { content: 'Gagal lanjut halaman transaksi.' });
+    }
+    return;
+  }
   if (parts[0] !== 'tx' || parts.length < 3) return;
 
   const mode = parts[1] as LedgerEntityMode;
   const userId = parts[2];
-  const modeLabel = TX_MODES.find((m) => m.key === mode)?.label || mode;
+  const days = parseTxDuration(parts[3]) ?? 1;
 
   try {
-    const txs = await fetchAccountTxs(userId);
-    // "1 hari saja": hanya transaksi 24 jam terakhir yang dihitung.
-    // FIFO tetap memakai seluruh histori untuk cost basis; cutoff hanya
-    // menyaring baris & total periode (7d/30d tidak ikut terambil).
-    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
-    const ledger = calculateLedger(txs, userId, mode, cutoff);
-
-    const topProfit = ledger.items
-      .filter((i) => i.profit > 0)
-      .sort((a, b) => b.profit - a.profit)[0] || null;
-    const topLosing = ledger.items
-      .filter((i) => i.profit < 0)
-      .sort((a, b) => a.profit - b.profit)[0] || null;
-
-    const itemLine = (i: LedgerItemTotal): string =>
-      `${itemName(i.itemCode)} · ${i.sellQty.toLocaleString('id-ID')} qty · ${i.profit >= 0 ? '+' : '−'}${fmtGold(Math.abs(i.profit))} G`;
-
-    const dateRange = ledger.firstAt && ledger.lastAt
-      ? `${new Date(ledger.firstAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })} → ${new Date(ledger.lastAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })}`
-      : '—';
-
-    const fields: any[] = [
-      { name: 'Realized Profit', value: `${ledger.totalRealizedProfit >= 0 ? '+' : '−'}${fmtGold(Math.abs(ledger.totalRealizedProfit))} G`, inline: true },
-      { name: 'Inventory Value', value: `${fmtGold(ledger.totalInvested)} G`, inline: true },
-      { name: 'Arus Gold (Beli − Jual)', value: `${fmtGold(ledger.netGold)} G\nB ${fmtGold(ledger.buyGold)} · J ${fmtGold(ledger.sellGold)}`, inline: true },
-      { name: 'Top Profit', value: topProfit ? itemLine(topProfit) : '—', inline: false },
-      { name: 'Top Losing', value: topLosing ? itemLine(topLosing) : '—', inline: false },
-    ];
-
-    const embed = {
-      color: mode === 'country' ? 0x38bdf8 : mode === 'mu' ? 0xa78bfa : mode === 'party' ? 0xf59e0b : 0x22c55e,
-      title: `Transaksi FIFO 1 Hari · ${modeLabel}`,
-      url: `${COMPANION_BASE}/saya/transaksi`,
-      description: ledger.rows.length === 0
-        ? 'Tidak ada transaksi dalam 24 jam terakhir.'
-        : `**${ledger.rows.length} transaksi** · ${dateRange}`,
-      fields,
-      footer: { text: `User ${userId} · FIFO lot · 7d/30d tidak dihitung` },
-    };
-
-    await editFollowup(appId, token, {
-      content: '',
-      embeds: [embed],
-      components: txComponents(userId, mode),
-    });
+    await sendTxResult(appId, token, userId, mode, days);
   } catch (e: any) {
     console.log(`[DISCORD] handleComponent error: ${e?.message || e}`);
     await editFollowup(appId, token, {
       content: 'Gagal hitung FIFO transaksi.',
-      components: txComponents(userId, mode),
+      components: txComponents(userId, mode, days),
     });
   }
 }
@@ -2187,6 +2369,294 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
   }
 }
 
+// ─── Search pembelian 30 hari ────────────────────────────────────────────────
+
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const MAX_SEARCH_TARGETS = 5;
+const MAX_SEARCH_ROWS = 12;
+
+function normalizeSearchText(value: string): string {
+  return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function resolveItemCode(raw: string): string | null {
+  const needle = normalizeSearchText(raw);
+  if (!needle) return null;
+  const exact = ITEM_CHOICES.find(
+    (it) => normalizeSearchText(it.code) === needle || normalizeSearchText(it.name) === needle,
+  );
+  if (exact) return exact.code;
+  // "case" → "case1": ambil kandidat pertama sesuai urutan ITEM_CHOICES.
+  const prefix = ITEM_CHOICES.find(
+    (it) => normalizeSearchText(it.code).startsWith(needle) || normalizeSearchText(it.name).startsWith(needle),
+  );
+  return prefix?.code ?? null;
+}
+
+function parseSearchQuery(raw: string): { name: string; itemCode: string; itemLabel: string } | null {
+  const parts = raw.trim().split(/\s+/).filter(Boolean);
+  if (parts.length < 2) return null;
+  for (let take = 1; take <= Math.min(2, parts.length - 1); take++) {
+    const itemRaw = parts.slice(parts.length - take).join(' ');
+    const itemCode = resolveItemCode(itemRaw);
+    if (!itemCode) continue;
+    return {
+      name: parts.slice(0, parts.length - take).join(' '),
+      itemCode,
+      itemLabel: `${itemName(itemCode)} (${itemCode})`,
+    };
+  }
+  return null;
+}
+
+async function resolveSearchTargets(rawName: string): Promise<PurchaseSearchTarget[]> {
+  const name = rawName.trim();
+  const isId = /^[a-f0-9]{24}$/i.test(name);
+  const needle = normalizeSearchText(name);
+
+  const [search, countries] = await Promise.all([
+    callProcedure<{ userIds?: string[]; muIds?: string[] }>('search.searchAnything', {
+      searchText: name,
+    }).catch(() => null),
+    callProcedure<CountryInfo[]>('country.getAllCountries', {}).catch(() => null),
+  ]);
+
+  const userIds = isId ? [name] : (search?.userIds ?? []).map(String);
+  const muIds = isId ? [name] : (search?.muIds ?? []).map(String);
+
+  const [userInfos, muInfos, partyInfo] = await Promise.all([
+    Promise.all(
+      userIds.slice(0, 5).map((id) =>
+        callProcedure<WareraProfile>('user.getUserLite', { userId: id }).catch(() => null),
+      ),
+    ),
+    Promise.all(
+      muIds.slice(0, 3).map((id) =>
+        callProcedure<MuInfo>('mu.getById', { muId: id }).catch(() => null),
+      ),
+    ),
+    isId
+      ? callProcedure<PartyInfo>('party.getById', { partyId: name }).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  const targets: PurchaseSearchTarget[] = [];
+
+  for (let i = 0; i < userIds.length && i < userInfos.length; i++) {
+    const id = userIds[i].toLowerCase();
+    const info = userInfos[i];
+    if (!id || !info?._id) continue;
+    targets.push({
+      type: 'user',
+      id,
+      label: info.username ? info.username : `\`${id.slice(0, 8)}…\``,
+    });
+  }
+
+  for (let i = 0; i < muIds.length && i < muInfos.length; i++) {
+    const id = muIds[i].toLowerCase();
+    const info = muInfos[i];
+    if (!id || !info?._id) continue;
+    if (!isId && !normalizeSearchText(info.name || '').includes(needle)) continue;
+    targets.push({ type: 'mu', id, label: info.name || `\`${id.slice(0, 8)}…\`` });
+  }
+
+  for (const c of Array.isArray(countries) ? countries : []) {
+    const id = String(c?._id || '').toLowerCase();
+    if (!id) continue;
+    const code = String(c?.code || '');
+    const countryName = String(c?.name || '');
+    const hit = isId
+      ? id === name.toLowerCase()
+      : normalizeSearchText(countryName).includes(needle) || normalizeSearchText(code).includes(needle);
+    if (!hit) continue;
+    targets.push({
+      type: 'country',
+      id,
+      label: code ? `${flagEmoji(code)} ${countryName || code}`.trim() : countryName || `\`${id.slice(0, 8)}…\``,
+    });
+  }
+
+  if (partyInfo?._id) {
+    targets.push({
+      type: 'party',
+      id: String(partyInfo._id).toLowerCase(),
+      label: partyInfo.name || `\`${String(partyInfo._id).slice(0, 8)}…\``,
+    });
+  }
+
+  return targets.slice(0, MAX_SEARCH_TARGETS);
+}
+
+function fmtShortWIB(ms: number): string {
+  const d = new Date(ms + 7 * 3600000);
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${String(d.getUTCDate()).padStart(2, '0')} ${MONTH_SHORT[d.getUTCMonth()]} ${hh}:${mm}`;
+}
+
+function buildPurchaseEmbed(
+  target: PurchaseSearchTarget,
+  itemLabel: string,
+  txs: Purchase[],
+  truncated: boolean,
+  offset: number,
+) {
+  const sorted = [...txs].sort((a, b) => b.at - a.at);
+  const totalQty = sorted.reduce((sum, tx) => sum + tx.quantity, 0);
+  const totalMoney = sorted.reduce((sum, tx) => sum + tx.money, 0);
+  const avgPrice = totalQty > 0 ? totalMoney / totalQty : 0;
+  const range = sorted.length > 0
+    ? `${fmtShortWIB(sorted[sorted.length - 1].at)} → ${fmtShortWIB(sorted[0].at)} WIB`
+    : '30 hari terakhir';
+
+  const rows = sorted.slice(offset, offset + MAX_SEARCH_ROWS);
+  const lines = rows.map((tx) =>
+    `${fmtShortWIB(tx.at)} · ${nl(tx.quantity)} × ${money(tx.unitPrice)} = ${money(tx.money)}`,
+  );
+  const remaining = sorted.length - offset - rows.length;
+  if (remaining > 0) lines.push(`_…${remaining} transaksi lain_`);
+  const pageInfo = sorted.length > 0
+    ? ` · menampilkan ${offset + 1}–${offset + rows.length}`
+    : '';
+
+  const color = target.type === 'user'
+    ? 0x22c55e
+    : target.type === 'mu'
+      ? 0xa78bfa
+      : target.type === 'country'
+        ? 0x38bdf8
+        : 0xf59e0b;
+
+  return {
+    color,
+    title: `Pembelian ${itemLabel.replace(/\s*\([^)]*\)$/, '')} · 30 hari`,
+    description: [
+      `**${target.label}** · ${itemLabel} · ${sorted.length} transaksi · ${range}${pageInfo}`,
+      truncated ? '_Hasil mungkin terpotong (batas halaman)._' : '',
+    ].filter(Boolean).join('\n'),
+    fields: [
+      {
+        name: 'Ringkasan',
+        value: `${nl(totalQty)} qty · ${money(totalMoney)} · rata-rata ${money(avgPrice)}/qty`,
+        inline: false,
+      },
+      {
+        name: 'Transaksi',
+        value: lines.length ? lines.join('\n') : '_Tidak ada transaksi pembelian dalam 30 hari._',
+        inline: false,
+      },
+    ],
+    footer: { text: 'sumber : trustme bro :)' },
+  };
+}
+
+function searchComponents(
+  target: PurchaseSearchTarget,
+  itemCode: string,
+  nextOffset: number,
+): any[] {
+  return [
+    {
+      type: 1,
+      components: [
+        {
+          type: 2,
+          style: 2,
+          label: 'Next',
+          custom_id: `search_${target.type}_${target.id}_${itemCode}_${nextOffset}`,
+        },
+      ],
+    },
+  ];
+}
+
+async function sendSearchResult(
+  appId: string,
+  token: string,
+  target: PurchaseSearchTarget,
+  itemCode: string,
+  offset: number,
+  env: Env,
+  withButton: boolean,
+): Promise<void> {
+  const { txs, truncated } = await fetchPurchases({
+    target,
+    itemCode,
+    days: 30,
+    ownerToken: getOwnerToken(env),
+  });
+  const hasMore = offset + MAX_SEARCH_ROWS < txs.length;
+  const embed = buildPurchaseEmbed(
+    target,
+    `${itemName(itemCode)} (${itemCode})`,
+    txs,
+    truncated,
+    offset,
+  );
+
+  await editFollowup(appId, token, {
+    content: '',
+    embeds: [embed],
+    components: withButton && hasMore ? searchComponents(target, itemCode, offset + MAX_SEARCH_ROWS) : [],
+  });
+}
+
+async function handleSearch(interaction: any, env: Env): Promise<void> {
+  const appId = env.DISCORD_APPLICATION_ID;
+  const token = interaction.token;
+
+  try {
+    const raw = (getOption(interaction, 'query') || '').trim();
+    const parsed = raw ? parseSearchQuery(raw) : null;
+    if (!parsed) {
+      await editFollowup(appId, token, {
+        content: 'Format: `/search <nama> <item>`. Contoh: `/search zxz steel`.',
+      });
+      return;
+    }
+
+    const targets = await resolveSearchTargets(parsed.name);
+    if (targets.length === 0) {
+      await editFollowup(appId, token, { content: `Nama \`${parsed.name}\` tidak ditemukan.` });
+      return;
+    }
+
+    const ownerToken = getOwnerToken(env);
+    const results = await Promise.all(
+      targets.map(async (target) => ({
+        target,
+        ...(await fetchPurchases({ target, itemCode: parsed.itemCode, days: 30, ownerToken })),
+      })),
+    );
+    const withTx = results.filter((r) => r.txs.length > 0);
+    const shown = withTx.length > 0 ? withTx : results.slice(0, 1);
+
+    // Satu target → bisa pasang tombol Next. Beberapa target → tanpa tombol
+    // karena komponen Discord melekat di pesan, bukan per-embed.
+    if (shown.length === 1) {
+      await sendSearchResult(
+        appId,
+        token,
+        shown[0].target,
+        parsed.itemCode,
+        0,
+        env,
+        true,
+      );
+      return;
+    }
+
+    const embeds = shown.map((r) =>
+      buildPurchaseEmbed(r.target, parsed.itemLabel, r.txs, r.truncated, 0),
+    );
+    await editFollowup(appId, token, { content: '', embeds });
+  } catch (e: any) {
+    console.log(`[DISCORD] handleSearch error: ${e?.message || e}`);
+    await editFollowup(appId, token, { content: 'Gagal cari transaksi pembelian.' });
+  }
+}
+
 export const onRequest: PagesFunction<Env> = async (context) => {
   const { request, env } = context;
   if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });
@@ -2246,6 +2716,10 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     }
     if (interaction.data?.name === 'tx') {
       context.waitUntil(handleTx(interaction, env));
+      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+    }
+    if (interaction.data?.name === 'search') {
+      context.waitUntil(handleSearch(interaction, env));
       return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
     }
     if (interaction.data?.name === 'market') {
