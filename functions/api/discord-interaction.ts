@@ -276,8 +276,18 @@ async function profileCardImageUrl(
 
   const rawAvatar = typeof p.avatarUrl === 'string' && p.avatarUrl.startsWith('https://')
     ? p.avatarUrl
-    : 'https://i.pravatar.cc/300?img=12';
-  const avatarUrl = rawAvatar.length <= 800 ? rawAvatar : 'https://i.pravatar.cc/300?img=12';
+    : '';
+  let avatarUrl = 'https://i.pravatar.cc/300?img=12';
+  if (rawAvatar.length > 0 && rawAvatar.length <= 800) {
+    try {
+      const parsed = new URL(rawAvatar);
+      avatarUrl = parsed.hostname === 'media.warera.io' && parsed.pathname.startsWith('/avatars/')
+        ? `${COMPANION_BASE}/api/discord/avatar?url=${encodeURIComponent(rawAvatar)}`
+        : rawAvatar;
+    } catch {
+      // biarkan fallback
+    }
+  }
 
   const url =
     `https://quickchart.io/watermark?mainImageUrl=${encodeURIComponent(chartUrl)}` +
