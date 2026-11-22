@@ -298,7 +298,7 @@ async function profileCardBytes(
     `&positionX=54&positionY=138&markWidth=267&markHeight=267`;
 
   try {
-    const res = await fetchWithTimeout(url, 15000, { headers: { Accept: 'image/png' } });
+    const res = await fetchWithTimeout(url, 30000, { headers: { Accept: 'image/png' } });
     if (!res.ok) {
       console.log(`[DISCORD] watermark HTTP ${res.status}: ${await res.text()}`);
       return null;
@@ -2671,23 +2671,19 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
       baseline?.snapshot_date ?? null,
       damageToday,
     );
-    const cardBytes = await profileCardBytes(profile, rankInfo, country, mu, party, current);
-    if (cardBytes) {
-      embed.image = { url: 'attachment://profile-card.png' };
-    }
 
-    const sent = cardBytes
-      ? await editFollowupWithAttachment(appId, token, { embeds: [embed] }, cardBytes)
-      : await editFollowup(appId, token, { embeds: [embed] });
-    if (!sent) {
-      // Fallback: kartu gagal → tetap kirim teks.
-      delete embed.image;
-      const sentFallback = await editFollowup(appId, token, { embeds: [embed] });
-      if (!sentFallback) {
-        await editFollowup(appId, token, {
-          content: `Profil **${profile.username || profile._id}** · damage ${nl(current.damages)} · wealth ${money(current.wealth)} · weekly ${nl(current.weeklyDamages)}`,
-        });
+    // Langkah 1: Kirim teks dulu supaya user dapet info cepet.
+    await editFollowup(appId, token, { embeds: [embed] });
+
+    // Langkah 2: Coba generate kartu di background (timeout 30s).
+    try {
+      const cardBytes = await profileCardBytes(profile, rankInfo, country, mu, party, current);
+      if (cardBytes) {
+        embed.image = { url: 'attachment://profile-card.png' };
+        await editFollowupWithAttachment(appId, token, { embeds: [embed] }, cardBytes);
       }
+    } catch (cardErr) {
+      console.log(`[DISCORD] background card gen error: ${cardErr}`);
     }
   } catch (e: any) {
     console.log(`[DISCORD] handleProfil error: ${e?.message || e}`);
