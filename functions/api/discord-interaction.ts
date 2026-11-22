@@ -257,7 +257,9 @@ async function profileCardImageUrl(
     `&positionX=54&positionY=138&markWidth=267&markHeight=267`;
 
   // Discord menolak embed.image.url > 2048 karakter.
-  return url.length <= 2000 ? url : null;
+  // Sajikan lewat proxy domain sendiri agar Discord tidak fetch quickchart.io langsung.
+  const proxied = `${COMPANION_BASE}/api/discord/card?url=${encodeURIComponent(url)}`;
+  return proxied.length <= 2000 ? proxied : null;
 }
 
 function buildEmbed(
