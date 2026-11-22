@@ -4,6 +4,7 @@ import {
   DEFAULT_SETTINGS,
   ECONOMIC_SKILLS,
   MILITARY_RANKS,
+  getMilitaryRankByLevel,
   BATTLE_BONUS_CAP,
   SLOT_LABEL,
   STAT_LABELS,
@@ -280,8 +281,7 @@ function getMilitaryRankPercent(profile: any): number {
     return bonus;
   }
 
-  const idx = Math.max(0, Math.min(MILITARY_RANKS.length - 1, Math.round(Number(profile?.militaryRank) || 0)));
-  return MILITARY_RANKS[idx]?.bonus ?? 0;
+  return getMilitaryRankByLevel(profile?.militaryRank ?? 0).bonus;
 }
 
 function getAutoRate(profile: any): number {

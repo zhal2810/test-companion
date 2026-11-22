@@ -5,6 +5,7 @@ import { getMuById } from '../services/warera/muService';
 import { getCountryMap, flagImgUrl, isoForCountry } from '../utils/countryFlag';
 import { searchUserProfiles } from '../api/trackerApi';
 import type { UserProfileRow, UserSearchResult } from '../utils/userProfiles';
+import { getMilitaryRankByLevel, getNextMilitaryRank } from '../data/combatConfig';
 
 interface SayaProfileProps {
   config: any;
@@ -366,6 +367,19 @@ export default function SayaProfile({ config }: SayaProfileProps) {
   const scanDamageTotal = damageToday?.totalDamage || 0;
   const todayDamageTotal = statDamageDelta ?? scanDamageTotal;
 
+  const militaryRankLevel = profile?.militaryRank ?? 0;
+  const militaryRankInfo = getMilitaryRankByLevel(militaryRankLevel);
+  const nextMilitaryRank = getNextMilitaryRank(militaryRankLevel);
+  const militaryRankProgress = nextMilitaryRank
+    ? Math.min(
+        100,
+        Math.max(
+          0,
+          ((profile?.damagesCount ?? 0) / Math.max(1, nextMilitaryRank.lifetimeDamage)) * 100,
+        ),
+      )
+    : 100;
+
   if (!activeId) {
     return (
       <div className="bg-[#0C0D13] border border-dashed border-slate-800/50 rounded-2xl p-8 text-center">
@@ -600,7 +614,33 @@ export default function SayaProfile({ config }: SayaProfileProps) {
               <div className="flex items-center gap-1 text-[10px] text-slate-500 uppercase tracking-wider font-bold">
                 <Shield className="w-3 h-3" /> Rank Militer
               </div>
-              <div className="text-lg font-black text-center font-mono text-sky-400 mt-1">{fmtNumber(profile?.militaryRank || 0)}</div>
+              <div
+                className="text-sm font-black text-center font-mono text-sky-400 mt-1 truncate"
+                title={militaryRankInfo.name}
+              >
+                {militaryRankInfo.name}
+              </div>
+              <div className="text-[10px] text-center font-mono text-slate-400">
+                +{militaryRankInfo.bonus}% damage
+              </div>
+              {nextMilitaryRank ? (
+                <>
+                  <div className="mt-2 h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-sky-500 transition-all"
+                      style={{ width: `${militaryRankProgress}%` }}
+                    />
+                  </div>
+                  <div className="mt-1 flex justify-between gap-2 text-[10px] font-mono text-slate-400">
+                    <span>{fmtNumber(profile?.damagesCount || 0)}</span>
+                    <span>{fmtNumber(nextMilitaryRank.lifetimeDamage)}</span>
+                  </div>
+                </>
+              ) : (
+                <div className="mt-2 text-[10px] text-center font-mono text-slate-400">
+                  Rank tertinggi
+                </div>
+              )}
             </div>
             <div className="relative bg-[#12141C] border border-slate-800/50 rounded-xl p-3 overflow-hidden">
               <div className="flex items-center gap-1 text-[10px] text-slate-500 uppercase tracking-wider font-bold">

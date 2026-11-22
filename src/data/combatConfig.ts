@@ -137,20 +137,150 @@ export const REGEN_PER_HOUR_PERCENT = 10;
 
 /**
  * Rank militer setelah v0.28.2 (2026-11-09) — bonus 2× lipat.
- * Landmark; tabel penuh 120 langkah ada di client.
+ * Tabel penuh 120 langkah; level 1-based mengikuti endpoint profile.
  */
-export const MILITARY_RANKS: { name: string; bonus: number; lifetimeDamage: number }[] = [
-  { name: 'Initiate', bonus: 0, lifetimeDamage: 0 },
-  { name: 'Private', bonus: 10, lifetimeDamage: 32_000 },
-  { name: 'Sergeant', bonus: 20, lifetimeDamage: 200_000 },
-  { name: 'Petty Officer', bonus: 27.5, lifetimeDamage: 670_000 },
-  { name: 'Chief', bonus: 30, lifetimeDamage: 1_000_000 },
-  { name: 'Captain', bonus: 40, lifetimeDamage: 5_000_000 },
-  { name: 'Brigadier', bonus: 50, lifetimeDamage: 26_000_000 },
-  { name: 'Rear Admiral', bonus: 57.5, lifetimeDamage: 100_000_000 },
-  { name: 'General', bonus: 68.5, lifetimeDamage: 1_000_000_000 },
-  { name: 'Supreme Commander', bonus: 75, lifetimeDamage: 10_000_000_000 },
+export interface MilitaryRank {
+  /** 1-based, sesuai field `militaryRank` dari endpoint profile. */
+  level: number;
+  name: string;
+  bonus: number;
+  lifetimeDamage: number;
+}
+
+export const MILITARY_RANKS: MilitaryRank[] = [
+  { level: 1, name: 'Initiate', bonus: 0.00, lifetimeDamage: 0 },
+  { level: 2, name: '1★ Initiate', bonus: 0.50, lifetimeDamage: 500 },
+  { level: 3, name: '2★ Initiate', bonus: 1.00, lifetimeDamage: 1_000 },
+  { level: 4, name: '3★ Initiate', bonus: 1.50, lifetimeDamage: 2_000 },
+  { level: 5, name: 'Trainee', bonus: 2.50, lifetimeDamage: 4_000 },
+  { level: 6, name: '1★ Trainee', bonus: 3.00, lifetimeDamage: 5_000 },
+  { level: 7, name: '2★ Trainee', bonus: 3.50, lifetimeDamage: 6_000 },
+  { level: 8, name: '3★ Trainee', bonus: 4.00, lifetimeDamage: 8_000 },
+  { level: 9, name: 'Recruit', bonus: 5.00, lifetimeDamage: 10_000 },
+  { level: 10, name: '1★ Recruit', bonus: 5.50, lifetimeDamage: 11_400 },
+  { level: 11, name: '2★ Recruit', bonus: 6.00, lifetimeDamage: 12_700 },
+  { level: 12, name: '3★ Recruit', bonus: 6.50, lifetimeDamage: 15_300 },
+  { level: 13, name: 'Cadet', bonus: 7.50, lifetimeDamage: 18_000 },
+  { level: 14, name: '1★ Cadet', bonus: 8.00, lifetimeDamage: 20_400 },
+  { level: 15, name: '2★ Cadet', bonus: 8.50, lifetimeDamage: 22_700 },
+  { level: 16, name: '3★ Cadet', bonus: 9.00, lifetimeDamage: 27_300 },
+  { level: 17, name: 'Private', bonus: 10.00, lifetimeDamage: 32_000 },
+  { level: 18, name: '1★ Private', bonus: 10.50, lifetimeDamage: 35_000 },
+  { level: 19, name: '2★ Private', bonus: 11.00, lifetimeDamage: 38_000 },
+  { level: 20, name: '3★ Private', bonus: 11.50, lifetimeDamage: 44_000 },
+  { level: 21, name: 'Trooper', bonus: 12.50, lifetimeDamage: 50_000 },
+  { level: 22, name: '1★ Trooper', bonus: 13.00, lifetimeDamage: 55_000 },
+  { level: 23, name: '2★ Trooper', bonus: 13.50, lifetimeDamage: 60_000 },
+  { level: 24, name: '3★ Trooper', bonus: 14.00, lifetimeDamage: 70_000 },
+  { level: 25, name: 'Specialist', bonus: 15.00, lifetimeDamage: 80_000 },
+  { level: 26, name: '1★ Specialist', bonus: 15.50, lifetimeDamage: 87_500 },
+  { level: 27, name: '2★ Specialist', bonus: 16.00, lifetimeDamage: 95_000 },
+  { level: 28, name: '3★ Specialist', bonus: 16.50, lifetimeDamage: 110_000 },
+  { level: 29, name: 'Corporal', bonus: 17.50, lifetimeDamage: 125_000 },
+  { level: 30, name: '1★ Corporal', bonus: 18.00, lifetimeDamage: 138_000 },
+  { level: 31, name: '2★ Corporal', bonus: 18.50, lifetimeDamage: 150_000 },
+  { level: 32, name: '3★ Corporal', bonus: 19.00, lifetimeDamage: 175_000 },
+  { level: 33, name: 'Sergeant', bonus: 20.00, lifetimeDamage: 200_000 },
+  { level: 34, name: '1★ Sergeant', bonus: 20.50, lifetimeDamage: 217_000 },
+  { level: 35, name: '2★ Sergeant', bonus: 21.00, lifetimeDamage: 234_000 },
+  { level: 36, name: '3★ Sergeant', bonus: 21.50, lifetimeDamage: 267_000 },
+  { level: 37, name: 'Vanguard', bonus: 22.50, lifetimeDamage: 300_000 },
+  { level: 38, name: '1★ Vanguard', bonus: 23.00, lifetimeDamage: 325_000 },
+  { level: 39, name: '2★ Vanguard', bonus: 23.50, lifetimeDamage: 350_000 },
+  { level: 40, name: '3★ Vanguard', bonus: 24.00, lifetimeDamage: 400_000 },
+  { level: 41, name: 'Operative', bonus: 25.00, lifetimeDamage: 450_000 },
+  { level: 42, name: '1★ Operative', bonus: 25.50, lifetimeDamage: 487_000 },
+  { level: 43, name: '2★ Operative', bonus: 26.00, lifetimeDamage: 524_000 },
+  { level: 44, name: '3★ Operative', bonus: 26.50, lifetimeDamage: 597_000 },
+  { level: 45, name: 'Petty Officer', bonus: 27.50, lifetimeDamage: 670_000 },
+  { level: 46, name: '1★ Petty Officer', bonus: 28.00, lifetimeDamage: 725_000 },
+  { level: 47, name: '2★ Petty Officer', bonus: 28.50, lifetimeDamage: 780_000 },
+  { level: 48, name: '3★ Petty Officer', bonus: 29.00, lifetimeDamage: 890_000 },
+  { level: 49, name: 'Chief', bonus: 30.00, lifetimeDamage: 1_000_000 },
+  { level: 50, name: '1★ Chief', bonus: 30.50, lifetimeDamage: 1_090_000 },
+  { level: 51, name: '2★ Chief', bonus: 31.00, lifetimeDamage: 1_170_000 },
+  { level: 52, name: '3★ Chief', bonus: 31.50, lifetimeDamage: 1_330_000 },
+  { level: 53, name: 'Warrant Officer', bonus: 32.50, lifetimeDamage: 1_500_000 },
+  { level: 54, name: '1★ Warrant Officer', bonus: 33.00, lifetimeDamage: 1_630_000 },
+  { level: 55, name: '2★ Warrant Officer', bonus: 33.50, lifetimeDamage: 1_750_000 },
+  { level: 56, name: '3★ Warrant Officer', bonus: 34.00, lifetimeDamage: 1_990_000 },
+  { level: 57, name: 'Ensign', bonus: 35.00, lifetimeDamage: 2_230_000 },
+  { level: 58, name: '1★ Ensign', bonus: 35.50, lifetimeDamage: 2_430_000 },
+  { level: 59, name: '2★ Ensign', bonus: 36.00, lifetimeDamage: 2_620_000 },
+  { level: 60, name: '3★ Ensign', bonus: 36.50, lifetimeDamage: 3_010_000 },
+  { level: 61, name: 'Lieutenant', bonus: 37.50, lifetimeDamage: 3_400_000 },
+  { level: 62, name: '1★ Lieutenant', bonus: 38.00, lifetimeDamage: 3_670_000 },
+  { level: 63, name: '2★ Lieutenant', bonus: 38.50, lifetimeDamage: 3_940_000 },
+  { level: 64, name: '3★ Lieutenant', bonus: 39.00, lifetimeDamage: 4_470_000 },
+  { level: 65, name: 'Captain', bonus: 40.00, lifetimeDamage: 5_000_000 },
+  { level: 66, name: '1★ Captain', bonus: 40.50, lifetimeDamage: 5_450_000 },
+  { level: 67, name: '2★ Captain', bonus: 41.00, lifetimeDamage: 5_900_000 },
+  { level: 68, name: '3★ Captain', bonus: 41.50, lifetimeDamage: 6_800_000 },
+  { level: 69, name: 'Major', bonus: 42.50, lifetimeDamage: 7_700_000 },
+  { level: 70, name: '1★ Major', bonus: 43.00, lifetimeDamage: 8_330_000 },
+  { level: 71, name: '2★ Major', bonus: 43.50, lifetimeDamage: 8_950_000 },
+  { level: 72, name: '3★ Major', bonus: 44.00, lifetimeDamage: 10_200_000 },
+  { level: 73, name: 'Lt. Colonel', bonus: 45.00, lifetimeDamage: 11_500_000 },
+  { level: 74, name: '1★ Lt. Colonel', bonus: 45.50, lifetimeDamage: 12_500_000 },
+  { level: 75, name: '2★ Lt. Colonel', bonus: 46.00, lifetimeDamage: 13_400_000 },
+  { level: 76, name: '3★ Lt. Colonel', bonus: 46.50, lifetimeDamage: 15_200_000 },
+  { level: 77, name: 'Colonel', bonus: 47.50, lifetimeDamage: 17_000_000 },
+  { level: 78, name: '1★ Colonel', bonus: 48.00, lifetimeDamage: 18_500_000 },
+  { level: 79, name: '2★ Colonel', bonus: 48.50, lifetimeDamage: 20_000_000 },
+  { level: 80, name: '3★ Colonel', bonus: 49.00, lifetimeDamage: 23_000_000 },
+  { level: 81, name: 'Brigadier', bonus: 50.00, lifetimeDamage: 26_000_000 },
+  { level: 82, name: '1★ Brigadier', bonus: 50.50, lifetimeDamage: 28_200_000 },
+  { level: 83, name: '2★ Brigadier', bonus: 51.00, lifetimeDamage: 30_400_000 },
+  { level: 84, name: '3★ Brigadier', bonus: 51.50, lifetimeDamage: 34_700_000 },
+  { level: 85, name: 'Commodore', bonus: 52.50, lifetimeDamage: 39_000_000 },
+  { level: 86, name: '1★ Commodore', bonus: 53.00, lifetimeDamage: 42_200_000 },
+  { level: 87, name: '2★ Commodore', bonus: 53.50, lifetimeDamage: 45_400_000 },
+  { level: 88, name: '3★ Commodore', bonus: 54.00, lifetimeDamage: 51_700_000 },
+  { level: 89, name: 'Marshal', bonus: 55.00, lifetimeDamage: 58_000_000 },
+  { level: 90, name: '1★ Marshal', bonus: 55.50, lifetimeDamage: 65_000_000 },
+  { level: 91, name: '2★ Marshal', bonus: 56.00, lifetimeDamage: 72_000_000 },
+  { level: 92, name: '3★ Marshal', bonus: 56.50, lifetimeDamage: 86_000_000 },
+  { level: 93, name: 'Rear Admiral', bonus: 57.50, lifetimeDamage: 100_000_000 },
+  { level: 94, name: '1★ Rear Admiral', bonus: 58.00, lifetimeDamage: 114_000_000 },
+  { level: 95, name: '2★ Rear Admiral', bonus: 58.50, lifetimeDamage: 127_000_000 },
+  { level: 96, name: '3★ Rear Admiral', bonus: 59.00, lifetimeDamage: 153_000_000 },
+  { level: 97, name: 'Vice Admiral', bonus: 60.00, lifetimeDamage: 180_000_000 },
+  { level: 98, name: '1★ Vice Admiral', bonus: 60.50, lifetimeDamage: 217_000_000 },
+  { level: 99, name: '2★ Vice Admiral', bonus: 61.00, lifetimeDamage: 254_000_000 },
+  { level: 100, name: '3★ Vice Admiral', bonus: 61.50, lifetimeDamage: 327_000_000 },
+  { level: 101, name: 'Admiral', bonus: 62.50, lifetimeDamage: 400_000_000 },
+  { level: 102, name: '1★ Admiral', bonus: 63.00, lifetimeDamage: 445_000_000 },
+  { level: 103, name: '2★ Admiral', bonus: 63.50, lifetimeDamage: 489_000_000 },
+  { level: 104, name: '3★ Admiral', bonus: 64.00, lifetimeDamage: 577_000_000 },
+  { level: 105, name: 'Lt. General', bonus: 65.00, lifetimeDamage: 666_000_000 },
+  { level: 106, name: '1★ Lt. General', bonus: 65.50, lifetimeDamage: 694_000_000 },
+  { level: 107, name: '2★ Lt. General', bonus: 66.00, lifetimeDamage: 722_000_000 },
+  { level: 108, name: '3★ Lt. General', bonus: 66.50, lifetimeDamage: 767_000_000 },
+  { level: 109, name: '4★ Lt. General', bonus: 67.00, lifetimeDamage: 833_000_000 },
+  { level: 110, name: '5★ Lt. General', bonus: 67.50, lifetimeDamage: 917_000_000 },
+  { level: 111, name: 'General', bonus: 68.50, lifetimeDamage: 1_000_000_000 },
+  { level: 112, name: '1★ General', bonus: 69.00, lifetimeDamage: 1_090_000_000 },
+  { level: 113, name: '2★ General', bonus: 69.50, lifetimeDamage: 1_170_000_000 },
+  { level: 114, name: '3★ General', bonus: 70.00, lifetimeDamage: 1_300_000_000 },
+  { level: 115, name: '4★ General', bonus: 70.50, lifetimeDamage: 1_500_000_000 },
+  { level: 116, name: '5★ General', bonus: 71.00, lifetimeDamage: 1_750_000_000 },
+  { level: 117, name: 'Commander', bonus: 72.00, lifetimeDamage: 2_000_000_000 },
+  { level: 118, name: 'High Commander', bonus: 73.00, lifetimeDamage: 3_000_000_000 },
+  { level: 119, name: 'Chief Commander', bonus: 74.00, lifetimeDamage: 5_000_000_000 },
+  { level: 120, name: 'Supreme Commander', bonus: 75.00, lifetimeDamage: 10_000_000_000 }
 ];
+
+/** Rank aktif dari level endpoint (1-based). Level di luar range di-clamp. */
+export function getMilitaryRankByLevel(level: number): MilitaryRank {
+  const idx = Math.max(0, Math.min(MILITARY_RANKS.length - 1, Math.round(Number(level) || 0) - 1));
+  return MILITARY_RANKS[idx];
+}
+
+/** Rank berikutnya, atau null kalau sudah rank tertinggi. */
+export function getNextMilitaryRank(level: number): MilitaryRank | null {
+  const idx = Math.max(0, Math.min(MILITARY_RANKS.length - 1, Math.round(Number(level) || 0) - 1));
+  return MILITARY_RANKS[idx + 1] ?? null;
+}
 
 // Biaya poin: level ke-N butuh N poin. Total menuju level L = L*(L+1)/2.
 // (Terverifikasi: profil level 45 -> totalSkillPoints 180 = 45*4,

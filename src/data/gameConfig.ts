@@ -78,3 +78,4 @@ export const COMPANY_UPGRADES = GAME_CONFIG_RULES.upgradesConfig;
 
 // Konfigurasi skill lengkap (gameConfig.skills).
 export const SKILLS_CONFIG = GAME_CONFIG_RULES.skills;
+
