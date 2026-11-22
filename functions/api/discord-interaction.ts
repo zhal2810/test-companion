@@ -168,21 +168,21 @@ function buildProfileCardConfig(p: any, rankInfo: any, country: any, mu: any, pa
   };
   const labels: CardLabel[] = [
     // Banner
-    { x: 500, y: 70, t: (p.username || 'Unknown').toUpperCase(), s: 36, b: true },
-    { x: 500, y: 110, t: `${rankInfo?.name || 'Initiate'} · L${nl(p.leveling?.level)}`, c: '#cbd5e1', s: 22 },
+    { x: 500, y: 75, t: (p.username || 'Unknown').toUpperCase(), s: 42, b: true },
+    { x: 500, y: 120, t: `${rankInfo?.name || 'Initiate'} · L${nl(p.leveling?.level)}`, c: '#cbd5e1', s: 24 },
     // Damage
-    { x: 350, y: 230, t: 'DAMAGE', c: '#94a3b8', s: 16 },
-    { x: 350, y: 265, t: nl(Number(current.damages) || 0), s: 28, b: true },
+    { x: 340, y: 245, t: 'DAMAGE', c: '#94a3b8', s: 16 },
+    { x: 340, y: 280, t: nl(Number(current.damages) || 0), s: 28, b: true },
     // Wealth
-    { x: 650, y: 230, t: 'WEALTH', c: '#94a3b8', s: 16 },
-    { x: 650, y: 265, t: money(Number(current.wealth) || 0), s: 24, b: true },
+    { x: 660, y: 245, t: 'WEALTH', c: '#94a3b8', s: 16 },
+    { x: 660, y: 280, t: money(Number(current.wealth) || 0), s: 24, b: true },
     // Weekly
-    { x: 350, y: 390, t: 'WEEKLY', c: '#94a3b8', s: 16 },
-    { x: 350, y: 425, t: `${nl(current.weeklyDamages)} · #${nl(current.rankDamages)}`, s: 24, b: true },
+    { x: 340, y: 405, t: 'WEEKLY', c: '#94a3b8', s: 16 },
+    { x: 340, y: 440, t: `${nl(current.weeklyDamages)} · #${nl(current.rankDamages)}`, s: 24, b: true },
     // Affiliation
-    { x: 650, y: 375, t: `${flagEmoji(country?.code)} ${country?.name || 'Indonesia'}`, s: 18, b: true },
-    { x: 650, y: 405, t: mu?.name || '—', c: '#cbd5e1', s: 15 },
-    { x: 650, y: 430, t: party?.name || '—', c: '#cbd5e1', s: 14 },
+    { x: 660, y: 395, t: `${flagEmoji(country?.code)} ${country?.name || 'Indonesia'}`, s: 18, b: true },
+    { x: 660, y: 425, t: mu?.name || '—', c: '#cbd5e1', s: 15 },
+    { x: 660, y: 450, t: party?.name || '—', c: '#cbd5e1', s: 14 },
   ];
 
   const datasets = labels
@@ -236,7 +236,7 @@ async function profileCardBytes(
   const watermarkUrl =
     `https://quickchart.io/watermark?mainImageUrl=${encodeURIComponent(chartUrl)}` +
     `&markImageUrl=${encodeURIComponent(avatarUrl)}` +
-    `&positionX=54&positionY=138&markWidth=267&markHeight=267`;
+    `&positionX=85&positionY=215&markWidth=160&markHeight=160`;
 
   try {
     const res = await fetchWithTimeout(watermarkUrl, 30000, { headers: { Accept: 'image/png' } });
