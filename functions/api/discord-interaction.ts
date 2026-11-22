@@ -262,6 +262,73 @@ async function profileCardImageUrl(
   return proxied.length <= 2000 ? proxied : null;
 }
 
+async function profileCardBytes(
+  p: any,
+  rankInfo: any,
+  country: any,
+  mu: any,
+  party: any,
+  current: any,
+): Promise<Uint8Array | null> {
+  const chartUrl = await shortChartUrl(
+    buildProfileCardConfig(p, rankInfo, country, mu, party, current),
+    1000,
+    563,
+  );
+  if (!chartUrl) return null;
+
+  const rawAvatar = typeof p.avatarUrl === 'string' && p.avatarUrl.startsWith('https://')
+    ? p.avatarUrl
+    : '';
+  let avatarUrl = 'https://i.pravatar.cc/300?img=12';
+  if (rawAvatar.length > 0 && rawAvatar.length <= 800) {
+    try {
+      const parsed = new URL(rawAvatar);
+      avatarUrl = parsed.hostname === 'media.warera.io' && parsed.pathname.startsWith('/avatars/')
+        ? `${COMPANION_BASE}/api/discord/avatar?url=${encodeURIComponent(rawAvatar)}`
+        : rawAvatar;
+    } catch {
+      // biarkan fallback
+    }
+  }
+
+  const url =
+    `https://quickchart.io/watermark?mainImageUrl=${encodeURIComponent(chartUrl)}` +
+    `&markImageUrl=${encodeURIComponent(avatarUrl)}` +
+    `&positionX=54&positionY=138&markWidth=267&markHeight=267`;
+
+  try {
+    const res = await fetchWithTimeout(url, 15000, { headers: { Accept: 'image/png' } });
+    if (!res.ok) {
+      console.log(`[DISCORD] watermark HTTP ${res.status}: ${await res.text()}`);
+      return null;
+    }
+    return new Uint8Array(await res.arrayBuffer());
+  } catch (e) {
+    console.log(`[DISCORD] watermark error: ${e}`);
+    return null;
+  }
+}
+
+async function editFollowupWithAttachment(
+  appId: string,
+  token: string,
+  payload: unknown,
+  bytes: Uint8Array,
+): Promise<boolean> {
+  const url = `https://discord.com/api/v10/webhooks/${appId}/${token}/messages/@original`;
+  const form = new FormData();
+  form.append('payload_json', JSON.stringify(payload));
+  form.append('files[0]', new Blob([bytes], { type: 'image/png' }), 'profile-card.png');
+
+  const res = await fetch(url, { method: 'PATCH', body: form });
+  if (!res.ok) {
+    console.log(`[DISCORD] editFollowup(attachment) HTTP ${res.status}: ${await res.text()}`);
+    return false;
+  }
+  return true;
+}
+
 function buildEmbed(
   p: WareraProfile,
   country: CountryInfo | null,
@@ -2604,12 +2671,16 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
       baseline?.snapshot_date ?? null,
       damageToday,
     );
-    const imageUrl = await profileCardImageUrl(profile, rankInfo, country, mu, party, current);
-    if (imageUrl) embed.image = { url: imageUrl };
+    const cardBytes = await profileCardBytes(profile, rankInfo, country, mu, party, current);
+    if (cardBytes) {
+      embed.image = { url: 'attachment://profile-card.png' };
+    }
 
-    const sent = await editFollowup(appId, token, { embeds: [embed] });
+    const sent = cardBytes
+      ? await editFollowupWithAttachment(appId, token, { embeds: [embed] }, cardBytes)
+      : await editFollowup(appId, token, { embeds: [embed] });
     if (!sent) {
-      // Fallback: kartu gagal (QuickChart/URL terlalu panjang) → tetap kirim teks.
+      // Fallback: kartu gagal → tetap kirim teks.
       delete embed.image;
       const sentFallback = await editFollowup(appId, token, { embeds: [embed] });
       if (!sentFallback) {
