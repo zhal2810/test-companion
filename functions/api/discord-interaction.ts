@@ -125,7 +125,7 @@ const money = (n: number | undefined): string =>
 
 async function callProcedure<T>(procedure: string, params: Record<string, string>): Promise<T | null> {
   const qs = new URLSearchParams(params).toString();
-  const res = await fetch(`${COMPANION_BASE}/api/players/${procedure}?${qs}`, {
+  const res = await fetchWithTimeout(`${COMPANION_BASE}/api/players/${procedure}?${qs}`, 8000, {
     headers: { Accept: 'application/json' },
   });
   if (!res.ok) return null;
@@ -155,7 +155,7 @@ function flagEmoji(code?: string): string {
  * Config dikirim sebagai JS literal (bukan JSON) supaya `formatter` fungsi tetap hidup.
  * Posisi mengikuti mockup 1200x675 pada public/assets/bg-card.webp.
  */
-function buildProfileCardUrl(p: any, rankInfo: any, country: any, mu: any, current: any): string {
+function buildProfileCardConfig(p: any, rankInfo: any, country: any, mu: any, current: any): string {
   const esc = (v: unknown): string => JSON.stringify(String(v ?? ''));
 
   type CardLabel = {
@@ -224,14 +224,56 @@ function buildProfileCardUrl(p: any, rankInfo: any, country: any, mu: any, curre
     )
     .join(',');
 
-  const config =
+  return (
     `{type:'bubble',data:{datasets:[${datasets}]},options:{` +
-    `plugins:{backgroundImageUrl:${esc(`${COMPANION_BASE}/assets/bg-card.webp`)},` +
+    `plugins:{backgroundImageUrl:${esc(`${COMPANION_BASE}/assets/bg-card-8bit.png`)},` +
     `legend:{display:false},datalabels:{display:true}},` +
     `scales:{xAxes:[{ticks:{min:0,max:1200},display:false}],` +
-    `yAxes:[{ticks:{min:0,max:675,reverse:true},display:false}]}}}`;
+    `yAxes:[{ticks:{min:0,max:675,reverse:true},display:false}]}}`
+  );
+}
 
-  return `https://quickchart.io/chart?w=1200&h=675&c=${encodeURIComponent(config)}`;
+async function shortChartUrl(chart: string, width: number, height: number): Promise<string | null> {
+  try {
+    const res = await fetchWithTimeout('https://quickchart.io/chart/create', 10000, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ version: '4', width, height, chart }),
+    });
+    if (!res.ok) {
+      console.log(`[DISCORD] chart/create HTTP ${res.status}: ${await res.text()}`);
+      return null;
+    }
+    const json: any = await res.json();
+    return typeof json?.url === 'string' && json.url.length <= 2000 ? json.url : null;
+  } catch (e) {
+    console.log(`[DISCORD] chart/create error: ${e}`);
+    return null;
+  }
+}
+
+async function profileCardImageUrl(
+  p: any,
+  rankInfo: any,
+  country: any,
+  mu: any,
+  current: any,
+): Promise<string | null> {
+  const chartUrl = await shortChartUrl(buildProfileCardConfig(p, rankInfo, country, mu, current), 1200, 675);
+  if (!chartUrl) return null;
+
+  const rawAvatar = typeof p.avatarUrl === 'string' && p.avatarUrl.startsWith('https://')
+    ? p.avatarUrl
+    : 'https://i.pravatar.cc/300?img=12';
+  const avatarUrl = rawAvatar.length <= 800 ? rawAvatar : 'https://i.pravatar.cc/300?img=12';
+
+  const url =
+    `https://quickchart.io/watermark?mainImageUrl=${encodeURIComponent(chartUrl)}` +
+    `&markImageUrl=${encodeURIComponent(avatarUrl)}` +
+    `&positionX=65&positionY=165&markWidth=320&markHeight=320`;
+
+  // Discord menolak embed.image.url > 2048 karakter.
+  return url.length <= 2000 ? url : null;
 }
 
 function buildEmbed(
@@ -1029,7 +1071,7 @@ async function handleAe(interaction: any, env: Env): Promise<void> {
   }
 }
 
-async function editFollowup(appId: string, token: string, payload: unknown): Promise<void> {
+async function editFollowup(appId: string, token: string, payload: unknown): Promise<boolean> {
   const url = `https://discord.com/api/v10/webhooks/${appId}/${token}/messages/@original`;
   const res = await fetch(url, {
     method: 'PATCH',
@@ -1038,7 +1080,9 @@ async function editFollowup(appId: string, token: string, payload: unknown): Pro
   });
   if (!res.ok) {
     console.log(`[DISCORD] editFollowup HTTP ${res.status}: ${await res.text()}`);
+    return false;
   }
+  return true;
 }
 
 async function createFollowup(appId: string, token: string, payload: unknown): Promise<void> {
@@ -2572,18 +2616,20 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
       baseline?.snapshot_date ?? null,
       damageToday,
     );
-    const chartUrl = buildProfileCardUrl(profile, rankInfo, country, mu, current);
-    const avatarUrl =
-      typeof profile.avatarUrl === 'string' && profile.avatarUrl.startsWith('https://')
-        ? profile.avatarUrl
-        : 'https://i.pravatar.cc/300?img=12';
-    embed.image = {
-      url:
-        `https://quickchart.io/watermark?mainImageUrl=${encodeURIComponent(chartUrl)}` +
-        `&markImageUrl=${encodeURIComponent(avatarUrl)}` +
-        `&positionX=65&positionY=165&markWidth=320&markHeight=320`,
-    };
-    await editFollowup(appId, token, { embeds: [embed] });
+    const imageUrl = await profileCardImageUrl(profile, rankInfo, country, mu, current);
+    if (imageUrl) embed.image = { url: imageUrl };
+
+    const sent = await editFollowup(appId, token, { embeds: [embed] });
+    if (!sent) {
+      // Fallback: kartu gagal (QuickChart/URL terlalu panjang) → tetap kirim teks.
+      delete embed.image;
+      const sentFallback = await editFollowup(appId, token, { embeds: [embed] });
+      if (!sentFallback) {
+        await editFollowup(appId, token, {
+          content: `Profil **${profile.username || profile._id}** · damage ${nl(current.damages)} · wealth ${money(current.wealth)} · weekly ${nl(current.weeklyDamages)}`,
+        });
+      }
+    }
   } catch (e: any) {
     console.log(`[DISCORD] handleProfil error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil data profil.' });
