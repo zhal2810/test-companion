@@ -66,6 +66,8 @@ interface TurnoverOptions {
   timeoutMs?: number;
   /** Bila diisi, agregat per jam ditulis ke tabel item_turnover (retensi 3 hari). */
   creds?: SbCreds | null;
+  /** Paksa fetch semua slice window untuk backfill item_turnover_users. */
+  backfillUsers?: boolean;
 }
 
 interface UserAgg {
@@ -141,7 +143,7 @@ function rankUsers(map: Map<string, UserAgg>, sort: 'quantity' | 'money'): Turno
 export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemTurnoverData> {
   const itemCode = String(options.itemCode || '').trim();
   const hours = Math.max(1, Math.min(Number(options.hours) || 24, 168));
-  const maxPages = Math.max(1, Math.min(Number(options.maxPages) || 10, 40));
+  const maxPages = Math.max(1, Math.min(Number(options.maxPages) || 10, options.backfillUsers ? 120 : 40));
   const limit = Math.max(1, Math.min(Number(options.limit) || 100, 100));
   const timeoutMs = Number(options.timeoutMs) || 10000;
   const now = Date.now();
@@ -175,7 +177,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   for (let end = now; end > fromMs; end -= sliceMs) {
     const bucketOfSlice = Math.floor(end / 3600000) * 3600000;
     // Jam berjalan (terakhir) WAJIB live. Sisanya kalau sudah ada di DB, skip.
-    if (bucketOfSlice >= latestDbBucket || !dbBuckets.has(bucketOfSlice)) {
+    if (options.backfillUsers || bucketOfSlice >= latestDbBucket || !dbBuckets.has(bucketOfSlice)) {
       sliceEnds.push(end);
     }
   }

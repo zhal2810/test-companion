@@ -29,6 +29,7 @@ export const onRequestGet: PagesFunction = async (context) => {
   const itemCode = (url.searchParams.get('itemCode') || '').trim();
   const hours = Number(url.searchParams.get('hours') || 24);
   const maxPages = Number(url.searchParams.get('pages') || 30);
+  const backfillUsers = url.searchParams.get('backfillUsers') === '1';
 
   if (!isValidItemCode(itemCode)) {
     return Response.json({ success: false, error: 'itemCode tidak valid' }, { status: 400, headers });
@@ -39,6 +40,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       itemCode,
       hours,
       maxPages,
+      backfillUsers,
       key: getOwnerToken((context as any)?.env || {}),
       creds: getTableCreds((context as any)?.env || {}, 'item_turnover'),
     });

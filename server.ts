@@ -1552,11 +1552,13 @@ async function startServer() {
     if (!isValidItemCode(itemCode)) return res.status(400).json({ success: false, error: 'itemCode tidak valid' });
     const hours = Number(req.query.hours || 24);
     const maxPages = Number(req.query.pages || 30);
+    const backfillUsers = String(req.query.backfillUsers || '') === '1';
     try {
       const data = await fetchItemTurnover({
         itemCode,
         hours,
         maxPages,
+        backfillUsers,
         key: getOwnerToken(null),
         creds: sbResolve('item_turnover', SB_BIGDATA_URL, SB_BIGDATA_KEY),
       });
