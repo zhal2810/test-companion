@@ -202,64 +202,10 @@ function buildProfileCardConfig(p: any, rankInfo: any, country: any, mu: any, pa
   );
 }
 
-async function shortChartUrl(chart: string, width: number, height: number): Promise<string | null> {
-  try {
-    const res = await fetchWithTimeout('https://quickchart.io/chart/create', 10000, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ version: '4', width, height, devicePixelRatio: 1, chart }),
-    });
-    if (!res.ok) {
-      console.log(`[DISCORD] chart/create HTTP ${res.status}: ${await res.text()}`);
-      return null;
-    }
-    const json: any = await res.json();
-    return typeof json?.url === 'string' && json.url.length <= 2000 ? json.url : null;
-  } catch (e) {
-    console.log(`[DISCORD] chart/create error: ${e}`);
-    return null;
-  }
-}
-
-async function profileCardImageUrl(
-  p: any,
-  rankInfo: any,
-  country: any,
-  mu: any,
-  party: any,
-  current: any,
-): Promise<string | null> {
-  const chartUrl = await shortChartUrl(
-    buildProfileCardConfig(p, rankInfo, country, mu, party, current),
-    1000,
-    563,
-  );
-  if (!chartUrl) return null;
-
-  const rawAvatar = typeof p.avatarUrl === 'string' && p.avatarUrl.startsWith('https://')
-    ? p.avatarUrl
-    : '';
-  let avatarUrl = 'https://i.pravatar.cc/300?img=12';
-  if (rawAvatar.length > 0 && rawAvatar.length <= 800) {
-    try {
-      const parsed = new URL(rawAvatar);
-      avatarUrl = parsed.hostname === 'media.warera.io' && parsed.pathname.startsWith('/avatars/')
-        ? `${COMPANION_BASE}/api/discord/avatar?url=${encodeURIComponent(rawAvatar)}`
-        : rawAvatar;
-    } catch {
-      // biarkan fallback
-    }
-  }
-
-  const url =
-    `https://quickchart.io/watermark?mainImageUrl=${encodeURIComponent(chartUrl)}` +
-    `&markImageUrl=${encodeURIComponent(avatarUrl)}` +
-    `&positionX=54&positionY=138&markWidth=267&markHeight=267`;
-
-  // Discord menolak embed.image.url > 2048 karakter.
-  // Sajikan lewat proxy domain sendiri agar Discord tidak fetch quickchart.io langsung.
-  const proxied = `${COMPANION_BASE}/api/discord/card?url=${encodeURIComponent(url)}`;
-  return proxied.length <= 2000 ? proxied : null;
+function chartInlineUrl(chart: string): string {
+  // Short URL dari /chart/create kadang render 400. Kirim config langsung;
+  // URL ini hanya dipakai server-side sebagai mainImageUrl untuk /watermark.
+  return `https://quickchart.io/chart?c=${encodeURIComponent(chart)}&w=1000&h=563&devicePixelRatio=1`;
 }
 
 async function profileCardBytes(
@@ -270,12 +216,7 @@ async function profileCardBytes(
   party: any,
   current: any,
 ): Promise<{ bytes: Uint8Array | null; error?: string }> {
-  const chartUrl = await shortChartUrl(
-    buildProfileCardConfig(p, rankInfo, country, mu, party, current),
-    1000,
-    563,
-  );
-  if (!chartUrl) return { bytes: null, error: 'chart/create gagal' };
+  const chartUrl = chartInlineUrl(buildProfileCardConfig(p, rankInfo, country, mu, party, current));
 
   const rawAvatar = typeof p.avatarUrl === 'string' && p.avatarUrl.startsWith('https://')
     ? p.avatarUrl
@@ -292,22 +233,27 @@ async function profileCardBytes(
     }
   }
 
-  const url =
+  const watermarkUrl =
     `https://quickchart.io/watermark?mainImageUrl=${encodeURIComponent(chartUrl)}` +
     `&markImageUrl=${encodeURIComponent(avatarUrl)}` +
     `&positionX=54&positionY=138&markWidth=267&markHeight=267`;
 
   try {
-    const res = await fetchWithTimeout(url, 30000, { headers: { Accept: 'image/png' } });
-    if (!res.ok) {
-      const body = await res.text();
-      console.log(`[DISCORD] watermark HTTP ${res.status}: ${body}`);
-      return { bytes: null, error: `watermark HTTP ${res.status}: ${body.slice(0, 200)}` };
-    }
+    const res = await fetchWithTimeout(watermarkUrl, 30000, { headers: { Accept: 'image/png' } });
+    if (res.ok) return { bytes: new Uint8Array(await res.arrayBuffer()) };
+    console.log(`[DISCORD] watermark HTTP ${res.status}, fallback ke chart tanpa avatar`);
+  } catch (e) {
+    console.log(`[DISCORD] watermark error: ${e}, fallback ke chart tanpa avatar`);
+  }
+
+  // Fallback: kartu tetap tampil walau avatar gagal di-composite.
+  try {
+    const res = await fetchWithTimeout(chartUrl, 30000, { headers: { Accept: 'image/png' } });
+    if (!res.ok) return { bytes: null, error: `chart HTTP ${res.status}` };
     return { bytes: new Uint8Array(await res.arrayBuffer()) };
   } catch (e) {
-    console.log(`[DISCORD] watermark error: ${e}`);
-    return { bytes: null, error: `watermark error: ${e}` };
+    console.log(`[DISCORD] chart error: ${e}`);
+    return { bytes: null, error: `chart error: ${e}` };
   }
 }
 
@@ -2677,33 +2623,17 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
     // Langkah 1: Kirim teks dulu supaya user dapet info cepet.
     await editFollowup(appId, token, { embeds: [embed] });
 
-    // Langkah 2: Generate kartu, lalu laporkan statusnya lewat embed debug sementara.
-    let cardStatus = 'belum dicoba';
-    let cardAttached = false;
+    // Langkah 2: Generate kartu lalu pasang sebagai attachment.
     try {
       const result = await profileCardBytes(profile, rankInfo, country, mu, party, current);
-      if (!result.bytes || !result.bytes.length) {
-        cardStatus = result.error || 'gambar kosong';
-      } else {
+      if (result.bytes && result.bytes.length) {
         embed.image = { url: 'attachment://profile-card.png' };
-        const attachResult = await editFollowupWithAttachment(
-          appId,
-          token,
-          { embeds: [embed] },
-          result.bytes,
-        );
-        cardAttached = attachResult === 'OK';
-        cardStatus = cardAttached ? 'OK · attachment terpasang' : `attachment gagal · ${attachResult}`;
+        await editFollowupWithAttachment(appId, token, { embeds: [embed] }, result.bytes);
+      } else {
+        console.log(`[DISCORD] card skip: ${result.error || 'gambar kosong'}`);
       }
-    } catch (cardErr: any) {
-      cardStatus = `error: ${cardErr?.message || cardErr}`;
+    } catch (cardErr) {
       console.log(`[DISCORD] background card gen error: ${cardErr}`);
-    }
-
-    if (!cardAttached) {
-      delete embed.image;
-      embed.fields.push({ name: 'Debug kartu', value: cardStatus.slice(0, 400), inline: false });
-      await editFollowup(appId, token, { embeds: [embed] });
     }
   } catch (e: any) {
     console.log(`[DISCORD] handleProfil error: ${e?.message || e}`);
