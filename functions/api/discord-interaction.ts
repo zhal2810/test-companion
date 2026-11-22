@@ -269,13 +269,13 @@ async function profileCardBytes(
   mu: any,
   party: any,
   current: any,
-): Promise<Uint8Array | null> {
+): Promise<{ bytes: Uint8Array | null; error?: string }> {
   const chartUrl = await shortChartUrl(
     buildProfileCardConfig(p, rankInfo, country, mu, party, current),
     1000,
     563,
   );
-  if (!chartUrl) return null;
+  if (!chartUrl) return { bytes: null, error: 'chart/create gagal' };
 
   const rawAvatar = typeof p.avatarUrl === 'string' && p.avatarUrl.startsWith('https://')
     ? p.avatarUrl
@@ -300,13 +300,14 @@ async function profileCardBytes(
   try {
     const res = await fetchWithTimeout(url, 30000, { headers: { Accept: 'image/png' } });
     if (!res.ok) {
-      console.log(`[DISCORD] watermark HTTP ${res.status}: ${await res.text()}`);
-      return null;
+      const body = await res.text();
+      console.log(`[DISCORD] watermark HTTP ${res.status}: ${body}`);
+      return { bytes: null, error: `watermark HTTP ${res.status}: ${body.slice(0, 200)}` };
     }
-    return new Uint8Array(await res.arrayBuffer());
+    return { bytes: new Uint8Array(await res.arrayBuffer()) };
   } catch (e) {
     console.log(`[DISCORD] watermark error: ${e}`);
-    return null;
+    return { bytes: null, error: `watermark error: ${e}` };
   }
 }
 
@@ -315,7 +316,7 @@ async function editFollowupWithAttachment(
   token: string,
   payload: unknown,
   bytes: Uint8Array,
-): Promise<boolean> {
+): Promise<string> {
   const url = `https://discord.com/api/v10/webhooks/${appId}/${token}/messages/@original`;
   const form = new FormData();
   form.append('payload_json', JSON.stringify(payload));
@@ -323,10 +324,11 @@ async function editFollowupWithAttachment(
 
   const res = await fetch(url, { method: 'PATCH', body: form });
   if (!res.ok) {
-    console.log(`[DISCORD] editFollowup(attachment) HTTP ${res.status}: ${await res.text()}`);
-    return false;
+    const body = await res.text();
+    console.log(`[DISCORD] editFollowup(attachment) HTTP ${res.status}: ${body}`);
+    return `PATCH HTTP ${res.status}: ${body.slice(0, 200)}`;
   }
-  return true;
+  return 'OK';
 }
 
 function buildEmbed(
@@ -2675,15 +2677,33 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
     // Langkah 1: Kirim teks dulu supaya user dapet info cepet.
     await editFollowup(appId, token, { embeds: [embed] });
 
-    // Langkah 2: Coba generate kartu di background (timeout 30s).
+    // Langkah 2: Generate kartu, lalu laporkan statusnya lewat embed debug sementara.
+    let cardStatus = 'belum dicoba';
+    let cardAttached = false;
     try {
-      const cardBytes = await profileCardBytes(profile, rankInfo, country, mu, party, current);
-      if (cardBytes) {
+      const result = await profileCardBytes(profile, rankInfo, country, mu, party, current);
+      if (!result.bytes || !result.bytes.length) {
+        cardStatus = result.error || 'gambar kosong';
+      } else {
         embed.image = { url: 'attachment://profile-card.png' };
-        await editFollowupWithAttachment(appId, token, { embeds: [embed] }, cardBytes);
+        const attachResult = await editFollowupWithAttachment(
+          appId,
+          token,
+          { embeds: [embed] },
+          result.bytes,
+        );
+        cardAttached = attachResult === 'OK';
+        cardStatus = cardAttached ? 'OK · attachment terpasang' : `attachment gagal · ${attachResult}`;
       }
-    } catch (cardErr) {
+    } catch (cardErr: any) {
+      cardStatus = `error: ${cardErr?.message || cardErr}`;
       console.log(`[DISCORD] background card gen error: ${cardErr}`);
+    }
+
+    if (!cardAttached) {
+      delete embed.image;
+      embed.fields.push({ name: 'Debug kartu', value: cardStatus.slice(0, 400), inline: false });
+      await editFollowup(appId, token, { embeds: [embed] });
     }
   } catch (e: any) {
     console.log(`[DISCORD] handleProfil error: ${e?.message || e}`);
