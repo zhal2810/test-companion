@@ -621,7 +621,7 @@ export default function SayaProfile({ config }: SayaProfileProps) {
                 {militaryRankInfo.name}
               </div>
               <div className="text-[10px] text-center font-mono text-slate-400">
-                +{militaryRankInfo.bonus}% damage
+                Bonus +{militaryRankInfo.bonus}%
               </div>
               {nextMilitaryRank ? (
                 <>

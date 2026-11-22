@@ -62,6 +62,8 @@ import {
 import type { PlanEmployee } from '../../src/services/optimizer/laborOptimizer';
 import { REMOVED_ITEM_CODES } from './_shared/candles';
 
+import { getMilitaryRankByLevel } from '../../src/data/combatConfig';
+
 const COMPANION_BASE = 'https://test-companion.pages.dev';
 const ID_REGEX = /(?:user\/)?([a-f0-9]{24})/i;
 const SHOW_IDS = false; // true = tampilkan ID mentah di footer field debug
@@ -146,6 +148,90 @@ function flagEmoji(code?: string): string {
   if (!code || code.length !== 2) return '';
   const upper = code.toUpperCase();
   return String.fromCodePoint(...[...upper].map((c) => 0x1f1e6 + (c.charCodeAt(0) - 65)));
+}
+
+/**
+ * Render kartu profil Discord sebagai gambar via QuickChart.
+ * Config dikirim sebagai JS literal (bukan JSON) supaya `formatter` fungsi tetap hidup.
+ * Posisi mengikuti mockup 1200x675 pada public/assets/bg-card.webp.
+ */
+function buildProfileCardUrl(p: any, rankInfo: any, country: any, mu: any, current: any): string {
+  const esc = (v: unknown): string => JSON.stringify(String(v ?? ''));
+
+  type CardLabel = {
+    x: number;
+    y: number;
+    text: string;
+    color?: string;
+    size?: number;
+    weight?: string;
+    align?: 'left' | 'center' | 'right';
+  };
+  const labels: CardLabel[] = [
+    { x: 460, y: 220, text: p.username || 'Unknown', size: 46, weight: 'bold' },
+    {
+      x: 460,
+      y: 285,
+      text: `Level ${nl(p.leveling?.level)} · ${rankInfo?.name || 'Initiate'}`,
+      color: '#cbd5e1',
+      size: 30,
+    },
+    { x: 440, y: 365, text: 'DAMAGE', color: '#94a3b8', size: 22 },
+    {
+      x: 440,
+      y: 395,
+      text: nl(Number(current.damages) || 0),
+      size: 34,
+      weight: 'bold',
+    },
+    { x: 840, y: 365, text: 'WEALTH', color: '#94a3b8', size: 22 },
+    {
+      x: 840,
+      y: 395,
+      text: money(Number(current.wealth) || 0),
+      size: 30,
+      weight: 'bold',
+    },
+    { x: 440, y: 485, text: 'WEEKLY', color: '#94a3b8', size: 22 },
+    {
+      x: 440,
+      y: 515,
+      text: `${nl(current.weeklyDamages)} dmg · #${nl(current.rankDamages)}`,
+      size: 28,
+      weight: 'bold',
+    },
+    { x: 840, y: 485, text: 'AFFILIATION', color: '#94a3b8', size: 22 },
+    {
+      x: 840,
+      y: 515,
+      text: `${flagEmoji(country?.code)} ${country?.name || 'Indonesia'}`.trim(),
+      size: 28,
+      weight: 'bold',
+    },
+    {
+      x: 840,
+      y: 555,
+      text: mu?.name || '—',
+      color: '#cbd5e1',
+      size: 24,
+    },
+  ];
+
+  const datasets = labels
+    .map(
+      (l) =>
+        `{data:[{x:${l.x},y:${l.y},r:0}],datalabels:{align:${esc(l.align || 'left')},anchor:'center',color:${esc(l.color || '#f8fafc')},font:{size:${l.size || 28},family:'Arial',weight:${esc(l.weight || 'normal')}},formatter:()=>${esc(l.text)}}}`,
+    )
+    .join(',');
+
+  const config =
+    `{type:'bubble',data:{datasets:[${datasets}]},options:{` +
+    `plugins:{backgroundImageUrl:${esc(`${COMPANION_BASE}/assets/bg-card.webp`)},` +
+    `legend:{display:false},datalabels:{display:true}},` +
+    `scales:{xAxes:[{ticks:{min:0,max:1200},display:false}],` +
+    `yAxes:[{ticks:{min:0,max:675,reverse:true},display:false}]}}}`;
+
+  return `https://quickchart.io/chart?w=1200&h=675&c=${encodeURIComponent(config)}`;
 }
 
 function buildEmbed(
@@ -2476,9 +2562,28 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
     const delta = computeDelta(current, baseline, today);
     await upsertToday(env.DB, profile._id, today, current);
 
-    await editFollowup(appId, token, {
-      embeds: [buildEmbed(profile, country, mu, party, delta, baseline?.snapshot_date ?? null, damageToday)],
-    });
+    const rankInfo = getMilitaryRankByLevel(Number(profile.militaryRank) || 0);
+    const embed = buildEmbed(
+      profile,
+      country,
+      mu,
+      party,
+      delta,
+      baseline?.snapshot_date ?? null,
+      damageToday,
+    );
+    const chartUrl = buildProfileCardUrl(profile, rankInfo, country, mu, current);
+    const avatarUrl =
+      typeof profile.avatarUrl === 'string' && profile.avatarUrl.startsWith('https://')
+        ? profile.avatarUrl
+        : 'https://i.pravatar.cc/300?img=12';
+    embed.image = {
+      url:
+        `https://quickchart.io/watermark?mainImageUrl=${encodeURIComponent(chartUrl)}` +
+        `&markImageUrl=${encodeURIComponent(avatarUrl)}` +
+        `&positionX=65&positionY=165&markWidth=320&markHeight=320`,
+    };
+    await editFollowup(appId, token, { embeds: [embed] });
   } catch (e: any) {
     console.log(`[DISCORD] handleProfil error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil data profil.' });
