@@ -168,60 +168,22 @@ function buildProfileCardConfig(p: any, rankInfo: any, country: any, mu: any, pa
     align?: 'left' | 'center' | 'right';
   };
   const labels: CardLabel[] = [
-    { x: 383, y: 183, text: p.username || 'Unknown', size: 38, weight: 'bold' },
-    {
-      x: 383,
-      y: 238,
-      text: `🪖 Level ${nl(p.leveling?.level)} · ${rankInfo?.name || 'Initiate'}`,
-      color: '#cbd5e1',
-      size: 25,
-    },
-    { x: 367, y: 304, text: 'DAMAGE', color: '#94a3b8', size: 18 },
-    {
-      x: 367,
-      y: 329,
-      text: nl(Number(current.damages) || 0),
-      size: 28,
-      weight: 'bold',
-    },
-    { x: 700, y: 304, text: 'WEALTH', color: '#94a3b8', size: 18 },
-    {
-      x: 700,
-      y: 329,
-      text: money(Number(current.wealth) || 0),
-      size: 25,
-      weight: 'bold',
-    },
-    { x: 367, y: 404, text: 'WEEKLY', color: '#94a3b8', size: 18 },
-    {
-      x: 367,
-      y: 429,
-      text: `${nl(current.weeklyDamages)} dmg · #${nl(current.rankDamages)}`,
-      size: 23,
-      weight: 'bold',
-    },
-    { x: 700, y: 404, text: 'AFFILIATION', color: '#94a3b8', size: 18 },
-    {
-      x: 700,
-      y: 429,
-      text: `${flagEmoji(country?.code)} ${country?.name || 'Indonesia'}`.trim(),
-      size: 23,
-      weight: 'bold',
-    },
-    {
-      x: 700,
-      y: 463,
-      text: mu?.name || '—',
-      color: '#cbd5e1',
-      size: 20,
-    },
-    {
-      x: 700,
-      y: 496,
-      text: party?.name || '—',
-      color: '#cbd5e1',
-      size: 20,
-    },
+    // Banner (Tengah atas)
+    { x: 500, y: 70, text: (p.username || 'Unknown').toUpperCase(), size: 36, weight: 'bold', align: 'center' },
+    { x: 500, y: 110, text: `🪖 LEVEL ${nl(p.leveling?.level)} · ${rankInfo?.name || 'Initiate'}`, color: '#cbd5e1', size: 22, align: 'center' },
+
+    // Top Box: Damage (kiri), Wealth (kanan)
+    { x: 350, y: 230, text: 'DAMAGE', color: '#94a3b8', size: 16, align: 'center' },
+    { x: 350, y: 265, text: nl(Number(current.damages) || 0), size: 28, weight: 'bold', align: 'center' },
+    { x: 650, y: 230, text: 'WEALTH', color: '#94a3b8', size: 16, align: 'center' },
+    { x: 650, y: 265, text: money(Number(current.wealth) || 0), size: 24, weight: 'bold', align: 'center' },
+
+    // Bottom Box: Weekly (kiri), Affiliation (kanan)
+    { x: 350, y: 390, text: 'WEEKLY DAMAGE', color: '#94a3b8', size: 16, align: 'center' },
+    { x: 350, y: 425, text: `${nl(current.weeklyDamages)} · #${nl(current.rankDamages)}`, size: 24, weight: 'bold', align: 'center' },
+    { x: 650, y: 375, text: `${flagEmoji(country?.code)} ${country?.name || 'Indonesia'}`, size: 18, weight: 'bold', align: 'center' },
+    { x: 650, y: 405, text: mu?.name || '—', color: '#cbd5e1', size: 15, align: 'center' },
+    { x: 650, y: 430, text: party?.name || '—', color: '#cbd5e1', size: 14, align: 'center' },
   ];
 
   const datasets = labels
