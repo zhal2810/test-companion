@@ -155,7 +155,7 @@ function flagEmoji(code?: string): string {
  * Config dikirim sebagai JS literal (bukan JSON) supaya `formatter` fungsi tetap hidup.
  * Posisi mengikuti mockup 1200x675 pada public/assets/bg-card.webp.
  */
-function buildProfileCardConfig(p: any, rankInfo: any, country: any, mu: any, current: any): string {
+function buildProfileCardConfig(p: any, rankInfo: any, country: any, mu: any, party: any, current: any): string {
   const esc = (v: unknown): string => JSON.stringify(String(v ?? ''));
 
   type CardLabel = {
@@ -168,52 +168,59 @@ function buildProfileCardConfig(p: any, rankInfo: any, country: any, mu: any, cu
     align?: 'left' | 'center' | 'right';
   };
   const labels: CardLabel[] = [
-    { x: 460, y: 220, text: p.username || 'Unknown', size: 46, weight: 'bold' },
+    { x: 383, y: 183, text: p.username || 'Unknown', size: 38, weight: 'bold' },
     {
-      x: 460,
-      y: 285,
-      text: `Level ${nl(p.leveling?.level)} · ${rankInfo?.name || 'Initiate'}`,
+      x: 383,
+      y: 238,
+      text: `🪖 Level ${nl(p.leveling?.level)} · ${rankInfo?.name || 'Initiate'}`,
       color: '#cbd5e1',
-      size: 30,
+      size: 25,
     },
-    { x: 440, y: 365, text: 'DAMAGE', color: '#94a3b8', size: 22 },
+    { x: 367, y: 304, text: 'DAMAGE', color: '#94a3b8', size: 18 },
     {
-      x: 440,
-      y: 395,
+      x: 367,
+      y: 329,
       text: nl(Number(current.damages) || 0),
-      size: 34,
+      size: 28,
       weight: 'bold',
     },
-    { x: 840, y: 365, text: 'WEALTH', color: '#94a3b8', size: 22 },
+    { x: 700, y: 304, text: 'WEALTH', color: '#94a3b8', size: 18 },
     {
-      x: 840,
-      y: 395,
+      x: 700,
+      y: 329,
       text: money(Number(current.wealth) || 0),
-      size: 30,
+      size: 25,
       weight: 'bold',
     },
-    { x: 440, y: 485, text: 'WEEKLY', color: '#94a3b8', size: 22 },
+    { x: 367, y: 404, text: 'WEEKLY', color: '#94a3b8', size: 18 },
     {
-      x: 440,
-      y: 515,
+      x: 367,
+      y: 429,
       text: `${nl(current.weeklyDamages)} dmg · #${nl(current.rankDamages)}`,
-      size: 28,
+      size: 23,
       weight: 'bold',
     },
-    { x: 840, y: 485, text: 'AFFILIATION', color: '#94a3b8', size: 22 },
+    { x: 700, y: 404, text: 'AFFILIATION', color: '#94a3b8', size: 18 },
     {
-      x: 840,
-      y: 515,
+      x: 700,
+      y: 429,
       text: `${flagEmoji(country?.code)} ${country?.name || 'Indonesia'}`.trim(),
-      size: 28,
+      size: 23,
       weight: 'bold',
     },
     {
-      x: 840,
-      y: 555,
+      x: 700,
+      y: 463,
       text: mu?.name || '—',
       color: '#cbd5e1',
-      size: 24,
+      size: 20,
+    },
+    {
+      x: 700,
+      y: 496,
+      text: party?.name || '—',
+      color: '#cbd5e1',
+      size: 20,
     },
   ];
 
@@ -228,8 +235,8 @@ function buildProfileCardConfig(p: any, rankInfo: any, country: any, mu: any, cu
     `{type:'bubble',data:{datasets:[${datasets}]},options:{` +
     `plugins:{backgroundImageUrl:${esc(`${COMPANION_BASE}/assets/bg-card-8bit.png`)},` +
     `legend:{display:false},datalabels:{display:true}},` +
-    `scales:{xAxes:[{ticks:{min:0,max:1200},display:false}],` +
-    `yAxes:[{ticks:{min:0,max:675,reverse:true},display:false}]}}`
+    `scales:{xAxes:[{ticks:{min:0,max:1000},display:false}],` +
+    `yAxes:[{ticks:{min:0,max:563,reverse:true},display:false}]}}`
   );
 }
 
@@ -238,7 +245,7 @@ async function shortChartUrl(chart: string, width: number, height: number): Prom
     const res = await fetchWithTimeout('https://quickchart.io/chart/create', 10000, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ version: '4', width, height, chart }),
+      body: JSON.stringify({ version: '4', width, height, devicePixelRatio: 1, chart }),
     });
     if (!res.ok) {
       console.log(`[DISCORD] chart/create HTTP ${res.status}: ${await res.text()}`);
@@ -257,9 +264,14 @@ async function profileCardImageUrl(
   rankInfo: any,
   country: any,
   mu: any,
+  party: any,
   current: any,
 ): Promise<string | null> {
-  const chartUrl = await shortChartUrl(buildProfileCardConfig(p, rankInfo, country, mu, current), 1200, 675);
+  const chartUrl = await shortChartUrl(
+    buildProfileCardConfig(p, rankInfo, country, mu, party, current),
+    1000,
+    563,
+  );
   if (!chartUrl) return null;
 
   const rawAvatar = typeof p.avatarUrl === 'string' && p.avatarUrl.startsWith('https://')
@@ -270,7 +282,7 @@ async function profileCardImageUrl(
   const url =
     `https://quickchart.io/watermark?mainImageUrl=${encodeURIComponent(chartUrl)}` +
     `&markImageUrl=${encodeURIComponent(avatarUrl)}` +
-    `&positionX=65&positionY=165&markWidth=320&markHeight=320`;
+    `&positionX=54&positionY=138&markWidth=267&markHeight=267`;
 
   // Discord menolak embed.image.url > 2048 karakter.
   return url.length <= 2000 ? url : null;
@@ -2616,7 +2628,7 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
       baseline?.snapshot_date ?? null,
       damageToday,
     );
-    const imageUrl = await profileCardImageUrl(profile, rankInfo, country, mu, current);
+    const imageUrl = await profileCardImageUrl(profile, rankInfo, country, mu, party, current);
     if (imageUrl) embed.image = { url: imageUrl };
 
     const sent = await editFollowup(appId, token, { embeds: [embed] });
