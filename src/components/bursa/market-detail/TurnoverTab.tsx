@@ -9,6 +9,9 @@ interface TurnoverUser {
   userId: string;
   username: string;
   avatarUrl: string;
+  source?: 'mu' | 'country' | 'personal';
+  country?: string;
+  mu?: string;
   quantity: number;
   money: number;
   txCount: number;
@@ -25,8 +28,12 @@ interface TurnoverTrade {
   sellerId: string;
   buyerName: string;
   buyerAvatar: string;
+  buyerSource?: 'mu' | 'country' | 'personal';
+  buyerCountry?: string;
   sellerName: string;
   sellerAvatar: string;
+  sellerSource?: 'mu' | 'country' | 'personal';
+  sellerCountry?: string;
 }
 
 interface TurnoverData {
@@ -62,7 +69,25 @@ function formatQty(value: number): string {
   return Math.round(Number(value) || 0).toLocaleString('id-ID');
 }
 
-function UserCell({ name, avatar, userId }: { name: string; avatar: string; userId: string }) {
+function UserCell({
+  name,
+  avatar,
+  userId,
+  source,
+  country,
+}: {
+  name: string;
+  avatar: string;
+  userId: string;
+  source?: 'mu' | 'country' | 'personal';
+  country?: string;
+}) {
+  const badge =
+    source === 'mu'
+      ? { label: 'MU', cls: 'bg-violet-500/15 text-violet-300 border-violet-500/30' }
+      : source === 'country'
+        ? { label: country && country.length <= 5 ? country : 'CTRY', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' }
+        : null;
   return (
     <div className="flex items-center gap-1.5 min-w-0">
       {avatar ? (
@@ -73,6 +98,11 @@ function UserCell({ name, avatar, userId }: { name: string; avatar: string; user
         </div>
       )}
       <span className="truncate text-slate-300">{name || userId.slice(0, 8)}</span>
+      {badge && (
+        <span className={`shrink-0 rounded border px-1 py-px text-[7px] font-bold uppercase tracking-wide ${badge.cls}`}>
+          {badge.label}
+        </span>
+      )}
     </div>
   );
 }
@@ -200,9 +230,9 @@ export default function TurnoverTab({ itemCode, itemName }: TurnoverTabProps) {
               ) : data.topBuyers.map((user, index) => (
                 <tr key={user.userId} className="border-b border-slate-800/25 text-[9.5px] font-mono">
                   <td className="px-2 py-1 text-slate-600">{index + 1}</td>
-                  <td className="px-1 py-1"><UserCell name={user.username} avatar={user.avatarUrl} userId={user.userId} /></td>
-                  <td className="px-2 py-1 text-right text-emerald-400 font-bold">{formatQty(user.quantity)}</td>
-                  <td className="px-2 py-1 text-right text-slate-300">{formatMoney(user.money)}</td>
+                  <td className="px-1 py-1"><UserCell name={user.username} avatar={user.avatarUrl} userId={user.userId} source={user.source} country={user.country} /></td>
+                  <td className="px-2 py-1 text-right text-white font-bold">{formatQty(user.quantity)}</td>
+                  <td className="px-2 py-1 text-right text-amber-400 font-bold">{formatMoney(user.money)}</td>
                   <td className="px-2 py-1 text-right text-slate-500 hidden sm:table-cell">{user.txCount}</td>
                 </tr>
               ))}
@@ -230,8 +260,8 @@ export default function TurnoverTab({ itemCode, itemName }: TurnoverTabProps) {
               ) : data.topSellers.map((user, index) => (
                 <tr key={user.userId} className="border-b border-slate-800/25 text-[9.5px] font-mono">
                   <td className="px-2 py-1 text-slate-600">{index + 1}</td>
-                  <td className="px-1 py-1"><UserCell name={user.username} avatar={user.avatarUrl} userId={user.userId} /></td>
-                  <td className="px-2 py-1 text-right text-emerald-400 font-bold">{formatMoney(user.money)}</td>
+                  <td className="px-1 py-1"><UserCell name={user.username} avatar={user.avatarUrl} userId={user.userId} source={user.source} country={user.country} /></td>
+                  <td className="px-2 py-1 text-right text-amber-400 font-bold">{formatMoney(user.money)}</td>
                   <td className="px-2 py-1 text-right text-slate-300">{formatQty(user.quantity)}</td>
                   <td className="px-2 py-1 text-right text-slate-500 hidden sm:table-cell">{user.txCount}</td>
                 </tr>
@@ -263,8 +293,8 @@ export default function TurnoverTab({ itemCode, itemName }: TurnoverTabProps) {
             return (
               <div key={trade._id || `${trade.buyerId}-${trade.createdAt}`} className="grid grid-cols-12 gap-1 items-center px-2 py-1 text-[9px] font-mono">
                 <div className="col-span-2 text-slate-500 text-[8px]">{timeStr}</div>
-                <div className="col-span-3 min-w-0"><UserCell name={trade.buyerName} avatar={trade.buyerAvatar} userId={trade.buyerId} /></div>
-                <div className="col-span-3 min-w-0"><UserCell name={trade.sellerName} avatar={trade.sellerAvatar} userId={trade.sellerId} /></div>
+                <div className="col-span-3 min-w-0"><UserCell name={trade.buyerName} avatar={trade.buyerAvatar} userId={trade.buyerId} source={trade.buyerSource} country={trade.buyerCountry} /></div>
+                <div className="col-span-3 min-w-0"><UserCell name={trade.sellerName} avatar={trade.sellerAvatar} userId={trade.sellerId} source={trade.sellerSource} country={trade.sellerCountry} /></div>
                 <div className="col-span-2 text-right text-slate-300 font-bold">{formatQty(trade.quantity)}</div>
                 <div className="col-span-2 text-right text-emerald-400 font-bold">{formatPrice(trade.price)}</div>
               </div>

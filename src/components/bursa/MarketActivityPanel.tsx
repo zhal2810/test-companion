@@ -8,6 +8,9 @@ interface ActivityUser {
   userId: string;
   username: string;
   avatarUrl: string;
+  source?: 'mu' | 'country' | 'personal';
+  country?: string;
+  mu?: string;
   money: number;
   quantity: number;
   txCount: number;
@@ -32,6 +35,12 @@ function fmt(value: number, digits = 0): string {
 }
 
 function UserCell({ user }: { user: ActivityUser }) {
+  const badge =
+    user.source === 'mu'
+      ? { label: 'MU', cls: 'bg-violet-500/15 text-violet-300 border-violet-500/30' }
+      : user.source === 'country'
+        ? { label: user.country || 'COUNTRY', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' }
+        : null;
   return (
     <a
       href={`/user/${user.userId}`}
@@ -53,6 +62,11 @@ function UserCell({ user }: { user: ActivityUser }) {
         </span>
       )}
       <span className="truncate text-slate-300">{user.username || user.userId.slice(0, 8)}</span>
+      {badge && (
+        <span className={`shrink-0 rounded border px-1 py-px text-[7px] font-bold uppercase tracking-wide ${badge.cls}`}>
+          {badge.label}
+        </span>
+      )}
     </a>
   );
 }

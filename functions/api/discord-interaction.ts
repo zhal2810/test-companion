@@ -45,10 +45,12 @@ import {
 } from './_shared/profitRanking';
 import {
   buildCombatCandidateList,
+  buildRunDamageReport,
   type CombatBuildView,
   type CombatMoney,
   type CombatPageData,
   type CombatSkillChange,
+  type RunDamageReport,
 } from './_shared/combatOptimizer';
 import { getOwnerToken } from './_shared/api2';
 import {
@@ -1227,6 +1229,98 @@ async function handleCombat(interaction: any, env: Env): Promise<void> {
   }
 }
 
+// ─── /run — ringkasan damage skill + gear ────────────────────────────────────
+
+function runCompact(n: number): string {
+  if (!Number.isFinite(n)) return '—';
+  const v = Math.max(0, n);
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
+  if (v >= 100_000) return `${Math.round(v / 1000)}K`;
+  if (v >= 1_000) return `${(v / 1000).toFixed(1)}K`;
+  return String(Math.round(v));
+}
+
+function runUnicodeBar(now: number, max: number, filled: string): string {
+  const ratio = max > 0 ? Math.max(0, Math.min(1, now / max)) : 0;
+  const segments = Math.round(ratio * 10);
+  return filled.repeat(segments) + '⬛'.repeat(10 - segments);
+}
+
+function buildRunEmbed(report: RunDamageReport) {
+  const hpBar = runUnicodeBar(report.hpNow, report.hpMax, '🟩');
+  const hungerBar = runUnicodeBar(report.hungerNow, report.hungerMax, '🟥');
+  return {
+    color: 0x20a15c,
+    title: `Damage ${report.username}`,
+    description: [
+      `**Burst** ${runCompact(report.burst)}`,
+      `**live** ${runCompact(report.liveDamage)}`,
+      `**8h** ${runCompact(report.eightHourDamage)}`,
+    ].join('\n'),
+    fields: [
+      {
+        name: 'Bar',
+        value: [
+          `HP     ${hpBar} ${Math.round(report.hpNow)}/${Math.round(report.hpMax)}`,
+          `Hunger ${hungerBar} ${Math.round(report.hungerNow)}/${Math.round(report.hungerMax)}`,
+        ].join('\n'),
+        inline: false,
+      },
+      {
+        name: 'Gear',
+        value: `\`\`\`\n${report.gearLines.join('\n')}\n\`\`\``,
+        inline: false,
+      },
+    ],
+  };
+}
+
+async function handleRun(interaction: any, env: Env): Promise<void> {
+  const appId = env.DISCORD_APPLICATION_ID;
+  const token = interaction.token;
+
+  try {
+    const raw = getOption(interaction, 'username') ?? getOption(interaction, 'user');
+    if (!raw || !raw.trim()) {
+      await editFollowup(appId, token, { content: 'Isi username, ID, atau link WarEra.' });
+      return;
+    }
+    const bonus = getNumberOption(interaction, 'bonus');
+    if (bonus === null || bonus < 0 || bonus > 95) {
+      await editFollowup(appId, token, { content: 'Battle bonus harus angka 0–95.' });
+      return;
+    }
+    const food = getOption(interaction, 'food');
+    if (!food || !food.trim()) {
+      await editFollowup(appId, token, { content: 'Pilih food: bread, steak, atau cookedFish.' });
+      return;
+    }
+
+    const userId = await resolveUserId(raw);
+    if (!userId) {
+      await editFollowup(appId, token, { content: `User \`${raw.trim()}\` tidak ditemukan.` });
+      return;
+    }
+
+    await editFollowup(appId, token, {
+      content: `Menghitung damage **${raw.trim()}** (battle ${bonus}%, food ${food.trim()})…`,
+    });
+
+    const report = await buildRunDamageReport(COMPANION_BASE, userId, bonus, food);
+    if (!report) {
+      await editFollowup(appId, token, {
+        content: 'Profil combat atau harga food tidak tersedia.',
+      });
+      return;
+    }
+
+    await editFollowup(appId, token, { embeds: [buildRunEmbed(report)] });
+  } catch (e: any) {
+    console.log(`[DISCORD] handleRun error: ${e?.message || e}`);
+    await editFollowup(appId, token, { content: 'Gagal menghitung damage.' });
+  }
+}
+
 const ITEM_CHOICES: { code: string; name: string }[] = [
   'ammo', 'bread', 'case1', 'case2', 'coca', 'cocain', 'concrete', 'cookedFish',
   'fish', 'grain', 'heavyAmmo', 'iron', 'lead', 'lightAmmo', 'limestone',
@@ -1816,6 +1910,7 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
             '`/profit <user> [limit]` — item paling profit kalau PP kamu dipindah. limit: 5/10/20.',
             '`/ae level:6` — ranking 20 item dari engine AE level 1-7 (tanpa user, tanpa upah).',
             '`/combat user:... rate:0` — build Soldier dari /tools/optimizer. rate 0 = auto + semua kandidat + Prev/Next; rate >0 = satu build netCost terbaik.',
+            '`/run username:... bonus:... food:...` — burst, damage live, dan total 8 jam dari skill + gear. Contoh: `/run username:zxz bonus:74.21 food:cookedFish`.',
           ].join('\n'),
           inline: false,
         },
@@ -2769,6 +2864,10 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     }
     if (interaction.data?.name === 'combat') {
       context.waitUntil(handleCombat(interaction, env));
+      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+    }
+    if (interaction.data?.name === 'run') {
+      context.waitUntil(handleRun(interaction, env));
       return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
     }
     if (interaction.data?.name === 'item') {

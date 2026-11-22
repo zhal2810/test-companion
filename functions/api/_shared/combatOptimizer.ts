@@ -4,7 +4,9 @@ import {
   DEFAULT_SETTINGS,
   ECONOMIC_SKILLS,
   MILITARY_RANKS,
+  BATTLE_BONUS_CAP,
   SLOT_LABEL,
+  STAT_LABELS,
   buildGearOptions,
   computeCombatStats,
   skillTotalCost,
@@ -13,6 +15,7 @@ import {
   type EconomicSkillKey,
   type GearPiece,
   type GearSlot,
+  type GearStatKey,
   type UnitGear,
 } from '../../../src/data/combatConfig';
 import {
@@ -141,6 +144,11 @@ interface CombatInput {
   topOffer: number;
   selfWorkPP: number;
   autoRate: number;
+  /** Bar live dari user.getUserById (skills.health / skills.hunger). */
+  healthNow: number;
+  healthMax: number;
+  hungerNow: number;
+  hungerMax: number;
   warnings: string[];
 }
 
@@ -289,6 +297,17 @@ function getAutoRate(profile: any): number {
   const raw = damage > 0 ? (bounty / damage) * 1000 : 0;
   const clamped = Math.min(2, Math.max(0, raw));
   return clamped > 0 ? clamped : 0.08;
+}
+
+function barValue(skill: any): number {
+  const now = Number(skill?.currentBarValue);
+  const max = Number(skill?.total ?? skill?.value);
+  return Number.isFinite(now) && now >= 0 ? now : (Number.isFinite(max) && max > 0 ? max : 0);
+}
+
+function barMax(skill: any): number {
+  const max = Number(skill?.total ?? skill?.value);
+  return Number.isFinite(max) && max > 0 ? max : 0;
 }
 
 function parseGear(equipment: any, prices: Record<string, number>): UnitGear {
@@ -525,9 +544,13 @@ async function getGenerated(
   return { builds, warning };
 }
 
-async function loadInput(base: string, userId: string): Promise<CombatInput | null> {
+async function loadInput(
+  base: string,
+  userId: string,
+  maxAgeMs = CACHE_TTL_MS,
+): Promise<CombatInput | null> {
   const hit = inputCache.get(userId);
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.data;
+  if (hit && Date.now() - hit.at < Math.min(CACHE_TTL_MS, maxAgeMs)) return hit.data;
 
   const [profile, equipment, pricesRaw, companiesRaw, wageRaw] = await batchProcedures(base, [
     { procedure: 'user.getUserById', input: { userId } },
@@ -613,6 +636,10 @@ async function loadInput(base: string, userId: string): Promise<CombatInput | nu
     topOffer,
     selfWorkPP,
     autoRate: getAutoRate(profile),
+    healthNow: barValue(profile?.skills?.health),
+    healthMax: barMax(profile?.skills?.health),
+    hungerNow: barValue(profile?.skills?.hunger),
+    hungerMax: barMax(profile?.skills?.hunger),
     warnings,
   };
   inputCache.set(userId, { at: Date.now(), data });
@@ -755,4 +782,112 @@ export async function buildCombatCandidateList(
   };
   pageCache.set(key, { at: Date.now(), data });
   return data;
+}
+
+// ─── /run — ringkasan damage skill + gear ────────────────────────────────────
+
+const RUN_LIVE_CACHE_MS = 30_000;
+const RUN_GEAR_ORDER: GearSlot[] = [
+  'weapon', 'ammo', 'helmet', 'chest', 'pants', 'boots', 'gloves', 'food',
+];
+const RUN_FOOD_CODES: Record<string, string> = {
+  bread: 'bread',
+  steak: 'steak',
+  cookedfish: 'cookedFish',
+  cookdefish: 'cookedFish',
+};
+const RUN_STAT_LABEL: Record<GearStatKey, string> = {
+  attack: 'attack',
+  criticalChance: 'critC',
+  criticalDamages: 'critD',
+  armor: 'armor',
+  dodge: 'dodge',
+  precision: 'precision',
+  percentAttack: 'attack %',
+  healthRegenPercent: 'heal',
+};
+
+export interface RunDamageReport {
+  username: string;
+  userId: string;
+  battleBonusPercent: number;
+  /** Damage rata-rata per pukulan (eDPHBurst). */
+  burst: number;
+  liveDamage: number;
+  liveHits: number;
+  eightHourDamage: number;
+  eightHourHits: number;
+  hpNow: number;
+  hpMax: number;
+  hungerNow: number;
+  hungerMax: number;
+  /** Nama gear + stat, tanpa harga. */
+  gearLines: string[];
+}
+
+function runGearLines(gear: UnitGear): string[] {
+  return RUN_GEAR_ORDER.map((slot) => {
+    const label = SLOT_LABEL[slot] ?? slot;
+    const piece = gear[slot];
+    if (!piece) return `${label.padEnd(14)}—`;
+    const stats = Object.entries(piece.stats ?? {})
+      .filter(([, value]) => Number(value) !== 0)
+      .map(([key, value]) => {
+        const stat = key as GearStatKey;
+        const percent = stat === 'percentAttack' || stat === 'healthRegenPercent';
+        return `${RUN_STAT_LABEL[stat] ?? stat} ${percent ? '+' : ''}${value}${percent ? '%' : ''}`;
+      })
+      .join(' · ');
+    return `${label.padEnd(14)}${piece.name}${stats ? ` · ${stats}` : ''}`;
+  });
+}
+
+export async function buildRunDamageReport(
+  base: string,
+  userId: string,
+  battleBonusPercent: number,
+  foodCode: string,
+): Promise<RunDamageReport | null> {
+  const key = String(foodCode ?? '').trim().toLowerCase().replace(/\s+/g, '');
+  const normalizedFood = RUN_FOOD_CODES[key];
+  if (!normalizedFood || !Number.isFinite(battleBonusPercent)) return null;
+
+  const input = await loadInput(base, userId, RUN_LIVE_CACHE_MS);
+  if (!input) return null;
+
+  const food = buildGearOptions(input.prices).food.find((piece) => piece.code === normalizedFood);
+  if (!food) return null;
+  const gear: UnitGear = { ...input.currentGear, food };
+
+  const ctx = contextFor(input, 0);
+  const settings: CombatSettings = {
+    ...settingsForPlan(ctx, input.imported.combat),
+    battleBonusPercent: Math.min(BATTLE_BONUS_CAP, Math.max(-100, battleBonusPercent)),
+  };
+  const stats = computeCombatStats(effectiveLevels(input.imported.combat), gear, settings);
+
+  const hpMax = input.healthMax > 0 ? input.healthMax : stats.maxHealth;
+  const hungerMax = input.hungerMax > 0 ? input.hungerMax : stats.maxHunger;
+  const hpNow = Math.min(hpMax, Math.max(0, input.healthNow));
+  const hungerNow = Math.min(hungerMax, Math.max(0, input.hungerNow));
+  const healPerFood = ((food.healPercent ?? Number(food.stats?.healthRegenPercent ?? 0)) / 100) * hpMax;
+  const effectiveHp = hpNow + hungerNow * healPerFood;
+  const perHit = Math.max(1e-6, stats.expectedHealthPerHit);
+  const liveHits = effectiveHp / perHit;
+
+  return {
+    username: input.username,
+    userId,
+    battleBonusPercent: settings.battleBonusPercent,
+    burst: stats.eDPHBurst,
+    liveDamage: liveHits * stats.eDPHBurst,
+    liveHits,
+    eightHourDamage: stats.dPD,
+    eightHourHits: stats.hitsPerDay,
+    hpNow,
+    hpMax,
+    hungerNow,
+    hungerMax,
+    gearLines: runGearLines(gear),
+  };
 }

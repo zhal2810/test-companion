@@ -6,6 +6,9 @@ export interface TurnoverUser {
   userId: string;
   username: string;
   avatarUrl: string;
+  source?: 'mu' | 'country' | 'personal';
+  country?: string;
+  mu?: string;
   quantity: number;
   money: number;
   txCount: number;
@@ -23,8 +26,12 @@ export interface TurnoverTrade {
   sellerId: string;
   buyerName: string;
   buyerAvatar: string;
+  buyerSource?: 'mu' | 'country' | 'personal';
+  buyerCountry?: string;
   sellerName: string;
   sellerAvatar: string;
+  sellerSource?: 'mu' | 'country' | 'personal';
+  sellerCountry?: string;
 }
 
 export interface ItemTurnoverData {
@@ -65,6 +72,9 @@ interface UserAgg {
   quantity: number;
   money: number;
   txCount: number;
+  muMoney: number;
+  countryMoney: number;
+  countryId: string;
 }
 
 const MAX_RECENT = 20;
@@ -87,25 +97,43 @@ function timeCursor(ms: number): string {
   return `v2.${btoa(raw).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
 }
 
-function pushAgg(map: Map<string, UserAgg>, userId: string, money: number, quantity: number): void {
-  const entry = map.get(userId) || { quantity: 0, money: 0, txCount: 0 };
+function pushAgg(
+  map: Map<string, UserAgg>,
+  userId: string,
+  money: number,
+  quantity: number,
+  muMoney = 0,
+  countryMoney = 0,
+  countryId = '',
+): void {
+  const entry = map.get(userId) || { quantity: 0, money: 0, txCount: 0, muMoney: 0, countryMoney: 0, countryId: '' };
   entry.quantity += quantity;
   entry.money += money;
   entry.txCount += 1;
+  entry.muMoney += muMoney;
+  entry.countryMoney += countryMoney;
+  if (countryId) entry.countryId = countryId;
   map.set(userId, entry);
 }
 
 function rankUsers(map: Map<string, UserAgg>, sort: 'quantity' | 'money'): TurnoverUser[] {
   return [...map.entries()]
-    .map(([userId, agg]) => ({
-      userId,
-      username: '',
-      avatarUrl: '',
-      quantity: agg.quantity,
-      money: agg.money,
-      txCount: agg.txCount,
-      avgPrice: agg.quantity > 0 ? agg.money / agg.quantity : 0,
-    }))
+    .map(([userId, agg]) => {
+      const source: 'mu' | 'country' | 'personal' =
+        agg.muMoney > 0 && agg.muMoney >= agg.countryMoney ? 'mu' : agg.countryMoney > 0 ? 'country' : 'personal';
+      return {
+        userId,
+        username: '',
+        avatarUrl: '',
+        source,
+        country: source === 'country' ? agg.countryId : '',
+        mu: source === 'mu' ? '(mu)' : '',
+        quantity: agg.quantity,
+        money: agg.money,
+        txCount: agg.txCount,
+        avgPrice: agg.quantity > 0 ? agg.money / agg.quantity : 0,
+      };
+    })
     .sort((a, b) => (sort === 'money' ? b.money - a.money : b.quantity - a.quantity) || b.money - a.money)
     .slice(0, 10);
 }
@@ -319,6 +347,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   }
 
   // 5. Gabungkan data Live
+  let latestBucketReset = false;
   for (const tx of merged) {
     const t = txTime(tx);
     const code = String(tx?.itemCode || itemCode).toLowerCase();
@@ -328,26 +357,34 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
     // Jika data jam ini sudah ada di DB dan BUKAN jam berjalan, jangan double count.
     // (Kecuali jam berjalan/terbaru yang memang kita tarik live untuk update).
     if (dbBuckets.has(bucket) && bucket < latestDbBucket) continue;
+    // Partial + bucket terbaru sudah di DB: pertahankan DB, hindari double-count.
+    if (partial && dbBuckets.has(bucket) && bucket === latestDbBucket) continue;
 
     const money = toNum(tx?.money);
     const quantity = toNum(tx?.quantity);
     const buyerId = String(tx?.buyerId || '');
     const sellerId = String(tx?.sellerId || '');
-    if (buyerId) pushAgg(buyerAgg, buyerId, money, quantity);
-    if (sellerId) pushAgg(sellerAgg, sellerId, money, quantity);
-    
+    const bMu = String(tx?.buyerMuId || '');
+    const bCountry = String(tx?.buyerCountryId || '');
+    const sMu = String(tx?.sellerMuId || '');
+    const sCountry = String(tx?.sellerCountryId || '');
+    if (buyerId) pushAgg(buyerAgg, buyerId, money, quantity, bMu ? money : 0, !bMu && bCountry ? money : 0, !bMu ? bCountry : '');
+    if (sellerId) pushAgg(sellerAgg, sellerId, money, quantity, sMu ? money : 0, !sMu && sCountry ? money : 0, !sMu ? sCountry : '');
+
+    // Bucket berjalan (latestDbBucket) di-seed dari DB: reset sekali lalu isi ulang dari live.
+    if (bucket === latestDbBucket && dbBuckets.has(bucket) && !latestBucketReset) {
+      hourAgg.set(bucket, { money: 0, quantity: 0, txCount: 0, buyers: new Set<string>(), sellers: new Set<string>() });
+      latestBucketReset = true;
+    }
+
     // Update total (hanya jika belum dihitung dari DB)
     const hour = hourAgg.get(bucket) || { money: 0, quantity: 0, txCount: 0, buyers: new Set<string>(), sellers: new Set<string>() };
-    
+
     // Jika bucket ini baru (tidak ada di DB), tambahkan ke total utama.
     if (!dbBuckets.has(bucket)) {
       totalMoney += money;
       totalQuantity += quantity;
       totalTx += 1;
-    } else if (bucket === latestDbBucket) {
-      // Untuk jam berjalan, kita hitung ulang totalnya secara live (menimpa DB yang mungkin out of date).
-      // Tapi karena logika totalMoney di atas sudah mencakup DB, kita harus hati-hati.
-      // Cara termudah: reset total jam berjalan dan isi dari live.
     }
 
     hour.money += money;
@@ -467,8 +504,85 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
     }
   }
 
-  const topBuyers = rankUsers(buyerAgg, 'quantity');
-  const topSellers = rankUsers(sellerAgg, 'money');
+  // Prefer item_turnover_users (full window aggregate) over live-only buyerAgg/sellerAgg.
+  let topBuyers: TurnoverUser[] = [];
+  let topSellers: TurnoverUser[] = [];
+  const currentHourStart = Math.floor(now / 3600000) * 3600000;
+  let usedDbUsers = false;
+  if (options.creds) {
+    try {
+      const userRows: any[] = [];
+      for (let offset = 0; offset < 20000; offset += 1000) {
+        const chunk = await sbSelect(
+          options.creds,
+          'item_turnover_users',
+          `item_code=eq.${encodeURIComponent(itemCode)}&bucket_start=gte.${encodeURIComponent(from)}&select=user_id,buy_money,buy_quantity,buy_tx_count,buy_mu_money,buy_country_money,buy_country_id,sell_money,sell_quantity,sell_tx_count,sell_mu_money,sell_country_money,sell_country_id,bucket_start&order=bucket_start.asc,user_id.asc&limit=1000&offset=${offset}`,
+        ).catch(() => []);
+        if (!Array.isArray(chunk) || chunk.length === 0) break;
+        userRows.push(...chunk);
+        if (chunk.length < 1000) break;
+      }
+      if (Array.isArray(userRows) && userRows.length > 0) {
+        const dbBuy = new Map<string, UserAgg>();
+        const dbSell = new Map<string, UserAgg>();
+        for (const row of userRows) {
+          const uid = String(row?.user_id || '');
+          if (!uid) continue;
+          const bucket = new Date(row?.bucket_start || 0).getTime();
+          // Skip running hour from DB; merge live running hour below to avoid double-count.
+          if (bucket >= currentHourStart) continue;
+          const bMoney = toNum(row?.buy_money);
+          const bQty = toNum(row?.buy_quantity);
+          const bTx = Math.round(toNum(row?.buy_tx_count));
+          const sMoney = toNum(row?.sell_money);
+          const sQty = toNum(row?.sell_quantity);
+          const sTx = Math.round(toNum(row?.sell_tx_count));
+          if (bMoney > 0 || bQty > 0 || bTx > 0) {
+            const e = dbBuy.get(uid) || { quantity: 0, money: 0, txCount: 0, muMoney: 0, countryMoney: 0, countryId: '' };
+            e.quantity += bQty; e.money += bMoney; e.txCount += bTx;
+            e.muMoney += toNum(row?.buy_mu_money);
+            e.countryMoney += toNum(row?.buy_country_money);
+            if (row?.buy_country_id) e.countryId = String(row.buy_country_id);
+            dbBuy.set(uid, e);
+          }
+          if (sMoney > 0 || sQty > 0 || sTx > 0) {
+            const e = dbSell.get(uid) || { quantity: 0, money: 0, txCount: 0, muMoney: 0, countryMoney: 0, countryId: '' };
+            e.quantity += sQty; e.money += sMoney; e.txCount += sTx;
+            e.muMoney += toNum(row?.sell_mu_money);
+            e.countryMoney += toNum(row?.sell_country_money);
+            if (row?.sell_country_id) e.countryId = String(row.sell_country_id);
+            dbSell.set(uid, e);
+          }
+        }
+        // Merge live running-hour txs (and any live txs in window) for freshness.
+        for (const tx of merged) {
+          const t = txTime(tx);
+          const bucket = Math.floor(t / 3600000) * 3600000;
+          if (bucket < currentHourStart) continue;
+          if (t < fromMs) continue;
+          const money = toNum(tx?.money);
+          const quantity = toNum(tx?.quantity);
+          const buyerId = String(tx?.buyerId || '');
+          const sellerId = String(tx?.sellerId || '');
+          const bMu = String(tx?.buyerMuId || '');
+          const bCountry = String(tx?.buyerCountryId || '');
+          const sMu = String(tx?.sellerMuId || '');
+          const sCountry = String(tx?.sellerCountryId || '');
+          if (buyerId) pushAgg(dbBuy, buyerId, money, quantity, bMu ? money : 0, !bMu && bCountry ? money : 0, !bMu ? bCountry : '');
+          if (sellerId) pushAgg(dbSell, sellerId, money, quantity, sMu ? money : 0, !sMu && sCountry ? money : 0, !sMu ? sCountry : '');
+        }
+        topBuyers = rankUsers(dbBuy, 'quantity');
+        topSellers = rankUsers(dbSell, 'money');
+        usedDbUsers = true;
+      }
+    } catch (err) {
+      console.error('[item_turnover_users] gagal baca agregat:', err);
+    }
+  }
+  if (!usedDbUsers) {
+    topBuyers = rankUsers(buyerAgg, 'quantity');
+    topSellers = rankUsers(sellerAgg, 'money');
+  }
   const userIds = [
     ...topBuyers.map((u) => u.userId),
     ...topSellers.map((u) => u.userId),
@@ -492,6 +606,12 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
     const sellerId = String(tx?.sellerId || '');
     const money = toNum(tx?.money);
     const quantity = toNum(tx?.quantity);
+    const bMu = String(tx?.buyerMuId || '');
+    const bCountry = String(tx?.buyerCountryId || '');
+    const sMu = String(tx?.sellerMuId || '');
+    const sCountry = String(tx?.sellerCountryId || '');
+    const buyerSource: 'mu' | 'country' | 'personal' = bMu ? 'mu' : bCountry ? 'country' : 'personal';
+    const sellerSource: 'mu' | 'country' | 'personal' = sMu ? 'mu' : sCountry ? 'country' : 'personal';
     return {
       _id: String(tx?._id || tx?.id || ''),
       itemCode: String(tx?.itemCode || itemCode),
@@ -503,8 +623,12 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
       sellerId,
       buyerName: nameOf(buyerId),
       buyerAvatar: avatarOf(buyerId),
+      buyerSource,
+      buyerCountry: buyerSource === 'country' ? bCountry : '',
       sellerName: nameOf(sellerId),
       sellerAvatar: avatarOf(sellerId),
+      sellerSource,
+      sellerCountry: sellerSource === 'country' ? sCountry : '',
     };
   });
 

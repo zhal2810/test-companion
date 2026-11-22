@@ -198,6 +198,37 @@ const commands = [
     ],
   },
   {
+    name: 'run',
+    description: 'Burst, damage live, dan total 8 jam dari skill + gear yang dipakai',
+    options: [
+      {
+        type: 3, // STRING
+        name: 'username',
+        description: 'Username, ID user, atau link app.warera.io/user/...',
+        required: true,
+      },
+      {
+        type: 10, // NUMBER
+        name: 'bonus',
+        description: 'Battle bonus dalam persen (0–95)',
+        required: true,
+        min_value: 0,
+        max_value: 95,
+      },
+      {
+        type: 3, // STRING
+        name: 'food',
+        description: 'Makanan yang dipakai',
+        required: true,
+        choices: [
+          { name: 'Bread (+10%)', value: 'bread' },
+          { name: 'Steak (+15%)', value: 'steak' },
+          { name: 'Cooked Fish (+20%)', value: 'cookedFish' },
+        ],
+      },
+    ],
+  },
+  {
     name: 'help',
     description: 'Tampilkan daftar command & contoh penggunaan bot',
   },
