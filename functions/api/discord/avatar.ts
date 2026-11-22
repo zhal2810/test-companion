@@ -28,7 +28,13 @@ export const onRequest: PagesFunction = async ({ request }) => {
 
   try {
     const upstream = await fetch(avatarUrl, {
-      headers: { Accept: 'image/jpeg,image/png,image/webp' },
+      headers: {
+        Accept: 'image/jpeg,image/png,image/webp,image/*',
+        Origin: 'https://app.warera.io',
+        Referer: 'https://app.warera.io/',
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+      },
     });
     if (!upstream.ok || !upstream.body) {
       return new Response(`Upstream HTTP ${upstream.status}`, { status: 502 });

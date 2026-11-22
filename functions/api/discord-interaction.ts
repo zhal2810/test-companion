@@ -161,44 +161,44 @@ function buildProfileCardConfig(p: any, rankInfo: any, country: any, mu: any, pa
   type CardLabel = {
     x: number;
     y: number;
-    text: string;
-    color?: string;
-    size?: number;
-    weight?: string;
-    align?: 'left' | 'center' | 'right';
+    t: string;
+    c?: string;
+    s?: number;
+    b?: boolean;
   };
   const labels: CardLabel[] = [
-    // Banner (Tengah atas)
-    { x: 500, y: 70, text: (p.username || 'Unknown').toUpperCase(), size: 36, weight: 'bold', align: 'center' },
-    { x: 500, y: 110, text: `🪖 LEVEL ${nl(p.leveling?.level)} · ${rankInfo?.name || 'Initiate'}`, color: '#cbd5e1', size: 22, align: 'center' },
-
-    // Top Box: Damage (kiri), Wealth (kanan)
-    { x: 350, y: 230, text: 'DAMAGE', color: '#94a3b8', size: 16, align: 'center' },
-    { x: 350, y: 265, text: nl(Number(current.damages) || 0), size: 28, weight: 'bold', align: 'center' },
-    { x: 650, y: 230, text: 'WEALTH', color: '#94a3b8', size: 16, align: 'center' },
-    { x: 650, y: 265, text: money(Number(current.wealth) || 0), size: 24, weight: 'bold', align: 'center' },
-
-    // Bottom Box: Weekly (kiri), Affiliation (kanan)
-    { x: 350, y: 390, text: 'WEEKLY DAMAGE', color: '#94a3b8', size: 16, align: 'center' },
-    { x: 350, y: 425, text: `${nl(current.weeklyDamages)} · #${nl(current.rankDamages)}`, size: 24, weight: 'bold', align: 'center' },
-    { x: 650, y: 375, text: `${flagEmoji(country?.code)} ${country?.name || 'Indonesia'}`, size: 18, weight: 'bold', align: 'center' },
-    { x: 650, y: 405, text: mu?.name || '—', color: '#cbd5e1', size: 15, align: 'center' },
-    { x: 650, y: 430, text: party?.name || '—', color: '#cbd5e1', size: 14, align: 'center' },
+    // Banner
+    { x: 500, y: 70, t: (p.username || 'Unknown').toUpperCase(), s: 36, b: true },
+    { x: 500, y: 110, t: `${rankInfo?.name || 'Initiate'} · L${nl(p.leveling?.level)}`, c: '#cbd5e1', s: 22 },
+    // Damage
+    { x: 350, y: 230, t: 'DAMAGE', c: '#94a3b8', s: 16 },
+    { x: 350, y: 265, t: nl(Number(current.damages) || 0), s: 28, b: true },
+    // Wealth
+    { x: 650, y: 230, t: 'WEALTH', c: '#94a3b8', s: 16 },
+    { x: 650, y: 265, t: money(Number(current.wealth) || 0), s: 24, b: true },
+    // Weekly
+    { x: 350, y: 390, t: 'WEEKLY', c: '#94a3b8', s: 16 },
+    { x: 350, y: 425, t: `${nl(current.weeklyDamages)} · #${nl(current.rankDamages)}`, s: 24, b: true },
+    // Affiliation
+    { x: 650, y: 375, t: `${flagEmoji(country?.code)} ${country?.name || 'Indonesia'}`, s: 18, b: true },
+    { x: 650, y: 405, t: mu?.name || '—', c: '#cbd5e1', s: 15 },
+    { x: 650, y: 430, t: party?.name || '—', c: '#cbd5e1', s: 14 },
   ];
 
   const datasets = labels
     .map(
       (l) =>
-        `{data:[{x:${l.x},y:${l.y},r:0}],datalabels:{align:${esc(l.align || 'left')},anchor:'center',color:${esc(l.color || '#f8fafc')},font:{size:${l.size || 28},family:'Arial',weight:${esc(l.weight || 'normal')}},formatter:()=>${esc(l.text)}}}`,
+        `{data:[{x:${l.x},y:${l.y},r:0}],datalabels:{${l.c ? `color:${esc(l.c)},` : ''}font:{size:${l.s || 20}${l.b ? ',weight:"bold"' : ''}},formatter:()=>${esc(l.t)}}}`,
     )
     .join(',');
 
   return (
     `{type:'bubble',data:{datasets:[${datasets}]},options:{` +
+    `legend:{display:false},` +
     `plugins:{backgroundImageUrl:${esc(`${COMPANION_BASE}/assets/bg-card-8bit.png`)},` +
-    `legend:{display:false},datalabels:{display:true}},` +
+    `datalabels:{display:true}},` +
     `scales:{xAxes:[{ticks:{min:0,max:1000},display:false}],` +
-    `yAxes:[{ticks:{min:0,max:563,reverse:true},display:false}]}}`
+    `yAxes:[{ticks:{min:0,max:563,reverse:true},display:false}]}}}` // tutup scales, options, objek luar
   );
 }
 
@@ -241,7 +241,12 @@ async function profileCardBytes(
   try {
     const res = await fetchWithTimeout(watermarkUrl, 30000, { headers: { Accept: 'image/png' } });
     if (res.ok) return { bytes: new Uint8Array(await res.arrayBuffer()) };
-    console.log(`[DISCORD] watermark HTTP ${res.status}, fallback ke chart tanpa avatar`);
+    const body = await res.text().catch(() => '');
+    console.log(
+      `[DISCORD] watermark HTTP ${res.status} ` +
+        `x-quickchart-error=${res.headers.get('x-quickchart-error')} ${body.slice(0, 300)}, ` +
+        `fallback ke chart tanpa avatar`,
+    );
   } catch (e) {
     console.log(`[DISCORD] watermark error: ${e}, fallback ke chart tanpa avatar`);
   }
@@ -249,7 +254,12 @@ async function profileCardBytes(
   // Fallback: kartu tetap tampil walau avatar gagal di-composite.
   try {
     const res = await fetchWithTimeout(chartUrl, 30000, { headers: { Accept: 'image/png' } });
-    if (!res.ok) return { bytes: null, error: `chart HTTP ${res.status}` };
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      const detail = res.headers.get('x-quickchart-error') || body.slice(0, 300);
+      console.log(`[DISCORD] chart HTTP ${res.status}: ${detail}`);
+      return { bytes: null, error: `chart HTTP ${res.status}: ${detail}` };
+    }
     return { bytes: new Uint8Array(await res.arrayBuffer()) };
   } catch (e) {
     console.log(`[DISCORD] chart error: ${e}`);
