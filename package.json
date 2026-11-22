@@ -24,7 +24,8 @@
     "axios": "^1.18.1",
     "cors": "^2.8.6",
     "discord-interactions": "^4.4.0",
-    "dotenv": "^17.2.3",
+    "discord.js": "^14.28.1",
+    "dotenv": "^17.4.2",
     "express": "^4.21.2",
     "lightweight-charts": "^5.2.0",
     "lucide-react": "^0.546.0",
@@ -48,5 +49,18 @@
     "tailwindcss": "^4.1.14",
     "tsx": "^4.21.0",
     "typescript": "~5.8.2"
-  }
+  },
+  "description": "Test Companion is a full-stack web application for analyzing in-game production, market intelligence, and company operations. This repository contains a Vite + React frontend and an Express-based backend used as a local API proxy.",
+  "main": "index.js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zhal2810/test-companion.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/zhal2810/test-companion/issues"
+  },
+  "homepage": "https://github.com/zhal2810/test-companion#readme"
 }
