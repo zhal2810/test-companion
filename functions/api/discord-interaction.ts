@@ -270,6 +270,7 @@ function buildEmbed(
   delta: SnapshotDelta | null,
   baselineDate: string | null,
   damageToday: DamageTodayLite | null,
+  cardUrl: string | null = null,
 ) {
   const wealth = p.rankings?.userWealth;
   const damage = p.rankings?.userDamages;
@@ -374,6 +375,7 @@ function buildEmbed(
     title: p.username || p._id,
     url: `https://app.warera.io/user/${p._id}`,
     thumbnail: p.avatarUrl ? { url: p.avatarUrl } : undefined,
+    image: cardUrl ? { url: cardUrl } : undefined,
     footer: { text: `ID: ${p._id}${baselineDate ? ` · baseline ${baselineDate}` : ''}` },
     fields,
   };
