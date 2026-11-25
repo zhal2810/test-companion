@@ -63,6 +63,7 @@ import type { PlanEmployee } from '../../src/services/optimizer/laborOptimizer';
 import { REMOVED_ITEM_CODES } from './_shared/candles';
 
 import { getMilitaryRankByLevel } from '../../src/data/combatConfig';
+import { renderProfileCard } from './_shared/profileCard';
 
 const COMPANION_BASE = 'https://test-companion.pages.dev';
 const ID_REGEX = /(?:user\/)?([a-f0-9]{24})/i;
@@ -151,63 +152,9 @@ function flagEmoji(code?: string): string {
 }
 
 /**
- * Render kartu profil Discord sebagai gambar via QuickChart.
- * Config dikirim sebagai JS literal (bukan JSON) supaya `formatter` fungsi tetap hidup.
- * Posisi mengikuti mockup 1200x675 pada public/assets/bg-card.webp.
+ * Render kartu profil Discord 1000x563 via Satori + resvg-wasm.
+ * Layout pakai koordinat tetap di functions/api/_shared/profileCard.ts.
  */
-function buildProfileCardConfig(p: any, rankInfo: any, country: any, mu: any, party: any, current: any): string {
-  const esc = (v: unknown): string => JSON.stringify(String(v ?? ''));
-
-  type CardLabel = {
-    x: number;
-    y: number;
-    t: string;
-    c?: string;
-    s?: number;
-    b?: boolean;
-  };
-  const labels: CardLabel[] = [
-    // Banner
-    { x: 500, y: 75, t: (p.username || 'Unknown').toUpperCase(), s: 42, b: true },
-    { x: 500, y: 120, t: `${rankInfo?.name || 'Initiate'} · L${nl(p.leveling?.level)}`, c: '#cbd5e1', s: 24 },
-    // Damage
-    { x: 340, y: 245, t: 'DAMAGE', c: '#94a3b8', s: 16 },
-    { x: 340, y: 280, t: nl(Number(current.damages) || 0), s: 28, b: true },
-    // Wealth
-    { x: 660, y: 245, t: 'WEALTH', c: '#94a3b8', s: 16 },
-    { x: 660, y: 280, t: money(Number(current.wealth) || 0), s: 24, b: true },
-    // Weekly
-    { x: 340, y: 405, t: 'WEEKLY', c: '#94a3b8', s: 16 },
-    { x: 340, y: 440, t: `${nl(current.weeklyDamages)} · #${nl(current.rankDamages)}`, s: 24, b: true },
-    // Affiliation
-    { x: 660, y: 395, t: `${flagEmoji(country?.code)} ${country?.name || 'Indonesia'}`, s: 18, b: true },
-    { x: 660, y: 425, t: mu?.name || '—', c: '#cbd5e1', s: 15 },
-    { x: 660, y: 450, t: party?.name || '—', c: '#cbd5e1', s: 14 },
-  ];
-
-  const datasets = labels
-    .map(
-      (l) =>
-        `{data:[{x:${l.x},y:${l.y},r:0}],datalabels:{${l.c ? `color:${esc(l.c)},` : ''}font:{size:${l.s || 20}${l.b ? ',weight:"bold"' : ''}},formatter:()=>${esc(l.t)}}}`,
-    )
-    .join(',');
-
-  return (
-    `{type:'bubble',data:{datasets:[${datasets}]},options:{` +
-    `legend:{display:false},` +
-    `plugins:{backgroundImageUrl:${esc(`${COMPANION_BASE}/assets/bg-card-8bit.png`)},` +
-    `datalabels:{display:true}},` +
-    `scales:{xAxes:[{ticks:{min:0,max:1000},display:false}],` +
-    `yAxes:[{ticks:{min:0,max:563,reverse:true},display:false}]}}}` // tutup scales, options, objek luar
-  );
-}
-
-function chartInlineUrl(chart: string): string {
-  // Short URL dari /chart/create kadang render 400. Kirim config langsung;
-  // URL ini hanya dipakai server-side sebagai mainImageUrl untuk /watermark.
-  return `https://quickchart.io/chart?c=${encodeURIComponent(chart)}&w=1000&h=563&devicePixelRatio=1`;
-}
-
 async function profileCardBytes(
   p: any,
   rankInfo: any,
@@ -216,54 +163,36 @@ async function profileCardBytes(
   party: any,
   current: any,
 ): Promise<{ bytes: Uint8Array | null; error?: string }> {
-  const chartUrl = chartInlineUrl(buildProfileCardConfig(p, rankInfo, country, mu, party, current));
-
-  const rawAvatar = typeof p.avatarUrl === 'string' && p.avatarUrl.startsWith('https://')
-    ? p.avatarUrl
-    : '';
-  let avatarUrl = 'https://i.pravatar.cc/300?img=12';
-  if (rawAvatar.length > 0 && rawAvatar.length <= 800) {
-    try {
-      const parsed = new URL(rawAvatar);
-      avatarUrl = parsed.hostname === 'media.warera.io' && parsed.pathname.startsWith('/avatars/')
-        ? `${COMPANION_BASE}/api/discord/avatar?url=${encodeURIComponent(rawAvatar)}`
-        : rawAvatar;
-    } catch {
-      // biarkan fallback
-    }
-  }
-
-  const watermarkUrl =
-    `https://quickchart.io/watermark?mainImageUrl=${encodeURIComponent(chartUrl)}` +
-    `&markImageUrl=${encodeURIComponent(avatarUrl)}` +
-    `&positionX=85&positionY=215&markWidth=160&markHeight=160`;
+  const countryName = country?.name
+    ? `${country.code ? `${String(country.code).toUpperCase()} ` : ''}${country.name}`
+    : '—';
 
   try {
-    const res = await fetchWithTimeout(watermarkUrl, 30000, { headers: { Accept: 'image/png' } });
-    if (res.ok) return { bytes: new Uint8Array(await res.arrayBuffer()) };
-    const body = await res.text().catch(() => '');
-    console.log(
-      `[DISCORD] watermark HTTP ${res.status} ` +
-        `x-quickchart-error=${res.headers.get('x-quickchart-error')} ${body.slice(0, 300)}, ` +
-        `fallback ke chart tanpa avatar`,
+    const bytes = await renderProfileCard(
+      {
+        username: String(p.username || p._id || 'Unknown'),
+        avatarUrl: typeof p.avatarUrl === 'string' ? p.avatarUrl : undefined,
+        rankName: rankInfo?.name || 'Initiate',
+        level: Number(p.leveling?.level) || 0,
+        prestigeLevel: Number(p.leveling?.prestigeLevel) || 0,
+        isActive: Boolean(p.isActive),
+        damages: Number(current.damages) || 0,
+        wealth: Number(current.wealth) || 0,
+        rankDamages: Number(current.rankDamages) || 0,
+        rankWealth: Number(current.rankWealth) || 0,
+        weeklyDamages: Number(current.weeklyDamages) || 0,
+        rankWeeklyDamages: Number(current.rankWeeklyDamages) || 0,
+        countryName,
+        muName: mu?.name || '—',
+        partyName: party?.name || '—',
+      },
+      COMPANION_BASE,
     );
+    return { bytes };
   } catch (e) {
-    console.log(`[DISCORD] watermark error: ${e}, fallback ke chart tanpa avatar`);
-  }
-
-  // Fallback: kartu tetap tampil walau avatar gagal di-composite.
-  try {
-    const res = await fetchWithTimeout(chartUrl, 30000, { headers: { Accept: 'image/png' } });
-    if (!res.ok) {
-      const body = await res.text().catch(() => '');
-      const detail = res.headers.get('x-quickchart-error') || body.slice(0, 300);
-      console.log(`[DISCORD] chart HTTP ${res.status}: ${detail}`);
-      return { bytes: null, error: `chart HTTP ${res.status}: ${detail}` };
-    }
-    return { bytes: new Uint8Array(await res.arrayBuffer()) };
-  } catch (e) {
-    console.log(`[DISCORD] chart error: ${e}`);
-    return { bytes: null, error: `chart error: ${e}` };
+    const message = (e as any)?.message || String(e);
+    console.log(`[DISCORD] profile card render error: ${message}`);
+    return { bytes: null, error: message };
   }
 }
 
@@ -2612,6 +2541,7 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
       weeklyDamages: Number(profile.rankings?.weeklyUserDamages?.value ?? 0),
       rankDamages: Number(profile.rankings?.userDamages?.rank ?? 0),
       rankWealth: Number(profile.rankings?.userWealth?.rank ?? 0),
+      rankWeeklyDamages: Number(profile.rankings?.weeklyUserDamages?.rank ?? 0),
     };
 
     const today = utcToday();
