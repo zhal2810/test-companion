@@ -2,6 +2,7 @@
 // Render kartu profil Discord 1000x563 dengan Satori + resvg-wasm.
 // Semua posisi pakai koordinat tetap (absolute), bukan config chart/datalabel.
 
+import './processShim'; // harus sebelum satori
 import satori from 'satori';
 import { initWasm, Resvg } from '@resvg/resvg-wasm';
 import resvgWasm from '@resvg/resvg-wasm/index_bg.wasm';
