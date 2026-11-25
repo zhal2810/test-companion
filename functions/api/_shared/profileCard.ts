@@ -1,11 +1,23 @@
 // functions/api/_shared/profileCard.ts
 // Render kartu profil Discord 1000x563 dengan Satori + resvg-wasm.
-// Semua posisi pakai koordinat tetap (absolute), bukan config chart/datalabel.
+// Background statis dibakar jadi PNG; overlay dinamis pakai koordinat dari
+// profileCardLayout.ts (sama dengan generator background).
 
 import './processShim'; // harus sebelum satori
 import satori from 'satori';
 import { initWasm, Resvg } from '@resvg/resvg-wasm';
 import resvgWasm from '@resvg/resvg-wasm/index_bg.wasm';
+import { h, type SatoriNode } from './satoriElements';
+import {
+  AFFILIATION_OFFSET,
+  BOX_TEXT_OFFSET,
+  CARD_HEIGHT,
+  CARD_WIDTH,
+  COLOR,
+  FONT_NAME,
+  LAYOUT,
+  ROOT_STYLE,
+} from './profileCardLayout';
 
 export interface ProfileCardData {
   username: string;
@@ -25,9 +37,6 @@ export interface ProfileCardData {
   partyName?: string;
 }
 
-const CARD_WIDTH = 1000;
-const CARD_HEIGHT = 563;
-const FONT_NAME = 'Card';
 const ALLOWED_IMAGE_TYPES = new Set([
   'image/png',
   'image/jpeg',
@@ -36,7 +45,7 @@ const ALLOWED_IMAGE_TYPES = new Set([
 ]);
 
 let wasmReady: Promise<void> | null = null;
-const fontCache = new Map<string, Promise<ArrayBuffer>>();
+const assetCache = new Map<string, Promise<ArrayBuffer>>();
 
 const ensureWasm = (): Promise<void> =>
   (wasmReady ??= initWasm(resvgWasm).catch((e) => {
@@ -44,19 +53,19 @@ const ensureWasm = (): Promise<void> =>
     throw e;
   }));
 
-function loadFont(url: string): Promise<ArrayBuffer> {
-  let pending = fontCache.get(url);
+function loadAsset(url: string, accept: string): Promise<ArrayBuffer> {
+  let pending = assetCache.get(url);
   if (!pending) {
-    pending = fetch(url, { headers: { Accept: 'font/woff' } })
+    pending = fetch(url, { headers: { Accept: accept } })
       .then((res) => {
-        if (!res.ok) throw new Error(`font HTTP ${res.status}`);
+        if (!res.ok) throw new Error(`asset HTTP ${res.status}: ${url}`);
         return res.arrayBuffer();
       })
       .catch((e) => {
-        fontCache.delete(url);
+        assetCache.delete(url);
         throw e;
       });
-    fontCache.set(url, pending);
+    assetCache.set(url, pending);
   }
   return pending;
 }
@@ -115,243 +124,206 @@ async function avatarDataUrl(raw: string | undefined): Promise<string | null> {
   }
 }
 
-// Objek elemen plain. Jangan pakai React.createElement (React 19 bikin Satori error).
-type SatoriNode = Record<string, any>;
-function h(type: string, props: Record<string, any> | null, ...children: any[]): SatoriNode {
-  const flat = children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false);
-  // Satori menganggap children array sebagai "more than one child", jadi array
-  // hanya dipakai kalau benar-benar > 1 node.
-  const normalized = flat.length === 0 ? undefined : flat.length === 1 ? flat[0] : flat;
-  return {
-    type,
-    props: {
-      ...(props || {}),
-      ...(normalized === undefined ? {} : { children: normalized }),
+function overlayText(
+  x: number,
+  y: number,
+  value: string,
+  style: Record<string, any>,
+): SatoriNode {
+  return h(
+    'div',
+    {
+      style: {
+        position: 'absolute',
+        left: x,
+        top: y,
+        width: LAYOUT.box.width - LAYOUT.box.paddingX * 2,
+        whiteSpace: 'nowrap',
+        ...style,
+      },
     },
+    value,
+  );
+}
+
+function avatarNode(data: ProfileCardData, avatar: string | null): SatoriNode {
+  const a = LAYOUT.avatar;
+  const style = {
+    position: 'absolute',
+    left: a.x,
+    top: a.y,
+    width: a.width,
+    height: a.height,
+    borderRadius: 12,
+    border: `${a.borderWidth}px solid ${COLOR.pink}`,
   };
-}
 
-function box(x: number, y: number, label: string, value: string, sub: string): SatoriNode {
+  if (avatar) {
+    return h('img', { src: avatar, style: { ...style, objectFit: 'cover' } });
+  }
+
   return h(
     'div',
     {
       style: {
-        position: 'absolute',
-        left: x,
-        top: y,
-        width: 440,
-        height: 110,
+        ...style,
         boxSizing: 'border-box',
-        padding: '14px 20px',
-        borderRadius: 12,
-        background: 'rgba(255,255,255,0.05)',
-        border: '1px solid rgba(0,247,255,0.35)',
+        background: `linear-gradient(135deg, ${COLOR.pink} 0%, #3b0764 100%)`,
         display: 'flex',
-        flexDirection: 'column',
-        gap: 4,
+        alignItems: 'center',
+        justifyContent: 'center',
       },
     },
-    h('div', { style: { fontSize: 16, color: '#94a3b8', lineHeight: 1.2 } }, label),
-    h('div', {
-      style: { fontSize: 28, fontWeight: 700, color: '#00f7ff', lineHeight: 1.15, whiteSpace: 'nowrap' },
-    }, value),
-    h('div', { style: { fontSize: 15, color: '#cbd5e1', lineHeight: 1.2 } }, sub),
+    h(
+      'div',
+      { style: { fontSize: 72, fontWeight: 700, color: COLOR.white } },
+      truncate(data.username || '?', 1).toUpperCase(),
+    ),
   );
 }
 
-function affiliationBox(x: number, y: number, country: string, mu: string, party: string): SatoriNode {
-  return h(
-    'div',
-    {
-      style: {
-        position: 'absolute',
-        left: x,
-        top: y,
-        width: 440,
-        height: 110,
-        boxSizing: 'border-box',
-        padding: '14px 20px',
-        borderRadius: 12,
-        background: 'rgba(255,255,255,0.05)',
-        border: '1px solid rgba(0,247,255,0.35)',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 3,
-      },
-    },
-    h('div', { style: { fontSize: 14, color: '#94a3b8', lineHeight: 1.2 } }, 'AFFILIATION'),
-    h('div', {
-      style: { fontSize: 22, fontWeight: 700, color: '#00f7ff', lineHeight: 1.2, whiteSpace: 'nowrap' },
-    }, country),
-    h('div', { style: { fontSize: 14, color: '#cbd5e1', lineHeight: 1.2 } }, `MU: ${mu}`),
-    h('div', { style: { fontSize: 14, color: '#cbd5e1', lineHeight: 1.2 } }, `PARTY: ${party}`),
-  );
-}
-
-function buildCardNode(data: ProfileCardData, avatar: string | null): SatoriNode {
-  const initial = truncate(data.username || '?', 1).toUpperCase();
+function buildCardNode(
+  data: ProfileCardData,
+  avatar: string | null,
+  template: string,
+): SatoriNode {
   const levelText = `L${nl(data.level ?? 0)}${Number(data.prestigeLevel) > 0 ? ` · P${data.prestigeLevel}` : ''}`;
   const status = data.isActive ? 'ACTIVE' : 'INACTIVE';
+  const { boxes } = LAYOUT;
 
-  const avatarNode = avatar
-    ? h('img', {
-        src: avatar,
-        style: {
-          position: 'absolute',
-          left: 40,
-          top: 40,
-          width: 160,
-          height: 160,
-          borderRadius: 12,
-          border: '3px solid #ff007f',
-          objectFit: 'cover',
-        },
-      })
-    : h(
-        'div',
-        {
-          style: {
-            position: 'absolute',
-            left: 40,
-            top: 40,
-            width: 160,
-            height: 160,
-            borderRadius: 12,
-            border: '3px solid #ff007f',
-            background: 'linear-gradient(135deg, #ff007f 0%, #3b0764 100%)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-          },
-        },
-        h('div', { style: { fontSize: 72, fontWeight: 700, color: '#fff' } }, initial),
-      );
+  const damageX = boxes.damage.x + BOX_TEXT_OFFSET.x;
+  const wealthX = boxes.wealth.x + BOX_TEXT_OFFSET.x;
+  const weeklyX = boxes.weekly.x + BOX_TEXT_OFFSET.x;
+  const affiliationX = boxes.affiliation.x + AFFILIATION_OFFSET.x;
 
   return h(
     'div',
-    {
-      style: {
-        position: 'relative',
-        width: CARD_WIDTH,
-        height: CARD_HEIGHT,
-        overflow: 'hidden',
-        display: 'flex',
-        color: '#fff',
-        fontFamily: FONT_NAME,
-        background: 'linear-gradient(135deg, #1a0b2e 0%, #090a0f 100%)',
-        border: '1px solid rgba(0,247,255,0.25)',
-        boxSizing: 'border-box',
-      },
-    },
-    h('div', {
+    { style: ROOT_STYLE },
+    h('img', {
+      src: template,
       style: {
         position: 'absolute',
         left: 0,
         top: 0,
         width: CARD_WIDTH,
-        height: 4,
-        background: 'linear-gradient(90deg, #ff007f 0%, #00f7ff 100%)',
+        height: CARD_HEIGHT,
       },
     }),
-    avatarNode,
-    h(
-      'div',
-      {
-        style: {
-          position: 'absolute',
-          left: 224,
-          top: 58,
-          width: 736,
-          fontSize: 42,
-          fontWeight: 700,
-          lineHeight: 1.1,
-          color: '#ffffff',
-          whiteSpace: 'nowrap',
-        },
-      },
+    avatarNode(data, avatar),
+    overlayText(
+      LAYOUT.name.x,
+      LAYOUT.name.y,
       truncate((data.username || 'Unknown').toUpperCase(), 20),
-    ),
-    h(
-      'div',
       {
-        style: {
-          position: 'absolute',
-          left: 226,
-          top: 116,
-          width: 734,
-          fontSize: 22,
-          lineHeight: 1.2,
-          color: '#cbd5e1',
-          whiteSpace: 'nowrap',
-        },
+        width: LAYOUT.name.width,
+        fontSize: LAYOUT.name.fontSize,
+        fontWeight: 700,
+        lineHeight: 1.1,
+        color: COLOR.white,
       },
+    ),
+    overlayText(
+      LAYOUT.rank.x,
+      LAYOUT.rank.y,
       truncate(`${data.rankName || 'Initiate'} · ${levelText}`, 42),
-    ),
-    h(
-      'div',
       {
-        style: {
-          position: 'absolute',
-          left: 226,
-          top: 152,
-          fontSize: 15,
-          lineHeight: 1.2,
-          color: data.isActive ? '#22c55e' : '#94a3b8',
-        },
+        width: LAYOUT.rank.width,
+        fontSize: LAYOUT.rank.fontSize,
+        lineHeight: 1.2,
+        color: COLOR.soft,
       },
-      `STATUS  ${status}`,
     ),
-    h('div', {
-      style: {
-        position: 'absolute',
-        left: 40,
-        top: 222,
-        width: 920,
-        height: 1,
-        background: 'rgba(0,247,255,0.25)',
-      },
+    overlayText(LAYOUT.status.x, LAYOUT.status.y, `STATUS  ${status}`, {
+      width: 400,
+      fontSize: LAYOUT.status.fontSize,
+      lineHeight: 1.2,
+      color: data.isActive ? COLOR.green : COLOR.muted,
     }),
-    box(40, 250, 'DAMAGE', nl(data.damages), `RANK #${nl(data.rankDamages)}`),
-    box(504, 250, 'WEALTH', money(data.wealth), `RANK #${nl(data.rankWealth)}`),
-    box(
-      40,
-      380,
-      'WEEKLY DAMAGE',
-      nl(data.weeklyDamages),
+    overlayText(damageX, boxes.damage.y + BOX_TEXT_OFFSET.valueTop, nl(data.damages), {
+      fontSize: LAYOUT.box.valueFontSize,
+      fontWeight: 700,
+      lineHeight: 1.15,
+      color: COLOR.cyan,
+    }),
+    overlayText(damageX, boxes.damage.y + BOX_TEXT_OFFSET.subTop, `RANK #${nl(data.rankDamages)}`, {
+      fontSize: LAYOUT.box.subFontSize,
+      lineHeight: 1.2,
+      color: COLOR.soft,
+    }),
+    overlayText(wealthX, boxes.wealth.y + BOX_TEXT_OFFSET.valueTop, money(data.wealth), {
+      fontSize: LAYOUT.box.valueFontSize,
+      fontWeight: 700,
+      lineHeight: 1.15,
+      color: COLOR.cyan,
+    }),
+    overlayText(wealthX, boxes.wealth.y + BOX_TEXT_OFFSET.subTop, `RANK #${nl(data.rankWealth)}`, {
+      fontSize: LAYOUT.box.subFontSize,
+      lineHeight: 1.2,
+      color: COLOR.soft,
+    }),
+    overlayText(weeklyX, boxes.weekly.y + BOX_TEXT_OFFSET.valueTop, nl(data.weeklyDamages), {
+      fontSize: LAYOUT.box.valueFontSize,
+      fontWeight: 700,
+      lineHeight: 1.15,
+      color: COLOR.cyan,
+    }),
+    overlayText(
+      weeklyX,
+      boxes.weekly.y + BOX_TEXT_OFFSET.subTop,
       `WEEK #${nl(data.rankWeeklyDamages)} · GLOBAL #${nl(data.rankDamages)}`,
-    ),
-    affiliationBox(
-      504,
-      380,
-      truncate(data.countryName || '—', 28),
-      truncate(data.muName || '—', 26),
-      truncate(data.partyName || '—', 26),
-    ),
-    h(
-      'div',
       {
-        style: {
-          position: 'absolute',
-          left: 40,
-          top: 522,
-          fontSize: 13,
-          color: '#64748b',
-          letterSpacing: 3,
-        },
+        fontSize: LAYOUT.box.subFontSize,
+        lineHeight: 1.2,
+        color: COLOR.soft,
       },
-      'WARERA  /  PROFILE',
+    ),
+    overlayText(
+      affiliationX,
+      boxes.affiliation.y + AFFILIATION_OFFSET.countryTop,
+      truncate(data.countryName || '—', 28),
+      {
+        fontSize: LAYOUT.box.affiliationValueFontSize,
+        fontWeight: 700,
+        lineHeight: 1.2,
+        color: COLOR.cyan,
+      },
+    ),
+    overlayText(
+      affiliationX,
+      boxes.affiliation.y + AFFILIATION_OFFSET.muTop,
+      `MU: ${truncate(data.muName || '—', 26)}`,
+      {
+        fontSize: LAYOUT.box.affiliationSubFontSize,
+        lineHeight: 1.2,
+        color: COLOR.soft,
+      },
+    ),
+    overlayText(
+      affiliationX,
+      boxes.affiliation.y + AFFILIATION_OFFSET.partyTop,
+      `PARTY: ${truncate(data.partyName || '—', 26)}`,
+      {
+        fontSize: LAYOUT.box.affiliationSubFontSize,
+        lineHeight: 1.2,
+        color: COLOR.soft,
+      },
     ),
   );
 }
 
-/** Render PNG 1000x563. Melempar error kalau font/WASM/avatar gagal. */
+/** Render PNG 1000x563. Melempar error kalau font/WASM/template/avatar gagal. */
 export async function renderProfileCard(data: ProfileCardData, assetBase: string): Promise<Uint8Array> {
   await ensureWasm();
 
-  const fontUrl = `${assetBase.replace(/\/$/, '')}/assets/special-elite-latin-400-normal.woff`;
-  const [font, avatar] = await Promise.all([loadFont(fontUrl), avatarDataUrl(data.avatarUrl)]);
+  const base = assetBase.replace(/\/$/, '');
+  const [font, templateBytes, avatar] = await Promise.all([
+    loadAsset(`${base}/assets/special-elite-latin-400-normal.woff`, 'font/woff'),
+    loadAsset(`${base}/assets/profile-card-default.png`, 'image/png'),
+    avatarDataUrl(data.avatarUrl),
+  ]);
 
-  const svg = await satori(buildCardNode(data, avatar) as any, {
+  const template = `data:image/png;base64,${bytesToBase64(new Uint8Array(templateBytes))}`;
+  const svg = await satori(buildCardNode(data, avatar, template) as any, {
     width: CARD_WIDTH,
     height: CARD_HEIGHT,
     fonts: [
@@ -360,9 +332,8 @@ export async function renderProfileCard(data: ProfileCardData, assetBase: string
     ],
   });
 
-  const rendered = new Resvg(svg, {
+  return new Resvg(svg, {
     font: { loadSystemFonts: false },
-    background: '#090a0f',
-  }).render();
-  return rendered.asPng();
+    background: COLOR.bgEnd,
+  }).render().asPng();
 }
