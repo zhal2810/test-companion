@@ -83,7 +83,7 @@ function backgroundNode() {
     text(
       LAYOUT.footer.x,
       LAYOUT.footer.y,
-      'WARERA  /  PROFILE INTEL',
+      'WARERA  /  PROFILE',
       { fontSize: LAYOUT.footer.fontSize, color: COLOR.footer, letterSpacing: 3 },
     ),
   );
