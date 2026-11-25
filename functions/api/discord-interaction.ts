@@ -64,6 +64,13 @@ import { REMOVED_ITEM_CODES } from './_shared/candles';
 
 import { getMilitaryRankByLevel } from '../../src/data/combatConfig';
 import { renderProfileCard } from './_shared/profileCard';
+import { renderDiscordCard, type DiscordCardData } from './_shared/discordCards/render';
+import { txCardData } from './_shared/discordCards/txCard';
+import {
+  marketItemCardData,
+  marketOverviewCardData,
+} from './_shared/discordCards/marketCard';
+import { COLOR } from './_shared/profileCardLayout';
 
 const COMPANION_BASE = 'https://test-companion.pages.dev';
 const ID_REGEX = /(?:user\/)?([a-f0-9]{24})/i;
@@ -214,6 +221,24 @@ async function editFollowupWithAttachment(
     return `PATCH HTTP ${res.status}: ${body.slice(0, 200)}`;
   }
   return 'OK';
+}
+
+/** Render kartu umum lalu tempel sebagai attachment ke pesan followup yang sudah ada. */
+async function attachCard(
+  appId: string,
+  token: string,
+  payload: any,
+  card: DiscordCardData,
+): Promise<void> {
+  try {
+    const bytes = await renderDiscordCard(card, COMPANION_BASE);
+    const firstEmbed = Array.isArray(payload?.embeds) ? payload.embeds[0] : null;
+    if (firstEmbed) firstEmbed.image = { url: 'attachment://profile-card.png' };
+    const result = await editFollowupWithAttachment(appId, token, payload, bytes);
+    if (result !== 'OK') console.log(`[DISCORD] attachCard: ${result}`);
+  } catch (e) {
+    console.log(`[DISCORD] attachCard error: ${(e as any)?.message || e}`);
+  }
 }
 
 function buildEmbed(
@@ -554,6 +579,7 @@ async function handleMarket(interaction: any, env: Env): Promise<void> {
         footer: { text: 'Sumber: market-overview · diurutkan volume 24h' },
       };
       await editFollowup(appId, token, { embeds: [embed] });
+      await attachCard(appId, token, { embeds: [embed] }, marketItemCardData(row));
       return;
     }
 
@@ -565,6 +591,7 @@ async function handleMarket(interaction: any, env: Env): Promise<void> {
       footer: { text: `${rows.length} item · Lik = skor likuiditas 0-100 · Sprd = spread bid/ask` },
     };
     await editFollowup(appId, token, { embeds: [embed] });
+    await attachCard(appId, token, { embeds: [embed] }, marketOverviewCardData(rows));
   } catch (e: any) {
     console.log(`[DISCORD] handleMarket error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil data market.' });
@@ -732,6 +759,19 @@ async function handleActivity(interaction: any, env: Env): Promise<void> {
     if (validTs) embed.timestamp = new Date(ms).toISOString();
 
     await editFollowup(appId, token, { embeds: [embed] });
+    const topBuyer = data.topBuyers[0];
+    const topSeller = data.topSellers[0];
+    await attachCard(appId, token, { embeds: [embed] }, {
+      title: 'AKTIVITAS PASAR',
+      subtitle: `${label.toUpperCase()} · ${nl(data.totals.txCount)} TRANSAKSI`,
+      status: { text: 'TOP AKUN', color: COLOR.cyan },
+      sections: [
+        { label: 'VOLUME', value: `${compactId(data.totals.money)} G`, sub: `${compactId(data.totals.quantity)} item` },
+        { label: 'PELAKU', value: `${compactId(data.totals.uniqueBuyers)} / ${compactId(data.totals.uniqueSellers)}`, sub: 'buyer / seller', valueFontSize: 22 },
+        { label: 'TOP BUYER', value: topBuyer?.username || '—', sub: topBuyer ? `${compactId(topBuyer.money)} G` : '—', valueFontSize: 22 },
+        { label: 'TOP SELLER', value: topSeller?.username || '—', sub: topSeller ? `${compactId(topSeller.money)} G` : '—', valueFontSize: 22 },
+      ],
+    });
   } catch (e: any) {
     console.log(`[DISCORD] handleActivity error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil data aktivitas pasar.' });
@@ -924,9 +964,20 @@ async function handleOptimize(interaction: any, env: Env): Promise<void> {
     }
 
     const mutationCount = report.steps.filter((s) => s.kind !== 'tool').length;
-    await editFollowup(appId, token, {
-      embeds: [buildOptimizeEmbed(report)],
-      components: optimizeComponents(userId, mutationCount),
+    const embed = buildOptimizeEmbed(report);
+    const components = optimizeComponents(userId, mutationCount);
+    await editFollowup(appId, token, { embeds: [embed], components });
+    const d = report.diagnostics;
+    await attachCard(appId, token, { embeds: [embed], components }, {
+      title: 'OPTIMASI PABRIK',
+      subtitle: `${report.username.toUpperCase()} · ${report.companies} COMPANY`,
+      status: { text: `${d.companies - d.pausedCompanies}/${d.companies} AKTIF · ${d.employees - d.pausedEmployees}/${d.employees} KARYAWAN`, color: COLOR.cyan },
+      sections: [
+        { label: 'PROFIT AWAL', value: `${compactId(report.baselineProfit)} G`, sub: 'per hari' },
+        { label: 'PROFIT AKHIR', value: `${compactId(report.finalProfit)} G`, sub: 'per hari' },
+        { label: 'GAIN / HARI', value: `+${compactId(report.gainPerDay)} G`, sub: `+${compactId(report.gainPerDay * OPTIMIZE_DAYS)} G / ${OPTIMIZE_DAYS} hari` },
+        { label: 'MUTASI', value: `${mutationCount} LANGKAH`, sub: `PP ${compactId(report.baselinePP)} → ${compactId(report.finalPP)}`, valueFontSize: 22 },
+      ],
     });
   } catch (e: any) {
     console.log(`[DISCORD] handleOptimize error: ${e?.message || e}`);
@@ -1047,9 +1098,19 @@ async function handleOptimizeAll(appId: string, token: string, userId: string): 
       return;
     }
     const steps = report.steps.filter((s) => s.kind !== 'tool');
-    await editFollowup(appId, token, {
-      embeds: [buildOptimizeEmbed(report)],
-      components: optimizeComponents(userId, steps.length),
+    const embed = buildOptimizeEmbed(report);
+    const components = optimizeComponents(userId, steps.length);
+    await editFollowup(appId, token, { embeds: [embed], components });
+    await attachCard(appId, token, { embeds: [embed], components }, {
+      title: 'OPTIMASI PABRIK',
+      subtitle: `${report.username.toUpperCase()} · ${steps.length} MUTASI`,
+      status: { text: 'SEMUA LANGKAH', color: COLOR.cyan },
+      sections: [
+        { label: 'PROFIT AWAL', value: `${compactId(report.baselineProfit)} G`, sub: 'per hari' },
+        { label: 'PROFIT AKHIR', value: `${compactId(report.finalProfit)} G`, sub: 'per hari' },
+        { label: 'GAIN / HARI', value: `+${compactId(report.gainPerDay)} G`, sub: `${report.countries} negara` },
+        { label: 'PP', value: `${compactId(report.baselinePP)} → ${compactId(report.finalPP)}`, sub: 'production power', valueFontSize: 22 },
+      ],
     });
     const header = `**Semua mutasi karyawan · ${cleanName(report.username, 40)}** · ${steps.length} langkah`;
     for (const chunk of chunkMutationText(header, steps.map(formatStepLine))) {
@@ -1932,6 +1993,19 @@ async function handleTurnover(interaction: any, env: Env): Promise<void> {
     };
 
     await editFollowup(appId, token, { embeds: [embed] });
+    const topBuyer = data.topBuyers?.[0];
+    const topSeller = data.topSellers?.[0];
+    await attachCard(appId, token, { embeds: [embed] }, {
+      title: `${match.name.toUpperCase()} · TURNOVER`,
+      subtitle: `${match.code} · WINDOW ${data.windowHours ?? 24}H`,
+      status: { text: data.partial ? 'DATA PARCIAL' : 'DATA LENGKAP', color: COLOR.cyan },
+      sections: [
+        { label: 'VOLUME', value: money(totals.money), sub: `${compactId(totals.quantity)} item` },
+        { label: 'TRANSAKSI', value: nl(totals.txCount), sub: 'dalam window' },
+        { label: 'AVG PRICE', value: money(totals.avgPrice), sub: `${compactId(totals.uniqueBuyers)} buyer / ${compactId(totals.uniqueSellers)} seller`, valueFontSize: 24 },
+        { label: 'TOP AKUN', value: topBuyer?.username || topSeller?.username || '—', sub: topBuyer ? `buyer ${compactId(topBuyer.money)} G` : topSeller ? `seller ${compactId(topSeller.money)} G` : '—', valueFontSize: 20 },
+      ],
+    });
   } catch (e: any) {
     console.log(`[DISCORD] handleTurnover error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil turnover item.' });
@@ -2190,11 +2264,21 @@ async function sendTxResult(
     footer: { text: `User ${userId} · FIFO lot · trading saja · durasi ${durationLabel.toLowerCase()}` },
   };
 
-  await editFollowup(appId, token, {
-    content: '',
-    embeds: [embed],
-    components: txComponents(userId, mode, days),
-  });
+  const components = txComponents(userId, mode, days);
+  await editFollowup(appId, token, { content: '', embeds: [embed], components });
+  await attachCard(appId, token, { content: '', embeds: [embed], components }, txCardData({
+    durationLabel,
+    modeLabel,
+    txCount: inPeriodRows.length,
+    dateRange,
+    totalRealizedProfit: ledger.totalRealizedProfit,
+    totalInvested: ledger.totalInvested,
+    netGold: ledger.netGold,
+    buyGold: ledger.buyGold,
+    sellGold: ledger.sellGold,
+    topProfit: topProfit ? { name: itemName(topProfit.itemCode), profit: topProfit.profit } : null,
+    topLosing: topLosing ? { name: itemName(topLosing.itemCode), profit: topLosing.profit } : null,
+  }));
 }
 
 async function handleTx(interaction: any, env: Env): Promise<void> {
@@ -2495,6 +2579,17 @@ async function handleOrder(interaction: any, env: Env): Promise<void> {
     };
 
     await editFollowup(appId, token, { embeds: [embed] });
+    await attachCard(appId, token, { embeds: [embed] }, {
+      title: `ORDER ${String(profile?.username || rawUser).toUpperCase()}`,
+      subtitle: match ? `${match.code} · ${match.name.toUpperCase()}` : `SEMUA ITEM · ${allItems.length} ITEM`,
+      status: { text: `${totalBuys + totalSells} ORDER AKTIF`, color: COLOR.cyan },
+      sections: [
+        { label: 'BID', value: `${totalBuys} ORDER`, sub: 'beli terbuka' },
+        { label: 'ASK', value: `${totalSells} ORDER`, sub: 'jual terbuka' },
+        { label: 'ITEM', value: `${allItems.length} ITEM`, sub: 'dengan order aktif' },
+        { label: 'BOOK', value: match ? `#1/${ORDER_BOOK_DEPTH}` : `TOP ${ORDER_BOOK_DEPTH}`, sub: match ? 'urutan di book' : 'urutan per item', valueFontSize: 22 },
+      ],
+    });
   } catch (e: any) {
     console.log(`[DISCORD] handleOrder error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil data order.' });
@@ -2807,10 +2902,27 @@ async function sendSearchResult(
     offset,
   );
 
-  await editFollowup(appId, token, {
-    content: '',
-    embeds: [embed],
-    components: withButton && hasMore ? searchComponents(target, itemCode, offset + MAX_SEARCH_ROWS) : [],
+  const components = withButton && hasMore
+    ? searchComponents(target, itemCode, offset + MAX_SEARCH_ROWS)
+    : [];
+  const payload = { content: '', embeds: [embed], components };
+  await editFollowup(appId, token, payload);
+
+  const sorted = [...txs].sort((a, b) => b.at - a.at);
+  const totalQty = sorted.reduce((sum, tx) => sum + tx.quantity, 0);
+  const totalMoney = sorted.reduce((sum, tx) => sum + tx.money, 0);
+  const avgPrice = totalQty > 0 ? totalMoney / totalQty : 0;
+  const pageRows = sorted.slice(offset, offset + MAX_SEARCH_ROWS);
+  await attachCard(appId, token, payload, {
+    title: `PEMBELIAN ${itemName(itemCode).toUpperCase()}`,
+    subtitle: `${target.label} · 30 HARI`,
+    status: { text: `${sorted.length} TRANSAKSI${hasMore ? ' · ADA LANJUTAN' : ''}`, color: COLOR.cyan },
+    sections: [
+      { label: 'TARGET', value: target.label, sub: target.type, valueFontSize: 22 },
+      { label: 'QUANTITY', value: nl(totalQty), sub: 'total 30 hari' },
+      { label: 'TOTAL', value: money(totalMoney), sub: `rata-rata ${money(avgPrice)}`, valueFontSize: 24 },
+      { label: 'HALAMAN', value: `${offset + 1}–${offset + pageRows.length}`, sub: `${MAX_SEARCH_ROWS} transaksi per halaman` },
+    ],
   });
 }
 
@@ -2863,6 +2975,21 @@ async function handleSearch(interaction: any, env: Env): Promise<void> {
       buildPurchaseEmbed(r.target, parsed.itemLabel, r.txs, r.truncated, 0),
     );
     await editFollowup(appId, token, { content: '', embeds });
+    const first = shown[0];
+    const firstTxs = [...first.txs].sort((a, b) => b.at - a.at);
+    const firstQty = firstTxs.reduce((sum, tx) => sum + tx.quantity, 0);
+    const firstMoney = firstTxs.reduce((sum, tx) => sum + tx.money, 0);
+    await attachCard(appId, token, { content: '', embeds }, {
+      title: `PEMBELIAN ${itemName(parsed.itemCode).toUpperCase()}`,
+      subtitle: `${first.target.label} · +${Math.max(0, shown.length - 1)} TARGET`,
+      status: { text: `${firstTxs.length} TRANSAKSI · ${shown.length} TARGET`, color: COLOR.cyan },
+      sections: [
+        { label: 'TARGET', value: first.target.label, sub: first.target.type, valueFontSize: 22 },
+        { label: 'QUANTITY', value: nl(firstQty), sub: 'target pertama' },
+        { label: 'TOTAL', value: money(firstMoney), sub: '30 hari' },
+        { label: 'HASIL', value: `${shown.length} TARGET`, sub: 'ditampilkan tanpa tombol Next' },
+      ],
+    });
   } catch (e: any) {
     console.log(`[DISCORD] handleSearch error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal cari transaksi pembelian.' });

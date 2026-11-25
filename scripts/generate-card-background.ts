@@ -1,5 +1,5 @@
-// Generate background statis kartu profil Discord (tanpa data dinamis).
-// Jalankan: npm run generate:profile-bg
+// Generate background kartu Discord umum (tanpa data dinamis).
+// Jalankan: npm run generate:card-bg
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,7 +7,6 @@ import satori from 'satori';
 import { initWasm, Resvg } from '@resvg/resvg-wasm';
 import { h } from '../functions/api/_shared/satoriElements';
 import {
-  BOX_LABEL_STYLE,
   CARD_HEIGHT,
   CARD_WIDTH,
   COLOR,
@@ -20,13 +19,7 @@ import {
 const root = process.cwd();
 const fontPath = path.join(root, 'public/assets/special-elite-latin-400-normal.woff');
 const wasmPath = path.join(root, 'node_modules/@resvg/resvg-wasm/index_bg.wasm');
-const outputPath = path.join(root, 'public/assets/profile-card-default.png');
-
-function text(x: number, y: number, value: string, style: Record<string, any>) {
-  return h('div', {
-    style: { position: 'absolute', left: x, top: y, whiteSpace: 'nowrap', ...style },
-  }, value);
-}
+const outputPath = path.join(root, 'public/assets/discord-card-default.png');
 
 function backgroundNode() {
   const { boxes } = LAYOUT;
@@ -54,37 +47,24 @@ function backgroundNode() {
         background: 'rgba(0,247,255,0.25)',
       },
     }),
+    h('div', boxStyle(boxes.damage.x, boxes.damage.y), ''),
+    h('div', boxStyle(boxes.wealth.x, boxes.wealth.y), ''),
+    h('div', boxStyle(boxes.weekly.x, boxes.weekly.y), ''),
+    h('div', boxStyle(boxes.affiliation.x, boxes.affiliation.y), ''),
     h(
       'div',
-      { style: boxStyle(boxes.damage.x, boxes.damage.y) },
-      h('div', { style: BOX_LABEL_STYLE }, 'DAMAGE'),
-    ),
-    h(
-      'div',
-      { style: boxStyle(boxes.wealth.x, boxes.wealth.y) },
-      h('div', { style: BOX_LABEL_STYLE }, 'WEALTH'),
-    ),
-    h(
-      'div',
-      { style: boxStyle(boxes.weekly.x, boxes.weekly.y) },
-      h('div', { style: BOX_LABEL_STYLE }, 'WEEKLY DAMAGE'),
-    ),
-    h(
-      'div',
-      { style: boxStyle(boxes.affiliation.x, boxes.affiliation.y) },
-      h('div', {
+      {
         style: {
-          fontSize: LAYOUT.box.affiliationLabelFontSize,
-          color: COLOR.muted,
-          lineHeight: 1.2,
+          position: 'absolute',
+          left: LAYOUT.footer.x,
+          top: LAYOUT.footer.y,
+          fontSize: LAYOUT.footer.fontSize,
+          color: COLOR.footer,
+          letterSpacing: 3,
+          whiteSpace: 'nowrap',
         },
-      }, 'AFFILIATION'),
-    ),
-    text(
-      LAYOUT.footer.x,
-      LAYOUT.footer.y,
+      },
       'WARERA  /  PROFILE',
-      { fontSize: LAYOUT.footer.fontSize, color: COLOR.footer, letterSpacing: 3 },
     ),
   );
 }
@@ -108,7 +88,7 @@ async function main() {
   }).render().asPng();
 
   fs.writeFileSync(outputPath, png);
-  console.log(`[profile-bg] ${outputPath} ${png.length} bytes`);
+  console.log(`[card-bg] ${outputPath} ${png.length} bytes`);
 }
 
 main().catch((e) => {
