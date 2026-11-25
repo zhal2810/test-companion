@@ -339,7 +339,7 @@ function buildCardNode(data: ProfileCardData, avatar: string | null): SatoriNode
           letterSpacing: 3,
         },
       },
-      'WARERA  /  PROFILE INTEL',
+      'WARERA  /  PROFILE',
     ),
   );
 }
