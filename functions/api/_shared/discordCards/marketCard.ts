@@ -2,6 +2,7 @@
 import { h, type SatoriNode } from '../satoriElements';
 import { renderSatoriPng } from './render';
 import { COLOR, FONT_NAME } from '../profileCardLayout';
+import { fmtPriceUnit, fmtCompact } from '../discordFormat';
 
 export interface MarketCardRow {
   code: string;
@@ -19,19 +20,13 @@ export interface MarketCardRow {
 }
 
 const W = 1000;
-const fmtPrice = (n: number | null): string => {
-  if (n === null || !Number.isFinite(n)) return '—';
-  if (n >= 100) return n.toLocaleString('id-ID', { maximumFractionDigits: 0 });
-  if (n >= 1) return n.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  if (n >= 0.01) return n.toFixed(3);
-  return n.toFixed(5);
-};
+const fmtPrice = (n: number | null): string => fmtPriceUnit(n);
 const fmtPct = (n: number | null): string =>
   n === null || !Number.isFinite(n) ? '—' : `${n >= 0 ? '+' : ''}${n.toFixed(2)}%`;
-const fmtMoney = (n: number): string =>
-  Number.isFinite(n)
-    ? `${n.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} G`
-    : '—';
+const fmtMoney = (n: number): string => {
+  const v = fmtCompact(n);
+  return v === '—' ? '—' : `${v} G`;
+};
 const fmtSpread = (n: number | null): string => fmtPrice(n);
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
@@ -142,16 +137,8 @@ export async function renderMarketDepthCard(input: {
   const count = Math.max(input.bid.levels.length, input.ask.levels.length, 1);
   const H = 160 + count * rowH + 40;
 
-  const fmt = (n: number) => {
-    if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
-    if (n >= 1000) return `${(n / 1000).toFixed(1)}K`;
-    return Math.round(n).toLocaleString('id-ID');
-  };
-  const fmtP = (n: number) => {
-    if (n >= 100) return n.toLocaleString('id-ID', { maximumFractionDigits: 0 });
-    if (n >= 1) return n.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    return n.toFixed(4);
-  };
+  const fmt = (n: number) => fmtCompact(n);
+  const fmtP = (n: number) => fmtPriceUnit(n);
 
   const children: SatoriNode[] = [
     h('div', { style: { position: 'absolute', left: 0, top: 0, width: W, height: 4, background: `linear-gradient(90deg, #22c55e, #ef4444)` } }),

@@ -2,6 +2,7 @@
 import { h, type SatoriNode } from '../satoriElements';
 import { renderSatoriPng } from './render';
 import { COLOR, FONT_NAME } from '../profileCardLayout';
+import { fmtCompact } from '../discordFormat';
 
 export interface RunCardInput {
   username: string;
@@ -17,14 +18,7 @@ export interface RunCardInput {
 }
 
 const W = 1000;
-const fmt = (n: number) => {
-  if (!Number.isFinite(n)) return '—';
-  const v = Math.max(0, n);
-  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
-  if (v >= 100_000) return `${Math.round(v / 1000)}K`;
-  if (v >= 1_000) return `${(v / 1_000).toFixed(1)}K`;
-  return String(Math.round(v));
-};
+const fmt = (n: number) => fmtCompact(n);
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 function bar(now: number, max: number, color: string): SatoriNode {

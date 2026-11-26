@@ -2,6 +2,7 @@
 import { h, type SatoriNode } from '../satoriElements';
 import { renderSatoriPng } from './render';
 import { COLOR, FONT_NAME } from '../profileCardLayout';
+import { fmtPriceUnit, fmtCompact } from '../discordFormat';
 
 export interface TxCardInput {
   modeLabel: string;
@@ -20,13 +21,9 @@ export interface TxCardInput {
 }
 
 const W = 1000;
-const fmt = (n: number) => {
-  if (!Number.isFinite(n)) return '0';
-  const abs = Math.abs(n);
-  if (abs >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}K`;
-  return parseFloat(n.toFixed(2)).toString();
-};
-const signed = (n: number) => `${n >= 0 ? '+' : '-'}${fmt(Math.abs(n))} G`;
+const fmtC = (n: number) => { const v = fmtCompact(n); return v === '—' ? '0' : v; };
+const fmtP = (n: number) => fmtPriceUnit(n);
+const signed = (n: number) => `${n >= 0 ? '+' : '-'}${fmtC(Math.abs(n))} G`;
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 function box(x: number, y: number, w: number, bh: number, label: string, value: string, sub: string, valueColor: string = COLOR.cyan): SatoriNode {
@@ -50,7 +47,7 @@ export async function renderTxCard(input: TxCardInput, assetBase: string): Promi
       box(30, 100, 225, 84, 'WIN RATE', `${input.winRate.toFixed(0)}%`, `${input.winTrades}/${input.closedTrades} closed`, COLOR.cyan),
       box(265, 100, 225, 84, 'NET PROFIT', signed(input.totalRealizedProfit), 'realized FIFO', input.totalRealizedProfit >= 0 ? '#22c55e' : '#ef4444'),
       box(500, 100, 225, 84, 'CLOSED TRADE', String(input.closedTrades), `W ${input.winTrades} · L ${input.lossTrades} · BE ${input.breakevenTrades}`, COLOR.white),
-      box(735, 100, 235, 84, 'TOTAL INVESTED', `${fmt(input.totalInvested)} G`, 'sisa inventaris FIFO', COLOR.soft),
+      box(735, 100, 235, 84, 'TOTAL INVESTED', `${fmtC(input.totalInvested)} G`, 'sisa inventaris FIFO', COLOR.soft),
 
       box(30, 196, 460, 84, 'TOP PROFIT', input.topProfit ? clip(input.topProfit.name, 18) : '—', input.topProfit ? signed(input.topProfit.profit) : '—', '#22c55e'),
       box(510, 196, 460, 84, 'TOP LOSING', input.topLosing ? clip(input.topLosing.name, 18) : '—', input.topLosing ? signed(input.topLosing.profit) : '—', '#ef4444'),
@@ -61,13 +58,13 @@ export async function renderTxCard(input: TxCardInput, assetBase: string): Promi
           ? [h('div', { style: { fontSize: 13, color: COLOR.muted } }, 'Tidak ada sisa stok')]
           : invRows.map((it) => h('div', { style: { display: 'flex', fontSize: 13, height: 24, alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.04)' } }, [
               h('div', { style: { width: 260, color: COLOR.white } }, clip(it.name, 24)),
-              h('div', { style: { width: 160, color: COLOR.soft } }, `${fmt(it.qty)} qty`),
-              h('div', { style: { width: 180, color: COLOR.soft } }, `@ ${fmt(it.avgCost)} G`),
-              h('div', { style: { width: 180, color: COLOR.cyan, textAlign: 'right' } }, `${fmt(it.totalCost)} G`),
+              h('div', { style: { width: 160, color: COLOR.soft } }, `${fmtC(it.qty)} qty`),
+              h('div', { style: { width: 180, color: COLOR.soft } }, `@ ${fmtP(it.avgCost)} G`),
+              h('div', { style: { width: 180, color: COLOR.cyan, textAlign: 'right' } }, `${fmtC(it.totalCost)} G`),
             ]))),
         h('div', { style: { display: 'flex', fontSize: 13, marginTop: 6, color: COLOR.white, fontWeight: 700 } }, [
           h('div', { style: { width: 600 } }, input.inventory.length > 8 ? `+${input.inventory.length - 8} item lain` : 'Total'),
-          h('div', { style: { width: 180, textAlign: 'right', color: COLOR.cyan } }, `${fmt(input.totalInvested)} G`),
+          h('div', { style: { width: 180, textAlign: 'right', color: COLOR.cyan } }, `${fmtC(input.totalInvested)} G`),
         ]),
       ]),
       h('div', { style: { position: 'absolute', left: 30, top: H - 28, fontSize: 11, color: COLOR.footer } }, 'sumber : trustme bro :) · WarEra Companion'),

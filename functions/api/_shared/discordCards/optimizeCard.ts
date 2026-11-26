@@ -2,6 +2,7 @@
 import { h, type SatoriNode } from '../satoriElements';
 import { renderSatoriPng } from './render';
 import { COLOR, FONT_NAME } from '../profileCardLayout';
+import { fmtCompact } from '../discordFormat';
 
 export interface OptimizeCardInput {
   username: string;
@@ -21,12 +22,7 @@ export interface OptimizeCardInput {
 }
 
 const W = 1000;
-const fmt = (n: number) => {
-  const abs = Math.abs(n);
-  if (abs >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (abs >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return Math.round(n).toString();
-};
+const fmt = (n: number) => { const v = fmtCompact(n); return v === '—' ? '0' : v; };
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 export async function renderOptimizeCard(input: OptimizeCardInput, assetBase: string): Promise<Uint8Array> {

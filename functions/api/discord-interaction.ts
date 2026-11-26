@@ -78,6 +78,7 @@ import { renderSearchCard } from './_shared/discordCards/searchCard';
 import { renderOptimizeCard } from './_shared/discordCards/optimizeCard';
 import { renderRunCard } from './_shared/discordCards/runCard';
 import { getMarketActivityData } from './_shared/marketActivity';
+import { fmtPriceUnit, fmtCompact } from './_shared/discordFormat';
 import {
   renderMarketItemCard,
   renderMarketOverviewCard,
@@ -136,13 +137,12 @@ interface DamageTodayLite {
   against?: Array<{ name?: string; code?: string; damage?: number; battles?: number }>;
 }
 
-const nl = (n: number | undefined): string =>
-  typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString('id-ID') : '—';
+const nl = (n: number | undefined): string => fmtCompact(n);
 
-const money = (n: number | undefined): string =>
-  typeof n === 'number' && Number.isFinite(n)
-    ? `${n.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} G`
-    : '—';
+const money = (n: number | undefined): string => {
+  const v = fmtCompact(n);
+  return v === '—' ? '—' : `${v} G`;
+};
 
 async function callProcedure<T>(procedure: string, params: Record<string, string>): Promise<T | null> {
   const qs = new URLSearchParams(params).toString();
@@ -523,11 +523,7 @@ function buildMarketRows(items: MarketItem[]): MarketRow[] {
 }
 
 function fmtPrice(n: number | null): string {
-  if (n === null || !Number.isFinite(n)) return '—';
-  if (n >= 100) return n.toLocaleString('id-ID', { maximumFractionDigits: 0 });
-  if (n >= 1) return n.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  if (n >= 0.01) return n.toFixed(3);
-  return n.toFixed(5);
+  return fmtPriceUnit(n);
 }
 
 function fmtPct(n: number | null): string {
@@ -711,11 +707,7 @@ async function fetchItemTurnover(itemCode: string): Promise<TurnoverData | null>
 }
 
 function compactId(n: number): string {
-  const v = Number(n) || 0;
-  const abs = Math.abs(v);
-  if (abs >= 1_000_000) return `${parseFloat((v / 1_000_000).toFixed(1)).toLocaleString('id-ID')}M`;
-  if (abs >= 1_000) return `${parseFloat((v / 1_000).toFixed(1)).toLocaleString('id-ID')}K`;
-  return Math.round(v).toLocaleString('id-ID');
+  return fmtCompact(n);
 }
 
 const MEDALS = ['🥇', '🥈', '🥉'];
@@ -1874,9 +1866,7 @@ function buildSideStats(orders: MarketOrder[], desc: boolean): SideStats {
 }
 
 function fmtQtyK(v: number): string {
-  if (v >= 1_000_000) return `${parseFloat((v / 1_000_000).toFixed(2)).toLocaleString('id-ID')}M`;
-  if (v >= 1_000) return `${parseFloat((v / 1_000).toFixed(1)).toLocaleString('id-ID')}K`;
-  return Math.round(v).toLocaleString('id-ID');
+  return fmtCompact(v);
 }
 
 function sideAttribution(side: SideStats): string {
@@ -1896,8 +1886,7 @@ function formatDepthTable(side: SideStats, isBid: boolean): string {
   const levels = side.levels.slice(0, 10);
   if (levels.length === 0) return 'Tidak ada order.';
 
-  const fmtP = (p: number) =>
-    p >= 100 ? p.toFixed(0) : p >= 1 ? p.toFixed(2) : p >= 0.01 ? p.toFixed(3) : p.toFixed(4);
+  const fmtP = (p: number) => p.toFixed(3);
 
   if (isBid) {
     const header = `${padStart('DEPTH', 8)} ${padStart('SIZE', 8)} ${padStart('PRICE', 7)} ${padStart('ORD', 4)} ${padStart('TOTAL', 9)}`;
@@ -2243,9 +2232,8 @@ function txComponents(userId: string, active: LedgerEntityMode | null, days: num
 }
 
 const fmtGold = (n: number): string => {
-  if (!Number.isFinite(n)) return '0';
-  if (Math.abs(n) >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}K`;
-  return parseFloat(n.toFixed(2)).toString();
+  const v = fmtCompact(n);
+  return v === '—' ? '0' : v;
 };
 
 // Histori lebih panjang dari window tampilan: dipakai untuk cost basis FIFO.

@@ -2,6 +2,7 @@
 import { h, type SatoriNode } from '../satoriElements';
 import { avatarDataUrl, renderSatoriPng } from './render';
 import { COLOR, FONT_NAME } from '../profileCardLayout';
+import { fmtPriceUnit, fmtCompact } from '../discordFormat';
 
 export interface TurnoverCardUser {
   userId: string;
@@ -40,16 +41,8 @@ export interface TurnoverCardData {
 const W = 1000;
 const H = 760;
 
-const fmtMoney = (n: number) => {
-  if (!Number.isFinite(n)) return '0';
-  if (Math.abs(n) >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}K`;
-  return n.toLocaleString('id-ID', { maximumFractionDigits: 2 });
-};
-const fmtNum = (n: number) => {
-  if (!Number.isFinite(n)) return '0';
-  if (Math.abs(n) >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}K`;
-  return Math.round(n).toLocaleString('id-ID');
-};
+const fmtMoney = (n: number) => { const v = fmtCompact(n); return v === '—' ? '0' : v; };
+const fmtNum = (n: number) => { const v = fmtCompact(n); return v === '—' ? '0' : v; };
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 function statBox(label: string, value: string, sub: string, x: number): SatoriNode {
@@ -137,7 +130,7 @@ export async function renderTurnoverCard(data: TurnoverCardData, assetBase: stri
 
     statBox('VOLUME', `${fmtMoney(data.totals.money)} G`, `${fmtNum(data.totals.quantity)} item`, 30),
     statBox('TRANSAKSI', fmtNum(data.totals.txCount), `${data.windowHours} jam`, 190),
-    statBox('AVG PRICE', `${fmtMoney(data.totals.avgPrice)} G`, 'per item', 350),
+    statBox('AVG PRICE', `${fmtPriceUnit(data.totals.avgPrice)} G`, 'per item', 350),
     statBox('BUYERS', fmtNum(data.totals.uniqueBuyers), 'unik', 510),
     statBox('SELLERS', fmtNum(data.totals.uniqueSellers), 'unik', 670),
 

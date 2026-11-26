@@ -2,15 +2,11 @@
 import { h, type SatoriNode } from '../satoriElements';
 import { renderSatoriPng } from './render';
 import { COLOR, FONT_NAME } from '../profileCardLayout';
+import { fmtPriceUnit, fmtCompact } from '../discordFormat';
 import type { ProfitReport } from '../profitRanking';
 
 const W = 1000;
-const fmt = (n: number) => {
-  if (!Number.isFinite(n)) return '0';
-  const abs = Math.abs(n);
-  if (abs >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}K`;
-  return parseFloat(n.toFixed(2)).toString();
-};
+const fmt = (n: number) => { const v = fmtCompact(n); return v === '—' ? '0' : v; };
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 export async function renderProfitCard(report: ProfitReport, assetBase: string): Promise<Uint8Array> {
@@ -24,7 +20,7 @@ export async function renderProfitCard(report: ProfitReport, assetBase: string):
   const children: SatoriNode[] = [];
   children.push(h('div', { style: { position: 'absolute', left: 0, top: 0, width: W, height: 4, background: `linear-gradient(90deg, ${COLOR.cyan}, ${COLOR.pink})` } }));
   children.push(h('div', { style: { position: 'absolute', left: 30, top: 24, fontSize: 32, fontWeight: 700, color: COLOR.white } }, `PROFIT/HARI · ${clip(report.username.toUpperCase(), 24)}`));
-  children.push(h('div', { style: { position: 'absolute', left: 30, top: 60, fontSize: 14, color: COLOR.soft } }, `Company ${report.selectedCompanies}/${report.totalCompanies}${report.companyLimit > 0 ? ` (limit skill ${report.companyLimit})` : ''} · Mode ${report.mode} · PP ${Math.round(report.ppPerDay)}/hari · upah ${report.wagesPerDay.toFixed(2)} G/hari`));
+  children.push(h('div', { style: { position: 'absolute', left: 30, top: 60, fontSize: 14, color: COLOR.soft } }, `Company ${report.selectedCompanies}/${report.totalCompanies}${report.companyLimit > 0 ? ` (limit skill ${report.companyLimit})` : ''} · Mode ${report.mode} · PP ${fmtCompact(report.ppPerDay)}/hari · upah ${fmtPriceUnit(report.wagesPerDay)} G/hari`));
 
   const stat = (x: number, label: string, value: string, sub: string, valueColor: string = COLOR.cyan) =>
     h('div', { style: { position: 'absolute', left: x, top: 92, width: 225, height: 74, borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(0,247,255,0.18)', padding: '10px 12px', display: 'flex', flexDirection: 'column' } }, [

@@ -2,6 +2,7 @@
 import { h, type SatoriNode } from '../satoriElements';
 import { renderSatoriPng } from './render';
 import { COLOR, FONT_NAME } from '../profileCardLayout';
+import { fmtCompact } from '../discordFormat';
 
 export interface OrderCardItem {
   code: string;
@@ -46,7 +47,7 @@ export async function renderOrderCard(input: OrderCardInput, assetBase: string):
     h('div', { style: { position: 'absolute', left: 30, top: 24, fontSize: 32, fontWeight: 700, color: COLOR.white } }, `ORDER · ${clip(input.username.toUpperCase(), 28)}`),
     h('div', { style: { position: 'absolute', left: 30, top: 60, fontSize: 14, color: COLOR.soft } }, input.subtitle),
     h('div', { style: { position: 'absolute', left: 30, top: 92, display: 'flex', gap: 12 } }, [
-      ...[['BID', `${input.totalBuys}`, '#22c55e'], ['ASK', `${input.totalSells}`, '#ef4444'], ['ITEM', `${input.itemCount}`, COLOR.cyan]].map(([l, v, c]) =>
+      ...[['BID', fmtCompact(input.totalBuys), '#22c55e'], ['ASK', fmtCompact(input.totalSells), '#ef4444'], ['ITEM', fmtCompact(input.itemCount), COLOR.cyan]].map(([l, v, c]) =>
         h('div', { style: { width: 120, height: 40, borderRadius: 8, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', padding: '0 12px', gap: 8 } }, [
           h('div', { style: { fontSize: 11, color: COLOR.muted } }, l),
           h('div', { style: { fontSize: 20, fontWeight: 700, color: c } }, v),
