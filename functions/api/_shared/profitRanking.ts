@@ -262,7 +262,6 @@ export async function buildEngineRanking(base: string, level: number): Promise<P
 export async function buildProfitRanking(
   base: string,
   userInput: string,
-  limit = 10,
   mode: ProfitMode = 'auto',
 ): Promise<ProfitReport | null> {
   const raw = userInput.trim();
@@ -325,62 +324,62 @@ export async function buildProfitRanking(
     rows.push({ ...r, profitPerDay: r.profitPerCompany * selectedCompanies });
   }
   rows.sort((a, b) => b.profitPerDay - a.profitPerDay);
-
-  const safeLimit = Math.max(1, Math.min(20, Math.trunc(limit) || 10));
-  const topRows = rows.slice(0, safeLimit);
+  const topRows = rows;
 
   // Suggestions: companies that should switch to best item within skill limit
   const best = topRows[0];
   const allSuggestions: SwitchSuggestion[] = [];
   if (best) {
-    const byDeltaAsc = [...companies].sort((a, b) => {
-      const da = best.profitPerCompany - (rows.find((r) => r.code === a.itemCode)?.profitPerCompany ?? 0);
-      const db = best.profitPerCompany - (rows.find((r) => r.code === b.itemCode)?.profitPerCompany ?? 0);
-      return db - da;
-    });
-    const canEnable = Math.max(0, companyLimit - activeCompanies);
-    let enabledCount = 0;
-    const activeSortedWorst = [...companies]
-      .filter((c) => !c.isDisabled)
-      .sort((a, b) => {
-        const pa = rows.find((r) => r.code === a.itemCode)?.profitPerCompany ?? 0;
-        const pb = rows.find((r) => r.code === b.itemCode)?.profitPerCompany ?? 0;
-        return pa - pb;
-      });
-    let swapIdx = 0;
-    for (const c of byDeltaAsc) {
+    const slots = Math.max(1, selectedCompanies);
+    const active = companies.filter((c) => !c.isDisabled);
+    const disabled = companies.filter((c) => c.isDisabled);
+
+    // Pilih company untuk isi slot: prioritaskan yang sudah produksi best, lalu active lain, lalu disabled.
+    const alreadyBest = active.filter((c) => c.itemCode === best.code);
+    const activeRest = active.filter((c) => c.itemCode !== best.code);
+    const chosen: CompanyProd[] = [];
+    for (const c of alreadyBest) { if (chosen.length < slots) chosen.push(c); }
+    for (const c of activeRest) { if (chosen.length < slots) chosen.push(c); }
+    for (const c of disabled) { if (chosen.length < slots) chosen.push(c); }
+
+    const chosenIds = new Set(chosen.map((c) => c.companyId));
+    const displacedActive = active.filter((c) => !chosenIds.has(c.companyId));
+
+    for (const c of chosen) {
+      if (c.itemCode === best.code) continue;
       const current = rows.find((r) => r.code === c.itemCode);
       const currentPerCompany = current?.profitPerCompany ?? 0;
       const delta = best.profitPerCompany - currentPerCompany;
       if (delta <= 0.01) continue;
-      if (c.itemCode === best.code) continue;
 
       if (c.isDisabled) {
-        if (enabledCount < canEnable) {
-          allSuggestions.push({ fromCode: c.itemCode, fromName: profitItemName(c.itemCode), toCode: best.code, toName: best.name, deltaPerDay: delta, disabled: true, companyId: c.companyId });
-          enabledCount++;
-        } else {
-          // Limit skill penuh: sarankan swap dengan active terburuk
-          const worst = activeSortedWorst[swapIdx];
-          if (worst && worst.itemCode !== best.code) {
-            const worstProfit = rows.find((r) => r.code === worst.itemCode)?.profitPerCompany ?? 0;
-            const swapDelta = best.profitPerCompany - worstProfit;
-            if (swapDelta > 0.01) {
-              allSuggestions.push({
-                fromCode: worst.itemCode,
-                fromName: `${profitItemName(worst.itemCode)} (disable) / ${profitItemName(c.itemCode)} (enable)`,
-                toCode: best.code,
-                toName: best.name,
-                deltaPerDay: swapDelta,
-                disabled: true,
-                companyId: worst.companyId,
-              });
-              swapIdx++;
-            }
-          }
-        }
+        const displaced = displacedActive.shift();
+        const fromCode = displaced ? displaced.itemCode : c.itemCode;
+        const fromName = displaced
+          ? `disable ${profitItemName(displaced.itemCode)} / enable ${profitItemName(c.itemCode)}`
+          : profitItemName(c.itemCode);
+        const displacedProfit = displaced ? (rows.find((r) => r.code === displaced.itemCode)?.profitPerCompany ?? 0) : currentPerCompany;
+        const swapDelta = best.profitPerCompany - displacedProfit;
+        if (swapDelta <= 0.01) continue;
+        allSuggestions.push({
+          fromCode,
+          fromName,
+          toCode: best.code,
+          toName: best.name,
+          deltaPerDay: swapDelta,
+          disabled: true,
+          companyId: c.companyId,
+        });
       } else {
-        allSuggestions.push({ fromCode: c.itemCode, fromName: profitItemName(c.itemCode), toCode: best.code, toName: best.name, deltaPerDay: delta, disabled: false, companyId: c.companyId });
+        allSuggestions.push({
+          fromCode: c.itemCode,
+          fromName: profitItemName(c.itemCode),
+          toCode: best.code,
+          toName: best.name,
+          deltaPerDay: delta,
+          disabled: false,
+          companyId: c.companyId,
+        });
       }
     }
   }
@@ -389,7 +388,7 @@ export async function buildProfitRanking(
   const switchCostGold = switchCostConcrete * concretePrice;
   const totalDelta = allSuggestions.reduce((s, x) => s + x.deltaPerDay, 0);
   const paybackDays = totalDelta > 0 ? switchCostGold / totalDelta : null;
-  const suggestions = allSuggestions.slice(0, 5);
+  const suggestions = allSuggestions;
 
   const ppPerDay = avgPP * selectedCompanies;
   const wagesPerDay = avgWages * selectedCompanies;

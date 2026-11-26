@@ -9,6 +9,8 @@ export interface TurnoverUser {
   source?: 'mu' | 'country' | 'personal';
   country?: string;
   mu?: string;
+  sourceName?: string;
+  sourceAvatarUrl?: string;
   quantity: number;
   money: number;
   txCount: number;
@@ -79,6 +81,7 @@ interface UserAgg {
   muMoney: number;
   countryMoney: number;
   countryId: string;
+  muId: string;
 }
 
 const MAX_RECENT = 20;
@@ -109,14 +112,16 @@ function pushAgg(
   muMoney = 0,
   countryMoney = 0,
   countryId = '',
+  muId = '',
 ): void {
-  const entry = map.get(userId) || { quantity: 0, money: 0, txCount: 0, muMoney: 0, countryMoney: 0, countryId: '' };
+  const entry = map.get(userId) || { quantity: 0, money: 0, txCount: 0, muMoney: 0, countryMoney: 0, countryId: '', muId: '' };
   entry.quantity += quantity;
   entry.money += money;
   entry.txCount += 1;
   entry.muMoney += muMoney;
   entry.countryMoney += countryMoney;
   if (countryId) entry.countryId = countryId;
+  if (muId) entry.muId = muId;
   map.set(userId, entry);
 }
 
@@ -131,7 +136,7 @@ function rankUsers(map: Map<string, UserAgg>, sort: 'quantity' | 'money'): Turno
         avatarUrl: '',
         source,
         country: source === 'country' ? agg.countryId : '',
-        mu: source === 'mu' ? '(mu)' : '',
+        mu: source === 'mu' ? (agg.muId || 'MU') : '',
         quantity: agg.quantity,
         money: agg.money,
         txCount: agg.txCount,
@@ -372,8 +377,8 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
     const bCountry = String(tx?.buyerCountryId || '');
     const sMu = String(tx?.sellerMuId || '');
     const sCountry = String(tx?.sellerCountryId || '');
-    if (buyerId) pushAgg(buyerAgg, buyerId, money, quantity, bMu ? money : 0, !bMu && bCountry ? money : 0, !bMu ? bCountry : '');
-    if (sellerId) pushAgg(sellerAgg, sellerId, money, quantity, sMu ? money : 0, !sMu && sCountry ? money : 0, !sMu ? sCountry : '');
+    if (buyerId) pushAgg(buyerAgg, buyerId, money, quantity, bMu ? money : 0, !bMu && bCountry ? money : 0, !bMu ? bCountry : '', bMu);
+    if (sellerId) pushAgg(sellerAgg, sellerId, money, quantity, sMu ? money : 0, !sMu && sCountry ? money : 0, !sMu ? sCountry : '', sMu);
 
     // Bucket berjalan (latestDbBucket) di-seed dari DB: reset sekali lalu isi ulang dari live.
     if (bucket === latestDbBucket && dbBuckets.has(bucket) && !latestBucketReset) {
@@ -542,7 +547,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
           const sQty = toNum(row?.sell_quantity);
           const sTx = Math.round(toNum(row?.sell_tx_count));
           if (bMoney > 0 || bQty > 0 || bTx > 0) {
-            const e = dbBuy.get(uid) || { quantity: 0, money: 0, txCount: 0, muMoney: 0, countryMoney: 0, countryId: '' };
+            const e = dbBuy.get(uid) || { quantity: 0, money: 0, txCount: 0, muMoney: 0, countryMoney: 0, countryId: '', muId: '' };
             e.quantity += bQty; e.money += bMoney; e.txCount += bTx;
             e.muMoney += toNum(row?.buy_mu_money);
             e.countryMoney += toNum(row?.buy_country_money);
@@ -550,7 +555,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
             dbBuy.set(uid, e);
           }
           if (sMoney > 0 || sQty > 0 || sTx > 0) {
-            const e = dbSell.get(uid) || { quantity: 0, money: 0, txCount: 0, muMoney: 0, countryMoney: 0, countryId: '' };
+            const e = dbSell.get(uid) || { quantity: 0, money: 0, txCount: 0, muMoney: 0, countryMoney: 0, countryId: '', muId: '' };
             e.quantity += sQty; e.money += sMoney; e.txCount += sTx;
             e.muMoney += toNum(row?.sell_mu_money);
             e.countryMoney += toNum(row?.sell_country_money);
@@ -572,8 +577,8 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
           const bCountry = String(tx?.buyerCountryId || '');
           const sMu = String(tx?.sellerMuId || '');
           const sCountry = String(tx?.sellerCountryId || '');
-          if (buyerId) pushAgg(dbBuy, buyerId, money, quantity, bMu ? money : 0, !bMu && bCountry ? money : 0, !bMu ? bCountry : '');
-          if (sellerId) pushAgg(dbSell, sellerId, money, quantity, sMu ? money : 0, !sMu && sCountry ? money : 0, !sMu ? sCountry : '');
+          if (buyerId) pushAgg(dbBuy, buyerId, money, quantity, bMu ? money : 0, !bMu && bCountry ? money : 0, !bMu ? bCountry : '', bMu);
+          if (sellerId) pushAgg(dbSell, sellerId, money, quantity, sMu ? money : 0, !sMu && sCountry ? money : 0, !sMu ? sCountry : '', sMu);
         }
         topBuyers = rankUsers(dbBuy, 'quantity');
         topSellers = rankUsers(dbSell, 'money');
@@ -628,12 +633,50 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   }
   const countryLabel = (id: string) => countryNames.get(id) || id.slice(0, 8);
 
-  const withUser = (user: TurnoverUser): TurnoverUser => ({
-    ...user,
-    username: nameOf(user.userId),
-    avatarUrl: avatarOf(user.userId),
-    country: user.source === 'country' && user.country ? countryLabel(user.country) : '',
-  });
+  const muIds = new Set<string>();
+  for (const u of [...topBuyers, ...topSellers]) {
+    if (u.source === 'mu' && u.mu && u.mu !== 'MU') muIds.add(u.mu);
+  }
+  for (const tx of recentRaw) {
+    const bMu = String(tx?.buyerMuId || '');
+    const sMu = String(tx?.sellerMuId || '');
+    if (bMu) muIds.add(bMu);
+    if (sMu) muIds.add(sMu);
+  }
+  const muNames = new Map<string, string>();
+  const muAvatars = new Map<string, string>();
+  if (muIds.size > 0) {
+    try {
+      const calls = [...muIds].map((muId) => ({ procedure: 'mu.getById', input: { muId } }));
+      const results = await batchApi2(calls, options.key ?? null, timeoutMs);
+      [...muIds].forEach((muId, i) => {
+        const data = results[i]?.result?.data;
+        if (!data) return;
+        const name = String(data?.name || muId.slice(0, 8));
+        muNames.set(muId, name);
+        const av = String(data?.avatarUrl || '');
+        if (av) muAvatars.set(muId, av);
+      });
+    } catch (err) {
+      console.error('[item_turnover] gagal resolve MU:', err);
+    }
+  }
+  const muLabel = (id: string) => muNames.get(id) || (id.length === 24 ? id.slice(0, 8) : id || 'MU');
+
+  const withUser = (user: TurnoverUser): TurnoverUser => {
+    const country = user.source === 'country' && user.country ? countryLabel(user.country) : '';
+    const mu = user.source === 'mu' && user.mu ? muLabel(user.mu) : '';
+    const muId = user.source === 'mu' ? user.mu : '';
+    return {
+      ...user,
+      username: nameOf(user.userId),
+      avatarUrl: avatarOf(user.userId),
+      country,
+      mu,
+      sourceName: user.source === 'country' ? country : user.source === 'mu' ? mu : nameOf(user.userId),
+      sourceAvatarUrl: user.source === 'mu' ? (muAvatars.get(String(muId || '')) || '') : '',
+    };
+  };
 
   const recent: TurnoverTrade[] = recentRaw.map((tx) => {
     const buyerId = String(tx?.buyerId || '');

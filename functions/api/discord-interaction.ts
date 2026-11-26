@@ -70,6 +70,7 @@ import { REMOVED_ITEM_CODES } from './_shared/candles';
 import { getMilitaryRankByLevel } from '../../src/data/combatConfig';
 import { renderProfileCard } from './_shared/profileCard';
 import { renderDiscordCard, type DiscordCardData } from './_shared/discordCards/render';
+import { renderTurnoverCard } from './_shared/discordCards/turnoverCard';
 import { txCardData } from './_shared/discordCards/txCard';
 import {
   marketItemCardData,
@@ -233,10 +234,10 @@ async function attachCard(
   appId: string,
   token: string,
   payload: any,
-  card: DiscordCardData,
+  card: DiscordCardData | Uint8Array,
 ): Promise<void> {
   try {
-    const bytes = await renderDiscordCard(card, COMPANION_BASE);
+    const bytes = card instanceof Uint8Array ? card : await renderDiscordCard(card, COMPANION_BASE);
     const firstEmbed = Array.isArray(payload?.embeds) ? payload.embeds[0] : null;
     if (firstEmbed) firstEmbed.image = { url: 'attachment://profile-card.png' };
     const result = await editFollowupWithAttachment(appId, token, payload, bytes);
@@ -990,13 +991,10 @@ async function handleProfit(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    const limitValue = (interaction?.data?.options ?? []).find((o: any) => o.name === 'limit')?.value;
-    const rawLimit = Number(limitValue ?? 10);
-    const limit = [5, 10, 20].includes(rawLimit) ? rawLimit : 10;
     const rawMode = String(getOption(interaction, 'mode') || 'auto').toLowerCase();
     const mode = (['auto', 'buy', 'internal'].includes(rawMode) ? rawMode : 'auto') as 'auto' | 'buy' | 'internal';
 
-    const report = await buildProfitRanking(COMPANION_BASE, rawUser, limit, mode);
+    const report = await buildProfitRanking(COMPANION_BASE, rawUser, mode);
     if (!report) {
       await editFollowup(appId, token, {
         content: `User \`${clip(rawUser, 80)}\` tidak ditemukan atau tidak punya company aktif.`,
@@ -1022,10 +1020,10 @@ async function handleProfit(interaction: any, env: Env): Promise<void> {
 
     if (report.suggestions.length > 0) {
       lines.push('');
-      lines.push('Saran pabrik:');
-      for (const s of report.suggestions.slice(0, 5)) {
-        const status = s.disabled ? 'Enable' : 'Ganti';
-        lines.push(`- ${status}: ${s.fromName} -> ${s.toName} · +${s.deltaPerDay.toFixed(2)} G/hari/company`);
+      lines.push(`Saran pabrik (${report.selectedCompanies} slot):`);
+      for (const s of report.suggestions) {
+        const status = s.disabled && s.fromName.startsWith('disable ') ? 'Swap' : s.disabled ? 'Enable' : 'Ganti';
+        lines.push(`- ${status}: ${s.fromName} -> ${s.toName} · +${s.deltaPerDay.toFixed(2)} G/hari`);
       }
     }
 
@@ -2017,18 +2015,27 @@ async function handleTurnover(interaction: any, env: Env): Promise<void> {
 
     await editFollowup(appId, token, { embeds: [embed] });
     const topBuyer = data.topBuyers?.[0];
-    const topSeller = data.topSellers?.[0];
-    await attachCard(appId, token, { embeds: [embed] }, {
-      title: `${match.name.toUpperCase()} · TURNOVER`,
-      subtitle: `${match.code} · WINDOW ${data.windowHours ?? 24}H`,
-      status: { text: data.partial ? 'DATA PARCIAL' : 'DATA LENGKAP', color: COLOR.cyan },
-      sections: [
-        { label: 'VOLUME', value: money(totals.money), sub: `${compactId(totals.quantity)} item` },
-        { label: 'TRANSAKSI', value: nl(totals.txCount), sub: 'dalam window' },
-        { label: 'AVG PRICE', value: money(totals.avgPrice), sub: `${compactId(totals.uniqueBuyers)} buyer / ${compactId(totals.uniqueSellers)} seller`, valueFontSize: 24 },
-        { label: 'TOP AKUN', value: topBuyer?.username || topSeller?.username || '—', sub: topBuyer ? `buyer ${compactId(topBuyer.money)} G` : topSeller ? `seller ${compactId(topSeller.money)} G` : '—', valueFontSize: 20 },
-      ],
-    });
+    try {
+      const turnoverBytes = await renderTurnoverCard({
+        itemName: match.name,
+        itemCode: match.code,
+        windowHours: data.windowHours ?? 24,
+        totals: {
+          money: totals.money || 0,
+          quantity: totals.quantity || 0,
+          txCount: totals.txCount || 0,
+          avgPrice: totals.avgPrice || 0,
+          uniqueBuyers: totals.uniqueBuyers || 0,
+          uniqueSellers: totals.uniqueSellers || 0,
+        },
+        topBuyers: (data.topBuyers || []).slice(0, 10),
+        topSellers: (data.topSellers || []).slice(0, 10),
+        partial: !!data.partial,
+      }, COMPANION_BASE);
+      await attachCard(appId, token, { embeds: [embed] }, turnoverBytes);
+    } catch (cardErr) {
+      console.log(`[DISCORD] turnover card error: ${(cardErr as any)?.message || cardErr}`);
+    }
   } catch (e: any) {
     console.log(`[DISCORD] handleTurnover error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil turnover item.' });
@@ -2076,7 +2083,7 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
           name: 'Strategi',
           value: [
             '`/optimize <user>` — optimasi pabrik & rencana mutasi karyawan.',
-            '`/profit <user> [limit] [mode]` — top profit per item, sadar limit company skill. mode: auto/buy/internal.',
+            '`/profit <user> [mode]` — top profit semua item, sadar limit company skill. mode: auto/buy/internal.',
             '`/ae level:6` — ranking 20 item dari engine AE level 1-7 (tanpa user, tanpa upah).',
             '`/combat user:... rate:0` — build Soldier dari /tools/optimizer. rate 0 = auto + semua kandidat + Prev/Next; rate >0 = satu build netCost terbaik.',
             '`/run username:... bonus:... food:...` — damage live dan total 8 jam dari skill + gear. Contoh: `/run username:zxz bonus:74.21 food:cookedFish`.',

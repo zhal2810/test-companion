@@ -247,30 +247,42 @@ function buildCardNode(data: DiscordCardData, template: string): SatoriNode {
   return h('div', { style: ROOT_STYLE }, children);
 }
 
-/** Render PNG 1000x563. Melempar error kalau font/WASM/template gagal. */
-export async function renderDiscordCard(
-  data: DiscordCardData,
+export async function renderSatoriPng(
+  node: SatoriNode,
   assetBase: string,
+  width = CARD_WIDTH,
+  height = CARD_HEIGHT,
+  background = COLOR.bgEnd,
 ): Promise<Uint8Array> {
   await ensureWasm();
-
   const base = assetBase.replace(/\/$/, '');
-  const [font, templateBytes] = await Promise.all([
-    loadAsset(`${base}/assets/special-elite-latin-400-normal.woff`, 'font/woff'),
-    loadAsset(`${base}/assets/discord-card-default.png`, 'image/png'),
-  ]);
-
-  const svg = await satori(buildCardNode(data, dataUrl('image/png', new Uint8Array(templateBytes))) as any, {
-    width: CARD_WIDTH,
-    height: CARD_HEIGHT,
+  const font = await loadAsset(`${base}/assets/special-elite-latin-400-normal.woff`, 'font/woff');
+  const svg = await satori(node as any, {
+    width,
+    height,
     fonts: [
       { name: FONT_NAME, data: font, weight: 400, style: 'normal' },
       { name: FONT_NAME, data: font, weight: 700, style: 'normal' },
     ],
   });
-
   return new Resvg(svg, {
     font: { loadSystemFonts: false },
-    background: COLOR.bgEnd,
+    background,
   }).render().asPng();
+}
+
+/** Render PNG 1000x563. Melempar error kalau font/WASM/template gagal. */
+export async function renderDiscordCard(
+  data: DiscordCardData,
+  assetBase: string,
+): Promise<Uint8Array> {
+  const base = assetBase.replace(/\/$/, '');
+  const templateBytes = await loadAsset(`${base}/assets/discord-card-default.png`, 'image/png');
+  return renderSatoriPng(
+    buildCardNode(data, dataUrl('image/png', new Uint8Array(templateBytes))),
+    assetBase,
+    CARD_WIDTH,
+    CARD_HEIGHT,
+    COLOR.bgEnd,
+  );
 }

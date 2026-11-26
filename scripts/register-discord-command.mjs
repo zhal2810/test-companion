@@ -123,17 +123,6 @@ const commands = [
         required: true,
       },
       {
-        type: 4, // INTEGER
-        name: 'limit',
-        description: 'Jumlah item: 5 / 10 / 20 (default 10)',
-        required: false,
-        choices: [
-          { name: '5', value: 5 },
-          { name: '10', value: 10 },
-          { name: '20', value: 20 },
-        ],
-      },
-      {
         type: 3, // STRING
         name: 'mode',
         description: 'Mode kalkulasi: auto (default), buy, internal',
