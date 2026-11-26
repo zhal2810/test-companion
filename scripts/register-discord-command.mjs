@@ -114,7 +114,7 @@ const commands = [
   },
   {
     name: 'profit',
-    description: 'Item paling profitable kalau PP kamu dipindah (profit/hari)',
+    description: 'Item paling profit per company, sadar limit skill & internal supply',
     options: [
       {
         type: 3, // STRING
@@ -131,6 +131,17 @@ const commands = [
           { name: '5', value: 5 },
           { name: '10', value: 10 },
           { name: '20', value: 20 },
+        ],
+      },
+      {
+        type: 3, // STRING
+        name: 'mode',
+        description: 'Mode kalkulasi: auto (default), buy, internal',
+        required: false,
+        choices: [
+          { name: 'auto', value: 'auto' },
+          { name: 'buy', value: 'buy' },
+          { name: 'internal', value: 'internal' },
         ],
       },
     ],

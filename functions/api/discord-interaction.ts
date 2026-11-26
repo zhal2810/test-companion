@@ -46,6 +46,7 @@ import {
   buildProfitRanking,
   clip,
   profitFooter,
+  profitItemName,
   profitTable,
 } from './_shared/profitRanking';
 import {
@@ -989,14 +990,13 @@ async function handleProfit(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    // getOption() hanya menerima value string; opsi INTEGER Discord bertipe number.
-    const limitValue = (interaction?.data?.options ?? []).find(
-      (o: any) => o.name === 'limit',
-    )?.value;
+    const limitValue = (interaction?.data?.options ?? []).find((o: any) => o.name === 'limit')?.value;
     const rawLimit = Number(limitValue ?? 10);
     const limit = [5, 10, 20].includes(rawLimit) ? rawLimit : 10;
+    const rawMode = String(getOption(interaction, 'mode') || 'auto').toLowerCase();
+    const mode = (['auto', 'buy', 'internal'].includes(rawMode) ? rawMode : 'auto') as 'auto' | 'buy' | 'internal';
 
-    const report = await buildProfitRanking(COMPANION_BASE, rawUser, limit);
+    const report = await buildProfitRanking(COMPANION_BASE, rawUser, limit, mode);
     if (!report) {
       await editFollowup(appId, token, {
         content: `User \`${clip(rawUser, 80)}\` tidak ditemukan atau tidak punya company aktif.`,
@@ -1005,10 +1005,42 @@ async function handleProfit(interaction: any, env: Env): Promise<void> {
     }
 
     const table = profitTable(report);
+    const lines: string[] = [];
+    lines.push(`Company: **${report.selectedCompanies}/${report.totalCompanies}**${report.companyLimit > 0 ? ` (limit skill ${report.companyLimit})` : ''}`);
+    lines.push(`Mode: **${report.mode}** · PP ${Math.round(report.ppPerDay)}/hari · upah ${report.wagesPerDay.toFixed(2)} G/hari`);
+    lines.push('');
+    lines.push(`Top profit jika ${report.selectedCompanies} company diganti:`);
+    lines.push('```');
+    lines.push(clip(table, 1800));
+    lines.push('```');
+
+    const best = report.rows[0];
+    if (best?.mode === 'internal' && best.internalSplit) {
+      const s = best.internalSplit;
+      lines.push(`Internal supply terbaik: **${best.name}** — ${s.targetCompanies.toFixed(0)}% PP ${profitItemName(s.targetCode)}, ${s.inputCompanies.toFixed(0)}% PP ${profitItemName(s.inputCode)}`);
+    }
+
+    if (report.suggestions.length > 0) {
+      lines.push('');
+      lines.push('Saran pabrik:');
+      for (const s of report.suggestions.slice(0, 5)) {
+        const status = s.disabled ? 'Enable' : 'Ganti';
+        lines.push(`- ${status}: ${s.fromName} -> ${s.toName} · +${s.deltaPerDay.toFixed(2)} G/hari/company`);
+      }
+    }
+
+    lines.push('');
+    if (report.switchCount > 0) {
+      lines.push(`Ganti prod: ${report.switchCount} pabrik × 5 concrete = ${report.switchCostConcrete} concrete (~${report.switchCostGold.toFixed(2)} G)`);
+      lines.push(`Payback: ${report.paybackDays !== null ? `${report.paybackDays.toFixed(2)} hari` : '—'}`);
+    } else {
+      lines.push('Ganti prod: tidak ada saran ganti (sudah optimal/limit).');
+    }
+
     const embed = {
       color: 0x22c55e,
       title: clip(`Profit/Hari — ${report.username}`, 256),
-      description: `\`\`\`\n${clip(table, 4080)}\n\`\`\``,
+      description: clip(lines.join('\n'), 4096),
       footer: { text: clip(profitFooter(report), 2048) },
     };
     await editFollowup(appId, token, { embeds: [embed] });
@@ -2044,7 +2076,7 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
           name: 'Strategi',
           value: [
             '`/optimize <user>` — optimasi pabrik & rencana mutasi karyawan.',
-            '`/profit <user> [limit]` — item paling profit kalau PP kamu dipindah. limit: 5/10/20.',
+            '`/profit <user> [limit] [mode]` — top profit per item, sadar limit company skill. mode: auto/buy/internal.',
             '`/ae level:6` — ranking 20 item dari engine AE level 1-7 (tanpa user, tanpa upah).',
             '`/combat user:... rate:0` — build Soldier dari /tools/optimizer. rate 0 = auto + semua kandidat + Prev/Next; rate >0 = satu build netCost terbaik.',
             '`/run username:... bonus:... food:...` — damage live dan total 8 jam dari skill + gear. Contoh: `/run username:zxz bonus:74.21 food:cookedFish`.',
@@ -2056,12 +2088,12 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
           value: [
             'Item bisa ditulis pakai kode atau nama. Autocomplete tersedia.',
             'Contoh: `/turnover ammo`, `/market steel`, `/activity 7d`.',
-            `Web: ${COMPANION_BASE}/bursa/item`,
+            
           ].join('\n'),
           inline: false,
         },
       ],
-      footer: { text: 'Sumber data: companion · update otomatis tiap 5 menit' },
+      footer: { text: 'Sumber data: Trusme Bruh 😊' },
     };
 
     await editFollowup(appId, token, { embeds: [embed] });
