@@ -9,6 +9,7 @@ export interface TurnoverCardUser {
   avatarUrl?: string;
   source?: 'mu' | 'country' | 'personal';
   country?: string;
+  countryCode?: string;
   mu?: string;
   sourceName?: string;
   sourceAvatarUrl?: string;
@@ -32,6 +33,8 @@ export interface TurnoverCardData {
   topBuyers: TurnoverCardUser[];
   topSellers: TurnoverCardUser[];
   partial?: boolean;
+  title?: string;
+  subtitle?: string;
 }
 
 const W = 1000;
@@ -64,14 +67,36 @@ function statBox(label: string, value: string, sub: string, x: number): SatoriNo
   ]);
 }
 
+function flagUrl(code?: string): string | null {
+  const c = String(code || '').trim().toLowerCase();
+  if (!/^[a-z]{2}$/.test(c)) return null;
+  const iso = c === 'uk' ? 'gb' : c;
+  return `https://flagcdn.com/w40/${iso}.png`;
+}
+
 async function rowNode(u: TurnoverCardUser, i: number, x: number, y: number, accent: string): Promise<SatoriNode> {
-  const avatar = u.sourceAvatarUrl ? await avatarDataUrl(u.sourceAvatarUrl) : await avatarDataUrl(u.avatarUrl);
-  const name = clip(u.username || 'Unknown', 14);
-  const src = u.source === 'country' ? clip(u.sourceName || u.country || 'Country', 10)
-    : u.source === 'mu' ? clip(u.sourceName || u.mu || 'MU', 10)
-    : 'Pribadi';
-  const avatarEl = avatar
-    ? h('img', { src: avatar, style: { width: 22, height: 22, borderRadius: 6, objectFit: 'cover' } })
+  const userAvatar = await avatarDataUrl(u.avatarUrl);
+  const name = clip(u.username || 'Unknown', 13);
+
+  let ownerLabel = 'Pribadi';
+  let ownerIcon: SatoriNode | null = null;
+  if (u.source === 'mu') {
+    ownerLabel = clip(u.sourceName || u.mu || 'MU', 11);
+    const muAv = await avatarDataUrl(u.sourceAvatarUrl);
+    ownerIcon = muAv
+      ? h('img', { src: muAv, style: { width: 18, height: 18, borderRadius: 4, objectFit: 'cover' } })
+      : h('div', { style: { width: 18, height: 18, borderRadius: 4, background: 'rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9, color: COLOR.soft } }, 'M');
+  } else if (u.source === 'country') {
+    ownerLabel = clip(u.sourceName || u.country || 'Country', 11);
+    const fUrl = flagUrl(u.countryCode);
+    const fData = fUrl ? await avatarDataUrl(fUrl) : null;
+    ownerIcon = fData
+      ? h('img', { src: fData, style: { width: 20, height: 14, borderRadius: 2, objectFit: 'cover' } })
+      : h('div', { style: { width: 20, height: 14, borderRadius: 2, background: 'rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 8, color: COLOR.soft } }, (u.countryCode || '?').slice(0, 2));
+  }
+
+  const avatarEl = userAvatar
+    ? h('img', { src: userAvatar, style: { width: 22, height: 22, borderRadius: 6, objectFit: 'cover' } })
     : h('div', {
         style: {
           width: 22, height: 22, borderRadius: 6, background: 'rgba(255,255,255,0.08)',
@@ -88,11 +113,14 @@ async function rowNode(u: TurnoverCardUser, i: number, x: number, y: number, acc
   }, [
     h('div', { style: { width: 22, color: COLOR.muted, fontSize: 11 } }, String(i + 1)),
     h('div', { style: { width: 28, display: 'flex', justifyContent: 'center' } }, avatarEl),
-    h('div', { style: { width: 120, color: COLOR.white, whiteSpace: 'nowrap' } }, name),
-    h('div', { style: { width: 72, color: COLOR.soft, fontSize: 11, whiteSpace: 'nowrap' } }, src),
-    h('div', { style: { width: 78, color: accent, fontWeight: 700, textAlign: 'right' } }, `${fmtMoney(u.money)} G`),
-    h('div', { style: { width: 72, color: COLOR.soft, textAlign: 'right' } }, fmtNum(u.quantity)),
-    h('div', { style: { width: 48, color: COLOR.muted, textAlign: 'right' } }, `${u.txCount}tx`),
+    h('div', { style: { width: 108, color: COLOR.white, whiteSpace: 'nowrap' } }, name),
+    h('div', { style: { width: 100, display: 'flex', alignItems: 'center', gap: 4, color: COLOR.soft, fontSize: 11, whiteSpace: 'nowrap' } }, [
+      ...(ownerIcon ? [ownerIcon] : []),
+      h('span', { style: { whiteSpace: 'nowrap' } }, ownerLabel),
+    ]),
+    h('div', { style: { width: 74, color: accent, fontWeight: 700, textAlign: 'right' } }, `${fmtMoney(u.money)} G`),
+    h('div', { style: { width: 68, color: COLOR.soft, textAlign: 'right' } }, fmtNum(u.quantity)),
+    h('div', { style: { width: 44, color: COLOR.muted, textAlign: 'right' } }, `${u.txCount}tx`),
   ]);
 }
 
@@ -104,8 +132,8 @@ export async function renderTurnoverCard(data: TurnoverCardData, assetBase: stri
 
   const children: SatoriNode[] = [
     h('div', { style: { position: 'absolute', left: 0, top: 0, width: W, height: 4, background: `linear-gradient(90deg, ${COLOR.cyan}, ${COLOR.pink})` } }),
-    h('div', { style: { position: 'absolute', left: 30, top: 24, fontSize: 34, fontWeight: 700, color: COLOR.white } }, `${data.itemName.toUpperCase()} · TURNOVER`),
-    h('div', { style: { position: 'absolute', left: 30, top: 62, fontSize: 14, color: COLOR.soft } }, `${data.itemCode} · ${data.windowHours}h · ${data.partial ? 'partial' : 'lengkap'}`),
+    h('div', { style: { position: 'absolute', left: 30, top: 24, fontSize: 34, fontWeight: 700, color: COLOR.white } }, data.title || `${data.itemName.toUpperCase()} · TURNOVER`),
+    h('div', { style: { position: 'absolute', left: 30, top: 62, fontSize: 14, color: COLOR.soft } }, data.subtitle || `${data.itemCode} · ${data.windowHours}h · ${data.partial ? 'partial' : 'lengkap'}`),
 
     statBox('VOLUME', `${fmtMoney(data.totals.money)} G`, `${fmtNum(data.totals.quantity)} item`, 30),
     statBox('TRANSAKSI', fmtNum(data.totals.txCount), `${data.windowHours} jam`, 190),
@@ -123,11 +151,11 @@ export async function renderTurnoverCard(data: TurnoverCardData, assetBase: stri
   }, [
     h('div', { style: { width: 22 } }, '#'),
     h('div', { style: { width: 28 } }, ''),
-    h('div', { style: { width: 120 } }, 'USER'),
-    h('div', { style: { width: 72 } }, 'SOURCE'),
-    h('div', { style: { width: 78, textAlign: 'right' } }, 'GOLD'),
-    h('div', { style: { width: 72, textAlign: 'right' } }, 'QTY'),
-    h('div', { style: { width: 48, textAlign: 'right' } }, 'TX'),
+    h('div', { style: { width: 108 } }, 'USER'),
+    h('div', { style: { width: 100 } }, 'MILIK'),
+    h('div', { style: { width: 74, textAlign: 'right' } }, 'GOLD'),
+    h('div', { style: { width: 68, textAlign: 'right' } }, 'QTY'),
+    h('div', { style: { width: 44, textAlign: 'right' } }, 'TX'),
   ]);
   children.push(colHead(30), colHead(510));
 

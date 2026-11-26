@@ -550,6 +550,7 @@ async function handleMarket(interaction: any, env: Env): Promise<void> {
 
   try {
     const raw = (getOption(interaction, 'item') || '').trim();
+    await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik ${raw ? ` **${raw}**` : ''}...` });
     const items = await fetchMarketItems();
     if (items.length === 0) {
       await editFollowup(appId, token, { content: 'Data market tidak tersedia.' });
@@ -585,10 +586,15 @@ async function handleMarket(interaction: any, env: Env): Promise<void> {
           { name: 'Top Ask', value: row.topAsk ? `${fmtPrice(row.topAsk)} G` : '—', inline: true },
           { name: 'Kedalaman Book', value: `${fmtPrice(row.depthValue)} G`, inline: true },
         ],
-        footer: { text: 'Sumber: market-overview · diurutkan volume 24h' },
+        footer: { text: 'Sumber: Trust Me bruh · diurutkan volume 24h' },
       };
-      await editFollowup(appId, token, { embeds: [embed] });
-      await attachCard(appId, token, { embeds: [embed] }, marketItemCardData(row));
+      try {
+        const bytes = await renderDiscordCard(marketItemCardData(row), COMPANION_BASE);
+        await attachCard(appId, token, { embeds: [{ color: 0x38bdf8, title: embed.title, url: embed.url, footer: embed.footer }], content: '' }, bytes);
+      } catch (cardErr) {
+        console.log(`[DISCORD] market card error: ${(cardErr as any)?.message || cardErr}`);
+        await editFollowup(appId, token, { embeds: [embed], content: '' });
+      }
       return;
     }
 
@@ -599,8 +605,13 @@ async function handleMarket(interaction: any, env: Env): Promise<void> {
       description: marketTable(rows),
       footer: { text: `${rows.length} item · Lik = likuiditas % · Sprd = spread ask-bid (G)` },
     };
-    await editFollowup(appId, token, { embeds: [embed] });
-    await attachCard(appId, token, { embeds: [embed] }, marketOverviewCardData(rows));
+    try {
+      const bytes = await renderDiscordCard(marketOverviewCardData(rows), COMPANION_BASE);
+      await attachCard(appId, token, { embeds: [{ color: 0x38bdf8, title: embed.title, url: embed.url, footer: embed.footer }], content: '' }, bytes);
+    } catch (cardErr) {
+      console.log(`[DISCORD] market overview card error: ${(cardErr as any)?.message || cardErr}`);
+      await editFollowup(appId, token, { embeds: [embed], content: '' });
+    }
   } catch (e: any) {
     console.log(`[DISCORD] handleMarket error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil data market.' });
@@ -742,6 +753,7 @@ async function handleActivity(interaction: any, env: Env): Promise<void> {
   try {
     const raw = getOption(interaction, 'range');
     const range: '24h' | '7d' = raw === '7d' ? '7d' : '24h';
+    await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik **${range}**...` });
     const data = await fetchMarketActivity(range);
     if (!data || (data.topBuyers.length === 0 && data.topSellers.length === 0)) {
       await editFollowup(appId, token, { content: 'Belum ada data aktivitas pasar.' });
@@ -752,7 +764,7 @@ async function handleActivity(interaction: any, env: Env): Promise<void> {
     const ms = data.lastUpdated ? Date.parse(data.lastUpdated) : NaN;
     const validTs = Number.isFinite(ms);
 
-    const embed: any = {
+    const fullEmbed: any = {
       color: 0x38bdf8,
       title: `Aktivitas Pasar · ${label}`,
       url: `${COMPANION_BASE}/bursa/activity`,
@@ -765,22 +777,39 @@ async function handleActivity(interaction: any, env: Env): Promise<void> {
       ],
       footer: { text: validTs ? `Data ${label} terakhir` : activityFooter(data.lastUpdated) },
     };
-    if (validTs) embed.timestamp = new Date(ms).toISOString();
+    if (validTs) fullEmbed.timestamp = new Date(ms).toISOString();
 
-    await editFollowup(appId, token, { embeds: [embed] });
-    const topBuyer = data.topBuyers[0];
-    const topSeller = data.topSellers[0];
-    await attachCard(appId, token, { embeds: [embed] }, {
-      title: 'AKTIVITAS PASAR',
-      subtitle: `${label.toUpperCase()} · ${nl(data.totals.txCount)} TRANSAKSI`,
-      status: { text: 'TOP AKUN', color: COLOR.cyan },
-      sections: [
-        { label: 'VOLUME', value: `${compactId(data.totals.money)} G`, sub: `${compactId(data.totals.quantity)} item` },
-        { label: 'PELAKU', value: `${compactId(data.totals.uniqueBuyers)} / ${compactId(data.totals.uniqueSellers)}`, sub: 'buyer / seller', valueFontSize: 22 },
-        { label: 'TOP BUYER', value: topBuyer?.username || '—', sub: topBuyer ? `${compactId(topBuyer.money)} G` : '—', valueFontSize: 22 },
-        { label: 'TOP SELLER', value: topSeller?.username || '—', sub: topSeller ? `${compactId(topSeller.money)} G` : '—', valueFontSize: 22 },
-      ],
-    });
+    try {
+      const bytes = await renderTurnoverCard({
+        itemName: 'Market',
+        itemCode: `ACTIVITY ${range.toUpperCase()}`,
+        windowHours: range === '24h' ? 24 : 168,
+        title: `AKTIVITAS PASAR · ${range.toUpperCase()}`,
+        subtitle: `${label} · ${nl(data.totals.txCount)} transaksi · ${data.totals.uniqueBuyers} buyer / ${data.totals.uniqueSellers} seller`,
+        totals: {
+          money: data.totals.money || 0,
+          quantity: data.totals.quantity || 0,
+          txCount: data.totals.txCount || 0,
+          avgPrice: data.totals.quantity > 0 ? data.totals.money / data.totals.quantity : 0,
+          uniqueBuyers: data.totals.uniqueBuyers || 0,
+          uniqueSellers: data.totals.uniqueSellers || 0,
+        },
+        topBuyers: (data.topBuyers || []).slice(0, 10) as any,
+        topSellers: (data.topSellers || []).slice(0, 10) as any,
+        partial: false,
+      }, COMPANION_BASE);
+      const minimalEmbed: any = {
+        color: 0x38bdf8,
+        title: `Aktivitas Pasar · ${label}`,
+        url: `${COMPANION_BASE}/bursa/activity`,
+        footer: { text: `${range.toUpperCase()} · gambar · sumber: trustme bro :)` },
+      };
+      if (validTs) minimalEmbed.timestamp = new Date(ms).toISOString();
+      await attachCard(appId, token, { embeds: [minimalEmbed], content: '' }, bytes);
+    } catch (cardErr) {
+      console.log(`[DISCORD] activity card error: ${(cardErr as any)?.message || cardErr}`);
+      await editFollowup(appId, token, { embeds: [fullEmbed], content: '' });
+    }
   } catch (e: any) {
     console.log(`[DISCORD] handleActivity error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil data aktivitas pasar.' });
@@ -959,9 +988,8 @@ async function handleOptimize(interaction: any, env: Env): Promise<void> {
     const setupCount = report.steps.filter((s) => (s.goldDelta ?? 0) === 0).length;
     const embed = buildOptimizeEmbed(report);
     const components = optimizeComponents(userId, stepCount);
-    await editFollowup(appId, token, { embeds: [embed], components });
     const d = report.diagnostics;
-    await attachCard(appId, token, { embeds: [embed], components }, {
+    const cardData = {
       title: 'OPTIMASI PABRIK',
       subtitle: `${report.username.toUpperCase()} · ${report.companies} COMPANY`,
       status: { text: `${d.companies - d.pausedCompanies}/${d.companies} AKTIF · ${d.employees - d.pausedEmployees}/${d.employees} KARYAWAN`, color: COLOR.cyan },
@@ -971,7 +999,14 @@ async function handleOptimize(interaction: any, env: Env): Promise<void> {
         { label: 'GAIN / HARI', value: `+${compactId(report.gainPerDay)} G`, sub: `30h +${compactId(report.gainPerDay * OPTIMIZE_DAYS)} G` },
         { label: 'LANGKAH', value: `${stepCount}`, sub: `${setupCount} setup · PP ${compactId(report.baselinePP)}→${compactId(report.finalPP)}`, valueFontSize: 22 },
       ],
-    });
+    };
+    try {
+      const bytes = await renderDiscordCard(cardData, COMPANION_BASE);
+      await attachCard(appId, token, { content: '', embeds: [{ color: embed.color, title: embed.title, url: embed.url, footer: embed.footer }], components }, bytes);
+    } catch (cardErr) {
+      console.log(`[DISCORD] optimize card error: ${(cardErr as any)?.message || cardErr}`);
+      await editFollowup(appId, token, { content: '', embeds: [embed], components });
+    }
   } catch (e: any) {
     console.log(`[DISCORD] handleOptimize error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal menjalankan optimizer perusahaan.' });
@@ -1979,6 +2014,8 @@ async function handleTurnover(interaction: any, env: Env): Promise<void> {
       return;
     }
 
+    await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik **${match.name}** · 24h...` });
+
     const data = await fetchItemTurnover(match.code);
     if (!data) {
       await editFollowup(appId, token, { content: 'Data turnover tidak tersedia.' });
@@ -1986,7 +2023,7 @@ async function handleTurnover(interaction: any, env: Env): Promise<void> {
     }
 
     const totals = data.totals ?? ({} as TurnoverData['totals']);
-    const embed = {
+    const fullEmbed = {
       color: 0x22c55e,
       title: `${match.name} · Turnover 24 jam`,
       url: `${COMPANION_BASE}/bursa/item/${match.code}`,
@@ -2001,7 +2038,7 @@ async function handleTurnover(interaction: any, env: Env): Promise<void> {
           inline: true,
         },
         {
-          name: 'Sumber',
+          name: 'Milik',
           value: data.partial ? `Parsial (${data.partialReason ?? 'page-cap'})` : 'Lengkap',
           inline: true,
         },
@@ -2013,8 +2050,6 @@ async function handleTurnover(interaction: any, env: Env): Promise<void> {
       },
     };
 
-    await editFollowup(appId, token, { embeds: [embed] });
-    const topBuyer = data.topBuyers?.[0];
     try {
       const turnoverBytes = await renderTurnoverCard({
         itemName: match.name,
@@ -2032,9 +2067,16 @@ async function handleTurnover(interaction: any, env: Env): Promise<void> {
         topSellers: (data.topSellers || []).slice(0, 10),
         partial: !!data.partial,
       }, COMPANION_BASE);
-      await attachCard(appId, token, { embeds: [embed] }, turnoverBytes);
+      const minimalEmbed = {
+        color: 0x22c55e,
+        title: `${match.name} · Turnover ${data.windowHours ?? 24} jam`,
+        url: `${COMPANION_BASE}/bursa/item/${match.code}`,
+        footer: { text: `${match.code} · ${data.partial ? 'parsial' : 'lengkap'} · sumber: trustme bro :)` },
+      };
+      await attachCard(appId, token, { embeds: [minimalEmbed], content: '' }, turnoverBytes);
     } catch (cardErr) {
       console.log(`[DISCORD] turnover card error: ${(cardErr as any)?.message || cardErr}`);
+      await editFollowup(appId, token, { embeds: [fullEmbed], content: '' });
     }
   } catch (e: any) {
     console.log(`[DISCORD] handleTurnover error: ${e?.message || e}`);
@@ -2051,7 +2093,7 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
   try {
     const embed = {
       color: 0x8b5cf6,
-      title: 'Panduan Bot WarEra',
+      title: 'Panduan Bot WarEra Companion',
       url: COMPANION_BASE,
       description: 'Semua command tersedia lewat slash command di server ini.',
       fields: [
@@ -2061,12 +2103,14 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
           inline: false,
         },
         {
-          name: 'Bursa',
+          name: 'Market',
           value: [
-            '`/market [item]` — harga, likuiditas, tren 24h/7d, spread. Kosong = semua item.',
+            '`/market +optional[item]` — harga, likuiditas, tren 24h/7d, spread. Kosong = semua item.',
             '`/turnover <item>` — volume 24 jam + top buyer/seller per item.',
             '`/activity [24h|7d]` — top buyer/seller global.',
             '`/item <item>` — grafik candle + kedalaman market.',
+            '`/search <nama> <item>` — pembelian item 30 hari (default personal). Pakai `mu:`, `country:`, `party:` untuk target lain. Contoh: `/search zxz steel`, `/search country:Indonesia steel`.',
+            '`/order <user> [item]` — order terbuka + posisi antrian.',
           ].join('\n'),
           inline: false,
         },
@@ -2074,8 +2118,7 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
           name: 'Akun',
           value: [
             '`/tx <user> [durasi]` — FIFO 1–30 hari (default 1, `max` = 30), mulai Personal; tombol untuk MU/negara/partai.',
-            '`/search <nama> <item>` — pembelian item 30 hari (default personal). Pakai `mu:`, `country:`, `party:` untuk target lain. Contoh: `/search zxz steel`, `/search country:Indonesia steel`.',
-            '`/order <user> [item]` — order terbuka + posisi antrian.',
+            '`/profit <user> [mode]` — top profit semua item, sadar limit company skill. mode: auto/buy/internal.',
           ].join('\n'),
           inline: false,
         },
@@ -2083,7 +2126,6 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
           name: 'Strategi',
           value: [
             '`/optimize <user>` — optimasi pabrik & rencana mutasi karyawan.',
-            '`/profit <user> [mode]` — top profit semua item, sadar limit company skill. mode: auto/buy/internal.',
             '`/ae level:6` — ranking 20 item dari engine AE level 1-7 (tanpa user, tanpa upah).',
             '`/combat user:... rate:0` — build Soldier dari /tools/optimizer. rate 0 = auto + semua kandidat + Prev/Next; rate >0 = satu build netCost terbaik.',
             '`/run username:... bonus:... food:...` — damage live dan total 8 jam dari skill + gear. Contoh: `/run username:zxz bonus:74.21 food:cookedFish`.',
@@ -2241,6 +2283,7 @@ async function sendTxResult(
   mode: LedgerEntityMode,
   days: number,
 ): Promise<void> {
+  await editFollowup(appId, token, { content: `⏳ Sabar ya anak Baik **${mode}** · ${days} hari...` });
   const txs = await fetchAccountTxs(userId);
   const cutoff = Date.now() - days * 86400000;
   const ledger = calculateLedger(txs, userId, mode, cutoff, ['trading']);
@@ -2306,19 +2349,30 @@ async function sendTxResult(
   };
 
   const components = txComponents(userId, mode, days);
-  await editFollowup(appId, token, { content: '', embeds: [embed], components });
-  await attachCard(appId, token, { content: '', embeds: [embed], components }, txCardData({
-    modeLabel,
-    durationLabel,
-    dateRange,
-    closedTrades: ledger.closedTrades,
-    winTrades: ledger.winTrades,
-    winRate,
-    totalRealizedProfit: ledger.totalRealizedProfit,
-    totalInvested: ledger.totalInvested,
-    topProfit: topProfit ? { name: itemName(topProfit.itemCode), profit: topProfit.profit } : null,
-    topLosing: topLosing ? { name: itemName(topLosing.itemCode), profit: topLosing.profit } : null,
-  }));
+  try {
+    const bytes = await renderDiscordCard(txCardData({
+      modeLabel,
+      durationLabel,
+      dateRange,
+      closedTrades: ledger.closedTrades,
+      winTrades: ledger.winTrades,
+      winRate,
+      totalRealizedProfit: ledger.totalRealizedProfit,
+      totalInvested: ledger.totalInvested,
+      topProfit: topProfit ? { name: itemName(topProfit.itemCode), profit: topProfit.profit } : null,
+      topLosing: topLosing ? { name: itemName(topLosing.itemCode), profit: topLosing.profit } : null,
+    }), COMPANION_BASE);
+    const minimalEmbed = {
+      color: embed.color,
+      title: embed.title,
+      url: embed.url,
+      footer: embed.footer,
+    };
+    await attachCard(appId, token, { content: '', embeds: [minimalEmbed], components }, bytes);
+  } catch (cardErr) {
+    console.log(`[DISCORD] tx card error: ${(cardErr as any)?.message || cardErr}`);
+    await editFollowup(appId, token, { content: '', embeds: [embed], components });
+  }
 }
 
 async function handleTx(interaction: any, env: Env): Promise<void> {
@@ -2532,6 +2586,7 @@ async function handleOrder(interaction: any, env: Env): Promise<void> {
       return;
     }
 
+    await editFollowup(appId, token, { content: `⏳ Sabar Ya anak Baik **${rawUser}**...` });
     const [owner, profile] = await Promise.all([
       callProcedure<any>('tradingOrder.getPublicOrdersByOwner', { userId }),
       callProcedure<WareraProfile>('user.getUserById', { userId }),
@@ -2618,8 +2673,7 @@ async function handleOrder(interaction: any, env: Env): Promise<void> {
       footer: { text: footer },
     };
 
-    await editFollowup(appId, token, { embeds: [embed] });
-    await attachCard(appId, token, { embeds: [embed] }, {
+    const cardData = {
       title: `ORDER ${String(profile?.username || rawUser).toUpperCase()}`,
       subtitle: match ? `${match.code} · ${match.name.toUpperCase()}` : `SEMUA ITEM · ${allItems.length} ITEM`,
       status: { text: `${totalBuys + totalSells} ORDER AKTIF`, color: COLOR.cyan },
@@ -2629,7 +2683,14 @@ async function handleOrder(interaction: any, env: Env): Promise<void> {
         { label: 'ITEM', value: `${allItems.length} ITEM`, sub: 'dengan order aktif' },
         { label: 'BOOK', value: match ? `#1/${ORDER_BOOK_DEPTH}` : `TOP ${ORDER_BOOK_DEPTH}`, sub: match ? 'urutan di book' : 'urutan per item', valueFontSize: 22 },
       ],
-    });
+    };
+    try {
+      const bytes = await renderDiscordCard(cardData, COMPANION_BASE);
+      await attachCard(appId, token, { content: '', embeds: [{ color: embed.color, title: embed.title, url: embed.url, footer: embed.footer }] }, bytes);
+    } catch (cardErr) {
+      console.log(`[DISCORD] order card error: ${(cardErr as any)?.message || cardErr}`);
+      await editFollowup(appId, token, { content: '', embeds: [embed] });
+    }
   } catch (e: any) {
     console.log(`[DISCORD] handleOrder error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil data order.' });
@@ -2654,6 +2715,8 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
       });
       return;
     }
+
+    await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik **${raw.trim()}**...` });
 
     const profile = await callProcedure<WareraProfile>('user.getUserById', { userId });
     if (!profile || !profile._id) {
@@ -2685,7 +2748,7 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
     await upsertToday(env.DB, profile._id, today, current);
 
     const rankInfo = getMilitaryRankByLevel(Number(profile.militaryRank) || 0);
-    const embed = buildEmbed(
+    const fullEmbed = buildEmbed(
       profile,
       country,
       mu,
@@ -2695,20 +2758,24 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
       damageToday,
     );
 
-    // Langkah 1: Kirim teks dulu supaya user dapet info cepet.
-    await editFollowup(appId, token, { embeds: [embed] });
-
-    // Langkah 2: Generate kartu lalu pasang sebagai attachment.
     try {
       const result = await profileCardBytes(profile, rankInfo, country, mu, party, current);
       if (result.bytes && result.bytes.length) {
-        embed.image = { url: 'attachment://profile-card.png' };
-        await editFollowupWithAttachment(appId, token, { embeds: [embed] }, result.bytes);
+        const minimalEmbed = {
+          color: fullEmbed.color,
+          title: fullEmbed.title,
+          url: fullEmbed.url,
+          footer: fullEmbed.footer,
+          image: { url: 'attachment://profile-card.png' },
+        };
+        await editFollowupWithAttachment(appId, token, { content: '', embeds: [minimalEmbed] }, result.bytes);
       } else {
         console.log(`[DISCORD] card skip: ${result.error || 'gambar kosong'}`);
+        await editFollowup(appId, token, { content: '', embeds: [fullEmbed] });
       }
     } catch (cardErr) {
       console.log(`[DISCORD] background card gen error: ${cardErr}`);
+      await editFollowup(appId, token, { content: '', embeds: [fullEmbed] });
     }
   } catch (e: any) {
     console.log(`[DISCORD] handleProfil error: ${e?.message || e}`);
@@ -2973,15 +3040,12 @@ async function sendSearchResult(
   const components = withButton && hasMore
     ? searchComponents(target, itemCode, offset + MAX_SEARCH_ROWS)
     : [];
-  const payload = { content: '', embeds: [embed], components };
-  await editFollowup(appId, token, payload);
-
   const sorted = [...txs].sort((a, b) => b.at - a.at);
   const totalQty = sorted.reduce((sum, tx) => sum + tx.quantity, 0);
   const totalMoney = sorted.reduce((sum, tx) => sum + tx.money, 0);
   const avgPrice = totalQty > 0 ? totalMoney / totalQty : 0;
   const pageRows = sorted.slice(offset, offset + MAX_SEARCH_ROWS);
-  await attachCard(appId, token, payload, {
+  const cardData = {
     title: `PEMBELIAN ${itemName(itemCode).toUpperCase()}`,
     subtitle: `${target.label} · 30 HARI`,
     status: { text: `${sorted.length} TRANSAKSI${hasMore ? ' · ADA LANJUTAN' : ''}`, color: COLOR.cyan },
@@ -2991,7 +3055,14 @@ async function sendSearchResult(
       { label: 'TOTAL', value: money(totalMoney), sub: `rata-rata ${money(avgPrice)}`, valueFontSize: 24 },
       { label: 'HALAMAN', value: `${offset + 1}–${offset + pageRows.length}`, sub: `${MAX_SEARCH_ROWS} transaksi per halaman` },
     ],
-  });
+  };
+  try {
+    const bytes = await renderDiscordCard(cardData, COMPANION_BASE);
+    await attachCard(appId, token, { content: '', embeds: [{ color: 0x38bdf8, title: (embed as any).title, url: (embed as any).url, footer: (embed as any).footer }], components }, bytes);
+  } catch (cardErr) {
+    console.log(`[DISCORD] search card error: ${(cardErr as any)?.message || cardErr}`);
+    await editFollowup(appId, token, { content: '', embeds: [embed], components });
+  }
 }
 
 async function handleSearch(interaction: any, env: Env): Promise<void> {
@@ -3008,6 +3079,7 @@ async function handleSearch(interaction: any, env: Env): Promise<void> {
       return;
     }
 
+    await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik **${parsed.name}** · ${parsed.itemLabel}...` });
     const targets = await resolveSearchTargets(parsed.name, parsed.targetType);
     if (targets.length === 0) {
       const typeLabel = parsed.targetType === 'mu' ? 'MU' : parsed.targetType === 'country' ? 'country' : parsed.targetType === 'party' ? 'party' : 'user';
@@ -3043,12 +3115,11 @@ async function handleSearch(interaction: any, env: Env): Promise<void> {
     const embeds = shown.map((r) =>
       buildPurchaseEmbed(r.target, parsed.itemLabel, r.txs, r.truncated, 0),
     );
-    await editFollowup(appId, token, { content: '', embeds });
     const first = shown[0];
     const firstTxs = [...first.txs].sort((a, b) => b.at - a.at);
     const firstQty = firstTxs.reduce((sum, tx) => sum + tx.quantity, 0);
     const firstMoney = firstTxs.reduce((sum, tx) => sum + tx.money, 0);
-    await attachCard(appId, token, { content: '', embeds }, {
+    const cardData = {
       title: `PEMBELIAN ${itemName(parsed.itemCode).toUpperCase()}`,
       subtitle: `${first.target.label} · +${Math.max(0, shown.length - 1)} TARGET`,
       status: { text: `${firstTxs.length} TRANSAKSI · ${shown.length} TARGET`, color: COLOR.cyan },
@@ -3058,7 +3129,14 @@ async function handleSearch(interaction: any, env: Env): Promise<void> {
         { label: 'TOTAL', value: money(firstMoney), sub: '30 hari' },
         { label: 'HASIL', value: `${shown.length} TARGET`, sub: 'ditampilkan tanpa tombol Next' },
       ],
-    });
+    };
+    try {
+      const bytes = await renderDiscordCard(cardData, COMPANION_BASE);
+      await attachCard(appId, token, { content: '', embeds: [{ color: 0x38bdf8, title: (embeds[0] as any)?.title || 'Search', url: (embeds[0] as any)?.url, footer: { text: 'sumber : trustme bro :)' } }] }, bytes);
+    } catch (cardErr) {
+      console.log(`[DISCORD] search multi card error: ${(cardErr as any)?.message || cardErr}`);
+      await editFollowup(appId, token, { content: '', embeds });
+    }
   } catch (e: any) {
     console.log(`[DISCORD] handleSearch error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal cari transaksi pembelian.' });

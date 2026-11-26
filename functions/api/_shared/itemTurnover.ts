@@ -8,6 +8,7 @@ export interface TurnoverUser {
   avatarUrl: string;
   source?: 'mu' | 'country' | 'personal';
   country?: string;
+  countryCode?: string;
   mu?: string;
   sourceName?: string;
   sourceAvatarUrl?: string;
@@ -616,7 +617,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
     if (!bMu && bCountry) countryIds.add(bCountry);
     if (!sMu && sCountry) countryIds.add(sCountry);
   }
-  const countryNames = new Map<string, string>();
+  const countryInfo = new Map<string, { code: string; name: string }>();
   if (options.countryCreds && countryIds.size > 0) {
     try {
       const ids = [...countryIds].map((id) => encodeURIComponent(id)).join(',');
@@ -624,14 +625,18 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
       for (const row of rows || []) {
         const id = String(row?.country_id || '');
         if (!id) continue;
-        const label = row.code ? String(row.code).toUpperCase() : String(row.name || id.slice(0, 8));
-        countryNames.set(id, label);
+        const code = String(row?.code || '').toUpperCase();
+        const name = String(row?.name || code || id.slice(0, 8));
+        countryInfo.set(id, { code, name });
       }
     } catch (err) {
       console.error('[item_turnover] gagal resolve countries:', err);
     }
   }
-  const countryLabel = (id: string) => countryNames.get(id) || id.slice(0, 8);
+  const countryLabel = (id: string) => {
+    const c = countryInfo.get(id);
+    return c ? (c.code || c.name) : id.slice(0, 8);
+  };
 
   const muIds = new Set<string>();
   for (const u of [...topBuyers, ...topSellers]) {
@@ -664,16 +669,19 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   const muLabel = (id: string) => muNames.get(id) || (id.length === 24 ? id.slice(0, 8) : id || 'MU');
 
   const withUser = (user: TurnoverUser): TurnoverUser => {
-    const country = user.source === 'country' && user.country ? countryLabel(user.country) : '';
+    const cInfo = user.source === 'country' && user.country ? countryInfo.get(user.country) : undefined;
+    const countryCode = cInfo?.code || '';
+    const countryName = cInfo?.name || (user.source === 'country' && user.country ? countryLabel(user.country) : '');
     const mu = user.source === 'mu' && user.mu ? muLabel(user.mu) : '';
     const muId = user.source === 'mu' ? user.mu : '';
     return {
       ...user,
       username: nameOf(user.userId),
       avatarUrl: avatarOf(user.userId),
-      country,
+      country: countryName,
+      countryCode,
       mu,
-      sourceName: user.source === 'country' ? country : user.source === 'mu' ? mu : nameOf(user.userId),
+      sourceName: user.source === 'country' ? countryName : user.source === 'mu' ? mu : nameOf(user.userId),
       sourceAvatarUrl: user.source === 'mu' ? (muAvatars.get(String(muId || '')) || '') : '',
     };
   };
