@@ -7,6 +7,7 @@ import { GAME_ITEMS } from '../../data/gameConfig';
 import { computeCompanyDailyProduction, employeeDailyPP, PP_PER_PRODUCTION_POINT } from '../production';
 import {
   optimizeLabor,
+  getPausedActivePairs,
   OPT_DAYS,
   MIN_PLAN_GAIN_BTC,
   MIN_PLAN_GAIN_PER_DAY,
@@ -22,21 +23,19 @@ interface FactoryToolsPanelProps {
 interface StepGroup {
   label: string;
   steps: PlanStep[];
+  setup?: boolean;
+}
+
+function stepIsSetup(step: PlanStep): boolean {
+  return (step.goldDelta ?? 0) === 0;
 }
 
 function groupSteps(steps: PlanStep[]): StepGroup[] {
+  const main = steps.filter((s) => !stepIsSetup(s));
+  const setup = steps.filter((s) => stepIsSetup(s));
   const out: StepGroup[] = [];
-  for (const step of steps) {
-    const label =
-      step.kind === 'tool'
-        ? step.toolAction === 'takeOff'
-          ? 'Take off tools'
-          : 'Hand over tools'
-        : 'Move employees';
-    const last = out[out.length - 1];
-    if (last && last.label === label) last.steps.push(step);
-    else out.push({ label, steps: [step] });
-  }
+  if (main.length > 0) out.push({ label: 'Langkah Utama', steps: main });
+  if (setup.length > 0) out.push({ label: 'Langkah Setup (+0 G/hari)', steps: setup, setup: true });
   return out;
 }
 
@@ -223,6 +222,8 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
   const steps = plan?.steps ?? [];
   const groups = groupSteps(steps);
   const progress = steps.length ? Math.min(100, (done.size / steps.length) * 100) : 0;
+  const setupCount = steps.filter(stepIsSetup).length;
+  const mainCount = steps.length - setupCount;
   const gainPerDay = plan?.gainPerDay ?? 0;
   const diag = plan?.diagnostics;
   const disabledCompanies = (data?.companies ?? []).filter((c: any) =>
@@ -259,27 +260,9 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
   const pausedPPValue = diag ? diag.pausedPPPerDay : pausedPP;
   const pausedMoveCount = diag ? diag.pausedMoves : pausedMoves;
 
-  // Karyawan pabrik paused bisa diswap dengan karyawan company aktif tanpa
-  // menunggu kursi kosong. Sarankan pasangan dengan net aktif terendah.
-  const replacePairs: Array<{ paused: any; active: any }> = [];
-  if (diag && pausedEmployeeCount > 0) {
-    const pausedList = (plan?.employees ?? [])
-      .filter((e) => e.companyDisabled && e.potentialProductionPerDay > 0)
-      .sort((a, b) => b.potentialProductionPerDay - a.potentialProductionPerDay);
-    const activeList = (plan?.employees ?? [])
-      .filter((e) => !e.companyDisabled)
-      .sort((a, b) => a.netProfitPerDay - b.netProfitPerDay);
-    const used = new Set<string>();
-    for (const paused of pausedList) {
-      const active = activeList.find(
-        (e) => !used.has(e.wareraId) && e.countryCode === paused.countryCode,
-      );
-      if (!active) continue;
-      used.add(active.wareraId);
-      replacePairs.push({ paused, active });
-      if (replacePairs.length >= 5) break;
-    }
-  }
+  // Saran swap: karyawan paused -> seat aktif (same country, net aktif terendah).
+  const replacePairs =
+    diag && pausedEmployeeCount > 0 ? getPausedActivePairs(plan?.employees ?? [], 5) : [];
 
   return (
     <div className="max-w-7xl mx-auto space-y-4">
@@ -348,18 +331,25 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
               </p>
             )}
             {replacePairs.length > 0 && (
-              <div className="mt-2 rounded-lg border border-amber-500/20 bg-amber-500/5 p-2 space-y-1">
-                <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-300/90">
-                  Pasangan swap paused ↔ aktif:
-                </p>
-                {replacePairs.map(({ paused, active }) => (
-                  <p key={paused.wareraId} className="text-[10px] text-slate-400">
-                    <span className="text-slate-200">{paused.name}</span> (paused, potensi{' '}
-                    {paused.potentialProductionPerDay.toFixed(1)} pp) ⇄{' '}
-                    <span className="text-rose-300/90">{active.name}</span> (net{' '}
-                    {active.netProfitPerDay.toFixed(2)} G) ·{' '}
-                    <span className="text-slate-300">{active.company}</span>
+              <div className="mt-2 rounded-lg border border-amber-500/20 bg-amber-500/5 p-2.5 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-300/90">
+                    Saran Swap Paused -&gt; Aktif
                   </p>
+                  <span className="rounded border border-amber-500/20 bg-amber-500/10 px-1.5 py-0.5 text-[9px] text-amber-200/80">
+                    Saran, bukan langkah otomatis
+                  </span>
+                </div>
+                {replacePairs.map(({ paused, active }) => (
+                  <div key={paused.wareraId} className="text-[10px] text-slate-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                    <span className="text-slate-200">{paused.name}</span>
+                    <span className="text-slate-500">(paused, {paused.potentialProductionPerDay.toFixed(1)} pp)</span>
+                    <span className="text-amber-300/80">⇄</span>
+                    <span className="text-slate-200">{active.name}</span>
+                    <span className="text-slate-500">(aktif, net {active.netProfitPerDay.toFixed(2)} G/hari)</span>
+                    <span className="text-slate-600">·</span>
+                    <span className="text-slate-300">{active.company}</span>
+                  </div>
                 ))}
                 <p className="text-[9px] text-slate-500">
                   Swap langsung di game; tidak perlu menunggu kursi kosong.
@@ -453,6 +443,7 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
                     </button>
                   )}
                 </div>
+                <div className="text-[10px] text-slate-500">{mainCount} utama · {setupCount} setup</div>
               </div>
               <div className="text-right">
                 <div className="text-[10px] font-medium uppercase tracking-wide text-slate-500">Gain / day</div>
@@ -492,13 +483,20 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
             {groups.map((group, gi) => (
               <div key={`${group.label}-${gi}`} className={gi > 0 ? 'border-t border-slate-800/25' : ''}>
                 {groups.length > 1 && (
-                  <h5 className="pt-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                    {group.label}
+                  <h5 className="pt-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500 flex items-center gap-2">
+                    <span>{group.label}</span>
+                    {group.setup && (
+                      <span className="rounded border border-slate-700/60 bg-slate-800/40 px-1.5 py-0.5 text-[9px] font-medium text-slate-400 normal-case tracking-normal">
+                        Setup/rebalance
+                      </span>
+                    )}
                   </h5>
                 )}
                 <ol className="divide-y divide-slate-900/70">
                   {group.steps.map((step) => {
                     const isDone = done.has(step.order);
+                    const isSetup = stepIsSetup(step);
+                    const gain = step.goldDelta ?? 0;
                     return (
                       <li key={step.order} className="flex gap-3 py-3">
                         <button
@@ -520,7 +518,7 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
                             <p className={`min-w-0 truncate text-[13px] font-medium ${isDone ? 'text-slate-400 line-through decoration-slate-600' : 'text-slate-100'}`}>
                               {step.kind === 'swap' ? (
                                 <>
-                                  {step.name} <span className="font-normal text-slate-500">and</span> {step.otherName}
+                                  {step.name} <span className="font-normal text-slate-500">⇄</span> {step.otherName}
                                 </>
                               ) : step.kind === 'tool' ? (
                                 <>
@@ -531,17 +529,20 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
                                 step.name
                               )}
                             </p>
-                            {step.goldDelta !== undefined && step.goldDelta !== 0 && (
-                              <span
-                                className={`shrink-0 text-[13px] tabular-nums ${step.goldDelta > 0 ? 'text-emerald-400' : 'text-slate-400'}`}
-                                title="Gold/day change for the people in this step"
-                              >
-                                {step.goldDelta > 0 ? '+' : '−'}{Math.abs(step.goldDelta).toFixed(2)}
-                              </span>
-                            )}
+                            <span
+                              className={`shrink-0 text-[13px] tabular-nums ${
+                                gain > 0 ? 'text-emerald-400' : gain < 0 ? 'text-rose-400' : 'text-slate-500'
+                              }`}
+                              title={isSetup ? 'Langkah setup/rebalance, tidak menambah gain langsung' : 'Perubahan gain/hari'}
+                            >
+                              {gain > 0 ? '+' : gain < 0 ? '−' : ''}{Math.abs(gain).toFixed(2)}{isSetup ? ' setup' : ''}
+                            </span>
                           </div>
 
                           <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-slate-400">
+                            <span className="rounded border border-slate-800 bg-slate-900/40 px-1.5 py-0 text-[9px] uppercase tracking-wide text-slate-500">
+                              {step.kind === 'tool' ? (step.toolAction === 'takeOff' ? 'take off' : 'handover') : step.kind}
+                            </span>
                             {step.kind === 'tool' ? (
                               <>
                                 <span>{step.giverName}</span>
@@ -551,10 +552,17 @@ export default function FactoryToolsPanel({ config }: FactoryToolsPanelProps) {
                                     <span>{step.name}</span>
                                   </>
                                 )}
+                                {step.from && step.to && (
+                                  <>
+                                    <span className="text-slate-600">·</span>
+                                    <span className="text-slate-300">{step.from}</span>
+                                    <span className="text-slate-500">→</span>
+                                    <span className="text-slate-300">{step.to}</span>
+                                  </>
+                                )}
                               </>
                             ) : step.from || step.to ? (
                               <>
-                                <span>{step.kind === 'swap' ? 'Swap' : 'Move'}</span>
                                 <span className="text-slate-300">{step.from}</span>
                                 <span className="text-slate-500">{step.kind === 'swap' ? '⇄' : '→'}</span>
                                 <span className="text-slate-300">{step.to}</span>

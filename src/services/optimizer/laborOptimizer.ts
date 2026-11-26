@@ -110,6 +110,11 @@ export interface OptDiagnostics {
   freeActiveSeats: number;
 }
 
+export interface PausedSwapPair {
+  paused: PlanEmployee;
+  active: PlanEmployee;
+}
+
 /** Data region minimum untuk menghitung trait geografis. */
 export interface OptRegionInfo {
   countryId: string;
@@ -513,6 +518,30 @@ function buildRelocationOptions(
         Math.max(b.relocateNet30, b.fireNet30) - Math.max(a.relocateNet30, a.fireNet30),
     )
     .slice(0, 12);
+}
+
+export function getPausedActivePairs(
+  roster: PlanEmployee[],
+  limit = 5,
+): PausedSwapPair[] {
+  const pausedList = roster
+    .filter((e) => e.companyDisabled && e.potentialProductionPerDay > 0)
+    .sort((a, b) => b.potentialProductionPerDay - a.potentialProductionPerDay);
+  const activeList = roster
+    .filter((e) => !e.companyDisabled)
+    .sort((a, b) => a.netProfitPerDay - b.netProfitPerDay);
+  const used = new Set<string>();
+  const pairs: PausedSwapPair[] = [];
+  for (const paused of pausedList) {
+    const active = activeList.find(
+      (e) => !used.has(e.wareraId) && e.countryCode === paused.countryCode,
+    );
+    if (!active) continue;
+    used.add(active.wareraId);
+    pairs.push({ paused, active });
+    if (pairs.length >= limit) break;
+  }
+  return pairs;
 }
 
 export function optimizeLabor(

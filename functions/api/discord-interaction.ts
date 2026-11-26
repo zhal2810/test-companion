@@ -37,6 +37,11 @@ import {
   type OptimizeReport,
 } from './_shared/companyOptimizer';
 import {
+  getPausedActivePairs,
+  type PlanEmployee,
+  type PlanStep,
+} from '../../src/services/optimizer/laborOptimizer';
+import {
   buildEngineRanking,
   buildProfitRanking,
   clip,
@@ -59,7 +64,6 @@ import {
   type PurchaseEntityType,
   type PurchaseSearchTarget,
 } from './_shared/purchaseSearch';
-import type { PlanEmployee } from '../../src/services/optimizer/laborOptimizer';
 import { REMOVED_ITEM_CODES } from './_shared/candles';
 
 import { getMilitaryRankByLevel } from '../../src/data/combatConfig';
@@ -402,6 +406,7 @@ interface MarketRow {
   change24h: number | null;
   change7d: number | null;
   spreadPct: number | null;
+  spreadAbs: number | null;
   volume24h: number;
   depthValue: number;
   topBid: number | null;
@@ -483,6 +488,7 @@ function buildMarketRows(items: MarketItem[]): MarketRow[] {
       const topBid = bid > 0 ? bid : null;
       const topAsk = ask > 0 ? ask : null;
       const mid = topBid && topAsk ? (topBid + topAsk) / 2 : 0;
+      const spreadAbs = topBid && topAsk ? topAsk - topBid : null;
       const spreadPct = topBid && topAsk && mid > 0 ? ((topAsk - topBid) / mid) * 100 : null;
       const depthValue = sumBook(it.bookBuy) + sumBook(it.bookSell);
       // volume24h dari candle = omzet (money), jangan dikali price lagi.
@@ -495,6 +501,7 @@ function buildMarketRows(items: MarketItem[]): MarketRow[] {
         change24h: Number.isFinite(Number(it.change24h)) ? Number(it.change24h) : null,
         change7d: Number.isFinite(Number(it.change7d)) ? Number(it.change7d) : null,
         spreadPct,
+        spreadAbs,
         volume24h: Number(it.volume24h) || 0,
         depthValue,
         topBid,
@@ -528,9 +535,9 @@ function padStart(s: string, width: number): string {
 
 function marketTable(rows: MarketRow[]): string {
   const header =
-    `${pad('Item', 12)}${padStart('Price', 9)}${padStart('Lik', 5)}${padStart('24h', 9)}${padStart('7d', 9)}${padStart('Sprd', 7)}`;
+    `${pad('Item', 10)}${padStart('Price', 8)}${padStart('Lik', 5)}${padStart('24h', 7)}${padStart('7d', 7)}${padStart('Sprd', 7)}`;
   const lines = rows.map((r) =>
-    `${pad(r.name, 12)}${padStart(fmtPrice(r.price), 9)}${padStart(String(r.liquidity), 5)}${padStart(fmtPct(r.change24h), 9)}${padStart(fmtPct(r.change7d), 9)}${padStart(r.spreadPct === null ? '—' : r.spreadPct.toFixed(2) + '%', 7)}`,
+    `${pad(r.name, 10)}${padStart(fmtPrice(r.price), 8)}${padStart(`${r.liquidity}%`, 5)}${padStart(fmtPct(r.change24h), 7)}${padStart(fmtPct(r.change7d), 7)}${padStart(r.spreadAbs === null ? '—' : fmtPrice(r.spreadAbs), 7)}`,
   );
   return ['```', header, ...lines, '```'].join('\n');
 }
@@ -567,8 +574,8 @@ async function handleMarket(interaction: any, env: Env): Promise<void> {
         url: `${COMPANION_BASE}/bursa/item/${row.code}`,
         fields: [
           { name: 'Price', value: `${fmtPrice(row.price)} G`, inline: true },
-          { name: 'Likuiditas', value: `${row.liquidity}/100`, inline: true },
-          { name: 'Spread', value: row.spreadPct === null ? '—' : `${row.spreadPct.toFixed(2)}%`, inline: true },
+          { name: 'Likuiditas', value: `${row.liquidity}%`, inline: true },
+          { name: 'Spread', value: row.spreadAbs === null ? '—' : `${fmtPrice(row.spreadAbs)} G`, inline: true },
           { name: '24h', value: fmtPct(row.change24h), inline: true },
           { name: '7d', value: fmtPct(row.change7d), inline: true },
           { name: 'Omzet 24h', value: money(row.volume24h), inline: true },
@@ -588,7 +595,7 @@ async function handleMarket(interaction: any, env: Env): Promise<void> {
       title: 'Market Overview',
       url: `${COMPANION_BASE}/bursa/item`,
       description: marketTable(rows),
-      footer: { text: `${rows.length} item · Lik = skor likuiditas 0-100 · Sprd = spread bid/ask` },
+      footer: { text: `${rows.length} item · Lik = likuiditas % · Sprd = spread ask-bid (G)` },
     };
     await editFollowup(appId, token, { embeds: [embed] });
     await attachCard(appId, token, { embeds: [embed] }, marketOverviewCardData(rows));
@@ -787,106 +794,73 @@ function clampField(value: string, max = 1000): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
-function replacementPairs(report: OptimizeReport): Array<{ paused: PlanEmployee; active: PlanEmployee }> {
-  const d = report.diagnostics;
-  if (d.pausedEmployees === 0) return [];
-  const pausedList = [...(report.roster ?? [])]
-    .filter((e) => e.companyDisabled && e.potentialProductionPerDay > 0)
-    .sort((a, b) => b.potentialProductionPerDay - a.potentialProductionPerDay);
-  const activeList = [...(report.roster ?? [])]
-    .filter((e) => !e.companyDisabled)
-    .sort((a, b) => a.netProfitPerDay - b.netProfitPerDay);
-  const used = new Set<string>();
-  const pairs: Array<{ paused: PlanEmployee; active: PlanEmployee }> = [];
-  for (const paused of pausedList) {
-    const active = activeList.find((e) => !used.has(e.wareraId) && e.countryCode === paused.countryCode);
-    if (!active) continue;
-    used.add(active.wareraId);
-    pairs.push({ paused, active });
-    if (pairs.length >= 5) break;
-  }
-  return pairs;
+function stepGainLabel(step: PlanStep): string {
+  const gain = step.goldDelta ?? 0;
+  if (gain === 0) return '0 G/hari [setup]';
+  return `${gain > 0 ? '+' : ''}${compactId(gain)} G/hari`;
 }
 
-function formatStepLine(s: OptimizeReport['steps'][number]): string {
-  const who =
-    s.kind === 'swap'
-      ? `${cleanName(s.name)} ⇄ ${cleanName(s.otherName)}`
-      : s.kind === 'tool'
-        ? `${s.toolAction === 'takeOff' ? 'Lepas' : 'Berikan'} ${cleanName(s.tool?.label || s.tool?.code, 12)} · ${cleanName(s.giverName, 14)} → ${cleanName(s.name, 14)}`
-        : cleanName(s.name);
+function formatStepLine(s: PlanStep): string {
+  const gain = stepGainLabel(s);
+  if (s.kind === 'swap') {
+    const who = `${cleanName(s.name, 14)} ⇄ ${cleanName(s.otherName, 14)}`;
+    const route = s.from && s.to ? ` · ${cleanName(s.from, 14)} ⇄ ${cleanName(s.to, 14)}` : '';
+    return `\`${s.order}\` ${who}${route} · ${gain}`;
+  }
+  if (s.kind === 'tool') {
+    const action = s.toolAction === 'takeOff' ? 'Lepas' : 'Berikan';
+    const tool = cleanName(s.tool?.label || s.tool?.code, 12);
+    const who = `${cleanName(s.giverName, 14)} → ${cleanName(s.name, 14)}`;
+    const route = s.from && s.to ? ` · ${cleanName(s.from, 14)} → ${cleanName(s.to, 14)}` : '';
+    return `\`${s.order}\` ${action} ${tool} · ${who}${route} · ${gain}`;
+  }
   const route = s.from && s.to ? ` · ${cleanName(s.from, 14)} → ${cleanName(s.to, 14)}` : '';
-  const gain = s.goldDelta ? ` · +${compactId(s.goldDelta)} G/hari` : '';
-  return `\`${s.order}\` ${who}${route}${gain}`;
+  return `\`${s.order}\` ${cleanName(s.name, 18)}${route} · ${gain}`;
 }
 
-function optimizeMutation(report: OptimizeReport): string {
+function formatSwapSuggestion(pair: { paused: PlanEmployee; active: PlanEmployee }): string {
+  return `• ${cleanName(pair.paused.name, 14)} (${pair.paused.potentialProductionPerDay.toFixed(1)} pp) ⇄ ${cleanName(pair.active.name, 14)} (net ${pair.active.netProfitPerDay.toFixed(2)} G/hari) · ${cleanName(pair.active.company, 14)}`;
+}
+
+function optimizeMainSteps(report: OptimizeReport): string | null {
+  const steps = report.steps.filter((s) => (s.goldDelta ?? 0) > 0);
+  if (steps.length === 0) return null;
+  const lines = steps.slice(0, 8).map(formatStepLine);
+  if (steps.length > 8) lines.push(`_…${steps.length - 8} langkah lain di web_`);
+  return clampField(lines.join('\n'));
+}
+
+function optimizeSetupSteps(report: OptimizeReport): string | null {
+  const steps = report.steps.filter((s) => (s.goldDelta ?? 0) === 0);
+  if (steps.length === 0) return null;
+  const lines = steps.slice(0, 8).map(formatStepLine);
+  if (steps.length > 8) lines.push(`_…${steps.length - 8} langkah setup lain di web_`);
+  return clampField(lines.join('\n'));
+}
+
+function optimizeSwapSuggestions(report: OptimizeReport): string | null {
   const d = report.diagnostics;
-  const steps = report.steps.filter((s) => s.kind !== 'tool');
-  const pairs = replacementPairs(report);
-  const pausedNote =
-    d.pausedCompanies > 0
-      ? [
-          `Paused: ${d.pausedCompanies} pabrik · ${d.pausedEmployees} karyawan · potensi ${compactId(d.pausedPPPerDay)} PP · dipindah ${d.pausedMoves}`,
-          d.pausedEmployees === 0
-            ? 'Roster pabrik paused kosong/tidak terbaca.'
-            : d.pausedMoves === 0
-              ? 'Belum ada karyawan paused yang ikut swap/mutasi; pasangan ada di bawah.'
-              : '',
-        ]
-          .filter(Boolean)
-          .join('\n')
-      : '';
-  const replaceNote = pairs.length
-    ? [
-        'Pasangan swap paused ↔ aktif:',
-        ...pairs.map(({ paused, active }) =>
-          `• ${cleanName(paused.name, 14)} (${paused.potentialProductionPerDay.toFixed(1)} pp) ⇄ ${cleanName(active.name, 14)} (${active.netProfitPerDay.toFixed(2)} G) · ${cleanName(active.company, 14)}`,
-        ),
-        'Swap langsung di game; tidak perlu menunggu kursi kosong.',
-      ].join('\n')
-    : '';
-  const notes = [pausedNote, replaceNote].filter(Boolean).join('\n');
-
-  if (steps.length === 0) {
-    return [
-      report.steps.length === 0
-        ? 'Sudah optimal. Tidak ada langkah dengan gain ≥ 3 BTC / 30 hari.'
-        : 'Tidak ada mutasi karyawan.',
-      ...(report.steps.length === 0
-        ? [
-            `Karyawan ${d.employees} · company ${d.companies} (${d.fullCompanies} penuh) · ${d.countries} negara`,
-            `Kandidat terhitung: ${d.candidateMoves} move · ${d.candidateSwaps} swap · ${d.pricedItems} harga item`,
-          ]
-        : []),
-      notes,
-    ]
-      .filter(Boolean)
-      .join('\n');
+  if (d.pausedEmployees <= 0) return null;
+  const pairs = getPausedActivePairs(report.roster ?? [], 5);
+  const lines: string[] = [];
+  if (pairs.length > 0) {
+    lines.push(...pairs.map(formatSwapSuggestion));
+    lines.push('Swap langsung di game; tidak perlu menunggu kursi kosong.');
+  } else if (d.pausedCompanies > 0) {
+    lines.push(`Paused: ${d.pausedCompanies} pabrik · ${d.pausedEmployees} karyawan · potensi ${compactId(d.pausedPPPerDay)} PP`);
+    lines.push('Belum ada pasangan swap aman yang terdeteksi.');
   }
-
-  const lines = steps.slice(0, 8).map(formatStepLine);
-  if (steps.length > 8) lines.push(`_…${steps.length - 8} mutasi lain di web_`);
-  if (notes) lines.push(notes);
-  return lines.join('\n');
+  return lines.length ? clampField(lines.join('\n')) : null;
 }
 
-function optimizeTools(report: OptimizeReport): string {
-  const steps = report.steps.filter((s) => s.kind === 'tool');
-  if (steps.length === 0) return 'Tidak ada handover tool.';
-  const lines = steps.slice(0, 8).map(formatStepLine);
-  if (steps.length > 8) lines.push(`_…${steps.length - 8} handover lain di web_`);
-  return lines.join('\n');
-}
-
-function optimizeComponents(userId: string, mutationCount: number) {
-  if (mutationCount <= 8) return [];
+function optimizeComponents(userId: string, stepCount: number) {
+  if (stepCount <= 8) return [];
   return [{
     type: 1,
     components: [{
       type: 2,
       style: 2,
-      label: `Lihat semua mutasi (${mutationCount})`,
+      label: `Lihat semua langkah (${stepCount})`,
       custom_id: `opt_all_${userId}`,
     }],
   }];
@@ -899,7 +873,7 @@ function chunkMutationText(header: string, lines: string[], max = 1900): string[
     const addition = `\n${line}`;
     if (current.length + addition.length > max) {
       chunks.push(current);
-      current = `**Semua mutasi (lanjutan)**\n${line}`;
+      current = `**Semua langkah (lanjutan)**\n${line}`;
     } else {
       current += addition;
     }
@@ -913,23 +887,39 @@ function buildOptimizeEmbed(report: OptimizeReport) {
   const d = report.diagnostics;
   const activeCompanies = d.companies - d.pausedCompanies;
   const activeEmployees = d.employees - d.pausedEmployees;
+  const main = optimizeMainSteps(report);
+  const setup = optimizeSetupSteps(report);
+  const suggestions = optimizeSwapSuggestions(report);
+
+  const fields: Array<{ name: string; value: string; inline: boolean }> = [];
+  if (main) fields.push({ name: 'Langkah Utama', value: main, inline: false });
+  if (setup) fields.push({ name: 'Langkah Setup (+0 G/hari)', value: setup, inline: false });
+  if (suggestions) fields.push({ name: 'Saran Swap Paused -> Aktif', value: suggestions, inline: false });
+  if (fields.length === 0) {
+    fields.push({
+      name: 'Status',
+      value: clampField([
+        'Sudah optimal. Tidak ada langkah dengan gain >= 3 BTC / 30 hari.',
+        `Karyawan ${d.employees} · company ${d.companies} (${d.fullCompanies} penuh) · ${d.countries} negara`,
+        `Kandidat: ${d.candidateMoves} move · ${d.candidateSwaps} swap · ${d.pricedItems} harga item`,
+      ].join('\n')),
+      inline: false,
+    });
+  }
+
   return {
     color: gain > 0 ? 0x22c55e : 0x64748b,
     title: `Optimasi Pabrik · ${report.username}`,
     url: `${COMPANION_BASE}/tools/pabrik`,
     description: [
-      '**Snapshot**',
-      `• ${activeCompanies}/${report.companies} company · ${activeEmployees}/${report.employees} karyawan · ${report.countries} negara`,
-      `• Profit: ${compactId(report.baselineProfit)} → ${compactId(report.finalProfit)} G/hari`,
-      `• Gain: **+${compactId(gain)} G/hari** (30 hari+${compactId(report.immediateGainPerDay)} · +${compactId(gain * OPTIMIZE_DAYS)} G / ${OPTIMIZE_DAYS} hari`,
-      `• PP: ${compactId(report.baselinePP)} → ${compactId(report.finalPP)}`,
+      `Company aktif: ${activeCompanies}/${report.companies} · Karyawan aktif: ${activeEmployees}/${report.employees}`,
+      `Profit: ${compactId(report.baselineProfit)} -> ${compactId(report.finalProfit)} G/hari`,
+      `Gain: **+${compactId(gain)} G/hari** · 30h: +${compactId(gain * OPTIMIZE_DAYS)} G (langsung +${compactId(report.immediateGainPerDay)} G)`,
+      `PP: ${compactId(report.baselinePP)} -> ${compactId(report.finalPP)} (${report.finalPP - report.baselinePP >= 0 ? '+' : ''}${compactId(report.finalPP - report.baselinePP)})`,
     ].join('\n'),
-    fields: [
-      { name: 'Mutasi karyawan', value: clampField(optimizeMutation(report)), inline: false },
-      { name: 'Handover tools', value: clampField(optimizeTools(report)), inline: false },
-    ],
+    fields,
     footer: {
-      text: `Auto-optimasi · company/karyawan = aktif/total · detail: /tools/pabrik · ${report.userId.slice(0, 8)}`,
+      text: `Auto-optimasi · aktif/total · detail: /tools/pabrik · ${report.userId.slice(0, 8)}`,
     },
   };
 }
@@ -963,9 +953,10 @@ async function handleOptimize(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    const mutationCount = report.steps.filter((s) => s.kind !== 'tool').length;
+    const stepCount = report.steps.length;
+    const setupCount = report.steps.filter((s) => (s.goldDelta ?? 0) === 0).length;
     const embed = buildOptimizeEmbed(report);
-    const components = optimizeComponents(userId, mutationCount);
+    const components = optimizeComponents(userId, stepCount);
     await editFollowup(appId, token, { embeds: [embed], components });
     const d = report.diagnostics;
     await attachCard(appId, token, { embeds: [embed], components }, {
@@ -975,8 +966,8 @@ async function handleOptimize(interaction: any, env: Env): Promise<void> {
       sections: [
         { label: 'PROFIT AWAL', value: `${compactId(report.baselineProfit)} G`, sub: 'per hari' },
         { label: 'PROFIT AKHIR', value: `${compactId(report.finalProfit)} G`, sub: 'per hari' },
-        { label: 'GAIN / HARI', value: `+${compactId(report.gainPerDay)} G`, sub: `+${compactId(report.gainPerDay * OPTIMIZE_DAYS)} G / ${OPTIMIZE_DAYS} hari` },
-        { label: 'MUTASI', value: `${mutationCount} LANGKAH`, sub: `PP ${compactId(report.baselinePP)} → ${compactId(report.finalPP)}`, valueFontSize: 22 },
+        { label: 'GAIN / HARI', value: `+${compactId(report.gainPerDay)} G`, sub: `30h +${compactId(report.gainPerDay * OPTIMIZE_DAYS)} G` },
+        { label: 'LANGKAH', value: `${stepCount}`, sub: `${setupCount} setup · PP ${compactId(report.baselinePP)}→${compactId(report.finalPP)}`, valueFontSize: 22 },
       ],
     });
   } catch (e: any) {
@@ -1097,29 +1088,30 @@ async function handleOptimizeAll(appId: string, token: string, userId: string): 
       await editFollowup(appId, token, { content: 'Data optimizer tidak tersedia.' });
       return;
     }
-    const steps = report.steps.filter((s) => s.kind !== 'tool');
+    const steps = report.steps;
+    const setupCount = steps.filter((s) => (s.goldDelta ?? 0) === 0).length;
     const embed = buildOptimizeEmbed(report);
     const components = optimizeComponents(userId, steps.length);
     await editFollowup(appId, token, { embeds: [embed], components });
     await attachCard(appId, token, { embeds: [embed], components }, {
       title: 'OPTIMASI PABRIK',
-      subtitle: `${report.username.toUpperCase()} · ${steps.length} MUTASI`,
+      subtitle: `${report.username.toUpperCase()} · ${steps.length} LANGKAH`,
       status: { text: 'SEMUA LANGKAH', color: COLOR.cyan },
       sections: [
         { label: 'PROFIT AWAL', value: `${compactId(report.baselineProfit)} G`, sub: 'per hari' },
         { label: 'PROFIT AKHIR', value: `${compactId(report.finalProfit)} G`, sub: 'per hari' },
-        { label: 'GAIN / HARI', value: `+${compactId(report.gainPerDay)} G`, sub: `${report.countries} negara` },
-        { label: 'PP', value: `${compactId(report.baselinePP)} → ${compactId(report.finalPP)}`, sub: 'production power', valueFontSize: 22 },
+        { label: 'GAIN / HARI', value: `+${compactId(report.gainPerDay)} G`, sub: `30h +${compactId(report.gainPerDay * OPTIMIZE_DAYS)} G` },
+        { label: 'LANGKAH', value: `${steps.length}`, sub: `${setupCount} setup · PP ${compactId(report.baselinePP)}→${compactId(report.finalPP)}`, valueFontSize: 22 },
       ],
     });
-    const header = `**Semua mutasi karyawan · ${cleanName(report.username, 40)}** · ${steps.length} langkah`;
+    const header = `**Semua langkah optimizer · ${cleanName(report.username, 40)}** · ${steps.length} langkah (${setupCount} setup)`;
     for (const chunk of chunkMutationText(header, steps.map(formatStepLine))) {
       await createFollowup(appId, token, { content: chunk });
     }
   } catch (e: any) {
     console.log(`[DISCORD] handleOptimizeAll error: ${e?.message || e}`);
     await editFollowup(appId, token, {
-      content: 'Gagal menampilkan semua mutasi.',
+      content: 'Gagal menampilkan semua langkah.',
       components: optimizeComponents(userId, 9),
     });
   }
@@ -1386,7 +1378,6 @@ function buildRunEmbed(report: RunDamageReport) {
     color: 0x20a15c,
     title: `Damage ${report.username}`,
     description: [
-      `**Burst** ${runCompact(report.burst)}`,
       `**live** ${runCompact(report.liveDamage)}`,
       `**8h** ${runCompact(report.eightHourDamage)}`,
     ].join('\n'),
@@ -1910,8 +1901,8 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
         url: `${COMPANION_BASE}/bursa/item/${match.code}`,
         fields: [
           { name: 'Price', value: `${fmtPrice(row.price)} G`, inline: true },
-          { name: 'Likuiditas', value: `${row.liquidity}/100`, inline: true },
-          { name: 'Spread', value: row.spreadPct === null ? '—' : `${row.spreadPct.toFixed(2)}`, inline: true },
+          { name: 'Likuiditas', value: `${row.liquidity}%`, inline: true },
+          { name: 'Spread', value: row.spreadAbs === null ? '—' : `${fmtPrice(row.spreadAbs)} G`, inline: true },
           { name: '24h', value: fmtPct(row.change24h), inline: true },
           { name: '7d', value: fmtPct(row.change7d), inline: true },
           { name: 'Omzet 24h', value: money(row.volume24h), inline: true },
@@ -2044,7 +2035,7 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
           name: 'Akun',
           value: [
             '`/tx <user> [durasi]` — FIFO 1–30 hari (default 1, `max` = 30), mulai Personal; tombol untuk MU/negara/partai.',
-            '`/search <nama> <item>` — pembelian item 30 hari dari user/country/MU/party (nama atau ID).',
+            '`/search <nama> <item>` — pembelian item 30 hari (default personal). Pakai `mu:`, `country:`, `party:` untuk target lain. Contoh: `/search zxz steel`, `/search country:Indonesia steel`.',
             '`/order <user> [item]` — order terbuka + posisi antrian.',
           ].join('\n'),
           inline: false,
@@ -2056,7 +2047,7 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
             '`/profit <user> [limit]` — item paling profit kalau PP kamu dipindah. limit: 5/10/20.',
             '`/ae level:6` — ranking 20 item dari engine AE level 1-7 (tanpa user, tanpa upah).',
             '`/combat user:... rate:0` — build Soldier dari /tools/optimizer. rate 0 = auto + semua kandidat + Prev/Next; rate >0 = satu build netCost terbaik.',
-            '`/run username:... bonus:... food:...` — burst, damage live, dan total 8 jam dari skill + gear. Contoh: `/run username:zxz bonus:74.21 food:cookedFish`.',
+            '`/run username:... bonus:... food:...` — damage live dan total 8 jam dari skill + gear. Contoh: `/run username:zxz bonus:74.21 food:cookedFish`.',
           ].join('\n'),
           inline: false,
         },
@@ -2222,13 +2213,11 @@ async function sendTxResult(
     .filter((i) => i.profit < 0)
     .sort((a, b) => a.profit - b.profit)[0] || null;
 
-  const itemLine = (i: LedgerItemTotal): string =>
-    `${itemName(i.itemCode)} · ${i.sellQty.toLocaleString('id-ID')} qty · ${i.profit >= 0 ? '+' : '−'}${fmtGold(Math.abs(i.profit))} G`;
   const inventoryLine = (i: InventoryItem): string =>
-    `${itemName(i.itemCode)} · ${fmtGold(i.qty)} qty × ${fmtGold(i.avgCost)} G · ${fmtGold(i.totalCost)} G`;
+    `• ${itemName(i.itemCode)} · ${fmtGold(i.qty)} qty × ${fmtGold(i.avgCost)} G · ${fmtGold(i.totalCost)} G`;
 
   const inventoryValue = ledger.inventoryItems.length === 0
-    ? 'Tidak ada sisa stok'
+    ? 'Tidak ada sisa stok\nTotal: 0 G'
     : [
         ...ledger.inventoryItems.slice(0, 8).map(inventoryLine),
         ledger.inventoryItems.length > 8 ? `+${ledger.inventoryItems.length - 8} item lain` : '',
@@ -2239,43 +2228,55 @@ async function sendTxResult(
     ? `${new Date(ledger.firstAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })} → ${new Date(ledger.lastAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })}`
     : '—';
   const modeLabel = TX_MODES.find((m) => m.key === mode)?.label || mode;
-  // ledger.rows berisi seluruh histori yang diambil untuk cost basis FIFO.
-  // Yang ditampilkan di header harus hanya transaksi dalam window durasi.
   const inPeriodRows = ledger.rows.filter((r: any) => r.inPeriod);
-  const durationLabel = days === 1 ? '24 Jam' : `${days} Hari`;
+  const durationLabel = days === 1 ? '1 hari' : `${days} hari`;
+  const winRate = ledger.closedTrades > 0 ? (ledger.winTrades / ledger.closedTrades) * 100 : 0;
+  const netProfit = ledger.totalRealizedProfit;
+  const netProfitText = `${netProfit >= 0 ? '+' : '−'}${fmtGold(Math.abs(netProfit))} G`;
 
-  const fields: any[] = [
-    { name: 'Realized Profit', value: `${ledger.totalRealizedProfit >= 0 ? '+' : '−'}${fmtGold(Math.abs(ledger.totalRealizedProfit))} G`, inline: true },
-    { name: 'Inventory Value (Trading)', value: `${fmtGold(ledger.totalInvested)} G`, inline: true },
-    { name: 'Arus Gold (Beli − Jual)', value: `${fmtGold(ledger.netGold)} G\nB ${fmtGold(ledger.buyGold)} · J ${fmtGold(ledger.sellGold)}`, inline: true },
-    { name: `Sisa Inventaris · ${days}h`, value: inventoryValue, inline: false },
-    { name: 'Top Profit', value: topProfit ? itemLine(topProfit) : '—', inline: false },
-    { name: 'Top Losing', value: topLosing ? itemLine(topLosing) : '—', inline: false },
-  ];
+  const topProfitText = topProfit
+    ? `${itemName(topProfit.itemCode)} · +${fmtGold(topProfit.profit)} G`
+    : '—';
+  const topLosingText = topLosing
+    ? `${itemName(topLosing.itemCode)} · ${topLosing.profit >= 0 ? '+' : '−'}${fmtGold(Math.abs(topLosing.profit))} G`
+    : '—';
+
+  const description = [
+    `Periode: ${durationLabel}`,
+    `transaksi pertama ${dateRange}`,
+    '',
+    `Win rate: ${winRate.toFixed(0)}% (${ledger.winTrades}/${ledger.closedTrades})`,
+    `Net profit: ${netProfitText}`,
+    `Closed trade: ${ledger.closedTrades}`,
+    '',
+    `Top profit: ${topProfitText}`,
+    `Top losing: ${topLosingText}`,
+    '',
+    'Sisa inventaris',
+    inventoryValue,
+  ].join('\n');
 
   const embed = {
     color: mode === 'country' ? 0x38bdf8 : mode === 'mu' ? 0xa78bfa : mode === 'party' ? 0xf59e0b : 0x22c55e,
-    title: `Transaksi FIFO ${durationLabel} · Trading · ${modeLabel}`,
+    title: `Transaksi ${modeLabel}`,
     url: `${COMPANION_BASE}/saya/transaksi`,
-    description: inPeriodRows.length === 0
-      ? `Tidak ada transaksi dalam ${durationLabel.toLowerCase()} terakhir.`
-      : `**${inPeriodRows.length} transaksi** · ${dateRange}`,
-    fields,
-    footer: { text: `User ${userId} · FIFO lot · trading saja · durasi ${durationLabel.toLowerCase()}` },
+    description: inPeriodRows.length === 0 && ledger.closedTrades === 0 && ledger.inventoryItems.length === 0
+      ? `Periode: ${durationLabel}\ntransaksi pertama ${dateRange}\n\nTidak ada transaksi trading dalam periode ini.`
+      : description,
+    footer: { text: `User ${userId} · FIFO lot · trading saja` },
   };
 
   const components = txComponents(userId, mode, days);
   await editFollowup(appId, token, { content: '', embeds: [embed], components });
   await attachCard(appId, token, { content: '', embeds: [embed], components }, txCardData({
-    durationLabel,
     modeLabel,
-    txCount: inPeriodRows.length,
+    durationLabel,
     dateRange,
+    closedTrades: ledger.closedTrades,
+    winTrades: ledger.winTrades,
+    winRate,
     totalRealizedProfit: ledger.totalRealizedProfit,
     totalInvested: ledger.totalInvested,
-    netGold: ledger.netGold,
-    buyGold: ledger.buyGold,
-    sellGold: ledger.sellGold,
     topProfit: topProfit ? { name: itemName(topProfit.itemCode), profit: topProfit.profit } : null,
     topLosing: topLosing ? { name: itemName(topLosing.itemCode), profit: topLosing.profit } : null,
   }));
@@ -2680,7 +2681,7 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
 
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 const MAX_SEARCH_TARGETS = 5;
-const MAX_SEARCH_ROWS = 12;
+const MAX_SEARCH_ROWS = 5;
 
 function normalizeSearchText(value: string): string {
   return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -2700,49 +2701,74 @@ function resolveItemCode(raw: string): string | null {
   return prefix?.code ?? null;
 }
 
-function parseSearchQuery(raw: string): { name: string; itemCode: string; itemLabel: string } | null {
+type SearchTargetType = 'user' | 'mu' | 'country' | 'party';
+
+function parseSearchQuery(raw: string): { name: string; itemCode: string; itemLabel: string; targetType: SearchTargetType } | null {
   const parts = raw.trim().split(/\s+/).filter(Boolean);
   if (parts.length < 2) return null;
   for (let take = 1; take <= Math.min(2, parts.length - 1); take++) {
     const itemRaw = parts.slice(parts.length - take).join(' ');
     const itemCode = resolveItemCode(itemRaw);
     if (!itemCode) continue;
+    let name = parts.slice(0, parts.length - take).join(' ').trim();
+    let targetType: SearchTargetType = 'user';
+    const m = name.match(/^(mu|country|negara|party|partai)\s*:\s*(.+)$/i);
+    if (m) {
+      const prefix = m[1].toLowerCase();
+      targetType = prefix === 'mu' ? 'mu' : prefix === 'country' || prefix === 'negara' ? 'country' : 'party';
+      name = m[2].trim();
+    }
+    if (!name) return null;
     return {
-      name: parts.slice(0, parts.length - take).join(' '),
+      name,
       itemCode,
       itemLabel: `${itemName(itemCode)} (${itemCode})`,
+      targetType,
     };
   }
   return null;
 }
 
-async function resolveSearchTargets(rawName: string): Promise<PurchaseSearchTarget[]> {
+async function resolveSearchTargets(rawName: string, targetType: SearchTargetType = 'user'): Promise<PurchaseSearchTarget[]> {
   const name = rawName.trim();
   const isId = /^[a-f0-9]{24}$/i.test(name);
   const needle = normalizeSearchText(name);
 
+  const wantUser = targetType === 'user';
+  const wantMu = targetType === 'mu';
+  const wantCountry = targetType === 'country';
+  const wantParty = targetType === 'party';
+
   const [search, countries] = await Promise.all([
-    callProcedure<{ userIds?: string[]; muIds?: string[] }>('search.searchAnything', {
-      searchText: name,
-    }).catch(() => null),
-    callProcedure<CountryInfo[]>('country.getAllCountries', {}).catch(() => null),
+    wantUser || wantMu
+      ? callProcedure<{ userIds?: string[]; muIds?: string[] }>('search.searchAnything', {
+          searchText: name,
+        }).catch(() => null)
+      : Promise.resolve(null),
+    wantCountry
+      ? callProcedure<CountryInfo[]>('country.getAllCountries', {}).catch(() => null)
+      : Promise.resolve(null),
   ]);
 
-  const userIds = isId ? [name] : (search?.userIds ?? []).map(String);
-  const muIds = isId ? [name] : (search?.muIds ?? []).map(String);
+  const userIds = wantUser ? (isId ? [name] : (search?.userIds ?? []).map(String)) : [];
+  const muIds = wantMu ? (isId ? [name] : (search?.muIds ?? []).map(String)) : [];
 
   const [userInfos, muInfos, partyInfo] = await Promise.all([
-    Promise.all(
-      userIds.slice(0, 5).map((id) =>
-        callProcedure<WareraProfile>('user.getUserLite', { userId: id }).catch(() => null),
-      ),
-    ),
-    Promise.all(
-      muIds.slice(0, 3).map((id) =>
-        callProcedure<MuInfo>('mu.getById', { muId: id }).catch(() => null),
-      ),
-    ),
-    isId
+    wantUser
+      ? Promise.all(
+          userIds.slice(0, 5).map((id) =>
+            callProcedure<WareraProfile>('user.getUserLite', { userId: id }).catch(() => null),
+          ),
+        )
+      : Promise.resolve([]),
+    wantMu
+      ? Promise.all(
+          muIds.slice(0, 3).map((id) =>
+            callProcedure<MuInfo>('mu.getById', { muId: id }).catch(() => null),
+          ),
+        )
+      : Promise.resolve([]),
+    wantParty && isId
       ? callProcedure<PartyInfo>('party.getById', { partyId: name }).catch(() => null)
       : Promise.resolve(null),
   ]);
@@ -2819,13 +2845,10 @@ function buildPurchaseEmbed(
 
   const rows = sorted.slice(offset, offset + MAX_SEARCH_ROWS);
   const lines = rows.map((tx) =>
-    `${fmtShortWIB(tx.at)} · ${nl(tx.quantity)} × ${money(tx.unitPrice)} = ${money(tx.money)}`,
+    `• ${fmtShortWIB(tx.at)} · ${nl(tx.quantity)} × ${money(tx.unitPrice)} = ${money(tx.money)}`,
   );
   const remaining = sorted.length - offset - rows.length;
   if (remaining > 0) lines.push(`_…${remaining} transaksi lain_`);
-  const pageInfo = sorted.length > 0
-    ? ` · menampilkan ${offset + 1}–${offset + rows.length}`
-    : '';
 
   const color = target.type === 'user'
     ? 0x22c55e
@@ -2839,17 +2862,23 @@ function buildPurchaseEmbed(
     color,
     title: `Pembelian ${itemLabel.replace(/\s*\([^)]*\)$/, '')} · 30 hari`,
     description: [
-      `**${target.label}** · ${itemLabel} · ${sorted.length} transaksi · ${range}${pageInfo}`,
-      truncated ? '_Hasil mungkin terpotong (batas halaman)._' : '',
+      `Target: **${target.label}**`,
+      `Periode: ${range}`,
+      truncated ? '_Hasil mungkin terpotong (batas halaman)._ ' : '',
     ].filter(Boolean).join('\n'),
     fields: [
       {
         name: 'Ringkasan',
-        value: `${nl(totalQty)} qty · ${money(totalMoney)} · rata-rata ${money(avgPrice)}/qty`,
+        value: [
+          `Transaksi: ${sorted.length}`,
+          `Total qty: ${nl(totalQty)}`,
+          `Total beli: ${money(totalMoney)}`,
+          `Harga rata-rata: ${money(avgPrice)}/qty`,
+        ].join('\n'),
         inline: false,
       },
       {
-        name: 'Transaksi',
+        name: offset > 0 ? `Transaksi (${offset + 1}–${offset + rows.length})` : 'Transaksi terakhir',
         value: lines.length ? lines.join('\n') : '_Tidak ada transaksi pembelian dalam 30 hari._',
         inline: false,
       },
@@ -2935,14 +2964,15 @@ async function handleSearch(interaction: any, env: Env): Promise<void> {
     const parsed = raw ? parseSearchQuery(raw) : null;
     if (!parsed) {
       await editFollowup(appId, token, {
-        content: 'Format: `/search <nama> <item>`. Contoh: `/search zxz steel`.',
+        content: 'Format: `/search <nama> <item>`. Contoh: `/search zxz steel`, `/search country:Indonesia steel`.',
       });
       return;
     }
 
-    const targets = await resolveSearchTargets(parsed.name);
+    const targets = await resolveSearchTargets(parsed.name, parsed.targetType);
     if (targets.length === 0) {
-      await editFollowup(appId, token, { content: `Nama \`${parsed.name}\` tidak ditemukan.` });
+      const typeLabel = parsed.targetType === 'mu' ? 'MU' : parsed.targetType === 'country' ? 'country' : parsed.targetType === 'party' ? 'party' : 'user';
+      await editFollowup(appId, token, { content: `${typeLabel} \`${parsed.name}\` tidak ditemukan.` });
       return;
     }
 

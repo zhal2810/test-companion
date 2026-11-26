@@ -4,15 +4,14 @@ import type { DiscordCardData } from './render';
 import { COLOR } from '../profileCardLayout';
 
 export interface TxCardInput {
-  durationLabel: string;
   modeLabel: string;
-  txCount: number;
+  durationLabel: string;
   dateRange: string;
+  closedTrades: number;
+  winTrades: number;
+  winRate: number;
   totalRealizedProfit: number;
   totalInvested: number;
-  netGold: number;
-  buyGold: number;
-  sellGold: number;
   topProfit?: { name: string; profit: number } | null;
   topLosing?: { name: string; profit: number } | null;
 }
@@ -28,27 +27,27 @@ const signed = (n: number): string =>
 
 export function txCardData(input: TxCardInput): DiscordCardData {
   return {
-    title: 'FIFO TRADING',
-    subtitle: `${input.durationLabel} · ${input.modeLabel}`,
+    title: 'TRANSAKSI',
+    subtitle: `${input.modeLabel} · ${input.durationLabel}`,
     status: {
-      text: `${input.txCount} TRANSAKSI · ${input.dateRange}`,
+      text: `${input.dateRange}`,
       color: COLOR.cyan,
     },
     sections: [
       {
-        label: 'REALIZED',
+        label: 'WIN RATE',
+        value: `${input.winRate.toFixed(0)}%`,
+        sub: `${input.winTrades}/${input.closedTrades} closed`,
+      },
+      {
+        label: 'NET PROFIT',
         value: signed(input.totalRealizedProfit),
-        sub: 'profit terealisasi',
+        sub: 'realized FIFO',
       },
       {
-        label: 'INVENTORY',
-        value: `${fmtGold(input.totalInvested)} G`,
-        sub: 'sisa stok trading',
-      },
-      {
-        label: 'NET GOLD',
-        value: signed(input.netGold),
-        sub: `B ${fmtGold(input.buyGold)} · J ${fmtGold(input.sellGold)}`,
+        label: 'CLOSED TRADE',
+        value: String(input.closedTrades),
+        sub: 'sell match FIFO',
       },
       {
         label: 'TOP PROFIT',

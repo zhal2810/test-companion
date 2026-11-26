@@ -60,6 +60,10 @@ export interface LedgerResult {
   netGold: number;
   firstAt: number | null;
   lastAt: number | null;
+  closedTrades: number;
+  winTrades: number;
+  lossTrades: number;
+  breakevenTrades: number;
 }
 
 export function calculateLedger(
@@ -82,6 +86,10 @@ export function calculateLedger(
   let sellGold = 0;
   let firstAt: number | null = null;
   let lastAt: number | null = null;
+  let closedTrades = 0;
+  let winTrades = 0;
+  let lossTrades = 0;
+  let breakevenTrades = 0;
 
   const rows = sortedTx.map((tx) => {
     const isBuy = tx.buyerId === userId;
@@ -95,6 +103,7 @@ export function calculateLedger(
     let profit = 0;
     let costBasis = 0;
     let untrackedQty = 0;
+    let matchedQty = 0;
 
     if (!itemTotals[code]) {
       itemTotals[code] = { itemCode: tx.itemCode || code, buyQty: 0, buyMoney: 0, sellQty: 0, sellMoney: 0, profit: 0, untrackedQty: 0 };
@@ -107,7 +116,7 @@ export function calculateLedger(
     } else if (isSell && Number.isFinite(price) && qty > 0) {
       const queue = lots[code];
       let remaining = qty;
-      let matchedQty = 0;
+      matchedQty = 0;
       let matchedCost = 0;
 
       while (remaining > 1e-9 && queue.length > 0) {
@@ -146,6 +155,12 @@ export function calculateLedger(
         itemTotals[code].untrackedQty += untrackedQty;
         untrackedTotalQty += untrackedQty;
         sellGold += money;
+        if (matchedQty > 0) {
+          closedTrades++;
+          if (profit > 1e-9) winTrades++;
+          else if (profit < -1e-9) lossTrades++;
+          else breakevenTrades++;
+        }
       }
     }
 
@@ -199,5 +214,9 @@ export function calculateLedger(
     netGold: buyGold - sellGold,
     firstAt,
     lastAt,
+    closedTrades,
+    winTrades,
+    lossTrades,
+    breakevenTrades,
   };
 }

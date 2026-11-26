@@ -11,6 +11,7 @@ export interface MarketCardRow {
   change24h: number | null;
   change7d: number | null;
   spreadPct: number | null;
+  spreadAbs: number | null;
   volume24h: number;
   depthValue: number;
   topBid: number | null;
@@ -33,8 +34,13 @@ const fmtMoney = (n: number): string =>
     ? `${n.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} G`
     : '—';
 
-const fmtSpread = (n: number | null): string =>
-  n === null || !Number.isFinite(n) ? '—' : `${n.toFixed(2)}%`;
+const fmtSpread = (n: number | null): string => {
+  if (n === null || !Number.isFinite(n)) return '—';
+  if (n >= 100) return n.toLocaleString('id-ID', { maximumFractionDigits: 0 });
+  if (n >= 1) return n.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (n >= 0.01) return n.toFixed(3);
+  return n.toFixed(5);
+};
 
 export function marketOverviewCardData(rows: MarketCardRow[]): DiscordCardData {
   const top = rows[0];
@@ -62,8 +68,8 @@ export function marketOverviewCardData(rows: MarketCardRow[]): DiscordCardData {
       },
       {
         label: 'LIQUIDITY',
-        value: top ? `${top.liquidity}/100` : '—',
-        sub: top ? `spread ${fmtSpread(top.spreadPct)}` : '—',
+        value: top ? `${top.liquidity}%` : '—',
+        sub: top ? `spread ${fmtSpread(top.spreadAbs)} G` : '—',
       },
     ],
   };
@@ -76,7 +82,7 @@ export function marketItemCardData(row: MarketCardRow): DiscordCardData {
     status: { text: 'LIVE ORDER BOOK', color: COLOR.cyan },
     sections: [
       { label: 'PRICE', value: `${fmtPrice(row.price)} G`, sub: row.code },
-      { label: 'LIQUIDITY', value: `${row.liquidity}/100`, sub: `spread ${fmtSpread(row.spreadPct)}` },
+      { label: 'LIQUIDITY', value: `${row.liquidity}%`, sub: `spread ${fmtSpread(row.spreadAbs)} G` },
       {
         label: '24H / 7D',
         value: `${fmtPct(row.change24h)} / ${fmtPct(row.change7d)}`,
