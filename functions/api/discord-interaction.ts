@@ -77,6 +77,7 @@ import { renderOrderCard } from './_shared/discordCards/orderCard';
 import { renderSearchCard } from './_shared/discordCards/searchCard';
 import { renderOptimizeCard } from './_shared/discordCards/optimizeCard';
 import { renderRunCard } from './_shared/discordCards/runCard';
+import { getMarketActivityData } from './_shared/marketActivity';
 import {
   renderMarketItemCard,
   renderMarketOverviewCard,
@@ -654,20 +655,10 @@ interface ActivityData {
   topSellers: ActivityUser[];
 }
 
-async function fetchMarketActivity(range: '24h' | '7d'): Promise<ActivityData | null> {
+async function fetchMarketActivity(range: '24h' | '7d', env: Env): Promise<ActivityData | null> {
   try {
-    const qs = new URLSearchParams({ range }).toString();
-    const res = await fetchWithTimeout(`${COMPANION_BASE}/api/tracker/market-activity?${qs}`, 15000);
-    if (!res.ok) {
-      console.log(`[DISCORD] fetchMarketActivity HTTP ${res.status}`);
-      return null;
-    }
-    const json: any = await res.json();
-    if (!json?.success || !json?.data) {
-      console.log(`[DISCORD] fetchMarketActivity bad payload: success=${json?.success} hasData=${!!json?.data}`);
-      return null;
-    }
-    return json.data as ActivityData;
+    const data = await getMarketActivityData(env, range);
+    return data ? (data as unknown as ActivityData) : null;
   } catch (e) {
     console.log(`[DISCORD] fetchMarketActivity error: ${e}`);
     return null;
@@ -768,7 +759,7 @@ async function handleActivity(interaction: any, env: Env): Promise<void> {
     const raw = getOption(interaction, 'range');
     const range: '24h' | '7d' = raw === '7d' ? '7d' : '24h';
     await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik **${range}**...` });
-    const data = await fetchMarketActivity(range);
+    const data = await fetchMarketActivity(range, env);
     if (!data) {
       await editFollowup(appId, token, { content: 'Gagal ambil data aktivitas pasar. Coba lagi sebentar.' });
       return;
