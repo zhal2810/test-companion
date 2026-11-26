@@ -71,10 +71,15 @@ import { getMilitaryRankByLevel } from '../../src/data/combatConfig';
 import { renderProfileCard } from './_shared/profileCard';
 import { renderDiscordCard, type DiscordCardData } from './_shared/discordCards/render';
 import { renderTurnoverCard } from './_shared/discordCards/turnoverCard';
-import { txCardData } from './_shared/discordCards/txCard';
+import { renderTxCard } from './_shared/discordCards/txCard';
+import { renderProfitCard } from './_shared/discordCards/profitCard';
+import { renderOrderCard } from './_shared/discordCards/orderCard';
+import { renderSearchCard } from './_shared/discordCards/searchCard';
+import { renderOptimizeCard } from './_shared/discordCards/optimizeCard';
+import { renderRunCard } from './_shared/discordCards/runCard';
 import {
-  marketItemCardData,
-  marketOverviewCardData,
+  renderMarketItemCard,
+  renderMarketOverviewCard,
 } from './_shared/discordCards/marketCard';
 import { COLOR } from './_shared/profileCardLayout';
 
@@ -589,7 +594,7 @@ async function handleMarket(interaction: any, env: Env): Promise<void> {
         footer: { text: 'Sumber: Trust Me bruh · diurutkan volume 24h' },
       };
       try {
-        const bytes = await renderDiscordCard(marketItemCardData(row), COMPANION_BASE);
+        const bytes = await renderMarketItemCard(row, COMPANION_BASE);
         await attachCard(appId, token, { embeds: [{ color: 0x38bdf8, title: embed.title, url: embed.url, footer: embed.footer }], content: '' }, bytes);
       } catch (cardErr) {
         console.log(`[DISCORD] market card error: ${(cardErr as any)?.message || cardErr}`);
@@ -606,7 +611,7 @@ async function handleMarket(interaction: any, env: Env): Promise<void> {
       footer: { text: `${rows.length} item · Lik = likuiditas % · Sprd = spread ask-bid (G)` },
     };
     try {
-      const bytes = await renderDiscordCard(marketOverviewCardData(rows), COMPANION_BASE);
+      const bytes = await renderMarketOverviewCard(rows, COMPANION_BASE);
       await attachCard(appId, token, { embeds: [{ color: 0x38bdf8, title: embed.title, url: embed.url, footer: embed.footer }], content: '' }, bytes);
     } catch (cardErr) {
       console.log(`[DISCORD] market overview card error: ${(cardErr as any)?.message || cardErr}`);
@@ -989,19 +994,23 @@ async function handleOptimize(interaction: any, env: Env): Promise<void> {
     const embed = buildOptimizeEmbed(report);
     const components = optimizeComponents(userId, stepCount);
     const d = report.diagnostics;
-    const cardData = {
-      title: 'OPTIMASI PABRIK',
-      subtitle: `${report.username.toUpperCase()} · ${report.companies} COMPANY`,
-      status: { text: `${d.companies - d.pausedCompanies}/${d.companies} AKTIF · ${d.employees - d.pausedEmployees}/${d.employees} KARYAWAN`, color: COLOR.cyan },
-      sections: [
-        { label: 'PROFIT AWAL', value: `${compactId(report.baselineProfit)} G`, sub: 'per hari' },
-        { label: 'PROFIT AKHIR', value: `${compactId(report.finalProfit)} G`, sub: 'per hari' },
-        { label: 'GAIN / HARI', value: `+${compactId(report.gainPerDay)} G`, sub: `30h +${compactId(report.gainPerDay * OPTIMIZE_DAYS)} G` },
-        { label: 'LANGKAH', value: `${stepCount}`, sub: `${setupCount} setup · PP ${compactId(report.baselinePP)}→${compactId(report.finalPP)}`, valueFontSize: 22 },
-      ],
-    };
     try {
-      const bytes = await renderDiscordCard(cardData, COMPANION_BASE);
+      const bytes = await renderOptimizeCard({
+        username: report.username,
+        companies: report.companies,
+        activeCompanies: d.companies - d.pausedCompanies,
+        employees: report.employees,
+        activeEmployees: d.employees - d.pausedEmployees,
+        baselineProfit: report.baselineProfit,
+        finalProfit: report.finalProfit,
+        gainPerDay: report.gainPerDay,
+        immediateGainPerDay: report.immediateGainPerDay,
+        baselinePP: report.baselinePP,
+        finalPP: report.finalPP,
+        stepCount,
+        setupCount,
+        steps: report.steps.map(formatStepLine),
+      }, COMPANION_BASE);
       await attachCard(appId, token, { content: '', embeds: [{ color: embed.color, title: embed.title, url: embed.url, footer: embed.footer }], components }, bytes);
     } catch (cardErr) {
       console.log(`[DISCORD] optimize card error: ${(cardErr as any)?.message || cardErr}`);
@@ -1029,6 +1038,7 @@ async function handleProfit(interaction: any, env: Env): Promise<void> {
     const rawMode = String(getOption(interaction, 'mode') || 'auto').toLowerCase();
     const mode = (['auto', 'buy', 'internal'].includes(rawMode) ? rawMode : 'auto') as 'auto' | 'buy' | 'internal';
 
+    await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik` });
     const report = await buildProfitRanking(COMPANION_BASE, rawUser, mode);
     if (!report) {
       await editFollowup(appId, token, {
@@ -1076,7 +1086,13 @@ async function handleProfit(interaction: any, env: Env): Promise<void> {
       description: clip(lines.join('\n'), 4096),
       footer: { text: clip(profitFooter(report), 2048) },
     };
-    await editFollowup(appId, token, { embeds: [embed] });
+    try {
+      const bytes = await renderProfitCard(report, COMPANION_BASE);
+      await attachCard(appId, token, { content: '', embeds: [{ color: embed.color, title: embed.title, url: `${COMPANION_BASE}/tools/pabrik`, footer: embed.footer }] }, bytes);
+    } catch (cardErr) {
+      console.log(`[DISCORD] profit card error: ${(cardErr as any)?.message || cardErr}`);
+      await editFollowup(appId, token, { content: '', embeds: [embed] });
+    }
   } catch (e: any) {
     console.log(`[DISCORD] handleProfit error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal menghitung profit.' });
@@ -1157,18 +1173,29 @@ async function handleOptimizeAll(appId: string, token: string, userId: string): 
     const setupCount = steps.filter((s) => (s.goldDelta ?? 0) === 0).length;
     const embed = buildOptimizeEmbed(report);
     const components = optimizeComponents(userId, steps.length);
-    await editFollowup(appId, token, { embeds: [embed], components });
-    await attachCard(appId, token, { embeds: [embed], components }, {
-      title: 'OPTIMASI PABRIK',
-      subtitle: `${report.username.toUpperCase()} · ${steps.length} LANGKAH`,
-      status: { text: 'SEMUA LANGKAH', color: COLOR.cyan },
-      sections: [
-        { label: 'PROFIT AWAL', value: `${compactId(report.baselineProfit)} G`, sub: 'per hari' },
-        { label: 'PROFIT AKHIR', value: `${compactId(report.finalProfit)} G`, sub: 'per hari' },
-        { label: 'GAIN / HARI', value: `+${compactId(report.gainPerDay)} G`, sub: `30h +${compactId(report.gainPerDay * OPTIMIZE_DAYS)} G` },
-        { label: 'LANGKAH', value: `${steps.length}`, sub: `${setupCount} setup · PP ${compactId(report.baselinePP)}→${compactId(report.finalPP)}`, valueFontSize: 22 },
-      ],
-    });
+    const d = report.diagnostics;
+    try {
+      const bytes = await renderOptimizeCard({
+        username: report.username,
+        companies: report.companies,
+        activeCompanies: d.companies - d.pausedCompanies,
+        employees: report.employees,
+        activeEmployees: d.employees - d.pausedEmployees,
+        baselineProfit: report.baselineProfit,
+        finalProfit: report.finalProfit,
+        gainPerDay: report.gainPerDay,
+        immediateGainPerDay: report.immediateGainPerDay,
+        baselinePP: report.baselinePP,
+        finalPP: report.finalPP,
+        stepCount: steps.length,
+        setupCount,
+        steps: steps.map(formatStepLine),
+      }, COMPANION_BASE);
+      await attachCard(appId, token, { content: '', embeds: [{ color: embed.color, title: embed.title, url: embed.url, footer: embed.footer }], components }, bytes);
+    } catch (cardErr) {
+      console.log(`[DISCORD] optimizeAll card error: ${(cardErr as any)?.message || cardErr}`);
+      await editFollowup(appId, token, { content: '', embeds: [embed], components });
+    }
     const header = `**Semua langkah optimizer · ${cleanName(report.username, 40)}** · ${steps.length} langkah (${setupCount} setup)`;
     for (const chunk of chunkMutationText(header, steps.map(formatStepLine))) {
       await createFollowup(appId, token, { content: chunk });
@@ -1503,7 +1530,24 @@ async function handleRun(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    await editFollowup(appId, token, { embeds: [buildRunEmbed(report)] });
+    try {
+      const bytes = await renderRunCard({
+        username: report.username,
+        liveDamage: report.liveDamage,
+        eightHourDamage: report.eightHourDamage,
+        hpNow: report.hpNow,
+        hpMax: report.hpMax,
+        hungerNow: report.hungerNow,
+        hungerMax: report.hungerMax,
+        gearLines: report.gearLines,
+        battleBonusPercent: report.battleBonusPercent,
+        foodCode: food.trim(),
+      }, COMPANION_BASE);
+      await attachCard(appId, token, { content: '', embeds: [{ color: 0x20a15c, title: `Damage ${report.username}`, footer: { text: 'sumber : trustme bro :) · WarEra Companion' } }] }, bytes);
+    } catch (cardErr) {
+      console.log(`[DISCORD] run card error: ${(cardErr as any)?.message || cardErr}`);
+      await editFollowup(appId, token, { embeds: [buildRunEmbed(report)] });
+    }
   } catch (e: any) {
     console.log(`[DISCORD] handleRun error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal menghitung damage.' });
@@ -2350,18 +2394,26 @@ async function sendTxResult(
 
   const components = txComponents(userId, mode, days);
   try {
-    const bytes = await renderDiscordCard(txCardData({
+    const bytes = await renderTxCard({
       modeLabel,
       durationLabel,
       dateRange,
       closedTrades: ledger.closedTrades,
       winTrades: ledger.winTrades,
+      lossTrades: ledger.lossTrades,
+      breakevenTrades: ledger.breakevenTrades,
       winRate,
       totalRealizedProfit: ledger.totalRealizedProfit,
       totalInvested: ledger.totalInvested,
       topProfit: topProfit ? { name: itemName(topProfit.itemCode), profit: topProfit.profit } : null,
       topLosing: topLosing ? { name: itemName(topLosing.itemCode), profit: topLosing.profit } : null,
-    }), COMPANION_BASE);
+      inventory: ledger.inventoryItems.map((i) => ({
+        name: itemName(i.itemCode),
+        qty: i.qty,
+        avgCost: i.avgCost,
+        totalCost: i.totalCost,
+      })),
+    }, COMPANION_BASE);
     const minimalEmbed = {
       color: embed.color,
       title: embed.title,
@@ -2673,19 +2725,26 @@ async function handleOrder(interaction: any, env: Env): Promise<void> {
       footer: { text: footer },
     };
 
-    const cardData = {
-      title: `ORDER ${String(profile?.username || rawUser).toUpperCase()}`,
-      subtitle: match ? `${match.code} · ${match.name.toUpperCase()}` : `SEMUA ITEM · ${allItems.length} ITEM`,
-      status: { text: `${totalBuys + totalSells} ORDER AKTIF`, color: COLOR.cyan },
-      sections: [
-        { label: 'BID', value: `${totalBuys} ORDER`, sub: 'beli terbuka' },
-        { label: 'ASK', value: `${totalSells} ORDER`, sub: 'jual terbuka' },
-        { label: 'ITEM', value: `${allItems.length} ITEM`, sub: 'dengan order aktif' },
-        { label: 'BOOK', value: match ? `#1/${ORDER_BOOK_DEPTH}` : `TOP ${ORDER_BOOK_DEPTH}`, sub: match ? 'urutan di book' : 'urutan per item', valueFontSize: 22 },
-      ],
-    };
     try {
-      const bytes = await renderDiscordCard(cardData, COMPANION_BASE);
+      const orderItems = items.map((it) => {
+        const book = books.get(it.code);
+        return {
+          code: it.code,
+          name: itemName(it.code),
+          buys: ownerOrderLines(it.buys, book, 'buy'),
+          sells: ownerOrderLines(it.sells, book, 'sell'),
+          buyCount: it.buys.length,
+          sellCount: it.sells.length,
+        };
+      });
+      const bytes = await renderOrderCard({
+        username: String(profile?.username || rawUser),
+        subtitle: match ? `${match.code} · ${match.name} · ${totalBuys + totalSells} order aktif` : `${allItems.length} item · ${totalBuys} bid / ${totalSells} ask`,
+        totalBuys,
+        totalSells,
+        itemCount: allItems.length,
+        items: orderItems,
+      }, COMPANION_BASE);
       await attachCard(appId, token, { content: '', embeds: [{ color: embed.color, title: embed.title, url: embed.url, footer: embed.footer }] }, bytes);
     } catch (cardErr) {
       console.log(`[DISCORD] order card error: ${(cardErr as any)?.message || cardErr}`);
@@ -3045,19 +3104,24 @@ async function sendSearchResult(
   const totalMoney = sorted.reduce((sum, tx) => sum + tx.money, 0);
   const avgPrice = totalQty > 0 ? totalMoney / totalQty : 0;
   const pageRows = sorted.slice(offset, offset + MAX_SEARCH_ROWS);
-  const cardData = {
-    title: `PEMBELIAN ${itemName(itemCode).toUpperCase()}`,
-    subtitle: `${target.label} · 30 HARI`,
-    status: { text: `${sorted.length} TRANSAKSI${hasMore ? ' · ADA LANJUTAN' : ''}`, color: COLOR.cyan },
-    sections: [
-      { label: 'TARGET', value: target.label, sub: target.type, valueFontSize: 22 },
-      { label: 'QUANTITY', value: nl(totalQty), sub: 'total 30 hari' },
-      { label: 'TOTAL', value: money(totalMoney), sub: `rata-rata ${money(avgPrice)}`, valueFontSize: 24 },
-      { label: 'HALAMAN', value: `${offset + 1}–${offset + pageRows.length}`, sub: `${MAX_SEARCH_ROWS} transaksi per halaman` },
-    ],
-  };
   try {
-    const bytes = await renderDiscordCard(cardData, COMPANION_BASE);
+    const bytes = await renderSearchCard({
+      targetLabel: target.label,
+      targetType: target.type,
+      itemLabel: itemName(itemCode),
+      totalQty,
+      totalMoney,
+      avgPrice,
+      txCount: sorted.length,
+      offset,
+      hasMore,
+      rows: pageRows.map((tx: any) => ({
+        when: new Date(Number(tx.at || 0)).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }),
+        qty: Number(tx.quantity || 0),
+        price: Number(tx.price || 0),
+        total: Number(tx.money || 0),
+      })),
+    }, COMPANION_BASE);
     await attachCard(appId, token, { content: '', embeds: [{ color: 0x38bdf8, title: (embed as any).title, url: (embed as any).url, footer: (embed as any).footer }], components }, bytes);
   } catch (cardErr) {
     console.log(`[DISCORD] search card error: ${(cardErr as any)?.message || cardErr}`);
@@ -3119,19 +3183,24 @@ async function handleSearch(interaction: any, env: Env): Promise<void> {
     const firstTxs = [...first.txs].sort((a, b) => b.at - a.at);
     const firstQty = firstTxs.reduce((sum, tx) => sum + tx.quantity, 0);
     const firstMoney = firstTxs.reduce((sum, tx) => sum + tx.money, 0);
-    const cardData = {
-      title: `PEMBELIAN ${itemName(parsed.itemCode).toUpperCase()}`,
-      subtitle: `${first.target.label} · +${Math.max(0, shown.length - 1)} TARGET`,
-      status: { text: `${firstTxs.length} TRANSAKSI · ${shown.length} TARGET`, color: COLOR.cyan },
-      sections: [
-        { label: 'TARGET', value: first.target.label, sub: first.target.type, valueFontSize: 22 },
-        { label: 'QUANTITY', value: nl(firstQty), sub: 'target pertama' },
-        { label: 'TOTAL', value: money(firstMoney), sub: '30 hari' },
-        { label: 'HASIL', value: `${shown.length} TARGET`, sub: 'ditampilkan tanpa tombol Next' },
-      ],
-    };
     try {
-      const bytes = await renderDiscordCard(cardData, COMPANION_BASE);
+      const bytes = await renderSearchCard({
+        targetLabel: first.target.label,
+        targetType: `${first.target.type} · +${Math.max(0, shown.length - 1)} target`,
+        itemLabel: itemName(parsed.itemCode),
+        totalQty: firstQty,
+        totalMoney: firstMoney,
+        avgPrice: firstQty > 0 ? firstMoney / firstQty : 0,
+        txCount: firstTxs.length,
+        offset: 0,
+        hasMore: false,
+        rows: firstTxs.slice(0, 5).map((tx: any) => ({
+          when: new Date(Number(tx.at || 0)).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }),
+          qty: Number(tx.quantity || 0),
+          price: Number(tx.price || 0),
+          total: Number(tx.money || 0),
+        })),
+      }, COMPANION_BASE);
       await attachCard(appId, token, { content: '', embeds: [{ color: 0x38bdf8, title: (embeds[0] as any)?.title || 'Search', url: (embeds[0] as any)?.url, footer: { text: 'sumber : trustme bro :)' } }] }, bytes);
     } catch (cardErr) {
       console.log(`[DISCORD] search multi card error: ${(cardErr as any)?.message || cardErr}`);
