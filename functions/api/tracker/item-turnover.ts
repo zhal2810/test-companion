@@ -36,13 +36,15 @@ export const onRequestGet: PagesFunction = async (context) => {
   }
 
   try {
+    const env = (context as any)?.env || {};
     const data = await fetchItemTurnover({
       itemCode,
       hours,
       maxPages,
       backfillUsers,
-      key: getOwnerToken((context as any)?.env || {}),
-      creds: getTableCreds((context as any)?.env || {}, 'item_turnover'),
+      key: getOwnerToken(env),
+      creds: getTableCreds(env, 'item_turnover'),
+      countryCreds: getTableCreds(env, 'countries'),
     });
     return Response.json(
       { success: true, data },

@@ -66,6 +66,8 @@ interface TurnoverOptions {
   timeoutMs?: number;
   /** Bila diisi, agregat per jam ditulis ke tabel item_turnover (retensi 3 hari). */
   creds?: SbCreds | null;
+  /** Creds tabel countries (core) untuk resolve country ID -> nama/kode. */
+  countryCreds?: SbCreds | null;
   /** Paksa fetch semua slice window untuk backfill item_turnover_users. */
   backfillUsers?: boolean;
 }
@@ -597,10 +599,40 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   };
   const avatarOf = (id: string) => users.get(id)?.avatarUrl || '';
 
+  const countryIds = new Set<string>();
+  for (const u of [...topBuyers, ...topSellers]) {
+    if (u.source === 'country' && u.country) countryIds.add(u.country);
+  }
+  for (const tx of recentRaw) {
+    const bMu = String(tx?.buyerMuId || '');
+    const bCountry = String(tx?.buyerCountryId || '');
+    const sMu = String(tx?.sellerMuId || '');
+    const sCountry = String(tx?.sellerCountryId || '');
+    if (!bMu && bCountry) countryIds.add(bCountry);
+    if (!sMu && sCountry) countryIds.add(sCountry);
+  }
+  const countryNames = new Map<string, string>();
+  if (options.countryCreds && countryIds.size > 0) {
+    try {
+      const ids = [...countryIds].map((id) => encodeURIComponent(id)).join(',');
+      const rows = await sbSelect(options.countryCreds, 'countries', `country_id=in.(${ids})&select=country_id,name,code`);
+      for (const row of rows || []) {
+        const id = String(row?.country_id || '');
+        if (!id) continue;
+        const label = row.code ? String(row.code).toUpperCase() : String(row.name || id.slice(0, 8));
+        countryNames.set(id, label);
+      }
+    } catch (err) {
+      console.error('[item_turnover] gagal resolve countries:', err);
+    }
+  }
+  const countryLabel = (id: string) => countryNames.get(id) || id.slice(0, 8);
+
   const withUser = (user: TurnoverUser): TurnoverUser => ({
     ...user,
     username: nameOf(user.userId),
     avatarUrl: avatarOf(user.userId),
+    country: user.source === 'country' && user.country ? countryLabel(user.country) : '',
   });
 
   const recent: TurnoverTrade[] = recentRaw.map((tx) => {
@@ -626,11 +658,11 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
       buyerName: nameOf(buyerId),
       buyerAvatar: avatarOf(buyerId),
       buyerSource,
-      buyerCountry: buyerSource === 'country' ? bCountry : '',
+      buyerCountry: buyerSource === 'country' ? countryLabel(bCountry) : '',
       sellerName: nameOf(sellerId),
       sellerAvatar: avatarOf(sellerId),
       sellerSource,
-      sellerCountry: sellerSource === 'country' ? sCountry : '',
+      sellerCountry: sellerSource === 'country' ? countryLabel(sCountry) : '',
     };
   });
 
