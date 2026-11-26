@@ -80,6 +80,7 @@ import { renderRunCard } from './_shared/discordCards/runCard';
 import {
   renderMarketItemCard,
   renderMarketOverviewCard,
+  renderMarketDepthCard,
 } from './_shared/discordCards/marketCard';
 import { COLOR } from './_shared/profileCardLayout';
 
@@ -243,8 +244,9 @@ async function attachCard(
 ): Promise<void> {
   try {
     const bytes = card instanceof Uint8Array ? card : await renderDiscordCard(card, COMPANION_BASE);
-    const firstEmbed = Array.isArray(payload?.embeds) ? payload.embeds[0] : null;
-    if (firstEmbed) firstEmbed.image = { url: 'attachment://profile-card.png' };
+    const embeds = Array.isArray(payload?.embeds) ? payload.embeds : [];
+    const targetEmbed = embeds[embeds.length - 1] ?? null;
+    if (targetEmbed) targetEmbed.image = { url: 'attachment://profile-card.png' };
     const result = await editFollowupWithAttachment(appId, token, payload, bytes);
     if (result !== 'OK') console.log(`[DISCORD] attachCard: ${result}`);
   } catch (e) {
@@ -586,7 +588,7 @@ async function handleMarket(interaction: any, env: Env): Promise<void> {
           { name: 'Spread', value: row.spreadAbs === null ? '—' : `${fmtPrice(row.spreadAbs)} G`, inline: true },
           { name: '24h', value: fmtPct(row.change24h), inline: true },
           { name: '7d', value: fmtPct(row.change7d), inline: true },
-          { name: 'Omzet 24h', value: money(row.volume24h), inline: true },
+          { name: 'Volume 24h', value: money(row.volume24h), inline: true },
           { name: 'Top Bid', value: row.topBid ? `${fmtPrice(row.topBid)} G` : '—', inline: true },
           { name: 'Top Ask', value: row.topAsk ? `${fmtPrice(row.topAsk)} G` : '—', inline: true },
           { name: 'Kedalaman Book', value: `${fmtPrice(row.depthValue)} G`, inline: true },
@@ -655,10 +657,17 @@ interface ActivityData {
 async function fetchMarketActivity(range: '24h' | '7d'): Promise<ActivityData | null> {
   try {
     const qs = new URLSearchParams({ range }).toString();
-    const res = await fetchWithTimeout(`${COMPANION_BASE}/api/tracker/market-activity?${qs}`);
-    if (!res.ok) return null;
+    const res = await fetchWithTimeout(`${COMPANION_BASE}/api/tracker/market-activity?${qs}`, 15000);
+    if (!res.ok) {
+      console.log(`[DISCORD] fetchMarketActivity HTTP ${res.status}`);
+      return null;
+    }
     const json: any = await res.json();
-    return json?.success && json?.data ? (json.data as ActivityData) : null;
+    if (!json?.success || !json?.data) {
+      console.log(`[DISCORD] fetchMarketActivity bad payload: success=${json?.success} hasData=${!!json?.data}`);
+      return null;
+    }
+    return json.data as ActivityData;
   } catch (e) {
     console.log(`[DISCORD] fetchMarketActivity error: ${e}`);
     return null;
@@ -696,10 +705,10 @@ interface TurnoverData {
 
 async function fetchItemTurnover(itemCode: string): Promise<TurnoverData | null> {
   try {
-    const qs = new URLSearchParams({ itemCode, hours: '24', pages: '30' }).toString();
+    const qs = new URLSearchParams({ itemCode, hours: '24', pages: '12' }).toString();
     const res = await fetchWithTimeout(
       `${COMPANION_BASE}/api/tracker/item-turnover?${qs}`,
-      15000,
+      12000,
     );
     if (!res.ok) return null;
     const json: any = await res.json();
@@ -760,8 +769,12 @@ async function handleActivity(interaction: any, env: Env): Promise<void> {
     const range: '24h' | '7d' = raw === '7d' ? '7d' : '24h';
     await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik **${range}**...` });
     const data = await fetchMarketActivity(range);
-    if (!data || (data.topBuyers.length === 0 && data.topSellers.length === 0)) {
-      await editFollowup(appId, token, { content: 'Belum ada data aktivitas pasar.' });
+    if (!data) {
+      await editFollowup(appId, token, { content: 'Gagal ambil data aktivitas pasar. Coba lagi sebentar.' });
+      return;
+    }
+    if (data.topBuyers.length === 0 && data.topSellers.length === 0) {
+      await editFollowup(appId, token, { content: 'Belum ada data aktivitas pasar untuk rentang ini.' });
       return;
     }
 
@@ -1953,11 +1966,8 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
     const rows = buildMarketRows(item ? [item] : []);
     const row = rows[0] ?? null;
 
-    const [priceUrl, depthUrl] = await Promise.all([
-      candles.length > 0 ? priceChartUrl(match.code, candles) : Promise.resolve(null),
-      hasDepth ? depthChartUrl(match.name, bidSide, askSide) : Promise.resolve(null),
-    ]);
-    console.log(`[DISCORD] /item charts price=${priceUrl?.length ?? 0} depth=${depthUrl?.length ?? 0}`);
+    const priceUrl = candles.length > 0 ? await priceChartUrl(match.code, candles) : null;
+    console.log(`[DISCORD] /item charts price=${priceUrl?.length ?? 0} depth=${hasDepth}`);
 
     const embeds: any[] = [];
 
@@ -1967,39 +1977,7 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
         title: `${match.name} · Price Chart (7d)`,
         url: `${COMPANION_BASE}/bursa/item/${match.code}`,
         image: { url: priceUrl },
-        footer: { text: `${candles.length} candle · tf week · ` },
-      });
-    }
-
-    if (depthUrl) {
-      embeds.push({
-        color: 0x0f3c91,
-        title: `${match.name} · Market Depth`,
-        image: { url: depthUrl },
-        footer: { text: 'Bar = size per harga · garis = depth kumulatif' },
-      });
-    }
-
-    if (hasDepth) {
-      const spreadAbs =
-        bidSide.best !== null && askSide.best !== null ? askSide.best - bidSide.best : null;
-      const mid =
-        bidSide.best !== null && askSide.best !== null ? (askSide.best + bidSide.best) / 2 : null;
-      const spreadPct = spreadAbs !== null && mid ? (spreadAbs / mid) * 100 : null;
-
-      embeds.push({
-        color: 0x22c55e,
-        title: `${match.name} · Bid (Beli)`,
-        description: formatDepthTable(bidSide, true),
-        fields: [{ name: 'Bid · user total', value: sideAttribution(bidSide), inline: false }],
-        footer: { text: `Spread ${spreadAbs === null ? '—' : `${spreadAbs < 1 ? spreadAbs.toFixed(4) : fmtPrice(spreadAbs)} G (${(spreadPct ?? 0).toFixed(2)}%)`}` },
-      });
-
-      embeds.push({
-        color: 0xef4444,
-        title: `${match.name} · Ask (Jual)`,
-        description: formatDepthTable(askSide, false),
-        fields: [{ name: 'Ask · user total', value: sideAttribution(askSide), inline: false }],
+        footer: { text: `${candles.length} candle · tf week` },
       });
     }
 
@@ -2014,7 +1992,7 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
           { name: 'Spread', value: row.spreadAbs === null ? '—' : `${fmtPrice(row.spreadAbs)} G`, inline: true },
           { name: '24h', value: fmtPct(row.change24h), inline: true },
           { name: '7d', value: fmtPct(row.change7d), inline: true },
-          { name: 'Omzet 24h', value: money(row.volume24h), inline: true },
+          { name: 'Volume 24h', value: money(row.volume24h), inline: true },
           { name: 'Top Bid', value: row.topBid ? `${fmtPrice(row.topBid)} G` : '—', inline: true },
           { name: 'Top Ask', value: row.topAsk ? `${fmtPrice(row.topAsk)} G` : '—', inline: true },
           { name: 'Kedalaman Book', value: `${fmtPrice(row.depthValue)} G`, inline: true },
@@ -2022,12 +2000,33 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
       });
     }
 
-    if (embeds.length === 0) {
+    let depthBytes: Uint8Array | null = null;
+    if (hasDepth) {
+      try {
+        const total = Math.max(1, bidSide.totalQty + askSide.totalQty);
+        const mapLvl = (l: any) => ({ depth: l.depth, size: l.qty, price: l.price, orders: l.orders, total: l.price * l.qty });
+        depthBytes = await renderMarketDepthCard({
+          itemName: match.name,
+          itemCode: match.code,
+          bid: { total: bidSide.totalQty, pct: Math.round((bidSide.totalQty / total) * 100), levels: bidSide.levels.slice(0, 20).map(mapLvl) },
+          ask: { total: askSide.totalQty, pct: Math.round((askSide.totalQty / total) * 100), levels: askSide.levels.slice(0, 20).map(mapLvl) },
+        }, COMPANION_BASE);
+      } catch (e: any) {
+        console.log(`[DISCORD] /item depth card error: ${e?.message || e}`);
+      }
+    }
+
+    if (embeds.length === 0 && !depthBytes) {
       await editFollowup(appId, token, { content: 'Data item tidak tersedia.' });
       return;
     }
 
-    await editFollowup(appId, token, { embeds });
+    if (depthBytes) {
+      embeds.push({ color: 0x0f3c91, title: `${match.name} · Market Depth`, footer: { text: 'sumber : trustme bro :) · WarEra Companion' } });
+      await attachCard(appId, token, { embeds }, depthBytes);
+    } else {
+      await editFollowup(appId, token, { embeds });
+    }
   } catch (e: any) {
     console.log(`[DISCORD] handleItem error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil detail item.' });
@@ -2060,9 +2059,12 @@ async function handleTurnover(interaction: any, env: Env): Promise<void> {
 
     await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik **${match.name}** · 24h...` });
 
-    const data = await fetchItemTurnover(match.code);
+    const data = await Promise.race([
+      fetchItemTurnover(match.code),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 18000)),
+    ]);
     if (!data) {
-      await editFollowup(appId, token, { content: 'Data turnover tidak tersedia.' });
+      await editFollowup(appId, token, { content: `Data turnover **${match.name}** timeout/kosong. Coba lagi sebentar.` });
       return;
     }
 
@@ -3115,12 +3117,17 @@ async function sendSearchResult(
       txCount: sorted.length,
       offset,
       hasMore,
-      rows: pageRows.map((tx: any) => ({
-        when: new Date(Number(tx.at || 0)).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }),
-        qty: Number(tx.quantity || 0),
-        price: Number(tx.price || 0),
-        total: Number(tx.money || 0),
-      })),
+      rows: pageRows.map((tx: any) => {
+        const qty = Number(tx.quantity || 0);
+        const moneyVal = Number(tx.money || 0);
+        const price = Number(tx.price || 0) || (qty > 0 ? moneyVal / qty : 0);
+        return {
+          when: new Date(Number(tx.at || 0)).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }),
+          qty,
+          price,
+          total: moneyVal,
+        };
+      }),
     }, COMPANION_BASE);
     await attachCard(appId, token, { content: '', embeds: [{ color: 0x38bdf8, title: (embed as any).title, url: (embed as any).url, footer: (embed as any).footer }], components }, bytes);
   } catch (cardErr) {
@@ -3194,12 +3201,17 @@ async function handleSearch(interaction: any, env: Env): Promise<void> {
         txCount: firstTxs.length,
         offset: 0,
         hasMore: false,
-        rows: firstTxs.slice(0, 5).map((tx: any) => ({
-          when: new Date(Number(tx.at || 0)).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }),
-          qty: Number(tx.quantity || 0),
-          price: Number(tx.price || 0),
-          total: Number(tx.money || 0),
-        })),
+        rows: firstTxs.slice(0, 5).map((tx: any) => {
+          const qty = Number(tx.quantity || 0);
+          const money = Number(tx.money || 0);
+          const price = Number(tx.price || 0) || (qty > 0 ? money / qty : 0);
+          return {
+            when: new Date(Number(tx.at || 0)).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }),
+            qty,
+            price,
+            total: money,
+          };
+        }),
       }, COMPANION_BASE);
       await attachCard(appId, token, { content: '', embeds: [{ color: 0x38bdf8, title: (embeds[0] as any)?.title || 'Search', url: (embeds[0] as any)?.url, footer: { text: 'sumber : trustme bro :)' } }] }, bytes);
     } catch (cardErr) {

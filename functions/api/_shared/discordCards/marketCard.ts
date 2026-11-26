@@ -131,6 +131,81 @@ export async function renderMarketItemCard(row: MarketCardRow, assetBase: string
   return renderSatoriPng(shell(children, H), assetBase, W, H, COLOR.bgEnd);
 }
 
+export async function renderMarketDepthCard(input: {
+  itemName: string;
+  itemCode: string;
+  bid: { total: number; pct: number; levels: any[] };
+  ask: { total: number; pct: number; levels: any[] };
+}, assetBase: string): Promise<Uint8Array> {
+  const W = 1000;
+  const rowH = 24;
+  const count = Math.max(input.bid.levels.length, input.ask.levels.length, 1);
+  const H = 160 + count * rowH + 40;
+
+  const fmt = (n: number) => {
+    if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
+    if (n >= 1000) return `${(n / 1000).toFixed(1)}K`;
+    return Math.round(n).toLocaleString('id-ID');
+  };
+  const fmtP = (n: number) => {
+    if (n >= 100) return n.toLocaleString('id-ID', { maximumFractionDigits: 0 });
+    if (n >= 1) return n.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return n.toFixed(4);
+  };
+
+  const children: SatoriNode[] = [
+    h('div', { style: { position: 'absolute', left: 0, top: 0, width: W, height: 4, background: `linear-gradient(90deg, #22c55e, #ef4444)` } }),
+    h('div', { style: { position: 'absolute', left: 30, top: 20, width: 940, height: 32, borderRadius: 16, background: '#1e293b', overflow: 'hidden', display: 'flex', border: '1px solid rgba(255,255,255,0.1)' } }, [
+      h('div', { style: { width: `${input.bid.pct}%`, height: '100%', background: '#22c55e', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 700, color: 'white' } }, `${input.bid.pct}% · ${fmt(input.bid.total)}`),
+      h('div', { style: { width: `${input.ask.pct}%`, height: '100%', background: '#ef4444', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 700, color: 'white' } }, `${input.ask.pct}% · ${fmt(input.ask.total)}`),
+    ]),
+    h('div', { style: { position: 'absolute', left: 30, top: 65, fontSize: 24, fontWeight: 700, color: 'white' } }, `${input.itemName.toUpperCase()} · MARKET DEPTH`),
+  ];
+
+  const colHead = (x: number) => h('div', { style: { position: 'absolute', left: x, top: 105, width: 460, height: 20, display: 'flex', fontSize: 10, color: COLOR.muted, borderBottom: '1px solid rgba(255,255,255,0.1)' } }, [
+    h('div', { style: { width: 80 } }, 'DEPTH'),
+    h('div', { style: { width: 100, textAlign: 'right' } }, 'SIZE'),
+    h('div', { style: { width: 100, textAlign: 'right' } }, 'PRICE'),
+    h('div', { style: { width: 50, textAlign: 'right' } }, 'ORD'),
+    h('div', { style: { width: 130, textAlign: 'right' } }, 'TOTAL'),
+  ]);
+  children.push(colHead(30), colHead(510));
+
+  const maxTotal = Math.max(input.bid.total, input.ask.total, 1);
+
+  for (let i = 0; i < count; i++) {
+    const y = 130 + i * rowH;
+    const b = input.bid.levels[i];
+    const a = input.ask.levels[i];
+
+    if (b) {
+      const bW = Math.round((b.total / maxTotal) * 460);
+      children.push(h('div', { style: { position: 'absolute', left: 30, top: y, width: 460, height: rowH, display: 'flex', alignItems: 'center', fontSize: 12 } }, [
+        h('div', { style: { position: 'absolute', left: 0, top: 0, height: '100%', width: bW, background: 'rgba(34,197,94,0.1)' } }),
+        h('div', { style: { width: 80, color: COLOR.muted } }, fmt(b.depth)),
+        h('div', { style: { width: 100, textAlign: 'right', color: 'white' } }, fmt(b.size)),
+        h('div', { style: { width: 100, textAlign: 'right', color: '#22c55e', fontWeight: 700 } }, fmtP(b.price)),
+        h('div', { style: { width: 50, textAlign: 'right', color: COLOR.soft } }, b.orders),
+        h('div', { style: { width: 130, textAlign: 'right', color: 'white' } }, fmt(b.total)),
+      ]));
+    }
+    if (a) {
+      const aW = Math.round((a.total / maxTotal) * 460);
+      children.push(h('div', { style: { position: 'absolute', left: 510, top: y, width: 460, height: rowH, display: 'flex', alignItems: 'center', fontSize: 12 } }, [
+        h('div', { style: { position: 'absolute', right: 0, top: 0, height: '100%', width: aW, background: 'rgba(239,68,68,0.1)' } }),
+        h('div', { style: { width: 80, color: COLOR.muted } }, fmt(a.depth)),
+        h('div', { style: { width: 100, textAlign: 'right', color: 'white' } }, fmt(a.size)),
+        h('div', { style: { width: 100, textAlign: 'right', color: '#ef4444', fontWeight: 700 } }, fmtP(a.price)),
+        h('div', { style: { width: 50, textAlign: 'right', color: COLOR.soft } }, a.orders),
+        h('div', { style: { width: 130, textAlign: 'right', color: 'white' } }, fmt(a.total)),
+      ]));
+    }
+  }
+
+  children.push(h('div', { style: { position: 'absolute', left: 30, top: H - 28, fontSize: 11, color: COLOR.footer } }, 'sumber : trustme bro :) · WarEra Companion'));
+  return renderSatoriPng(h('div', { style: { position: 'relative', width: W, height: H, display: 'flex', fontFamily: FONT_NAME, background: COLOR.bgEnd, color: 'white', overflow: 'hidden' } }, children), assetBase, W, H, COLOR.bgEnd);
+}
+
 // Backward-compat exports for existing imports (if any remain)
 export function marketOverviewCardData(rows: MarketCardRow[]) { return { rows }; }
 export function marketItemCardData(row: MarketCardRow) { return { row }; }
