@@ -125,7 +125,7 @@ function companySlotsFromProfile(profile: any): number {
   if (profile?.unlimitedCompanies) return Infinity;
   const def = ECONOMIC_SKILL_MAP.companies;
   const free = Math.max(0, Math.round(def.base));
-  const userLevel = Number(profile?.level || 0);
+  const userLevel = Number(profile?.leveling?.level ?? profile?.level ?? 0);
   if (userLevel < def.unlockAtLevel) return free;
   const skills = profile?.skills || {};
   const companiesSkill = skills?.companies || {};
