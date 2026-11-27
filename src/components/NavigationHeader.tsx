@@ -4,6 +4,7 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { useI18n } from '../i18n/I18nContext';
 import { getLocalTimeZoneAbbr } from '../utils/timeHelper';
 import Logo from './Logo';
+import { SpotlightNav } from './ui/spotlight-button';
 import { 
   Home,
   UserCircle, 
@@ -96,7 +97,18 @@ export default function NavigationHeader({ config, onOpenConfig }: NavigationHea
     to === '/' ? path === '/' : path === to || path.startsWith(`${to}/`);
   const currentMainTab = mainTabs.find((m) => isPathUnder(location.pathname, m.to)) || mainTabs[1];
 
+  const spotlightItems = mainTabs.map((tab) => ({
+    to: tab.to,
+    label: tab.label,
+    icon: <span className="[&>svg]:h-5 [&>svg]:w-5">{tab.icon}</span>,
+  }));
+  const activeMainIndex = Math.max(
+    0,
+    mainTabs.findIndex((m) => isPathUnder(location.pathname, m.to)),
+  );
+
   return (
+    <>
     <header className="shrink-0 sticky top-0 z-40 bg-[#090A0E]/95 backdrop-blur-md border-b border-slate-800/25">
       {/* BARIS UTAMA: LOGO + 5 MENU UTAMA + ACTIONS */}
       <div className="px-3 md:px-6 py-2.5 flex items-center justify-between gap-3">
@@ -117,26 +129,12 @@ export default function NavigationHeader({ config, onOpenConfig }: NavigationHea
           </NavLink>
         </div>
 
-        {/* 5 MENU UTAMA (COMPACT & MODERN) */}
-        <nav className="flex items-center gap-1 bg-slate-900/80 p-1 rounded-xl border border-slate-800/50 overflow-x-auto scrollbar-none">
-          {mainTabs.map((tab) => {
-            const isActive = isPathUnder(location.pathname, tab.to);
-            return (
-              <NavLink
-                key={tab.to}
-                to={tab.to}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer whitespace-nowrap ${
-                  isActive
-                    ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-                }`}
-              >
-                {tab.icon}
-                <span>{tab.label}</span>
-              </NavLink>
-            );
-          })}
-        </nav>
+        {/* 5 MENU UTAMA (SPOTLIGHT NAV — desktop) */}
+        <SpotlightNav
+          items={spotlightItems}
+          activeIndex={activeMainIndex}
+          variant="inline"
+        />
 
         {/* ACTIONS: CLOCKS + I18N + CONNECTION */}
         <div className="flex items-center gap-2 shrink-0">
@@ -220,5 +218,13 @@ export default function NavigationHeader({ config, onOpenConfig }: NavigationHea
         </div>
       )}
     </header>
+
+      {/* SPOTLIGHT NAV — mobile, mengambang di bawah */}
+      <SpotlightNav
+        items={spotlightItems}
+        activeIndex={activeMainIndex}
+        variant="floating"
+      />
+    </>
   );
 }

@@ -159,7 +159,7 @@ export default function CountriesPanel() {
   );
 
   return (
-    <div className="bg-[#10121A]/80 backdrop-blur-md border border-slate-800/50 rounded-xl p-3 md:p-4 text-slate-100 shadow-xl space-y-3 max-w-7xl mx-auto">
+    <div className="w-full min-w-0 bg-[#10121A]/80 backdrop-blur-md border border-slate-800/50 rounded-xl p-3 md:p-4 text-slate-100 shadow-xl space-y-3 max-w-7xl mx-auto">
       <div className="flex items-center justify-between gap-3 flex-wrap border-b border-slate-800/25 pb-3">
         <div>
           <h3 className="text-sm font-bold tracking-tight text-white uppercase">Negara</h3>

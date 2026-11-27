@@ -93,7 +93,7 @@ export default function App() {
           />
 
           {/* KONTEN UTAMA */}
-          <main className="flex-1 p-3 md:p-6 flex flex-col">
+          <main className="flex-1 p-3 pb-24 md:p-6 md:pb-6 flex flex-col">
             <Routes>
               {/* Home */}
               <Route path="/" element={<HomeDashboard config={config} />} />
