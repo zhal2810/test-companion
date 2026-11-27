@@ -1,6 +1,8 @@
 // functions/api/tracker/contract-baseline-ingest.ts
-// Worker baseline kontrak untuk SEMUA battle aktif. Dipanggil cron tiap 15 detik.
-// Bisa juga dipanggil manual lewat GET/POST untuk testing.
+// Worker baseline kontrak untuk SEMUA battle aktif.
+// Cron produksi tidak memanggil endpoint ini lagi: pg_net gagal resolve domain
+// Pages, jadi worker jalan di Supabase Edge Function `contract-baseline`.
+// Endpoint ini disimpan untuk manual test / dev parity.
 import {
   getSupabaseCreds,
   getTableCreds,

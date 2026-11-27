@@ -277,8 +277,14 @@ export async function runContractBaselineWorker(
     for (const battleId of chunk) {
       calls.push(
         { procedure: 'battle.getLiveBattleData', input: { battleId } },
-        { procedure: 'mercenaryContractAuction.getActiveAuctions', input: { battleId, limit: 50 } },
-        { procedure: 'mercenaryContractAuction.getPaginatedAuctions', input: { status: 'won', limit: 50 } },
+        {
+          procedure: 'mercenaryContractAuction.getPaginatedAuctions',
+          input: { status: 'active', battleId, limit: 50, sortBy: 'createdAt', sortOrder: 'desc' },
+        },
+        {
+          procedure: 'mercenaryContractAuction.getPaginatedAuctions',
+          input: { status: 'won', battleId, limit: 50, sortBy: 'createdAt', sortOrder: 'desc' },
+        },
       );
     }
     const res = await deps.batch(calls);
@@ -303,15 +309,29 @@ export async function runContractBaselineWorker(
       if (w.activeCursor) {
         cursors.push({ w, active: true, won: false });
         calls.push({
-          procedure: 'mercenaryContractAuction.getActiveAuctions',
-          input: { battleId: w.battleId, limit: 50, cursor: w.activeCursor },
+          procedure: 'mercenaryContractAuction.getPaginatedAuctions',
+          input: {
+            status: 'active',
+            battleId: w.battleId,
+            limit: 50,
+            sortBy: 'createdAt',
+            sortOrder: 'desc',
+            cursor: w.activeCursor,
+          },
         });
       }
       if (w.wonCursor) {
         cursors.push({ w, active: false, won: true });
         calls.push({
           procedure: 'mercenaryContractAuction.getPaginatedAuctions',
-          input: { status: 'won', limit: 50, cursor: w.wonCursor },
+          input: {
+            status: 'won',
+            battleId: w.battleId,
+            limit: 50,
+            sortBy: 'createdAt',
+            sortOrder: 'desc',
+            cursor: w.wonCursor,
+          },
         });
       }
     }

@@ -59,8 +59,8 @@ const NavItem: React.FC<NavItemProps> = ({
       <span
         aria-hidden="true"
         className={cx(
-          'pointer-events-none absolute left-1/2 top-0 -translate-x-1/2 -translate-y-1/2 rounded-full bg-gradient-to-b from-emerald-400/50 to-transparent blur-lg transition-opacity duration-[400ms] motion-reduce:transition-none',
-          isFloating ? 'h-24 w-12' : 'h-20 w-16',
+          'pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-gradient-to-b from-emerald-400/50 to-transparent blur-md transition-opacity duration-[400ms] motion-reduce:transition-none',
+          isFloating ? 'h-12 w-10' : 'h-10 w-12',
         )}
         style={{
           opacity: spotlightOpacity,
@@ -108,7 +108,7 @@ export function SpotlightNav({
     <nav
       aria-label="Primary navigation"
       className={cx(
-        'grid items-center',
+        'grid items-center overflow-clip isolate',
         isFloating
           ? 'fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-50 grid-cols-5 md:hidden w-[320px] max-w-[calc(100vw-2rem)] rounded-2xl border border-emerald-500/20 bg-[#0C0D13]/95 p-1 shadow-[0_8px_32px_rgba(0,0,0,0.55)] backdrop-blur-md'
           : 'relative hidden grid-cols-5 rounded-xl border border-slate-800/50 bg-slate-900/80 p-1 md:grid',
@@ -121,7 +121,6 @@ export function SpotlightNav({
         style={{
           left: `calc(${clampedIndex} * (100% / ${count}) + 8px)`,
           width: `calc(100% / ${count} - 16px)`,
-          transform: 'translateY(-1px)',
         }}
       />
       {items.map((item, index) => (

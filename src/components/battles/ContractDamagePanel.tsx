@@ -56,6 +56,11 @@ function SideCard({
             baseline ?
           </span>
         )}
+        <span className="text-[8px] font-bold px-1.5 py-0.5 rounded bg-slate-500/10 text-slate-300 border border-slate-600/30">
+          {data.unfinishedMuCount > 0
+            ? `${data.unfinishedMuCount} MU belum selesai`
+            : 'semua Contract selesai'}
+        </span>
       </div>
 
       <div className="flex items-end justify-between gap-2">
@@ -95,7 +100,7 @@ function SideCard({
 
       <div className="mt-2.5 border-t border-slate-800/40 pt-2">
         <div className="text-[9px] text-slate-500 font-bold uppercase tracking-wider mb-1.5">
-          MU dengan sisa terbesar
+          MU hampir selesai
         </div>
         {data.rows.length === 0 ? (
           <p className="text-[9px] text-slate-600">Tidak ada kontrak aktif dengan pemenang.</p>
@@ -191,6 +196,15 @@ export default function ContractDamagePanel({
               mySide={mySide}
               muNames={muNames}
             />
+          </div>
+
+          <div className="mt-2 text-[9px] font-mono text-slate-500">
+            Total MU belum selesai:{' '}
+            <span className="text-slate-300">
+              {summary.defender.unfinishedMuCount + summary.attacker.unfinishedMuCount}
+            </span>{' '}
+            · defender {summary.defender.unfinishedMuCount} · attacker{' '}
+            {summary.attacker.unfinishedMuCount}
           </div>
 
           <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-slate-800/50 bg-[#0A0B10] px-3 py-2">

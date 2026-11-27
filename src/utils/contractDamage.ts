@@ -47,6 +47,7 @@ export interface ContractSideSummary {
   projected: number;
   progressPct: number;
   rows: ContractMuRow[];
+  unfinishedMuCount: number;
   unknownBaseline: boolean;
 }
 
@@ -139,7 +140,7 @@ export function buildContractSummary(params: {
       }
     }
 
-    const rows: ContractMuRow[] = sideAuctions
+    const allRows: ContractMuRow[] = sideAuctions
       .filter((a) => !!a.winnerMu)
       .map((a) => {
         const rank = muRanks[side]?.[a.winnerMu];
@@ -174,9 +175,20 @@ export function buildContractSummary(params: {
           exact,
           status: a.status,
         };
-      })
-      .sort((a, b) => b.remaining - a.remaining)
-      .slice(0, 5);
+      });
+
+    // Tampilkan kontrak paling hampir selesai. Baris bertanda '?' sengaja
+    // didorong ke belakang supaya tidak menutupi baris yang baseline-nya valid.
+    const rows = [...allRows].sort((a, b) => {
+      if (a.exact !== b.exact) return a.exact ? -1 : 1;
+      return a.remaining - b.remaining;
+    }).slice(0, 5);
+
+    // Hitung MU unik yang masih punya kontrak belum tuntas. Baseline tidak
+    // diketahui → remaining = kuota penuh, jadi tetap dihitung belum selesai.
+    const unfinishedMuCount = new Set(
+      allRows.filter((r) => r.remaining > 0).map((r) => r.mu),
+    ).size;
 
     out[side] = {
       current,
@@ -186,7 +198,8 @@ export function buildContractSummary(params: {
       projected,
       progressPct,
       rows,
-      unknownBaseline: rows.some((r) => !r.exact),
+      unfinishedMuCount,
+      unknownBaseline: allRows.some((r) => !r.exact),
     };
   }
 

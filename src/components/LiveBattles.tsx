@@ -801,20 +801,28 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
         }
       }
 
+      const auctionInput = (status: 'active' | 'won', cursor?: string) => ({
+        status,
+        battleId,
+        limit: 50,
+        sortBy: 'createdAt',
+        sortOrder: 'desc',
+        ...(cursor ? { cursor } : {}),
+      });
       const calls: Array<{ procedure: string; input: Record<string, unknown> }> = [
         {
           procedure: 'battleRanking.getPrivateMercenaryDamage',
           input: { battleId, roundId },
         },
         {
-          procedure: 'mercenaryContractAuction.getActiveAuctions',
-          input: { battleId, limit: 50 },
+          procedure: 'mercenaryContractAuction.getPaginatedAuctions',
+          input: auctionInput('active'),
+        },
+        {
+          procedure: 'mercenaryContractAuction.getPaginatedAuctions',
+          input: auctionInput('won'),
         },
       ];
-      calls.push({
-        procedure: 'mercenaryContractAuction.getPaginatedAuctions',
-        input: { status: 'won', limit: 50 },
-      });
       const first = await fetchWareraBatch(calls);
 
       const privateDamage = (first.results[0] || null) as PrivateMercenaryDamage | null;
@@ -824,8 +832,9 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
       const collectActive = (payload: any): string => {
         const items = Array.isArray(payload?.items) ? payload.items : [];
         for (const a of items) {
+          if (String(a?.battle || '') !== battleId && a?.battle !== undefined) continue;
           const row = toContractAuctionRow(a);
-          if (row) {
+          if (row?.winnerMu) {
             if (!row.status) row.status = 'active';
             activeRows.push(row);
           }
@@ -846,7 +855,7 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
           // Kontrak dihitung sejak won/expires, bukan sejak auction dibuat.
           const wonMs = new Date(a?.expiresAt || a?.wonAt || a?.createdAt || '').getTime();
           if (Number.isFinite(wonMs)) oldest = Math.min(oldest, wonMs);
-          if (String(a?.battle || '') !== battleId) continue;
+          if (String(a?.battle || '') !== battleId && a?.battle !== undefined) continue;
           if (hasStart && (!Number.isFinite(wonMs) || wonMs < roundStartMs)) continue;
           const row = toContractAuctionRow(a);
           if (row) wonRows.push(row);
@@ -871,36 +880,36 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
         if (!takeActive) activeCursor = '';
         if (!takeWon) wonCursor = '';
         if (!activeCursor && !wonCursor) break;
-        if (takeActive && activeCursor) activeCursors.add(activeCursor);
-        if (takeWon && wonCursor) wonCursors.add(wonCursor);
+        if (takeActive) activeCursors.add(activeCursor);
+        if (takeWon) wonCursors.add(wonCursor);
 
         const pageCalls: Array<{ procedure: string; input: Record<string, unknown> }> = [];
-        if (takeActive && activeCursor) {
-          pageCalls.push({
-            procedure: 'mercenaryContractAuction.getActiveAuctions',
-            input: { battleId, limit: 50, cursor: activeCursor },
-          });
-        }
-        if (takeWon && wonCursor) {
+        if (takeActive) {
           pageCalls.push({
             procedure: 'mercenaryContractAuction.getPaginatedAuctions',
-            input: { status: 'won', limit: 50, cursor: wonCursor },
+            input: auctionInput('active', activeCursor),
+          });
+        }
+        if (takeWon) {
+          pageCalls.push({
+            procedure: 'mercenaryContractAuction.getPaginatedAuctions',
+            input: auctionInput('won', wonCursor),
           });
         }
         const pageRes = await fetchWareraBatch(pageCalls);
         let k = 0;
-        if (takeActive && activeCursor) activeCursor = collectActive(pageRes.results[k++] || {});
-        if (takeWon && wonCursor) wonCursor = collectWon(pageRes.results[k] || {});
+        if (takeActive) activeCursor = collectActive(pageRes.results[k++] || {});
+        if (takeWon) wonCursor = collectWon(pageRes.results[k] || {});
       }
+
       const byId = new Map<string, ContractAuctionRow>();
       for (const a of [...wonRows, ...activeRows]) byId.set(a.id, a);
       const auctions = Array.from(byId.values());
 
       const muRanks = await loadContractMuRanks(battleId, auctions);
+      const activeIds = new Set(activeRows.filter((a) => a.winnerMu).map((a) => a.id));
 
-      const activeIds = new Set(activeRows.map((a) => a.id));
-
-      // Kontrak yang baru saja active → won: pakai snapshot terakhir sebelum won.
+      // Kontrak baru saja active → won: kunci baseline ke snapshot terakhir.
       for (const id of seenActiveContractsRef.current) {
         if (activeIds.has(id) || contractBaselineRef.current[id] !== undefined) continue;
         const a = byId.get(id);
@@ -911,12 +920,11 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
         if (snapshot !== undefined) {
           contractBaselineRef.current[id] = snapshot;
           baselineSourceRef.current[id] = 'poll';
-          // Rantai ke kontrak berikutnya dari MU yang sama.
           muContractEndValueRef.current[key] = snapshot;
         }
       }
 
-      // Update snapshot untuk kontrak yang masih aktif.
+      // Simpan ranking saat kontrak masih aktif. Dipakai saat kontrak won.
       for (const a of activeRows) {
         if (!a.winnerMu) continue;
         const value = muRanks[a.side]?.[a.winnerMu]?.value;

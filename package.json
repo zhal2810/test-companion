@@ -38,6 +38,7 @@
     "react-router-dom": "^7.18.5",
     "recharts": "^3.9.2",
     "satori": "^0.18.3",
+    "supabase": "^3.4.0",
     "vite": "^6.2.3"
   },
   "devDependencies": {
