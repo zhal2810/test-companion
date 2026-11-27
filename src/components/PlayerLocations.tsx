@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { fetchWarera } from '../api/apiClient';
+import { fetchWarera, fetchWareraBatch } from '../api/apiClient';
 import { MapPin, RefreshCw, AlertCircle, Users, Search, Loader } from 'lucide-react';
 
 // Tab Lokasi — ketik nama Military Unit (MU), lalu lihat daftar anggota
@@ -115,28 +115,27 @@ export default function PlayerLocations({ token }: PlayerLocationsProps) {
     let mounted = true;
 
     (async () => {
-      const [countryRes, regionRes] = await Promise.all([
-        fetchWarera('country.getAllCountries', {}, token),
-        fetchWarera('region.getAll', {}, token),
+      const meta = await fetchWareraBatch([
+        { procedure: 'country.getAllCountries', input: {} },
+        { procedure: 'region.getAll', input: {} },
       ]);
 
       if (!mounted) return;
 
-      if (countryRes.success && Array.isArray(countryRes.data)) {
-        const map: Record<string, { name: string; code: string }> = {};
-        for (const c of countryRes.data) {
-          if (c?._id && (c?.name || c?.code)) map[c._id] = { name: c.name || c.code, code: c.code || '' };
-        }
-        countryMapRef.current = map;
-      }
+      const countries = Array.isArray(meta.results[0]) ? meta.results[0] : [];
+      const regions = Array.isArray(meta.results[1]) ? meta.results[1] : [];
 
-      if (regionRes.success && Array.isArray(regionRes.data)) {
-        const map: Record<string, { name: string; countryCode: string }> = {};
-        for (const r of regionRes.data) {
-          if (r?._id && (r?.name || r?.code)) map[r._id] = { name: r.name || r.code, countryCode: r.countryCode || '' };
-        }
-        regionMapRef.current = map;
+      const countryMap: Record<string, { name: string; code: string }> = {};
+      for (const c of countries) {
+        if (c?._id && (c?.name || c?.code)) countryMap[c._id] = { name: c.name || c.code, code: c.code || '' };
       }
+      countryMapRef.current = countryMap;
+
+      const regionMap: Record<string, { name: string; countryCode: string }> = {};
+      for (const r of regions) {
+        if (r?._id && (r?.name || r?.code)) regionMap[r._id] = { name: r.name || r.code, countryCode: r.countryCode || '' };
+      }
+      regionMapRef.current = regionMap;
     })();
 
     return () => {

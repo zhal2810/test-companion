@@ -14,7 +14,7 @@ import {
   Trophy,
   Users,
 } from 'lucide-react';
-import { fetchWarera } from '../../api/apiClient';
+import { fetchWarera, fetchWareraBatch } from '../../api/apiClient';
 import CurrencyIcon from '../CurrencyIcon';
 
 // Panel Liga Mingguan.
@@ -75,28 +75,6 @@ const DIVISION_MULTIPLIERS = [
   1, 1.17, 1.36, 1.58, 1.85, 2.15, 2.51, 2.93,
   3.41, 3.98, 4.64, 5.41, 6.31, 7.36, 8.58, 10,
 ] as const;
-
-async function mapWithConcurrency(
-  items: string[],
-  limit: number,
-  worker: (item: string) => Promise<void>,
-): Promise<void> {
-  if (items.length === 0) return;
-  let cursor = 0;
-  const size = Math.max(1, Math.min(limit, items.length));
-  await Promise.all(
-    Array.from({ length: size }, async () => {
-      while (cursor < items.length) {
-        const item = items[cursor++];
-        try {
-          await worker(item);
-        } catch {
-          // Abaikan satu entitas gagal — fallback ke short ID.
-        }
-      }
-    }),
-  );
-}
 
 function fmtNum(value: unknown): string {
   const n = Number(value);
@@ -283,17 +261,16 @@ function EntityPicker({
           setOptions([]);
           return;
         }
-        const details = await Promise.all(
-          ids.map((id) =>
-            fetchWarera(
-              kind === 'user' ? 'user.getUserById' : 'mu.getById',
-              kind === 'user' ? { userId: id } : { muId: id },
-            ),
-          ),
+        const procedure = kind === 'user' ? 'user.getUserById' : 'mu.getById';
+        const batch = await fetchWareraBatch(
+          ids.map((id) => ({
+            procedure,
+            input: kind === 'user' ? { userId: id } : { muId: id },
+          })),
         );
         if (seq !== seqRef.current) return;
-        const next: PickerOption[] = details.map((detail, i) => {
-          const d = detail.data || {};
+        const next: PickerOption[] = batch.results.map((data, i) => {
+          const d = data || {};
           if (kind === 'user') {
             return {
               id: ids[i],
@@ -453,55 +430,81 @@ export default function LeagueToolsPanel({ config }: { config: any }) {
   const loadUserNames = useCallback(async (ids: string[]) => {
     const missing = Array.from(new Set(ids.filter(Boolean))).filter((id) => !USER_NAME_CACHE.has(id));
     if (missing.length === 0) return;
-    await mapWithConcurrency(missing, 5, async (id) => {
-      let pending = pendingRef.current.user.get(id);
-      if (!pending) {
-        pending = (async () => {
-          const res = await fetchWarera('user.getUserById', { userId: id });
-          const name = String(res.data?.username || res.data?.name || '');
-          const avatar = String(res.data?.avatarUrl || res.data?.avatar || '');
+    for (let i = 0; i < missing.length; i += 50) {
+      const chunk = missing.slice(i, i + 50);
+      const fresh = chunk.filter((id) => !pendingRef.current.user.has(id));
+      const waiting = chunk
+        .map((id) => pendingRef.current.user.get(id))
+        .filter((p): p is Promise<void> => !!p);
+      await Promise.all(waiting);
+      if (fresh.length === 0) continue;
+      const pending = (async () => {
+        const batch = await fetchWareraBatch(
+          fresh.map((id) => ({ procedure: 'user.getUserById', input: { userId: id } })),
+        );
+        const names: Record<string, string> = {};
+        const avatars: Record<string, string> = {};
+        batch.results.forEach((data, k) => {
+          const id = fresh[k];
+          const name = String(data?.username || data?.name || '');
+          const avatar = String(data?.avatarUrl || data?.avatar || '');
           if (name) {
             USER_NAME_CACHE.set(id, name);
-            setUserNames((prev) => (prev[id] === name ? prev : { ...prev, [id]: name }));
+            names[id] = name;
           }
           if (avatar) {
             USER_AVATAR_CACHE.set(id, avatar);
-            setUserAvatars((prev) => (prev[id] === avatar ? prev : { ...prev, [id]: avatar }));
+            avatars[id] = avatar;
           }
-        })().finally(() => {
-          pendingRef.current.user.delete(id);
         });
-        pendingRef.current.user.set(id, pending);
-      }
+        if (Object.keys(names).length) setUserNames((prev) => ({ ...prev, ...names }));
+        if (Object.keys(avatars).length) setUserAvatars((prev) => ({ ...prev, ...avatars }));
+      })().finally(() => {
+        fresh.forEach((id) => pendingRef.current.user.delete(id));
+      });
+      fresh.forEach((id) => pendingRef.current.user.set(id, pending));
       await pending;
-    });
+    }
   }, []);
 
   const loadMuNames = useCallback(async (ids: string[]) => {
     const missing = Array.from(new Set(ids.filter(Boolean))).filter((id) => !MU_NAME_CACHE.has(id));
     if (missing.length === 0) return;
-    await mapWithConcurrency(missing, 5, async (id) => {
-      let pending = pendingRef.current.mu.get(id);
-      if (!pending) {
-        pending = (async () => {
-          const res = await fetchWarera('mu.getById', { muId: id });
-          const name = String(res.data?.name || '');
-          const avatar = String(res.data?.avatarUrl || res.data?.animatedAvatarUrl || res.data?.avatar || '');
+    for (let i = 0; i < missing.length; i += 50) {
+      const chunk = missing.slice(i, i + 50);
+      const fresh = chunk.filter((id) => !pendingRef.current.mu.has(id));
+      const waiting = chunk
+        .map((id) => pendingRef.current.mu.get(id))
+        .filter((p): p is Promise<void> => !!p);
+      await Promise.all(waiting);
+      if (fresh.length === 0) continue;
+      const pending = (async () => {
+        const batch = await fetchWareraBatch(
+          fresh.map((id) => ({ procedure: 'mu.getById', input: { muId: id } })),
+        );
+        const names: Record<string, string> = {};
+        const avatars: Record<string, string> = {};
+        batch.results.forEach((data, k) => {
+          const id = fresh[k];
+          const name = String(data?.name || '');
+          const avatar = String(data?.avatarUrl || data?.animatedAvatarUrl || data?.avatar || '');
           if (name) {
             MU_NAME_CACHE.set(id, name);
-            setMuNames((prev) => (prev[id] === name ? prev : { ...prev, [id]: name }));
+            names[id] = name;
           }
           if (avatar) {
             MU_AVATAR_CACHE.set(id, avatar);
-            setMuAvatars((prev) => (prev[id] === avatar ? prev : { ...prev, [id]: avatar }));
+            avatars[id] = avatar;
           }
-        })().finally(() => {
-          pendingRef.current.mu.delete(id);
         });
-        pendingRef.current.mu.set(id, pending);
-      }
+        if (Object.keys(names).length) setMuNames((prev) => ({ ...prev, ...names }));
+        if (Object.keys(avatars).length) setMuAvatars((prev) => ({ ...prev, ...avatars }));
+      })().finally(() => {
+        fresh.forEach((id) => pendingRef.current.mu.delete(id));
+      });
+      fresh.forEach((id) => pendingRef.current.mu.set(id, pending));
       await pending;
-    });
+    }
   }, []);
 
   const resolveDefaultMu = useCallback(async (id: string) => {

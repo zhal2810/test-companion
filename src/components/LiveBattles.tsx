@@ -1,6 +1,21 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { fetchWarera, fetchGevechtenBattles } from '../api/apiClient';
+import { fetchWarera, fetchWareraBatch, fetchGevechtenBattles } from '../api/apiClient';
+import {
+  cleanupContractBaseline,
+  fetchContractBaseline,
+  upsertContractBaseline,
+} from '../api/contractBaseline';
 import { isLiveBattle, isTournamentBattle } from '../utils/battleStatus';
+import {
+  buildContractSummary,
+  toContractAuctionRow,
+  type BattleSide,
+  type ContractAuctionRow,
+  type ContractDamageSummary,
+  type MuRankMap,
+  type PrivateMercenaryDamage,
+} from '../utils/contractDamage';
+import ContractDamagePanel from './battles/ContractDamagePanel';
 import { Swords, RefreshCw, AlertCircle, Shield, Crosshair, Clock, X, ChevronRight, Target, Pin } from 'lucide-react';
 
 const INDONESIA_COUNTRY_ID = '6813b6d546e731854c7ac829';
@@ -14,23 +29,38 @@ interface CountryMeta {
   code: string;
 }
 
-let countryMetaPromise: Promise<Record<string, CountryMeta>> | null = null;
-let regionMapPromise: Promise<Record<string, string>> | null = null;
+type SharedMeta = { countries: any[]; regions: any[] };
+
+const toArray = (v: any): any[] =>
+  Array.isArray(v) ? v : Array.isArray(v?.items) ? v.items : Array.isArray(v?.data) ? v.data : [];
+
+let sharedMetaPromise: Promise<SharedMeta> | null = null;
 const muNameCache = new Map<string, string>();
 
-async function getCountryMeta(): Promise<Record<string, CountryMeta>> {
-  if (!countryMetaPromise) {
-    countryMetaPromise = (async () => {
-      const res = await fetchWarera('country.getAllCountries', {});
-      const items = Array.isArray(res.data) ? res.data : [];
-      const map: Record<string, CountryMeta> = {};
-      for (const c of items) {
-        if (c?._id) map[c._id] = { name: c.name || '', code: c.code || '' };
-      }
-      return map;
+// country + region diambil dalam satu HTTP request, lalu dipakai ulang.
+function loadSharedMeta(): Promise<SharedMeta> {
+  if (!sharedMetaPromise) {
+    sharedMetaPromise = (async () => {
+      const res = await fetchWareraBatch([
+        { procedure: 'country.getAllCountries', input: {} },
+        { procedure: 'region.getAll', input: {} },
+      ]);
+      return {
+        countries: toArray(res.results[0]),
+        regions: toArray(res.results[1]),
+      };
     })();
   }
-  return countryMetaPromise;
+  return sharedMetaPromise;
+}
+
+async function getCountryMeta(): Promise<Record<string, CountryMeta>> {
+  const { countries } = await loadSharedMeta();
+  const map: Record<string, CountryMeta> = {};
+  for (const c of countries) {
+    if (c?._id) map[c._id] = { name: c.name || '', code: c.code || '' };
+  }
+  return map;
 }
 
 async function getCountryMap(): Promise<Record<string, string>> {
@@ -43,18 +73,12 @@ async function getCountryMap(): Promise<Record<string, string>> {
 }
 
 async function getRegionMap(): Promise<Record<string, string>> {
-  if (!regionMapPromise) {
-    regionMapPromise = (async () => {
-      const res = await fetchWarera('region.getAll', {});
-      const items = Array.isArray(res.data) ? res.data : [];
-      const map: Record<string, string> = {};
-      for (const r of items) {
-        if (r?._id && r?.code) map[r._id] = r.code;
-      }
-      return map;
-    })();
+  const { regions } = await loadSharedMeta();
+  const map: Record<string, string> = {};
+  for (const r of regions) {
+    if (r?._id && r?.code) map[r._id] = r.code;
   }
-  return regionMapPromise;
+  return map;
 }
 
 function prettifyRegion(code: string): string {
@@ -167,6 +191,8 @@ interface BattleDetail {
   attacker: { damages: number; points: number; hitCount: number; wonRoundsCount: number };
   defender: { damages: number; points: number; hitCount: number; wonRoundsCount: number };
   roundNumber: number;
+  roundId: string;
+  roundStartAt: string;
   isActive: boolean;
   nextTickAt: string | null;
   ticksCount: number;
@@ -289,6 +315,20 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
   const [myRankingLoading, setMyRankingLoading] = useState(false);
   const [myOrderBattleIds, setMyOrderBattleIds] = useState<Set<string>>(new Set());
   const lastOrderScanRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
+  const [contractSummary, setContractSummary] = useState<ContractDamageSummary | null>(null);
+  const [contractLoading, setContractLoading] = useState(false);
+  const [baselineSince, setBaselineSince] = useState<string | null>(null);
+  const baselineSinceRef = useRef<string | null>(null);
+  const muDamageSnapshotRef = useRef<Record<string, number>>({});
+  const muContractEndValueRef = useRef<Record<string, number>>({});
+  const contractBaselineRef = useRef<Record<string, number>>({});
+  const baselineSourceRef = useRef<Record<string, 'poll' | 'chain'>>({});
+  const baselineLoadedKeyRef = useRef<string>('');
+  const baselineUpsertedRef = useRef<Record<string, string>>({});
+  const chainUpsertedRef = useRef<Record<string, string>>({});
+  const baselineCleanupRef = useRef<Set<string>>(new Set());
+  const seenActiveContractsRef = useRef<Set<string>>(new Set());
+  const detailRef = useRef<BattleDetail | null>(null);
   const [now, setNow] = useState(Date.now());
 
   // Timer detik — untuk countdown next tick
@@ -331,13 +371,13 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
         const id = queue.shift();
         if (!id) continue;
         try {
-          const [att, def] = await Promise.all([
-            fetchWarera('battleOrder.getByBattle', { battleId: id, side: 'attacker' }),
-            fetchWarera('battleOrder.getByBattle', { battleId: id, side: 'defender' }),
+          const res = await fetchWareraBatch([
+            { procedure: 'battleOrder.getByBattle', input: { battleId: id, side: 'attacker' } },
+            { procedure: 'battleOrder.getByBattle', input: { battleId: id, side: 'defender' } },
           ]);
           const rows = [
-            ...(Array.isArray(att.data) ? att.data : []),
-            ...(Array.isArray(def.data) ? def.data : []),
+            ...(Array.isArray(res.results[0]) ? res.results[0] : []),
+            ...(Array.isArray(res.results[1]) ? res.results[1] : []),
           ];
           if (rows.some((o: any) => orderMatchesProfile(o, myProfile))) pinned.add(id);
         } catch {
@@ -351,12 +391,20 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
 
   const loadBattles = useCallback(async () => {
     try {
-      const [battlesRes, gevechtenRes, countryMeta, regionMap] = await Promise.all([
+      const [battlesRes, meta, gevechtenRes] = await Promise.all([
         fetchWarera('battle.getBattles', { isActive: true, limit: 100 }),
+        loadSharedMeta(),
         fetchGevechtenBattles(),
-        getCountryMeta(),
-        getRegionMap(),
       ]);
+
+      const countryMeta: Record<string, CountryMeta> = {};
+      for (const c of meta.countries) {
+        if (c?._id) countryMeta[c._id] = { name: c.name || '', code: c.code || '' };
+      }
+      const regionMap: Record<string, string> = {};
+      for (const r of meta.regions) {
+        if (r?._id && r?.code) regionMap[r._id] = r.code;
+      }
 
       const gbattles = Array.isArray(gevechtenRes.data?.battles) ? gevechtenRes.data.battles : [];
       const gNext: Record<string, GevechtenBattle> = {};
@@ -457,20 +505,25 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
     setDetailLoading(true);
     setDetailError(null);
     try {
-      const [battleRes, countryMap, regionMap] = await Promise.all([
-        fetchWarera('battle.getById', { battleId: id }),
+      const [liveBatch, countryMap, regionMap] = await Promise.all([
+        fetchWareraBatch([
+          { procedure: 'battle.getById', input: { battleId: id } },
+          { procedure: 'battle.getLiveBattleData', input: { battleId: id } },
+        ]),
         getCountryMap(),
         getRegionMap(),
       ]);
 
-      const b = battleRes.data;
+      const b = liveBatch.results[0];
       if (!b) throw new Error('Pertempuran tidak ditemukan');
+      const liveRound = liveBatch.results[1]?.round || null;
 
       const attackerCountryId = b.attacker?.country || '';
       const defenderCountryId = b.defender?.country || '';
 
       let round: any = null;
-      const roundId = b.currentRound || (Array.isArray(b.rounds) ? b.rounds[b.rounds.length - 1] : null);
+      const roundId =
+        liveRound?.roundId || b.currentRound || (Array.isArray(b.rounds) ? b.rounds[b.rounds.length - 1] : null);
       if (roundId) {
         const roundRes = await fetchWarera('round.getById', { roundId });
         if (roundRes.success) round = roundRes.data;
@@ -505,22 +558,24 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
         attackerCountryId,
         defenderCountryId,
         attacker: {
-          damages: Number(b.attacker?.damages) || 0,
-          points: Number(round?.attacker?.points) || 0,
+          damages: Number(liveRound?.attackerDamages ?? b.attacker?.damages) || 0,
+          points: Number(liveRound?.attackerPoints ?? round?.attacker?.points) || 0,
           hitCount: Number(b.attacker?.hitCount) || 0,
           wonRoundsCount: Number(b.attacker?.wonRoundsCount) || 0,
         },
         defender: {
-          damages: Number(b.defender?.damages) || 0,
-          points: Number(round?.defender?.points) || 0,
+          damages: Number(liveRound?.defenderDamages ?? b.defender?.damages) || 0,
+          points: Number(liveRound?.defenderPoints ?? round?.defender?.points) || 0,
           hitCount: Number(b.defender?.hitCount) || 0,
           wonRoundsCount: Number(b.defender?.wonRoundsCount) || 0,
         },
         roundNumber: Number(round?.number) || 0,
+        roundId: String(roundId || ''),
+        roundStartAt: String(round?.createdAt || liveRound?.createdAt || b.createdAt || ''),
         isActive: b.isActive !== false,
-        nextTickAt: round?.live?.nextTickAt || null,
-        ticksCount: Number(round?.live?.ticksCount) || 0,
-        actualTickPoints: Number(round?.live?.actualTickPoints) || 0,
+        nextTickAt: liveRound?.nextTickAt || round?.live?.nextTickAt || null,
+        ticksCount: Number(liveRound?.ticksCount ?? round?.live?.ticksCount) || 0,
+        actualTickPoints: Number(liveRound?.actualTickPoints ?? round?.live?.actualTickPoints) || 0,
         roundsToWin: Number(b.roundsToWin) || 2,
         roundsHistory: Array.isArray(b.roundsHistory)
           ? b.roundsHistory.map((r: any) => ({
@@ -534,6 +589,7 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
         lastHits: hits,
       };
 
+      detailRef.current = detail;
       setDetail(detail);
     } catch (e: any) {
       setDetailError(e?.message || 'Gagal memuat detail pertempuran');
@@ -551,13 +607,13 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
     }
     setMyOrdersLoading(true);
     try {
-      const [att, def] = await Promise.all([
-        fetchWarera('battleOrder.getByBattle', { battleId: id, side: 'attacker' }),
-        fetchWarera('battleOrder.getByBattle', { battleId: id, side: 'defender' }),
+      const res = await fetchWareraBatch([
+        { procedure: 'battleOrder.getByBattle', input: { battleId: id, side: 'attacker' } },
+        { procedure: 'battleOrder.getByBattle', input: { battleId: id, side: 'defender' } },
       ]);
       const rows = [
-        ...(Array.isArray(att.data) ? att.data : []),
-        ...(Array.isArray(def.data) ? def.data : []),
+        ...(Array.isArray(res.results[0]) ? res.results[0] : []),
+        ...(Array.isArray(res.results[1]) ? res.results[1] : []),
       ]
         .filter((o: any) => orderMatchesProfile(o, myProfile))
         .map((o: any): MyBattleOrder => ({
@@ -593,44 +649,60 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
     }
     setMyRankingLoading(true);
     try {
-      // Pagination mengikuti nextCursor dari response.
-      // Cari sampai user ketemu atau semua ranking terbaca.
-      const findOnSide = async (side: 'attacker' | 'defender'): Promise<MyBattleRanking | null> => {
-        let cursor = '';
-        let loaded = 0;
-        const seenCursors = new Set<string>();
-        for (let page = 0; page < 50; page++) {
-          const res = await fetchWarera('battleRanking.getRanking', {
-            battleId: id,
-            dataType: 'damage',
-            type: 'user',
-            side,
-            ...(cursor ? { cursor } : {}),
-          });
-          const payload = res.data || {};
+      // Pagination dua sisi di-batch per halaman: 1 HTTP request untuk attacker + defender.
+      type Track = { cursor: string; loaded: number; seen: Set<string>; done: boolean; hit: MyBattleRanking | null };
+      const sides: BattleSide[] = ['attacker', 'defender'];
+      const tracks: Record<BattleSide, Track> = {
+        attacker: { cursor: '', loaded: 0, seen: new Set(), done: false, hit: null },
+        defender: { cursor: '', loaded: 0, seen: new Set(), done: false, hit: null },
+      };
+
+      for (let page = 0; page < 50; page++) {
+        const pending = sides.filter((side) => !tracks[side].done);
+        if (pending.length === 0) break;
+        const res = await fetchWareraBatch(
+          pending.map((side) => ({
+            procedure: 'battleRanking.getRanking',
+            input: {
+              battleId: id,
+              dataType: 'damage',
+              type: 'user',
+              side,
+              ...(tracks[side].cursor ? { cursor: tracks[side].cursor } : {}),
+            },
+          })),
+        );
+
+        pending.forEach((side, i) => {
+          const track = tracks[side];
+          const payload = res.results[i] || {};
           const items = Array.isArray(payload.items) ? payload.items : [];
           const total = Number(payload.itemCount) || items.length;
           const mine = items.find((x: any) => x?.user === userId);
           if (mine) {
-            return {
+            track.hit = {
               side,
               rank: Number(mine.rank) || 0,
               damage: Number(mine.value) || 0,
               total,
             };
+            track.done = true;
+            return;
           }
           const next = typeof payload.nextCursor === 'string' ? payload.nextCursor : '';
-          loaded += items.length;
-          if (!next || seenCursors.has(next) || items.length === 0 || loaded >= total) break;
-          seenCursors.add(next);
-          cursor = next;
-        }
-        return null;
-      };
+          track.loaded += items.length;
+          if (!next || track.seen.has(next) || items.length === 0 || track.loaded >= total) {
+            track.done = true;
+            return;
+          }
+          track.seen.add(next);
+          track.cursor = next;
+        });
+      }
 
-      const rows = (await Promise.all([findOnSide('attacker'), findOnSide('defender')])).filter(
-        (r): r is MyBattleRanking => r !== null,
-      );
+      const rows = sides
+        .map((side) => tracks[side].hit)
+        .filter((r): r is MyBattleRanking => r !== null);
       rows.sort((a, b) => (a.side === b.side ? 0 : a.side === 'defender' ? -1 : 1));
       setMyRanking(rows);
     } catch {
@@ -639,6 +711,292 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
       setMyRankingLoading(false);
     }
   }, [userId]);
+
+  // Ranking MU untuk winner kontrak. Satu batch per halaman, dua sisi sekaligus.
+  const loadContractMuRanks = useCallback(
+    async (battleId: string, auctions: ContractAuctionRow[]): Promise<MuRankMap> => {
+      const ranks: MuRankMap = { attacker: {}, defender: {} };
+      const sides: BattleSide[] = ['attacker', 'defender'];
+      const targets: Record<BattleSide, Set<string>> = {
+        attacker: new Set(),
+        defender: new Set(),
+      };
+      for (const a of auctions) {
+        if (a.winnerMu) targets[a.side].add(a.winnerMu);
+      }
+      if (sides.every((s) => targets[s].size === 0)) return ranks;
+
+      const cursor: Record<BattleSide, string> = { attacker: '', defender: '' };
+      const done: Record<BattleSide, boolean> = { attacker: false, defender: false };
+
+      for (let step = 0; step < 20; step++) {
+        const pending = sides.filter((side) => {
+          if (done[side] || targets[side].size === 0) return false;
+          return Array.from(targets[side]).some((mu) => !ranks[side][mu]);
+        });
+        if (pending.length === 0) break;
+
+        const res = await fetchWareraBatch(
+          pending.map((side) => ({
+            procedure: 'battleRanking.getRanking',
+            input: {
+              battleId,
+              dataType: 'damage',
+              type: 'mu',
+              side,
+              ...(cursor[side] ? { cursor: cursor[side] } : {}),
+            },
+          })),
+        );
+
+        pending.forEach((side, i) => {
+          const payload = res.results[i] || {};
+          const items = Array.isArray(payload.items) ? payload.items : [];
+          for (const row of items) {
+            const mu = String(row?.mu || '');
+            if (mu && targets[side].has(mu)) {
+              ranks[side][mu] = {
+                rank: Number(row?.rank) || 0,
+                value: Number(row?.value) || 0,
+              };
+            }
+          }
+          const allFound = Array.from(targets[side]).every((mu) => !!ranks[side][mu]);
+          const next = typeof payload.nextCursor === 'string' ? payload.nextCursor : '';
+          if (allFound || !next || items.length === 0 || cursor[side] === next) {
+            done[side] = true;
+          } else {
+            cursor[side] = next;
+          }
+        });
+      }
+      return ranks;
+    },
+    [],
+  );
+
+  const loadContractDamage = useCallback(
+    async (battleId: string, roundId: string, roundStartAt: string) => {
+      const roundStartMs = new Date(roundStartAt).getTime();
+
+      // Worker sudah merekam baseline untuk semua battle aktif. Panel hanya
+      // membaca; tulisan lokal di bawah jadi fallback saat worker belum jalan.
+      const snapshotKey = `${battleId}|${roundId}`;
+      if (baselineLoadedKeyRef.current !== snapshotKey) {
+        baselineLoadedKeyRef.current = snapshotKey;
+        const remote = await fetchContractBaseline(battleId, roundId);
+        if (remote.success && remote.data) {
+          const data = remote.data;
+          for (const [auctionId, value] of Object.entries(data.baselines || {})) {
+            if (!Number.isFinite(value)) continue;
+            contractBaselineRef.current[auctionId] = value;
+            baselineSourceRef.current[auctionId] =
+              data.sources?.[auctionId] === 'chain' ? 'chain' : 'poll';
+          }
+          for (const [key, value] of Object.entries(data.chains || {})) {
+            if (Number.isFinite(value)) muContractEndValueRef.current[key] = value;
+          }
+          baselineSinceRef.current = data.meta?.firstSeenAt || null;
+          setBaselineSince(baselineSinceRef.current);
+        }
+      }
+
+      const calls: Array<{ procedure: string; input: Record<string, unknown> }> = [
+        {
+          procedure: 'battleRanking.getPrivateMercenaryDamage',
+          input: { battleId, roundId },
+        },
+        {
+          procedure: 'mercenaryContractAuction.getActiveAuctions',
+          input: { battleId, limit: 50 },
+        },
+      ];
+      calls.push({
+        procedure: 'mercenaryContractAuction.getPaginatedAuctions',
+        input: { status: 'won', limit: 50 },
+      });
+      const first = await fetchWareraBatch(calls);
+
+      const privateDamage = (first.results[0] || null) as PrivateMercenaryDamage | null;
+
+      const activeRows: ContractAuctionRow[] = [];
+      const activeCursors = new Set<string>();
+      const collectActive = (payload: any): string => {
+        const items = Array.isArray(payload?.items) ? payload.items : [];
+        for (const a of items) {
+          const row = toContractAuctionRow(a);
+          if (row) {
+            if (!row.status) row.status = 'active';
+            activeRows.push(row);
+          }
+        }
+        const next = typeof payload?.nextCursor === 'string' ? payload.nextCursor : '';
+        if (!next || items.length === 0 || activeCursors.has(next)) return '';
+        return next;
+      };
+      let activeCursor = collectActive(first.results[1] || {});
+
+      const wonRows: ContractAuctionRow[] = [];
+      const wonCursors = new Set<string>();
+      const hasStart = Number.isFinite(roundStartMs) && roundStartMs > 0;
+      const collectWon = (payload: any): string => {
+        const items = Array.isArray(payload?.items) ? payload.items : [];
+        let oldest = Infinity;
+        for (const a of items) {
+          // Kontrak dihitung sejak won/expires, bukan sejak auction dibuat.
+          const wonMs = new Date(a?.expiresAt || a?.wonAt || a?.createdAt || '').getTime();
+          if (Number.isFinite(wonMs)) oldest = Math.min(oldest, wonMs);
+          if (String(a?.battle || '') !== battleId) continue;
+          if (hasStart && (!Number.isFinite(wonMs) || wonMs < roundStartMs)) continue;
+          const row = toContractAuctionRow(a);
+          if (row) wonRows.push(row);
+        }
+        const next = typeof payload?.nextCursor === 'string' ? payload.nextCursor : '';
+        if (
+          !next ||
+          items.length === 0 ||
+          wonCursors.has(next) ||
+          (hasStart && oldest < roundStartMs)
+        ) {
+          return '';
+        }
+        return next;
+      };
+      let wonCursor = collectWon(first.results[2] || {});
+
+      // Halaman lanjutan active + won diambil bersamaan tiap putaran.
+      for (let page = 0; (activeCursor || wonCursor) && page < 12; page++) {
+        const takeActive = !!activeCursor && !activeCursors.has(activeCursor);
+        const takeWon = !!wonCursor && !wonCursors.has(wonCursor);
+        if (!takeActive) activeCursor = '';
+        if (!takeWon) wonCursor = '';
+        if (!activeCursor && !wonCursor) break;
+        if (takeActive && activeCursor) activeCursors.add(activeCursor);
+        if (takeWon && wonCursor) wonCursors.add(wonCursor);
+
+        const pageCalls: Array<{ procedure: string; input: Record<string, unknown> }> = [];
+        if (takeActive && activeCursor) {
+          pageCalls.push({
+            procedure: 'mercenaryContractAuction.getActiveAuctions',
+            input: { battleId, limit: 50, cursor: activeCursor },
+          });
+        }
+        if (takeWon && wonCursor) {
+          pageCalls.push({
+            procedure: 'mercenaryContractAuction.getPaginatedAuctions',
+            input: { status: 'won', limit: 50, cursor: wonCursor },
+          });
+        }
+        const pageRes = await fetchWareraBatch(pageCalls);
+        let k = 0;
+        if (takeActive && activeCursor) activeCursor = collectActive(pageRes.results[k++] || {});
+        if (takeWon && wonCursor) wonCursor = collectWon(pageRes.results[k] || {});
+      }
+      const byId = new Map<string, ContractAuctionRow>();
+      for (const a of [...wonRows, ...activeRows]) byId.set(a.id, a);
+      const auctions = Array.from(byId.values());
+
+      const muRanks = await loadContractMuRanks(battleId, auctions);
+
+      const activeIds = new Set(activeRows.map((a) => a.id));
+
+      // Kontrak yang baru saja active → won: pakai snapshot terakhir sebelum won.
+      for (const id of seenActiveContractsRef.current) {
+        if (activeIds.has(id) || contractBaselineRef.current[id] !== undefined) continue;
+        const a = byId.get(id);
+        if (!a?.winnerMu) continue;
+        const key = `${a.side}:${a.winnerMu}`;
+        const snapshot =
+          muDamageSnapshotRef.current[key] ?? muContractEndValueRef.current[key];
+        if (snapshot !== undefined) {
+          contractBaselineRef.current[id] = snapshot;
+          baselineSourceRef.current[id] = 'poll';
+          // Rantai ke kontrak berikutnya dari MU yang sama.
+          muContractEndValueRef.current[key] = snapshot;
+        }
+      }
+
+      // Update snapshot untuk kontrak yang masih aktif.
+      for (const a of activeRows) {
+        if (!a.winnerMu) continue;
+        const value = muRanks[a.side]?.[a.winnerMu]?.value;
+        if (value !== undefined) {
+          muDamageSnapshotRef.current[`${a.side}:${a.winnerMu}`] = value;
+        }
+      }
+
+      // Kontrak won yang baseline-nya terlewat mewarisi nilai akhir kontrak sebelumnya.
+      for (const a of auctions) {
+        if (a.status === 'active' || !a.winnerMu) continue;
+        if (contractBaselineRef.current[a.id] !== undefined) continue;
+        const chained = muContractEndValueRef.current[`${a.side}:${a.winnerMu}`];
+        if (chained !== undefined) {
+          contractBaselineRef.current[a.id] = chained;
+          baselineSourceRef.current[a.id] = 'chain';
+        }
+      }
+
+      seenActiveContractsRef.current = activeIds;
+
+      // Tulis ulang hanya yang berubah. Worker tetap sumber utama; fallback ini
+      // membuat mode dev tanpa cron tetap punya baseline.
+      const pendingBaselines: Array<{
+        auctionId: string;
+        side: BattleSide;
+        muId: string;
+        value: number;
+        source: 'poll' | 'chain';
+      }> = [];
+      for (const [auctionId, value] of Object.entries(contractBaselineRef.current)) {
+        const a = byId.get(auctionId);
+        if (!a?.winnerMu) continue;
+        const source = baselineSourceRef.current[auctionId] === 'chain' ? 'chain' : 'poll';
+        const signature = `${value}|${source}`;
+        if (baselineUpsertedRef.current[auctionId] === signature) continue;
+        baselineUpsertedRef.current[auctionId] = signature;
+        pendingBaselines.push({ auctionId, side: a.side, muId: a.winnerMu, value, source });
+      }
+
+      const pendingChains: Array<{ side: BattleSide; muId: string; value: number }> = [];
+      for (const [key, value] of Object.entries(muContractEndValueRef.current)) {
+        const sep = key.indexOf(':');
+        if (sep < 1) continue;
+        const side = key.slice(0, sep);
+        const muId = key.slice(sep + 1);
+        if (side !== 'attacker' && side !== 'defender') continue;
+        const signature = String(value);
+        if (chainUpsertedRef.current[key] === signature) continue;
+        chainUpsertedRef.current[key] = signature;
+        pendingChains.push({ side, muId, value });
+      }
+
+      if (pendingBaselines.length || pendingChains.length) {
+        void upsertContractBaseline({
+          battleId,
+          roundId,
+          baselines: pendingBaselines,
+          chains: pendingChains,
+          meta: { firstSeenAt: baselineSinceRef.current || new Date().toISOString() },
+        }).catch(() => null);
+      }
+
+      const live = detailRef.current;
+      setContractSummary(
+        buildContractSummary({
+          auctions,
+          privateDamage,
+          muRanks,
+          baselines: contractBaselineRef.current,
+          liveDamage: {
+            attacker: Number(live?.attacker.damages) || 0,
+            defender: Number(live?.defender.damages) || 0,
+          },
+          fetchedAt: Date.now(),
+        }),
+      );
+    },
+    [loadContractMuRanks],
+  );
 
   const loadPacts = useCallback(async () => {
     setPactsLoading(true);
@@ -713,28 +1071,83 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
     myOrders.forEach((o) => {
       if (o.muId && !muNameCache.has(o.muId) && !muNames[o.muId]) ids.add(o.muId);
     });
+    (['attacker', 'defender'] as BattleSide[]).forEach((side) => {
+      (contractSummary?.[side].rows || []).forEach((r) => {
+        if (r.mu && !muNameCache.has(r.mu) && !muNames[r.mu]) ids.add(r.mu);
+      });
+    });
     if (ids.size === 0) return;
     let cancelled = false;
     (async () => {
-      await Promise.all(
-        Array.from(ids).map(async (muId) => {
-          try {
-            const res = await fetchWarera('mu.getById', { muId });
-            const name = res.data?.name;
-            if (name) {
-              muNameCache.set(muId, name);
-              if (!cancelled) setMuNames((prev) => ({ ...prev, [muId]: name }));
-            }
-          } catch {
-            // biarkan fallback ID pendek
+      const list = Array.from(ids);
+      for (let i = 0; i < list.length; i += 40) {
+        const chunk = list.slice(i, i + 40);
+        const res = await fetchWareraBatch(
+          chunk.map((muId) => ({ procedure: 'mu.getById', input: { muId } })),
+        );
+        if (cancelled) return;
+        const next: Record<string, string> = {};
+        res.results.forEach((data, k) => {
+          const name = data?.name;
+          if (name) {
+            muNameCache.set(chunk[k], name);
+            next[chunk[k]] = name;
           }
-        }),
-      );
+        });
+        if (Object.keys(next).length > 0) setMuNames((prev) => ({ ...prev, ...next }));
+      }
     })();
     return () => {
       cancelled = true;
     };
-  }, [detail, muNames, myOrders]);
+  }, [detail, muNames, myOrders, contractSummary]);
+
+  // Reset baseline tiap battle/ronde berubah. Data Supabase akan di-load ulang
+  // oleh loadContractDamage memakai kunci battle|round yang baru.
+  useEffect(() => {
+    muDamageSnapshotRef.current = {};
+    muContractEndValueRef.current = {};
+    contractBaselineRef.current = {};
+    baselineSourceRef.current = {};
+    baselineUpsertedRef.current = {};
+    chainUpsertedRef.current = {};
+    baselineLoadedKeyRef.current = '';
+    baselineSinceRef.current = null;
+    seenActiveContractsRef.current = new Set();
+    setBaselineSince(null);
+    setContractSummary(null);
+  }, [selectedId, detail?.roundId]);
+
+  // Battle selesai → estimasi tidak dipakai. Hapus baseline sekali per battleId.
+  useEffect(() => {
+    if (!selectedId || !detail || detail.isActive !== false) return;
+    if (baselineCleanupRef.current.has(selectedId)) return;
+    baselineCleanupRef.current.add(selectedId);
+    void cleanupContractBaseline(selectedId).catch(() => null);
+    setBaselineSince(null);
+  }, [selectedId, detail?.isActive]);
+
+  // Data kontrak: first-load + polling 10 detik.
+  useEffect(() => {
+    if (!selectedId || !detail?.roundId) return;
+    let cancelled = false;
+    const run = async () => {
+      setContractLoading(true);
+      try {
+        await loadContractDamage(selectedId, detail.roundId, detail.roundStartAt);
+      } catch {
+        if (!cancelled) setContractSummary(null);
+      } finally {
+        if (!cancelled) setContractLoading(false);
+      }
+    };
+    run();
+    const timer = setInterval(run, 10_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [selectedId, detail?.roundId, detail?.roundStartAt, loadContractDamage]);
 
   const warCount = useMemo(() => battles.filter((b) => !isTournamentBattle(b)).length, [battles]);
   const tournamentCount = battles.length - warCount;
@@ -768,6 +1181,13 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
   }, [battles, category, filter, myOrderBattleIds, myProfile]);
 
   const selectedBattle = battles.find((b) => b.id === selectedId) || null;
+  const mySide: BattleSide | null = (() => {
+    if (!myProfile) return null;
+    if (myOrders[0]?.side) return myOrders[0].side;
+    if (myProfile.countryId === selectedBattle?.attackerCountryId) return 'attacker';
+    if (myProfile.countryId === selectedBattle?.defenderCountryId) return 'defender';
+    return null;
+  })();
 
   return (
     <div className="space-y-5">
@@ -872,6 +1292,10 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
           myOrdersLoading={myOrdersLoading}
           myRanking={myRanking}
           myRankingLoading={myRankingLoading}
+          contractSummary={contractSummary}
+          contractLoading={contractLoading}
+          baselineSince={baselineSince}
+          mySide={mySide}
           now={now}
           onClose={() => setSelectedId(null)}
         />
@@ -1100,6 +1524,10 @@ function BattleDetailPanel({
   myOrdersLoading,
   myRanking,
   myRankingLoading,
+  contractSummary,
+  contractLoading,
+  baselineSince,
+  mySide,
   now,
   onClose,
 }: {
@@ -1116,6 +1544,10 @@ function BattleDetailPanel({
   myOrdersLoading: boolean;
   myRanking: MyBattleRanking[];
   myRankingLoading: boolean;
+  contractSummary: ContractDamageSummary | null;
+  contractLoading: boolean;
+  baselineSince: string | null;
+  mySide: BattleSide | null;
   now: number;
   onClose: () => void;
 }) {
@@ -1158,8 +1590,17 @@ function BattleDetailPanel({
         </div>
       ) : detail ? (
         <>
-          {/* Poin & damage */}
+          {/* Live battle damage */}
           <div className="px-4 py-3.5">
+            <div className="mb-2 flex items-center gap-1.5">
+              <Crosshair className="w-3 h-3 text-emerald-400" />
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Live Battle Damage
+              </span>
+              <span className="text-[9px] font-mono text-slate-600">
+                battle.getLiveBattleData
+              </span>
+            </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="bg-rose-500/[0.06] border border-rose-500/15 rounded-lg p-3">
                 <div className="text-[9px] text-rose-400 uppercase tracking-wider font-bold mb-1">
@@ -1377,6 +1818,15 @@ function BattleDetailPanel({
               </div>
             )}
           </div>
+
+          <ContractDamagePanel
+            summary={contractSummary}
+            loading={contractLoading}
+            mySide={mySide}
+            muNames={muNames}
+            baselineSince={baselineSince}
+            battleActive={detail?.isActive !== false}
+          />
 
           {/* Damage feed */}
           <div className="border-t border-slate-800/25 px-4 py-3">

@@ -31,6 +31,8 @@ Projek ini adalah platform analitik dan manajemen produksi/kas negara untuk game
 
 - **`week.ts`**: Standar bucketing waktu game. Semua perhitungan mingguan memakai patokan **Senin 00:00 UTC** (`weekStart`).
 
+batc [https://github.com/WarEraProjects/TRPC]
+
 ---
 
 ## 3. Komponen Utama Backend (`functions/api/tracker/`)

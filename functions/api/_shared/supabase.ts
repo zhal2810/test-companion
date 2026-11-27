@@ -95,6 +95,10 @@ const TABLE_PROJECT_MAP: Record<string, SbProject> = {
   item_turnover: 'bigdata',
   item_turnover_users: 'bigdata',
   player_damage_daily: 'bigdata',
+  // CORE — baseline kontrak live (worker + panel Contract Damage)
+  contract_baseline: 'core',
+  contract_baseline_chain: 'core',
+  contract_baseline_meta: 'core',
 };
 
 export function getTableCreds(
@@ -139,6 +143,10 @@ async function sbFetch(
 
 export function sbSelect(creds: SbCreds, table: string, query: string): Promise<any[]> {
   return sbFetch(creds, `${table}?${query}`);
+}
+
+export function sbDelete(creds: SbCreds, table: string, query: string): Promise<any> {
+  return sbFetch(creds, `${table}?${query}`, { method: 'DELETE', parseJson: false });
 }
 
 // Upsert bulk. Mengembalikan baris yang BENAR-BENAR ter-insert

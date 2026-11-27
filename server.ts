@@ -11,6 +11,15 @@ import { callApi2, batchApi2, callApi2OrCommunity, getOwnerToken } from './funct
 import { BURSA_ITEMS_FALLBACK, bucketStartMs, isValidItemCode, mergeTxIntoRow, tfSpec, type CandleRow, type CandleTF, type CandleTx } from './functions/api/_shared/candles';
 import { fetchItemTurnover } from './functions/api/_shared/itemTurnover';
 import { getPlayerDamageToday } from './functions/api/_shared/playerDamage';
+import {
+  CONTRACT_BASELINE_TABLE,
+  CONTRACT_CHAIN_TABLE,
+  CONTRACT_META_TABLE,
+  cleanupInactiveBaseline,
+  parseSnapshot,
+  runContractBaselineWorker,
+  type ContractStore,
+} from './functions/api/_shared/contractBaseline';
 
 // ─── Supabase dual-project (migrasi 2 Supabase) ────────────────────
 // Core: negara, kas, pajak, perang, snapshot. Bigdata: pabrik, roster,
@@ -222,12 +231,22 @@ async function startServer() {
     const input: Record<string, any> = { ...rawInput };
     for (const key in input) {
       if (typeof input[key] === 'string' && input[key].trim() !== '') {
-        const v = input[key].trim().toLowerCase();
+        const raw = input[key].trim();
+        // Batch GET mengirim input per prosedur sebagai JSON pada key "0", "1", ...
+        if (/^\d+$/.test(key) && (raw.startsWith('{') || raw.startsWith('['))) {
+          try {
+            input[key] = JSON.parse(raw);
+            continue;
+          } catch {
+            // Biarkan sebagai string bila bukan JSON valid.
+          }
+        }
+        const v = raw.toLowerCase();
         if (v === 'true' || v === 'false') {
           input[key] = v === 'true';
         } else {
-          const num = Number(input[key]);
-          if (!Number.isNaN(num)) input[key] = num;
+          const num = Number(raw);
+          if (raw !== '' && !Number.isNaN(num)) input[key] = num;
         }
       }
     }
@@ -235,9 +254,26 @@ async function startServer() {
     try {
       const callerKey = String(req.headers['x-api-key'] || '');
       const activeKey = callerKey || getOwnerToken(null);
-      if (!activeKey && (procedure.includes('transaction.') || procedure.includes('inventoryAccount.'))) {
+      const privateProc = (name: string) =>
+        name.startsWith('transaction.') ||
+        name.startsWith('inventoryAccount.') ||
+        name.startsWith('userAccount.');
+      if (!activeKey && procedure.split(',').some(privateProc)) {
         return res.status(401).json({ error: 'X-API-Key required for private procedures' });
       }
+
+      if (procedure.includes(',')) {
+        const names = procedure.split(',');
+        const calls = names.map((name, i) => ({
+          procedure: name,
+          input: (input[String(i)] && typeof input[String(i)] === 'object'
+            ? input[String(i)]
+            : {}) as Record<string, any>,
+        }));
+        const results = await batchApi2(calls, activeKey || null, 15000);
+        return res.status(200).json({ success: true, results });
+      }
+
       const json = await callApi2(procedure, input, activeKey);
       if (!json) {
         return res.status(502).json({ error: `Upstream API unavailable (${procedure})` });
@@ -712,6 +748,28 @@ async function startServer() {
       return updateInMemoryTable(table, patch, query);
     }
   }
+  async function sbDevDelete(sbUrl: string, sbKey: string, table: string, query: string): Promise<any[]> {
+    const creds = sbResolve(table, sbUrl, sbKey);
+    if (!creds.url || !creds.key) return [];
+    try {
+      const r = await fetch(`${creds.url}/rest/v1/${table}?${query}`, {
+        method: 'DELETE',
+        headers: { apikey: creds.key, Authorization: `Bearer ${creds.key}`, 'Content-Type': 'application/json' },
+      });
+      if (!r.ok) throw new Error(`Supabase delete ${r.status}`);
+      const t = await r.text();
+      return t ? JSON.parse(t) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  const devContractStore = (): ContractStore => ({
+    select: (table, query) => sbDev(SB_CORE_URL, SB_CORE_KEY, `${table}?${query}`),
+    upsert: (table, rows, onConflict) => sbDevUpsert(SB_CORE_URL, SB_CORE_KEY, table, rows, onConflict, true),
+    remove: (table, query) => sbDevDelete(SB_CORE_URL, SB_CORE_KEY, table, query),
+  });
+
   async function resolveSellersDev(sellerIds: string[], budget: number): Promise<Map<string, { country: string; username: string }>> {
     const queue = sellerIds.slice(0, Math.max(0, budget));
     const userMap = await fetchUserLiteThrottled(queue);
@@ -3761,6 +3819,147 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     } catch (err: any) {
       console.error('[Tracker Wealth Snapshot Error]', err);
       res.status(502).json({ success: false, error: 'Gagal menyimpan snapshot wealth' });
+    }
+  });
+
+  // 6f. Contract baseline — baca hasil worker (live battle saja).
+  app.get('/api/tracker/contract-baseline', async (req, res) => {
+    const battleId = String(req.query.battleId || '').trim();
+    const roundId = String(req.query.roundId || '').trim();
+    if (!battleId) return res.status(400).json({ success: false, error: 'battleId wajib diisi' });
+    const store = devContractStore();
+    try {
+      const eq = `battle_id=eq.${encodeURIComponent(battleId)}`;
+      const roundFilter = roundId ? `&round_id=eq.${encodeURIComponent(roundId)}` : '';
+      const [baselineRows, chainRows, metaRows] = await Promise.all([
+        store.select(CONTRACT_BASELINE_TABLE, `${eq}${roundFilter}&select=*&limit=5000`),
+        store.select(CONTRACT_CHAIN_TABLE, `${eq}${roundFilter}&select=*&limit=5000`),
+        store.select(CONTRACT_META_TABLE, `${eq}&select=*&limit=1`),
+      ]);
+      const snapshot = parseSnapshot(baselineRows, chainRows, metaRows);
+      const baselines: Record<string, number> = {};
+      const sources: Record<string, string> = {};
+      for (const r of Object.values(snapshot.baselines)) {
+        baselines[r.auction_id] = r.baseline_value;
+        sources[r.auction_id] = r.source;
+      }
+      const chains: Record<string, number> = {};
+      for (const r of Object.values(snapshot.chains)) chains[`${r.side}:${r.mu_id}`] = r.value;
+      const meta = snapshot.meta[battleId] || null;
+      res.json({
+        success: true,
+        data: {
+          baselines,
+          sources,
+          chains,
+          meta: meta ? { firstSeenAt: meta.first_seen_at, lastSeenAt: meta.last_seen_at } : null,
+        },
+      });
+    } catch (err: any) {
+      console.error('[Tracker Contract Baseline GET Error]', err);
+      res.status(502).json({ success: false, error: 'Gagal membaca baseline kontrak' });
+    }
+  });
+
+  app.post('/api/tracker/contract-baseline', async (req, res) => {
+    const store = devContractStore();
+    try {
+      const body: any = req.body || {};
+      const battleId = String(body.battleId || '').trim();
+      if (!battleId) return res.status(400).json({ success: false, error: 'battleId wajib diisi' });
+
+      if (body.action === 'cleanup') {
+        const result = await cleanupInactiveBaseline(battleId, {
+          batch: (calls) => batchApi2(calls, getOwnerToken(process.env)),
+          store,
+        });
+        return res.json({ success: true, ...result });
+      }
+
+      const roundId = String(body.roundId || '').trim();
+      if (!roundId) return res.status(400).json({ success: false, error: 'roundId wajib diisi' });
+      const nowIso = new Date().toISOString();
+      const eq = `battle_id=eq.${encodeURIComponent(battleId)}&round_id=eq.${encodeURIComponent(roundId)}`;
+      const [existingBaselines, existingChains, existingMeta] = await Promise.all([
+        store.select(CONTRACT_BASELINE_TABLE, `${eq}&select=*&limit=5000`),
+        store.select(CONTRACT_CHAIN_TABLE, `${eq}&select=*&limit=5000`),
+        store.select(CONTRACT_META_TABLE, `battle_id=eq.${encodeURIComponent(battleId)}&select=*&limit=1`),
+      ]);
+      const locked = new Set(existingBaselines.filter((r: any) => r?.source === 'chain').map((r: any) => String(r?.auction_id || '')));
+      const baselineByAuction = new Map(existingBaselines.map((r: any) => [String(r?.auction_id || ''), r]));
+      const chainByMu = new Map(existingChains.map((r: any) => [`${r?.side}:${r?.mu_id}`, r]));
+      const num = (v: any): number | null => {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : null;
+      };
+
+      const baselineRows: any[] = [];
+      for (const raw of Array.isArray(body.baselines) ? body.baselines : []) {
+        const auctionId = String(raw?.auctionId || '').trim();
+        const muId = String(raw?.muId || '').trim();
+        const side = String(raw?.side || '');
+        const value = num(raw?.value);
+        if (!auctionId || !muId || (side !== 'attacker' && side !== 'defender') || value === null) continue;
+        if (locked.has(auctionId)) continue;
+        const source = raw?.source === 'chain' ? 'chain' : 'poll';
+        const prev = baselineByAuction.get(auctionId);
+        if (prev && Number(prev.baseline_value) === value && prev.source === source) continue;
+        baselineRows.push({
+          battle_id: battleId, round_id: roundId, auction_id: auctionId,
+          side, mu_id: muId, baseline_value: value, source, captured_at: nowIso,
+        });
+      }
+      if (baselineRows.length) {
+        await store.upsert(CONTRACT_BASELINE_TABLE, baselineRows, 'battle_id,round_id,auction_id');
+      }
+
+      const chainRows: any[] = [];
+      for (const raw of Array.isArray(body.chains) ? body.chains : []) {
+        const muId = String(raw?.muId || '').trim();
+        const side = String(raw?.side || '');
+        const value = num(raw?.value);
+        if (!muId || (side !== 'attacker' && side !== 'defender') || value === null) continue;
+        const prev = chainByMu.get(`${side}:${muId}`);
+        if (prev && Number(prev.value) === value) continue;
+        chainRows.push({
+          battle_id: battleId, round_id: roundId, side, mu_id: muId, value, captured_at: nowIso,
+        });
+      }
+      if (chainRows.length) {
+        await store.upsert(CONTRACT_CHAIN_TABLE, chainRows, 'battle_id,round_id,side,mu_id');
+      }
+
+      if (body.meta) {
+        const prev = existingMeta[0] as any;
+        await store.upsert(CONTRACT_META_TABLE, [{
+          battle_id: battleId,
+          first_seen_at: prev?.first_seen_at || String(body.meta.firstSeenAt || nowIso),
+          last_seen_at: nowIso,
+          worker_run_at: prev?.worker_run_at || null,
+        }], 'battle_id');
+      }
+      res.json({ success: true, saved: { baselines: baselineRows.length, chains: chainRows.length } });
+    } catch (err: any) {
+      console.error('[Tracker Contract Baseline POST Error]', err);
+      res.status(502).json({ success: false, error: 'Gagal menyimpan baseline kontrak' });
+    }
+  });
+
+  // Worker manual parity dengan Pages Function (cron pakai endpoint CF).
+  app.get('/api/tracker/contract-baseline-ingest', async (req, res) => {
+    try {
+      const result = await runContractBaselineWorker(
+        {
+          batch: (calls) => batchApi2(calls, getOwnerToken(process.env)),
+          store: devContractStore(),
+          nowIso: () => new Date().toISOString(),
+        },
+        { skipRecentMs: String(req.query.force || '') === '1' ? 0 : 10_000 },
+      );
+      res.json(result);
+    } catch (err: any) {
+      console.error('[Tracker Contract Baseline Ingest Error]', err);
+      res.status(502).json({ success: false, error: err?.message || 'Gagal menjalankan worker baseline' });
     }
   });
 

@@ -43,6 +43,15 @@ function parseQueryStringInput(url: URL): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(raw)) {
     const trimmed = v.trim();
+    // Batch GET mengirim input per prosedur sebagai JSON pada key "0", "1", ...
+    if (/^\d+$/.test(k) && (trimmed.startsWith('{') || trimmed.startsWith('['))) {
+      try {
+        result[k] = JSON.parse(trimmed);
+        continue;
+      } catch {
+        // Biarkan sebagai string bila bukan JSON valid.
+      }
+    }
     if (trimmed === 'true' || trimmed === 'false') {
       result[k] = trimmed === 'true';
     } else {

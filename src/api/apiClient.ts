@@ -19,6 +19,42 @@ export const fetchWarera = async (procedure: string, input?: any, _explicitToken
   }
 };
 
+export interface WareraBatchCall {
+  procedure: string;
+  input?: any;
+}
+
+// Kirim beberapa prosedur WarEra dalam satu HTTP request.
+// Proxy menerima body { "0": input0, "1": input1, ... } pada /api/players/p1,p2,p3.
+export const fetchWareraBatch = async (
+  calls: WareraBatchCall[],
+): Promise<{ success: boolean; error: string | null; results: any[] }> => {
+  if (calls.length === 0) return { success: true, error: null, results: [] };
+  try {
+    const names = calls.map((c) => c.procedure).join(',');
+    const body: Record<string, any> = {};
+    calls.forEach((c, i) => {
+      body[String(i)] = c.input ?? {};
+    });
+    const response = await api.post(`/${names}`, body);
+    const raw = response.data?.results;
+    const results = Array.isArray(raw)
+      ? raw.map((entry: any) => normalizeWareraPayload(entry))
+      : calls.map(() => null);
+    return {
+      success: response.data?.success !== false,
+      error: response.data?.error || null,
+      results,
+    };
+  } catch (error: any) {
+    return {
+      success: false,
+      error: error?.message || 'Gagal memanggil batch WarEra',
+      results: calls.map(() => null),
+    };
+  }
+};
+
 export const fetchGevechtenBattles = async (): Promise<{ success: boolean; error: string | null; data: any }> => {
   try {
     const response = await axios.get('/api/gevechten/battles');
@@ -35,63 +71,71 @@ export const searchPlayerCompanies = async (username: string): Promise<{ success
     const userId = searchResult.data?.userIds?.[0];
     if (!userId) throw new Error('Pemain tidak ditemukan');
 
-    const [profileRes, companiesListRes] = await Promise.all([
-      fetchWarera('user.getUserById', { userId }),
-      fetchWarera('company.getCompanies', { userId, perPage: 100 })
+    const batch = await fetchWareraBatch([
+      { procedure: 'user.getUserById', input: { userId } },
+      { procedure: 'company.getCompanies', input: { userId, perPage: 100 } },
     ]);
+    const profileData = batch.results[0];
+    const companiesListRes = { success: !!batch.results[1], data: batch.results[1] };
 
     let detailedCompanies: any[] = [];
     if (companiesListRes.success) {
-      const companyReferences = extractCompanyReferences(companiesListRes.data ?? companiesListRes);
-      if (companyReferences.length > 0) {
-        const details = await Promise.all(
-          companyReferences.map((reference) => {
-            if (typeof reference === 'string' || typeof reference === 'number') {
-              return fetchWarera('company.getById', { companyId: reference });
-            }
-            if (reference && typeof reference === 'object') {
-              return Promise.resolve({ success: true, error: null, data: normalizeCompanyDetail(reference) });
-            }
-            return Promise.resolve({ success: true, error: null, data: null });
-          })
+      const refs = extractCompanyReferences(companiesListRes.data);
+      if (refs.length > 0) {
+        const idRefs = refs.filter((r) => typeof r === 'string' || typeof r === 'number');
+        const detailsBatch = await fetchWareraBatch(
+          idRefs.map((id) => ({ procedure: 'company.getById', input: { companyId: id } })),
         );
-        detailedCompanies = details.map((res) => normalizeCompanyDetail(res?.data ?? res)).filter(Boolean);
+        let idIdx = 0;
+        detailedCompanies = refs
+          .map((ref) => {
+            if (typeof ref === 'string' || typeof ref === 'number') {
+              return normalizeCompanyDetail(detailsBatch.results[idIdx++] || {});
+            }
+            if (ref && typeof ref === 'object') return normalizeCompanyDetail(ref);
+            return null;
+          })
+          .filter(Boolean);
       }
     }
-    return { success: true, playerData: profileRes.data, companies: detailedCompanies };
+    return { success: true, playerData: profileData, companies: detailedCompanies };
   } catch (err: any) {
     return { success: false, error: err.message };
   }
 };
 
-export const getCompaniesByUserId = async (userId: string, token: string | null = null): Promise<{ success: boolean; error?: string; playerData?: any; companies?: any[] }> => {
+export const getCompaniesByUserId = async (userId: string, _token: string | null = null): Promise<{ success: boolean; error?: string; playerData?: any; companies?: any[] }> => {
   try {
-    const [profileRes, companiesListRes] = await Promise.all([
-      fetchWarera('user.getUserById', { userId }, token),
-      fetchWarera('company.getCompanies', { userId, perPage: 100 }, token)
+    const batch = await fetchWareraBatch([
+      { procedure: 'user.getUserById', input: { userId } },
+      { procedure: 'company.getCompanies', input: { userId, perPage: 100 } },
     ]);
+    const profileData = batch.results[0];
+    const companiesListRes = { success: !!batch.results[1], data: batch.results[1] };
 
-    if (!profileRes.success) throw new Error(profileRes.error || 'Gagal mengambil profil');
+    if (!profileData) throw new Error('Gagal mengambil profil');
 
     let detailedCompanies: any[] = [];
     if (companiesListRes.success) {
-      const companyReferences = extractCompanyReferences(companiesListRes.data ?? companiesListRes);
-      if (companyReferences.length > 0) {
-        const details = await Promise.all(
-          companyReferences.map((reference) => {
-            if (typeof reference === 'string' || typeof reference === 'number') {
-              return fetchWarera('company.getById', { companyId: reference }, token);
-            }
-            if (reference && typeof reference === 'object') {
-              return Promise.resolve({ success: true, error: null, data: normalizeCompanyDetail(reference) });
-            }
-            return Promise.resolve({ success: true, error: null, data: null });
-          })
+      const refs = extractCompanyReferences(companiesListRes.data);
+      if (refs.length > 0) {
+        const idRefs = refs.filter((r) => typeof r === 'string' || typeof r === 'number');
+        const detailsBatch = await fetchWareraBatch(
+          idRefs.map((id) => ({ procedure: 'company.getById', input: { companyId: id } })),
         );
-        detailedCompanies = details.map((res) => normalizeCompanyDetail(res?.data ?? res)).filter(Boolean);
+        let idIdx = 0;
+        detailedCompanies = refs
+          .map((ref) => {
+            if (typeof ref === 'string' || typeof ref === 'number') {
+              return normalizeCompanyDetail(detailsBatch.results[idIdx++] || {});
+            }
+            if (ref && typeof ref === 'object') return normalizeCompanyDetail(ref);
+            return null;
+          })
+          .filter(Boolean);
       }
     }
-    return { success: true, playerData: profileRes.data, companies: detailedCompanies };
+    return { success: true, playerData: profileData, companies: detailedCompanies };
   } catch (err: any) {
     return { success: false, error: err.message };
   }

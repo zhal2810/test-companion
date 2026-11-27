@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { getCompaniesByUserId, getCompanyRoster, getManagerByCompanyId, getMyWorkforceSummary, getUserEcoSkills, refreshGameConfig, fetchWarera } from '../api/apiClient';
+import { getCompaniesByUserId, getCompanyRoster, getManagerByCompanyId, getMyWorkforceSummary, getUserEcoSkills, refreshGameConfig, fetchWarera, fetchWareraBatch } from '../api/apiClient';
 import { getGameItems } from '../data/gameConfigStore';
 import { AE_PP_PER_DAY, computeCompanyDailyProduction, employeeDailyPP, traitLabel, traitColor, getTraitIconName, itemNameId, MANAGEMENT_PERCENT_PER_POINT } from './production';
 
@@ -188,23 +188,25 @@ export default function CompanyAnalysis({ userId, token, isSelf = true }: Compan
     });
 
     // Manager hanya bawa user ID — resolve username/avatar untuk display.
-    await Promise.all(
-      Object.entries(managers).map(async ([companyId, manager]) => {
-        if (!manager?.user) return;
-        try {
-          const userRes = await fetchWarera('user.getUserById', { userId: manager.user }, token);
-          if (userRes.success && userRes.data) {
-            managers[companyId] = {
-              ...manager,
-              __username: userRes.data?.username || userRes.data?.name || '',
-              __avatarUrl: userRes.data?.avatarUrl || userRes.data?.avatar || '',
-            };
-          }
-        } catch {
-          /* biarkan manager tampil tanpa nama */
-        }
-      })
-    );
+    const managerEntries = Object.entries(managers).filter(([, manager]) => !!manager?.user);
+    for (let i = 0; i < managerEntries.length; i += 50) {
+      const chunk = managerEntries.slice(i, i + 50);
+      const batch = await fetchWareraBatch(
+        chunk.map(([, manager]) => ({
+          procedure: 'user.getUserById',
+          input: { userId: manager.user },
+        })),
+      );
+      chunk.forEach(([companyId, manager], k) => {
+        const data = batch.results[k];
+        if (!data) return;
+        managers[companyId] = {
+          ...manager,
+          __username: data?.username || data?.name || '',
+          __avatarUrl: data?.avatarUrl || data?.avatar || '',
+        };
+      });
+    }
 
     setRosterByCompanyId(rosters);
     setManagerByCompanyId(managers);

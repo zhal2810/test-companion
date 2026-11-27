@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { fetchWarera } from '../api/apiClient';
+import { fetchWarera, fetchWareraBatch } from '../api/apiClient';
 import { 
   Globe, 
   Flame, 
@@ -257,17 +257,30 @@ export default function NewsEvents({ token }: NewsEventsProps) {
 
   // Fetch lists on mount and when token is set/changed
   useEffect(() => {
-    loadCountries();
-    loadRegions();
+    let cancelled = false;
+    (async () => {
+      const batch = await fetchWareraBatch([
+        { procedure: 'country.getAllCountries', input: {} },
+        { procedure: 'region.getRegionsObject', input: {} },
+      ]);
+      if (cancelled) return;
+      await Promise.all([
+        loadCountries(batch.results[0]),
+        loadRegions(batch.results[1]),
+      ]);
+    })();
+    return () => { cancelled = true; };
   }, [token]);
 
   useEffect(() => {
     loadEvents(true);
   }, [selectedCountry, selectedEventType, token]);
 
-  const loadRegions = async () => {
+  const loadRegions = async (raw?: any) => {
     try {
-      const regionsRes = await fetchWarera('region.getRegionsObject', {}, token);
+      const regionsRes = raw !== undefined
+        ? raw
+        : (await fetchWarera('region.getRegionsObject', {}, token)).data;
       const regionsPayload = regionsRes?.data ?? (regionsRes as any)?.result?.data ?? regionsRes;
 
       const normalizeRegions = (payload: any) => {
@@ -292,9 +305,9 @@ export default function NewsEvents({ token }: NewsEventsProps) {
     }
   };
 
-  const loadCountries = async () => {
+  const loadCountries = async (raw?: any) => {
     try {
-      const res = await fetchWarera('country.getAllCountries', {}, token);
+      const res = { data: raw !== undefined ? raw : (await fetchWarera('country.getAllCountries', {}, token)).data };
       const list = Array.isArray(res.data) 
         ? res.data 
         : (Array.isArray(res.data?.data)
