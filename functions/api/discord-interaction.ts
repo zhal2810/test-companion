@@ -82,6 +82,7 @@ import { fmtPriceUnit, fmtCompact } from './_shared/discordFormat';
 import {
   renderMarketItemCard,
   renderMarketOverviewCard,
+  renderMarketDepthCard,
 } from './_shared/discordCards/marketCard';
 import { COLOR } from './_shared/profileCardLayout';
 
@@ -290,6 +291,28 @@ async function editFollowupWithAttachment(
   return 'OK';
 }
 
+async function editFollowupWithAttachments(
+  appId: string,
+  token: string,
+  payload: unknown,
+  files: { bytes: Uint8Array; name: string }[],
+): Promise<string> {
+  const url = `https://discord.com/api/v10/webhooks/${appId}/${token}/messages/@original`;
+  const form = new FormData();
+  form.append('payload_json', JSON.stringify(payload));
+  files.forEach((file, i) => {
+    form.append(`files[${i}]`, new Blob([file.bytes], { type: 'image/png' }), file.name);
+  });
+
+  const res = await fetch(url, { method: 'PATCH', body: form });
+  if (!res.ok) {
+    const body = await res.text();
+    console.log(`[DISCORD] editFollowup(attachments) HTTP ${res.status}: ${body}`);
+    return `PATCH HTTP ${res.status}: ${body.slice(0, 200)}`;
+  }
+  return 'OK';
+}
+
 /** Render kartu umum lalu tempel sebagai attachment ke pesan followup yang sudah ada. */
 async function attachCard(
   appId: string,
@@ -484,6 +507,18 @@ async function fetchWithTimeout(url: string, ms = 8000, init: RequestInit = {}):
     return await fetch(url, { ...init, signal: controller.signal, headers: { Accept: 'application/json', ...(init.headers ?? {}) } });
   } finally {
     clearTimeout(timer);
+  }
+}
+
+async function fetchImageBytes(url: string): Promise<Uint8Array | null> {
+  try {
+    const res = await fetchWithTimeout(url, 10000);
+    if (!res.ok) return null;
+    const buf = await res.arrayBuffer();
+    return buf.byteLength > 0 ? new Uint8Array(buf) : null;
+  } catch (e) {
+    console.log(`[DISCORD] fetchImageBytes error: ${e}`);
+    return null;
   }
 }
 
@@ -2002,21 +2037,56 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
 
     const chartCandles = candles.slice(-48); // 48 candle 1H = 48 jam
     const priceUrl = chartCandles.length > 0 ? await priceChartUrl(match.code, chartCandles) : null;
-    const depthUrl = hasDepth ? await depthChartUrl(match.code, bidSide, askSide) : null;
+    const priceBytes = priceUrl ? await fetchImageBytes(priceUrl) : null;
+
+    let depthBytes: Uint8Array | null = null;
+    if (hasDepth) {
+      try {
+        const total = Math.max(1, bidSide.totalQty + askSide.totalQty);
+        const mapLvl = (l: any) => ({
+          depth: l.depth,
+          size: l.qty,
+          price: l.price,
+          orders: l.orders,
+          total: l.price * l.qty,
+        });
+        depthBytes = await renderMarketDepthCard(
+          {
+            itemName: match.name,
+            itemCode: match.code,
+            bid: {
+              total: bidSide.totalQty,
+              pct: Math.round((bidSide.totalQty / total) * 100),
+              levels: bidSide.levels.slice(0, 20).map(mapLvl),
+            },
+            ask: {
+              total: askSide.totalQty,
+              pct: Math.round((askSide.totalQty / total) * 100),
+              levels: askSide.levels.slice(0, 20).map(mapLvl),
+            },
+          },
+          COMPANION_BASE,
+        );
+      } catch (e: any) {
+        console.log(`[DISCORD] /item depth card error: ${e?.message || e}`);
+      }
+    }
     console.log(
-      `[DISCORD] /item charts price=${priceUrl?.length ?? 0} depth=${depthUrl?.length ?? 0}`,
+      `[DISCORD] /item charts price=${priceBytes?.byteLength ?? 0} depth=${depthBytes?.byteLength ?? 0}`,
     );
 
     const embeds: any[] = [];
+    const files: { bytes: Uint8Array; name: string }[] = [];
 
-    if (priceUrl && priceUrl.length <= 2000) {
+    if (priceUrl && (priceBytes || priceUrl.length <= 2000)) {
       embeds.push({
         color: 0x38bdf8,
         title: `${match.name} · Price Chart (48h)`,
         url: `${COMPANION_BASE}/bursa/item/${match.code}`,
-        image: { url: priceUrl },
+        image: { url: priceBytes ? 'attachment://price-chart.png' : priceUrl },
         footer: { text: `${chartCandles.length} candle · tf 1h` },
       });
+      if (priceBytes) files.push({ bytes: priceBytes, name: 'price-chart.png' });
     }
 
     if (row) {
@@ -2039,21 +2109,20 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
     }
 
     if (hasDepth) {
-      const depthDescription = [
-        `Bid: ${bidSide.best ? `${fmtPrice(bidSide.best)} G` : '—'} · ${fmtCompact(bidSide.totalQty)} unit`,
-        `Ask: ${askSide.best ? `${fmtPrice(askSide.best)} G` : '—'} · ${fmtCompact(askSide.totalQty)} unit`,
-      ].join('\n');
       embeds.push({
         color: 0x0f3c91,
         title: `${match.name} · Market Depth`,
         url: `${COMPANION_BASE}/bursa/item/${match.code}`,
-        description:
-          depthUrl && depthUrl.length <= 2000
-            ? depthDescription
-            : clip(`${formatDepthTable(bidSide, true)}\n${formatDepthTable(askSide, false)}`, 4096),
-        ...(depthUrl && depthUrl.length <= 2000 ? { image: { url: depthUrl } } : {}),
+        description: depthBytes
+          ? [
+              `Bid: ${bidSide.best ? `${fmtPrice(bidSide.best)} G` : '—'} · ${fmtCompact(bidSide.totalQty)} unit`,
+              `Ask: ${askSide.best ? `${fmtPrice(askSide.best)} G` : '—'} · ${fmtCompact(askSide.totalQty)} unit`,
+            ].join('\n')
+          : clip(`${formatDepthTable(bidSide, true)}\n${formatDepthTable(askSide, false)}`, 4096),
+        ...(depthBytes ? { image: { url: 'attachment://depth-card.png' } } : {}),
         footer: { text: 'sumber : trustme bro :) · WarEra Companion' },
       });
+      if (depthBytes) files.push({ bytes: depthBytes, name: 'depth-card.png' });
     }
 
     if (embeds.length === 0) {
@@ -2061,7 +2130,25 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    await editFollowup(appId, token, { embeds });
+    if (files.length > 0) {
+      const result = await editFollowupWithAttachments(appId, token, { embeds }, files);
+      if (result !== 'OK') {
+        const fallbackEmbeds = embeds.map((e: any) => {
+          const copy = { ...e };
+          if (String(copy.image?.url || '').startsWith('attachment://')) {
+            if (String(copy.image.url).includes('price-chart') && priceUrl && priceUrl.length <= 2000) {
+              copy.image = { url: priceUrl };
+            } else {
+              delete copy.image;
+            }
+          }
+          return copy;
+        });
+        await editFollowup(appId, token, { embeds: fallbackEmbeds });
+      }
+    } else {
+      await editFollowup(appId, token, { embeds });
+    }
   } catch (e: any) {
     console.log(`[DISCORD] handleItem error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil detail item.' });
