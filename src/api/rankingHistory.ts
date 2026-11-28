@@ -1,4 +1,4 @@
-import { fetchWareraBatchGet, fetchWareraPost } from './apiClient';
+import { fetchWareraPost } from './apiClient';
 
 // functions/api/players/[procedure].ts -> rankingSnapshot.getHistory
 // Daily snapshots oldest first. Tidak ada snapshot untuk hari ini.
@@ -51,8 +51,9 @@ export async function getRankingHistory(input: RankingHistoryInput): Promise<Ran
   return normalizeRankingHistory(res.data);
 }
 
-// Satu request batch untuk banyak rankingType. Procedure yang gagal (mis.
-// userGemsPurchased -> 403) jadi array kosong, tidak menggagal yang lain.
+// POST single per rankingType. Proxy batch get mengirim nested object sebagai
+// `0[entityId]=...`, bukan JSON pada key `0`, jadi hasilnya null. POST single
+// sudah terverifikasi dan tidak mengubah skema proxy.
 export async function getRankingHistoryBatch(input: {
   entityId: string;
   rankingTypes: string[];
@@ -62,15 +63,9 @@ export async function getRankingHistoryBatch(input: {
   const types = [...new Set((input?.rankingTypes || []).map((t) => String(t)).filter(Boolean))];
   if (!entityId || types.length === 0) return {};
 
-  const res = await fetchWareraBatchGet(types.map((rankingType) => ({
-    procedure: 'rankingSnapshot.getHistory',
-    input: { entityId, rankingType, range: input.range },
-  })));
-  if (!res.success) return {};
-
-  const out: Record<string, RankingHistoryDay[]> = {};
-  types.forEach((type, index) => {
-    out[type] = normalizeRankingHistory(res.results?.[index]);
-  });
-  return out;
+  const entries = await Promise.all(types.map(async (rankingType) => {
+    const rows = await getRankingHistory({ entityId, rankingType, range: input.range });
+    return [rankingType, rows] as const;
+  }));
+  return Object.fromEntries(entries);
 }

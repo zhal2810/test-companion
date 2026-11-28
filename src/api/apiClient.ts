@@ -47,7 +47,7 @@ export const fetchWareraBatchGet = async (
   try {
     const names = calls.map((c) => c.procedure).join(',');
     const params: Record<string, any> = {};
-    calls.forEach((c, i) => { params[String(i)] = c.input ?? {}; });
+    calls.forEach((c, i) => { params[String(i)] = JSON.stringify(c.input ?? {}); });
     const response = await api.get(`/${names}`, { params });
     const raw = response.data?.results;
     const results = Array.isArray(raw)
