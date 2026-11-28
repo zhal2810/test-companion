@@ -107,7 +107,7 @@ export const onRequestPost: PagesFunction = async (context) => {
       return json({ success: false, error: 'market-overview kosong' }, 502);
     }
 
-    const allowed = new Set(ITEM_CHOICES.map((it) => it.code));
+    const allowed = new Set(ITEM_CHOICES.map((it) => it.code.toLowerCase()));
     const blocks: string[] = [];
     const signals: string[] = [];
     let checked = 0;
