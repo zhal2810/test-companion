@@ -79,6 +79,7 @@ import { renderOptimizeCard } from './_shared/discordCards/optimizeCard';
 import { renderRunCard } from './_shared/discordCards/runCard';
 import { getMarketActivityData } from './_shared/marketActivity';
 import { fmtPriceUnit, fmtCompact } from './_shared/discordFormat';
+import { itemName, ITEM_CHOICES } from './_shared/discordItems';
 import {
   renderMarketItemCard,
   renderMarketOverviewCard,
@@ -548,13 +549,6 @@ async function fetchMarketItems(): Promise<MarketItem[]> {
     console.log(`[DISCORD] fetchMarketItems error: ${e}`);
     return [];
   }
-}
-
-function itemName(code: string): string {
-  return code
-    .replace(/([a-z])([A-Z])/g, '$1 $2')
-    .replace(/_/g, ' ')
-    .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
 function clamp01(v: number): number {
@@ -1695,12 +1689,6 @@ async function handleRun(interaction: any, env: Env): Promise<void> {
     await editFollowup(appId, token, { content: 'Gagal menghitung damage.' });
   }
 }
-
-const ITEM_CHOICES: { code: string; name: string }[] = [
-  'ammo', 'bread', 'case1', 'case2', 'coca', 'cocain', 'concrete', 'cookedFish',
-  'fish', 'grain', 'heavyAmmo', 'iron', 'lead', 'lightAmmo', 'limestone',
-  'livestock', 'oil', 'paper', 'petroleum', 'scraps', 'steak', 'steel', 'wood',
-].map((code) => ({ code, name: itemName(code) }));
 
 interface Candle {
   time: number;
