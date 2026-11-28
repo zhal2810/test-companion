@@ -82,7 +82,6 @@ import { fmtPriceUnit, fmtCompact } from './_shared/discordFormat';
 import {
   renderMarketItemCard,
   renderMarketOverviewCard,
-  renderMarketDepthCard,
 } from './_shared/discordCards/marketCard';
 import { COLOR } from './_shared/profileCardLayout';
 
@@ -2001,18 +2000,22 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
     const rows = buildMarketRows(item ? [item] : []);
     const row = rows[0] ?? null;
 
-    const priceUrl = candles.length > 0 ? await priceChartUrl(match.code, candles) : null;
-    console.log(`[DISCORD] /item charts price=${priceUrl?.length ?? 0} depth=${hasDepth}`);
+    const chartCandles = candles.slice(-48); // 48 candle 1H = 48 jam
+    const priceUrl = chartCandles.length > 0 ? await priceChartUrl(match.code, chartCandles) : null;
+    const depthUrl = hasDepth ? await depthChartUrl(match.code, bidSide, askSide) : null;
+    console.log(
+      `[DISCORD] /item charts price=${priceUrl?.length ?? 0} depth=${depthUrl?.length ?? 0}`,
+    );
 
     const embeds: any[] = [];
 
-    if (candles.length > 0 && priceUrl) {
+    if (priceUrl && priceUrl.length <= 2000) {
       embeds.push({
         color: 0x38bdf8,
-        title: `${match.name} · Price Chart (7d)`,
+        title: `${match.name} · Price Chart (48h)`,
         url: `${COMPANION_BASE}/bursa/item/${match.code}`,
         image: { url: priceUrl },
-        footer: { text: `${candles.length} candle · tf week` },
+        footer: { text: `${chartCandles.length} candle · tf 1h` },
       });
     }
 
@@ -2035,33 +2038,30 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
       });
     }
 
-    let depthBytes: Uint8Array | null = null;
     if (hasDepth) {
-      try {
-        const total = Math.max(1, bidSide.totalQty + askSide.totalQty);
-        const mapLvl = (l: any) => ({ depth: l.depth, size: l.qty, price: l.price, orders: l.orders, total: l.price * l.qty });
-        depthBytes = await renderMarketDepthCard({
-          itemName: match.name,
-          itemCode: match.code,
-          bid: { total: bidSide.totalQty, pct: Math.round((bidSide.totalQty / total) * 100), levels: bidSide.levels.slice(0, 20).map(mapLvl) },
-          ask: { total: askSide.totalQty, pct: Math.round((askSide.totalQty / total) * 100), levels: askSide.levels.slice(0, 20).map(mapLvl) },
-        }, COMPANION_BASE);
-      } catch (e: any) {
-        console.log(`[DISCORD] /item depth card error: ${e?.message || e}`);
-      }
+      const depthDescription = [
+        `Bid: ${bidSide.best ? `${fmtPrice(bidSide.best)} G` : '—'} · ${fmtCompact(bidSide.totalQty)} unit`,
+        `Ask: ${askSide.best ? `${fmtPrice(askSide.best)} G` : '—'} · ${fmtCompact(askSide.totalQty)} unit`,
+      ].join('\n');
+      embeds.push({
+        color: 0x0f3c91,
+        title: `${match.name} · Market Depth`,
+        url: `${COMPANION_BASE}/bursa/item/${match.code}`,
+        description:
+          depthUrl && depthUrl.length <= 2000
+            ? depthDescription
+            : clip(`${formatDepthTable(bidSide, true)}\n${formatDepthTable(askSide, false)}`, 4096),
+        ...(depthUrl && depthUrl.length <= 2000 ? { image: { url: depthUrl } } : {}),
+        footer: { text: 'sumber : trustme bro :) · WarEra Companion' },
+      });
     }
 
-    if (embeds.length === 0 && !depthBytes) {
+    if (embeds.length === 0) {
       await editFollowup(appId, token, { content: 'Data item tidak tersedia.' });
       return;
     }
 
-    if (depthBytes) {
-      embeds.push({ color: 0x0f3c91, title: `${match.name} · Market Depth`, footer: { text: 'sumber : trustme bro :) · WarEra Companion' } });
-      await attachCard(appId, token, { embeds }, depthBytes);
-    } else {
-      await editFollowup(appId, token, { embeds });
-    }
+    await editFollowup(appId, token, { embeds });
   } catch (e: any) {
     console.log(`[DISCORD] handleItem error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal ambil detail item.' });
