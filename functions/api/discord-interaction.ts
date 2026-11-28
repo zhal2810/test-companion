@@ -2057,12 +2057,12 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
             bid: {
               total: bidSide.totalQty,
               pct: Math.round((bidSide.totalQty / total) * 100),
-              levels: bidSide.levels.slice(0, 20).map(mapLvl),
+              levels: bidSide.levels.slice(0, 3).map(mapLvl),
             },
             ask: {
               total: askSide.totalQty,
               pct: Math.round((askSide.totalQty / total) * 100),
-              levels: askSide.levels.slice(0, 20).map(mapLvl),
+              levels: askSide.levels.slice(0, 3).map(mapLvl),
             },
           },
           COMPANION_BASE,

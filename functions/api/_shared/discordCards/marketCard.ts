@@ -172,7 +172,7 @@ export async function renderMarketDepthCard(input: {
         h('div', { style: { width: 80, color: COLOR.muted } }, fmt(b.depth)),
         h('div', { style: { width: 100, textAlign: 'right', color: 'white' } }, fmt(b.size)),
         h('div', { style: { width: 100, textAlign: 'right', color: '#22c55e', fontWeight: 700 } }, fmtP(b.price)),
-        h('div', { style: { width: 50, textAlign: 'right', color: COLOR.soft } }, b.orders),
+        h('div', { style: { width: 50, textAlign: 'right', color: COLOR.soft } }, String(b.orders)),
         h('div', { style: { width: 130, textAlign: 'right', color: 'white' } }, fmt(b.total)),
       ]));
     }
@@ -183,7 +183,7 @@ export async function renderMarketDepthCard(input: {
         h('div', { style: { width: 80, color: COLOR.muted } }, fmt(a.depth)),
         h('div', { style: { width: 100, textAlign: 'right', color: 'white' } }, fmt(a.size)),
         h('div', { style: { width: 100, textAlign: 'right', color: '#ef4444', fontWeight: 700 } }, fmtP(a.price)),
-        h('div', { style: { width: 50, textAlign: 'right', color: COLOR.soft } }, a.orders),
+        h('div', { style: { width: 50, textAlign: 'right', color: COLOR.soft } }, String(a.orders)),
         h('div', { style: { width: 130, textAlign: 'right', color: 'white' } }, fmt(a.total)),
       ]));
     }
