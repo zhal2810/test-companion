@@ -168,8 +168,8 @@ export async function renderMarketDepthCard(input: {
     if (b) {
       const bW = Math.round((b.total / maxTotal) * 460);
       children.push(h('div', { style: { position: 'absolute', left: 30, top: y, width: 460, height: rowH, display: 'flex', alignItems: 'center', fontSize: 12 } }, [
-        h('div', { style: { position: 'absolute', left: 0, top: 0, height: '100%', width: bW, background: 'rgba(34,197,94,0.1)' } }),
-        h('div', { style: { width: 80, color: COLOR.muted } }, fmt(b.depth)),
+        h('div', { style: { position: 'absolute', left: 0, top: 0, height: '100%', width: bW, background: 'rgba(34,197,94,0.3)', borderRight: '2px solid rgba(34,197,94,0.65)' } }),
+        h('div', { style: { width: 80, color: '#4ade80', fontWeight: 600 } }, fmt(b.depth)),
         h('div', { style: { width: 100, textAlign: 'right', color: 'white' } }, fmt(b.size)),
         h('div', { style: { width: 100, textAlign: 'right', color: '#22c55e', fontWeight: 700 } }, fmtP(b.price)),
         h('div', { style: { width: 50, textAlign: 'right', color: COLOR.soft } }, String(b.orders)),
@@ -179,8 +179,8 @@ export async function renderMarketDepthCard(input: {
     if (a) {
       const aW = Math.round((a.total / maxTotal) * 460);
       children.push(h('div', { style: { position: 'absolute', left: 510, top: y, width: 460, height: rowH, display: 'flex', alignItems: 'center', fontSize: 12 } }, [
-        h('div', { style: { position: 'absolute', right: 0, top: 0, height: '100%', width: aW, background: 'rgba(239,68,68,0.1)' } }),
-        h('div', { style: { width: 80, color: COLOR.muted } }, fmt(a.depth)),
+        h('div', { style: { position: 'absolute', right: 0, top: 0, height: '100%', width: aW, background: 'rgba(239,68,68,0.3)', borderLeft: '2px solid rgba(239,68,68,0.65)' } }),
+        h('div', { style: { width: 80, color: '#fca5a5', fontWeight: 600 } }, fmt(a.depth)),
         h('div', { style: { width: 100, textAlign: 'right', color: 'white' } }, fmt(a.size)),
         h('div', { style: { width: 100, textAlign: 'right', color: '#ef4444', fontWeight: 700 } }, fmtP(a.price)),
         h('div', { style: { width: 50, textAlign: 'right', color: COLOR.soft } }, String(a.orders)),
