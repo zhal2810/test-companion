@@ -67,7 +67,7 @@ import {
 } from './_shared/purchaseSearch';
 import { REMOVED_ITEM_CODES } from './_shared/candles';
 
-import { getMilitaryRankByLevel } from '../../src/data/combatConfig';
+import { getMilitaryRankByLevel, getNextMilitaryRank } from '../../src/data/combatConfig';
 import { renderProfileCard } from './_shared/profileCard';
 import { renderDiscordCard, type DiscordCardData } from './_shared/discordCards/render';
 import { renderTurnoverCard } from './_shared/discordCards/turnoverCard';
@@ -121,9 +121,9 @@ interface WareraProfile {
     };
   };
   rankings?: {
-    userWealth?: { value?: number; rank?: number };
-    userDamages?: { value?: number; rank?: number };
-    weeklyUserDamages?: { value?: number; rank?: number };
+    userWealth?: { value?: number; rank?: number; tier?: string };
+    userDamages?: { value?: number; rank?: number; tier?: string };
+    weeklyUserDamages?: { value?: number; rank?: number; tier?: string };
   };
   infos?: { isPremium?: boolean };
 }
@@ -154,6 +154,28 @@ async function callProcedure<T>(procedure: string, params: Record<string, string
   return (json?.result?.data as T) ?? null;
 }
 
+/**
+ * Panah rank konsisten dengan Rankings di /saya/profil:
+ * rank(H-1) dari rankingSnapshot.getHistory − rank(live).
+ */
+async function rankTrend(
+  entityId: string,
+  rankingType: string,
+  liveRank: number,
+): Promise<number | null> {
+  try {
+    const rows = await callProcedure<any[]>(
+      'rankingSnapshot.getHistory',
+      { entityId, rankingType, range: '30d' },
+    );
+    if (!Array.isArray(rows) || rows.length === 0 || !Number(liveRank)) return null;
+    const prevRank = Number(rows[rows.length - 1]?.rank) || 0;
+    return prevRank > 0 ? prevRank - Number(liveRank) : null;
+  } catch {
+    return null;
+  }
+}
+
 async function resolveUserId(input: string): Promise<string | null> {
   const idMatch = input.match(ID_REGEX);
   if (idMatch) return idMatch[1].toLowerCase();
@@ -173,7 +195,7 @@ function flagEmoji(code?: string): string {
 
 /**
  * Render kartu profil Discord 1000x563 via Satori + resvg-wasm.
- * Layout pakai koordinat tetap di functions/api/_shared/profileCard.ts.
+ * Layout khusus profile-v2 ada di functions/api/_shared/profileCard.ts.
  */
 async function profileCardBytes(
   p: any,
@@ -182,17 +204,29 @@ async function profileCardBytes(
   mu: any,
   party: any,
   current: any,
+  delta: SnapshotDelta | null,
+  baselineDate: string | null,
+  damageToday: DamageTodayLite | null,
+  rankArrows: { damages: number | null; wealth: number | null; weeklyDamages: number | null },
 ): Promise<{ bytes: Uint8Array | null; error?: string }> {
   const countryName = country?.name
     ? `${country.code ? `${String(country.code).toUpperCase()} ` : ''}${country.name}`
     : '—';
+  const nextRankInfo = getNextMilitaryRank(Number(p.militaryRank) || 0);
+  const progress = nextRankInfo
+    ? Math.min(100, Math.max(0, (Number(current.damages) / Math.max(1, nextRankInfo.lifetimeDamage)) * 100))
+    : 100;
+  const topDamage = [...(damageToday?.against ?? [])]
+    .sort((a, b) => Number(b?.damage) - Number(a?.damage))
+    .slice(0, 2)
+    .map((row) => ({ name: String(row?.name || row?.code || '—'), damage: Number(row?.damage) || 0 }));
 
   try {
     const bytes = await renderProfileCard(
       {
         username: String(p.username || p._id || 'Unknown'),
         avatarUrl: typeof p.avatarUrl === 'string' ? p.avatarUrl : undefined,
-        rankName: rankInfo?.name || 'Initiate',
+        rankName: String(rankInfo?.name || 'Initiate').toUpperCase(),
         level: Number(p.leveling?.level) || 0,
         prestigeLevel: Number(p.leveling?.prestigeLevel) || 0,
         isActive: Boolean(p.isActive),
@@ -205,6 +239,27 @@ async function profileCardBytes(
         countryName,
         muName: mu?.name || '—',
         partyName: party?.name || '—',
+        progress,
+        valueDeltas: {
+          damages: delta?.damages ?? null,
+          wealth: delta?.wealth ?? null,
+          weeklyDamages: delta?.weeklyDamages ?? null,
+        },
+        rankArrows,
+        tiers: {
+          damages: String(p.rankings?.userDamages?.tier || ''),
+          wealth: String(p.rankings?.userWealth?.tier || ''),
+          weeklyDamages: String(p.rankings?.weeklyUserDamages?.tier || ''),
+        },
+        damageToday: { total: Number(damageToday?.totalDamage) || 0, top: topDamage },
+        wealthBreakdown: {
+          companies: Number(p.stats?.wealth?.companies) || undefined,
+          items: Number(p.stats?.wealth?.items) || undefined,
+          money: Number(p.stats?.wealth?.money) || undefined,
+          equipments: Number(p.stats?.wealth?.equipments) || undefined,
+          weapons: Number(p.stats?.wealth?.weapons) || undefined,
+        },
+        baselineDate,
       },
       COMPANION_BASE,
     );
@@ -2788,6 +2843,16 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
     await upsertToday(env.DB, profile._id, today, current);
 
     const rankInfo = getMilitaryRankByLevel(Number(profile.militaryRank) || 0);
+    const [rankDamageTrend, rankWealthTrend, rankWeeklyTrend] = await Promise.all([
+      rankTrend(profile._id, 'userDamages', Number(current.rankDamages) || 0),
+      rankTrend(profile._id, 'userWealth', Number(current.rankWealth) || 0),
+      rankTrend(profile._id, 'weeklyUserDamages', Number(current.rankWeeklyDamages) || 0),
+    ]);
+    const rankArrows = {
+      damages: rankDamageTrend,
+      wealth: rankWealthTrend,
+      weeklyDamages: rankWeeklyTrend,
+    };
     const fullEmbed = buildEmbed(
       profile,
       country,
@@ -2799,7 +2864,18 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
     );
 
     try {
-      const result = await profileCardBytes(profile, rankInfo, country, mu, party, current);
+      const result = await profileCardBytes(
+        profile,
+        rankInfo,
+        country,
+        mu,
+        party,
+        current,
+        delta,
+        baseline?.snapshot_date ?? null,
+        damageToday,
+        rankArrows,
+      );
       if (result.bytes && result.bytes.length) {
         const minimalEmbed = {
           color: fullEmbed.color,

@@ -15,6 +15,7 @@ export interface WareraUser {
   avatarUrl?: string;
   avatar?: string;
   mu?: string;
+  party?: string;
   isActive?: boolean;
   militaryRank?: number;
   createdAt?: string;

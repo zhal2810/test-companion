@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, RefreshCw, Search, Shield, Skull, Star, Swords, User as UserIcon, X } from 'lucide-react';
+import React, { useEffect, useId, useState } from 'react';
+import { AlertCircle, CheckCircle2, Coins, RefreshCw, Search, Shield, Skull, Star, Swords, User as UserIcon, X } from 'lucide-react';
 import { getUserById } from '../services/warera/userService';
 import { getMuById } from '../services/warera/muService';
+import { getPartyById } from '../services/warera/partyService';
 import { getCountryMap, flagImgUrl, isoForCountry } from '../utils/countryFlag';
 import { searchUserProfiles } from '../api/trackerApi';
+import { getRankingHistoryBatch, type RankingHistoryDay } from '../api/rankingHistory';
 import type { UserProfileRow, UserSearchResult } from '../utils/userProfiles';
 import { getMilitaryRankByLevel, getNextMilitaryRank } from '../data/combatConfig';
 
@@ -52,12 +54,61 @@ interface PlayerDamageToday {
   }>;
 }
 
+interface SkillBar {
+  currentBarValue: number;
+  value: number;
+  total: number;
+  hourlyBarRegen: number;
+}
+
+interface RankingEntry {
+  key: string;
+  label: string;
+  value: number;
+  rank: number;
+  tier: string;
+}
+
+// Semua rankingType yang dipakai UI. Nama sudah dikoreksi sesuai API resmi:
+// userGemPurcashed -> userGemsPurchased, userSkinOwned -> userSkinsOwned,
+// userClaimMissionsClaimed -> userMissionsClaimed.
+const RANKING_LABELS: Record<string, string> = {
+  weeklyUserDamages: 'Weekly Damage',
+  userDamages: 'Damage',
+  userWealth: 'Wealth',
+  userLevel: 'Level',
+  userSubscribers: 'Subscribers',
+  userReferrals: 'Referrals',
+  userTerrain: 'Ground',
+  userPremiumMonths: 'Premium Months',
+  userPremiumGifts: 'Premium Gifts',
+  userCasesOpened: 'Cases Opened',
+  userGemsPurchased: 'Gems Purchased',
+  userBounty: 'Bounty',
+  userMercenaryEarnings: 'Mercenary Earnings',
+  userSkinsOwned: 'Skins Owned',
+  userMilestoneTiers: 'Milestone Tiers',
+  userMissionsClaimed: 'Missions Claimed',
+};
+
+// rankingType yang history -nya ditolak API (403). Tetap tampil dari rankings.
+const RANKING_HISTORY_DENIED = new Set(['userGemsPurchased']);
+
 interface DisplayProfile extends UserProfileRow {
   source: 'live';
   liveWealth?: number;
   liveWealthBreakdown?: WealthBreakdown;
   ministerTitle?: string;
-  
+  rankWeeklyDamageTier?: string;
+  rankWealthTier?: string;
+  rankLevelTier?: string;
+  party?: string;
+  skillBars?: {
+    health?: SkillBar;
+    hunger?: SkillBar;
+    energy?: SkillBar;
+  };
+  rankingRows?: RankingEntry[];
 }
 
 function toNumber(value: any): number {
@@ -72,6 +123,16 @@ function firstDefinedValue(...values: any[]): any {
   return undefined;
 }
 
+function mapSkillBar(raw: any): SkillBar | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  return {
+    currentBarValue: toNumber(raw.currentBarValue),
+    value: toNumber(raw.value),
+    total: toNumber(raw.total),
+    hourlyBarRegen: toNumber(raw.hourlyBarRegen),
+  };
+}
+
 function mapLiveProfile(userId: string, data: any, fallback?: any): DisplayProfile {
   const d = data || {};
   const stats = d.stats || {};
@@ -79,6 +140,17 @@ function mapLiveProfile(userId: string, data: any, fallback?: any): DisplayProfi
   const rankings = d.rankings || {};
   const dates = d.dates || {};
   const infos = d.infos || {};
+  const skills = d.skills || {};
+
+  const rankingRows: RankingEntry[] = Object.entries(RANKING_LABELS).flatMap(([key, label]) => {
+    const raw = rankings[key];
+    if (!raw || typeof raw !== 'object') return [];
+    const value = toNumber(raw.value);
+    const rank = toNumber(raw.rank);
+    const tier = String(raw.tier || '');
+    if (!value && !rank && !tier) return [];
+    return [{ key, label, value, rank, tier }];
+  });
 
   const premiumMonthCount = toNumber(
     firstDefinedValue(
@@ -127,6 +199,7 @@ function mapLiveProfile(userId: string, data: any, fallback?: any): DisplayProfi
     rankDamageTier: String(rankings.userDamages?.tier || d.rankDamageTier || ''),
     rankWeeklyDamage: toNumber(rankings.weeklyUserDamages?.value ?? d.rankWeeklyDamage),
     rankWeeklyGlobal: toNumber(rankings.weeklyUserDamages?.rank ?? d.rankWeeklyGlobal),
+    rankWeeklyDamageTier: String(rankings.weeklyUserDamages?.tier || d.rankWeeklyDamageTier || ''),
     rankWealthValue: toNumber(rankings.userWealth?.value ?? d.rankWealthValue),
     liveWealth: toNumber(stats.wealth?.total ?? rankings.userWealth?.value ?? d.rankWealthValue),
     liveWealthBreakdown: stats.wealth
@@ -140,10 +213,19 @@ function mapLiveProfile(userId: string, data: any, fallback?: any): DisplayProfi
         }
       : undefined,
     rankWealthGlobal: toNumber(rankings.userWealth?.rank ?? d.rankWealthGlobal),
+    rankWealthTier: String(rankings.userWealth?.tier || d.rankWealthTier || ''),
     rankLevelGlobal: toNumber(rankings.userLevel?.rank ?? d.rankLevelGlobal),
+    rankLevelTier: String(rankings.userLevel?.tier || d.rankLevelTier || ''),
+    skillBars: {
+      health: mapSkillBar(skills.health),
+      hunger: mapSkillBar(skills.hunger),
+      energy: mapSkillBar(skills.energy),
+    },
+    rankingRows,
     congressMemberOf: String(d.congressMemberOf || ''),
     ministerTitle: String(d.ministerTitle || infos.ministerTitle || ''),
     mu: String(d.mu || fallback?.mu || ''),
+    party: String(d.party || fallback?.party || ''),
     source: 'live',
   };
 }
@@ -166,37 +248,259 @@ function fmtNumber(value: number): string {
   return value.toLocaleString('id-ID');
 }
 
-interface SnapshotDelta {
-  damages: number | null;
-  wealth: number | null;
-  weeklyDamages: number | null;
-  rankDamages: number | null;
-  rankWealth: number | null;
-  label: string;
+// Warna tier mengikuti game: bronze, silver, gold, platinum=hijau,
+// diamond=biru, master=ungu. Fallback abu untuk tier tak dikenal.
+const TIER_COLORS: Record<string, { text: string; bg: string; border: string }> = {
+  bronze: { text: '#d9a066', bg: 'rgba(205,127,50,0.12)', border: 'rgba(205,127,50,0.35)' },
+  silver: { text: '#d7dde5', bg: 'rgba(192,192,192,0.12)', border: 'rgba(192,192,192,0.35)' },
+  gold: { text: '#fbbf24', bg: 'rgba(255,215,0,0.12)', border: 'rgba(255,215,0,0.35)' },
+  platinum: { text: '#34d399', bg: 'rgba(52,211,153,0.12)', border: 'rgba(52,211,153,0.35)' },
+  diamond: { text: '#38bdf8', bg: 'rgba(56,189,248,0.12)', border: 'rgba(56,189,248,0.35)' },
+  master: { text: '#c084fc', bg: 'rgba(192,132,252,0.12)', border: 'rgba(192,132,252,0.35)' },
+};
+
+function getTierColor(tier?: string) {
+  return TIER_COLORS[String(tier || '').trim().toLowerCase()] || {
+    text: '#94a3b8',
+    bg: 'rgba(148,163,184,0.10)',
+    border: 'rgba(148,163,184,0.30)',
+  };
 }
 
-function fmtSignedInt(diff: number): string {
-  const rounded = Math.round(diff);
-  if (rounded === 0) return '±0';
-  return `${rounded > 0 ? '+' : '−'}${Math.abs(rounded).toLocaleString('id-ID')}`;
+function RankTierChip({ tier }: { tier?: string }) {
+  if (!tier) return null;
+  const color = getTierColor(tier);
+  return (
+    <span
+      className="rounded border px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wider"
+      style={{ color: color.text, backgroundColor: color.bg, borderColor: color.border }}
+      title={`Tier ${tier}`}
+    >
+      {tier}
+    </span>
+  );
 }
 
-function fmtSignedMoney(diff: number): string {
-  if (Math.abs(diff) < 0.005) return '±0';
-  return `${diff > 0 ? '+' : '−'}${Math.abs(diff).toLocaleString('id-ID', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+function SkillBars({ bars }: { bars?: DisplayProfile['skillBars'] }) {
+  const rows = [
+    { label: 'Health', bar: bars?.health, fill: 'bg-green-400' },
+    { label: 'Hunger', bar: bars?.hunger, fill: 'bg-red-400' },
+    { label: 'Energy', bar: bars?.energy, fill: 'bg-blue-400' },
+  ];
+  if (!rows.some((row) => row.bar && row.bar.total > 0)) return null;
+
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-5">
+      {rows.map((row) => {
+        const bar = row.bar;
+        if (!bar || bar.total <= 0) return null;
+        const pct = Math.min(100, Math.max(0, (bar.currentBarValue / bar.total) * 100));
+        return (
+          <div key={row.label} className="bg-[#12141C] border border-slate-800/50 rounded-xl p-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                {row.label}
+              </span>
+              <span className="text-[10px] font-mono font-bold text-slate-300">
+                {fmtNumber(bar.currentBarValue)}
+                <span className="text-slate-600">/{fmtNumber(bar.total)}</span>
+              </span>
+            </div>
+            <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+              <div className={`h-full rounded-full ${row.fill}`} style={{ width: `${pct}%` }} />
+            </div>
+            <div className="mt-1 flex items-center justify-between gap-2 text-[9px] font-mono text-slate-500">
+              <span>value {fmtNumber(bar.value)}</span>
+              <span>+{fmtNumber(bar.hourlyBarRegen)}/jam</span>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
-function trendClass(diff: number | null | undefined): string {
-  if (diff == null || diff === 0) return 'text-slate-500';
-  return diff > 0 ? 'text-emerald-400' : 'text-rose-400';
+// Sparkline 7 hari di belakang kartu statistik. Default memakai `value`;
+// `rank` disiapkan untuk versi berikutnya.
+function RankingHistorySparkline({
+  history,
+  metric = 'value',
+  color = '#34d399',
+  valueLabel = 'wealth',
+}: {
+  history: RankingHistoryDay[];
+  metric?: 'value' | 'rank';
+  color?: string;
+  valueLabel?: string;
+}) {
+  const rawId = useId();
+  const gradientId = `ranking-spark-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const values = history.map((row) => (metric === 'rank' ? -row.rank : row.value));
+  if (values.length < 2) return null;
+
+  const width = 300;
+  const height = 90;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const points = values.map((value, index) => ({
+    x: (index / (values.length - 1)) * width,
+    y: height - 8 - ((value - min) / span) * (height - 16),
+  }));
+  const line = points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  const area = `M0,${height} L${points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' L')} L${width},${height} Z`;
+
+  return (
+    <svg
+      className="pointer-events-none absolute inset-0 h-full w-full"
+      viewBox={`0 0 ${width} ${height}`}
+      preserveAspectRatio="none"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={color} stopOpacity="0.22" />
+          <stop offset="100%" stopColor={color} stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <polygon points={area} fill={`url(#${gradientId})`} />
+      <polyline
+        points={line}
+        fill="none"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke"
+        opacity={0.75}
+      />
+      {points.map((p, index) => {
+        const row = history[index];
+        const label = `${row.day} · ${valueLabel} ${fmtNumber(row.value)} · rank #${fmtNumber(row.rank)}`;
+        return (
+          <circle
+            key={row.day}
+            cx={p.x}
+            cy={p.y}
+            r={3}
+            fill={color}
+            stroke="#0C0D13"
+            strokeWidth={1}
+            style={{ pointerEvents: 'all' }}
+          >
+            <title>{label}</title>
+          </circle>
+        );
+      })}
+    </svg>
+  );
 }
 
-function rankClass(diff: number | null | undefined): string {
-  if (diff == null || diff === 0) return 'text-emerald-400';
-  return diff > 0 ? 'text-emerald-400' : 'text-rose-400';
+function MiniSparkline({ history, color }: { history: RankingHistoryDay[]; color: string }) {
+  if (history.length < 2) {
+    return (
+      <span className="shrink-0 text-[10px] font-mono text-slate-600" title="History tidak tersedia">
+        —
+      </span>
+    );
+  }
+  const width = 96;
+  const height = 30;
+  const values = history.map((row) => row.value);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const points = values.map((value, index) => ({
+    x: 2 + (index / (values.length - 1)) * (width - 4),
+    y: height - 3 - ((value - min) / span) * (height - 6),
+  }));
+  const line = points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  const last = points[points.length - 1];
+
+  return (
+    <svg viewBox={`0 0 ${width} ${height}`} className="h-[30px] w-14 shrink-0 sm:w-24" aria-hidden="true">
+      <polyline
+        points={line}
+        fill="none"
+        stroke={color}
+        strokeWidth={1.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        opacity={0.85}
+      />
+      <circle cx={last.x} cy={last.y} r={2} fill={color} />
+      <title>
+        {history.map((row) => `${row.day}: ${fmtNumber(row.value)} (#${fmtNumber(row.rank)})`).join('\n')}
+      </title>
+    </svg>
+  );
+}
+
+// Rank game: angka lebih kecil = lebih baik. delta > 0 berarti rank naik.
+// Pakai snapshot H-1 vs rank live dari user.getUserById.
+function rankTrend(history: RankingHistoryDay[], liveRank: number): number | null {
+  if (!history.length || !liveRank) return null;
+  const last = history[history.length - 1];
+  if (!last.rank) return null;
+  return last.rank - liveRank;
+}
+
+// Delta nilai live vs snapshot terakhir (H-1).
+function latestDelta(history: RankingHistoryDay[], current: number): number | null {
+  if (!history.length) return null;
+  return current - history[history.length - 1].value;
+}
+
+function RankingsSection({
+  rows,
+  history,
+}: {
+  rows?: RankingEntry[];
+  history: Record<string, RankingHistoryDay[]>;
+}) {
+  if (!rows?.length) return null;
+  return (
+    <div className="col-span-full mt-5">
+      <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">
+        Rankings
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-3">
+        {rows.map((row) => (
+          <div key={row.key} className="bg-[#12141C] border border-slate-800/50 rounded-xl p-2.5 min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 truncate">
+                {row.label}
+              </span>
+              <RankTierChip tier={row.tier} />
+            </div>
+            <div className="mt-1 flex items-end justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-black font-mono text-white truncate">
+                  {fmtNumber(row.value)}
+                </div>
+                <div className="mt-0.5 flex items-center gap-1 text-[8px] sm:text-[9px] font-mono">
+                  {(() => {
+                    const delta = rankTrend(history[row.key] || [], row.rank);
+                    if (delta == null || delta === 0) {
+                      return <span className="text-slate-600">—</span>;
+                    }
+                    return (
+                      <span className={delta > 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                        {delta > 0 ? '⬆' : '⬇'} {fmtNumber(Math.abs(delta))}
+                      </span>
+                    );
+                  })()}
+                  <span className="text-slate-700">·</span>
+                  <span className="text-slate-500">{row.rank ? fmtNumber(row.rank) : '—'}</span>
+                </div>
+              </div>
+              <MiniSparkline history={history[row.key] || []} color={getTierColor(row.tier).text} />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 export default function SayaProfile({ config }: SayaProfileProps) {
@@ -209,9 +513,11 @@ export default function SayaProfile({ config }: SayaProfileProps) {
   const [country, setCountry] = useState<{ name: string; code: string } | null>(null);
   const [muName, setMuName] = useState<string | null>(null);
   const [muAvatarUrl, setMuAvatarUrl] = useState<string | null>(null);
-  const [snapDelta, setSnapDelta] = useState<SnapshotDelta | null>(null);
+  const [partyName, setPartyName] = useState<string | null>(null);
+  const [partyAvatarUrl, setPartyAvatarUrl] = useState<string | null>(null);
   const [damageToday, setDamageToday] = useState<PlayerDamageToday | null>(null);
   const [damageTodayLoading, setDamageTodayLoading] = useState(false);
+  const [rankingHistory, setRankingHistory] = useState<Record<string, RankingHistoryDay[]>>({});
 
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -262,9 +568,12 @@ export default function SayaProfile({ config }: SayaProfileProps) {
           rankDamageTier: '',
           rankWeeklyDamage: 0,
           rankWeeklyGlobal: 0,
+          rankWeeklyDamageTier: '',
           rankWealthValue: 0,
           rankWealthGlobal: 0,
+          rankWealthTier: '',
           rankLevelGlobal: 0,
+          rankLevelTier: '',
           congressMemberOf: '',
           mu: '',
           source: 'live',
@@ -303,28 +612,24 @@ export default function SayaProfile({ config }: SayaProfileProps) {
     return () => { cancelled = true; };
   }, [profile?.mu]);
 
-  // Snapshot harian: simpan nilai hari ini + ambil delta vs baseline sebelumnya.
   useEffect(() => {
-    const p = profile;
-    if (!p?.userId) { setSnapDelta(null); return; }
+    const partyId = profile?.party;
+    if (!partyId) {
+      setPartyName(null);
+      setPartyAvatarUrl(null);
+      return;
+    }
     let cancelled = false;
-    const params = new URLSearchParams({
-      userId: p.userId,
-      damages: String(p.damagesCount || p.rankDamageValue || 0),
-      wealth: String(p.liveWealth ?? p.rankWealthValue ?? 0),
-      weeklyDamage: String(p.rankWeeklyDamage || 0),
-      rankDamage: String(p.rankDamageGlobal || 0),
-      rankWealth: String(p.rankWealthGlobal || 0),
+    setPartyName(null);
+    setPartyAvatarUrl(null);
+    getPartyById(partyId).then((res) => {
+      if (!cancelled && res.success && res.data) {
+        setPartyName(res.data.name || null);
+        setPartyAvatarUrl(res.data.avatarUrl || res.data.avatar || null);
+      }
     });
-    fetch(`/api/tracker/profile-snapshot?${params.toString()}`)
-      .then((res) => (res.ok ? res.json() : null) as Promise<any>)
-      .then((json: any) => {
-        if (cancelled) return;
-        setSnapDelta(json?.data?.delta ?? null);
-      })
-      .catch(() => { if (!cancelled) setSnapDelta(null); });
     return () => { cancelled = true; };
-  }, [profile]);
+  }, [profile?.party]);
 
   // Damage hari ini — hasil scan battle.getBattles + battleRanking.getRanking.
   useEffect(() => {
@@ -352,6 +657,22 @@ export default function SayaProfile({ config }: SayaProfileProps) {
     };
   }, [profile?.userId]);
 
+  // History 7 hari semua rankingType (satu batch request). Tidak menulis DB.
+  useEffect(() => {
+    const userId = profile?.userId;
+    const types = (profile?.rankingRows?.length
+      ? profile.rankingRows.map((row) => row.key)
+      : ['userDamages', 'weeklyUserDamages', 'userWealth'])
+      .filter((key) => !RANKING_HISTORY_DENIED.has(key));
+    if (!userId) { setRankingHistory({}); return; }
+    let cancelled = false;
+    setRankingHistory({});
+    getRankingHistoryBatch({ entityId: userId, rankingTypes: types, range: '7d' })
+      .then((map) => { if (!cancelled) setRankingHistory(map); })
+      .catch(() => { if (!cancelled) setRankingHistory({}); });
+    return () => { cancelled = true; };
+  }, [profile?.userId, profile?.rankingRows]);
+
   const pickProfile = (row: UserSearchResult) => {
     setSelectedId(row.userId);
     setQuery('');
@@ -361,14 +682,17 @@ export default function SayaProfile({ config }: SayaProfileProps) {
   const ownProfile = selectedId !== null && selectedId !== ownUserId;
   const iso = country ? (isoForCountry(country.code, country.name) || country.code.toLowerCase()) : '';
 
-  // Total "Damage Hari Ini" pakai delta snapshot stat (stats.damagesCount) kalau
-  // tersedia — itu angka resmi. Hasil scan ranking dipakai untuk rincian battle.
-  const statDamageDelta = snapDelta?.damages != null ? Math.max(0, Math.round(snapDelta.damages)) : null;
+  // Damage Hari Ini = stats.damagesCount live - snapshot H-1. Fallback ke scan battle.
   const scanDamageTotal = damageToday?.totalDamage || 0;
+  const liveDamage = profile?.damagesCount ?? profile?.rankDamageValue ?? 0;
+  const damageDelta = latestDelta(rankingHistory.userDamages || [], liveDamage);
+  const statDamageDelta = damageDelta != null ? Math.max(0, Math.round(damageDelta)) : null;
   const todayDamageTotal = statDamageDelta ?? scanDamageTotal;
 
   const militaryRankLevel = profile?.militaryRank ?? 0;
   const militaryRankInfo = getMilitaryRankByLevel(militaryRankLevel);
+  const militaryRankStars = militaryRankInfo.name.match(/^(\d+★)/)?.[1] || '★';
+  const militaryRankName = militaryRankInfo.name.replace(/^\d+★\s*/, '');
   const nextMilitaryRank = getNextMilitaryRank(militaryRankLevel);
   const militaryRankProgress = nextMilitaryRank
     ? Math.min(
@@ -397,6 +721,15 @@ export default function SayaProfile({ config }: SayaProfileProps) {
         <div className="flex items-center justify-between gap-2">
           <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
             Cari profil akun
+            <span className={`inline-flex items-center gap-1.5 text-[10px] font-semibold px-2 py-0.5 rounded-full border ${ownProfile
+                ? 'text-sky-300 border-sky-500/30 bg-sky-950/30'
+                : 'text-emerald-300 border-emerald-500/30 bg-emerald-950/30'
+                }`}>
+                {ownProfile
+                  ? <UserIcon className="w-3.5 h-3.5" />
+                  : <CheckCircle2 className="w-3.5 h-3.5" />}
+                {ownProfile ? 'Profil lain' : 'Akun terhubung'}
+              </span>
           </div>
           {selectedId && (
             <button
@@ -444,289 +777,238 @@ export default function SayaProfile({ config }: SayaProfileProps) {
 
       {/* KARTU PROFIL LENGKAP */}
       <div className="bg-[#0C0D13] border border-slate-800/50 rounded-2xl overflow-hidden">
-        <div className="h-24 bg-gradient-to-r from-emerald-950/90 via-slate-900 to-slate-150" />
+        <div className="h-20 sm:h-24 bg-gradient-to-r from-emerald-950/90 via-slate-900 to-slate-150" />
         <div className="px-2.5 pb-4">
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-[80px_repeat(5,minmax(0,1fr))] gap-2 -mt-12 items-end">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:items-end lg:gap-1.5 gap-1.5 -mt-10 sm:-mt-12 items-end">
             {/* AVATAR */}
-            <div className="row-span-1">
+            <div className="col-span-2 sm:col-span-1 shrink-0 pb-1 sm:pb-0">
               {profile?.avatarUrl ? (
                 <img
                   src={profile.avatarUrl}
                   alt={profile.username}
                   loading="lazy"
                   decoding="async"
-                  className="w-20 h-20 rounded-2xl border-3 border-[#010233] object-cover bg-slate-900 shrink-0"
+                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl border-3 border-[#010233] object-cover bg-slate-900"
                 />
               ) : (
-                <div className="w-20 h-20 rounded-2xl border-3 border-[#010233] bg-emerald-500/15 flex items-center justify-center text-emerald-400 font-black text-2xl">
+                <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl border-3 border-[#010233] bg-emerald-500/15 flex items-center justify-center text-emerald-400 font-black text-xl sm:text-2xl">
                   {(profile?.username || '?').charAt(0).toUpperCase()}
                 </div>
               )}
             </div>
+            {/* IDENTITAS */}
+            <div className="col-span-2 sm:col-span-2 min-w-0 flex flex-col justify-end pb-1">
+              <div className="flex items-center gap-x-2 gap-y-1 flex-wrap">
+                <h1 className="text-lg sm:text-xl font-extrabold text-white truncate">
+                  {profile?.username || 'Memuat profil…'}
+                </h1>
+                {loading && <RefreshCw className="w-4 h-4 text-emerald-400 animate-spin" />}
+              </div>
+              <div className="mt-1 flex items-start gap-1.5 text-xs text-slate-400 flex-wrap">
+                {country && (
+                  <span className="inline-flex items-center gap-1.5 py-0.5">
+                    {flagImgUrl(iso) && <img src={flagImgUrl(iso)} alt="" loading="lazy" className="w-4 h-3 object-cover rounded-[2px]" />}
+                    {country.name}
+                  </span>
+                )}
+                {profile?.mu && (
+                  <span className="inline-flex items-center gap-1 py-0.5" title={profile.mu}>
+                    {muAvatarUrl && (
+                      <img
+                        src={muAvatarUrl}
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                        className="w-4 h-4 rounded-full object-cover border border-slate-700"
+                      />
+                    )}
+                    <span className="font-bold uppercase tracking-wider text-slate-500 text-[10px]">MU</span>
+                    <span className={muName ? 'text-slate-300 font-semibold truncate max-w-[120px] sm:max-w-[160px]' : 'font-mono text-[10px]'}>
+                      {muName || profile.mu}
+                    </span>
+                  </span>
+                )}
+                {profile?.party && (
+                  <span className="inline-flex items-center gap-1 py-0.5" title={profile.party}>
+                    {partyAvatarUrl && (
+                      <img
+                        src={partyAvatarUrl}
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                        className="w-4 h-4 rounded-full object-cover border border-slate-700"
+                      />
+                    )}
+                    <span className="font-bold uppercase tracking-wider text-slate-500 text-[10px]">Party</span>
+                    <span className={partyName ? 'text-slate-300 font-semibold truncate max-w-[120px] sm:max-w-[160px]' : 'font-mono text-[10px]'}>
+                      {partyName || profile.party}
+                    </span>
+                  </span>
+                )}
+                <div className="flex items-center gap-1.5 py-0.5">
+                  <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${profile?.isActive
+                    ? 'text-emerald-300 border-emerald-500/30 bg-emerald-950/30'
+                    : 'text-slate-400 border-slate-700 bg-slate-900/40'
+                    }`}>
+                    <span className={`w-1.5 h-1.5 rounded-full ${profile?.isActive ? 'bg-emerald-400' : 'bg-slate-500'
+                      }`} />
+                    {profile?.isActive ? 'Aktif' : 'Tidak aktif'}
+                  </span>
+                  {profile?.isPremium && (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border text-amber-300 border-amber-500/30 bg-amber-950/30">
+                      <Star className="w-3 h-3" />
+                      Premium {(profile?.premiumMonthsCount ?? 0) > 0
+                        ? `${profile.premiumMonthsCount} bln`
+                        : 'Aktif'}
+                    </span>
+                  )}
+                  {profile?.ministerTitle && profile.ministerTitle !== '-' && (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border text-sky-300 border-sky-500/30 bg-sky-950/30">
+                      {profile.ministerTitle}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+            
+            
+          {/* INFO */}
+          <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">
+            Info
+          </div>
+          <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5 sm:gap-3">
             {/* BERGABUNG */}
-            <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3 min-w-0">
-              <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">
+            <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-2.5 min-w-0 h-[64px] flex flex-col justify-center">
+              <div className="text-[9px] text-slate-500 text-center uppercase tracking-wider font-bold">
                 Bergabung
               </div>
-              <div className="text-xs font-bold font-mono text-slate-300 mt-1 break-words">
+              <div className="text-[11px] font-bold text-center font-mono text-slate-300 mt-0.5 truncate">
                 {fmtDate(profile?.createdAt || '')}
               </div>
             </div>
 
             {/* LEVEL */}
-            <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3 min-w-0">
-              <div className="flex items-center gap-1 text-[10px] text-slate-500 uppercase tracking-wider font-bold">
-                <Star className="w-3 h-3" /> Level
+            <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-2.5 min-w-0 h-[64px] flex flex-col justify-center">
+              <div className="text-[9px] text-slate-500 uppercase tracking-wider text-center font-bold">
+                Level
               </div>
-              <div className="mt-1 flex items-baseline justify-between gap-2">
-                <span className="text-sm font-black font-mono text-white">
-                  {fmtNumber(profile?.level || 0)}
-                </span>
-                <span
-                  className="max-w-[calc(100%-1.5rem)] truncate text-[10px] font-bold font-mono text-slate-300 bg-slate-800/80 rounded px-1.5 py-0.5"
-                  title="Rank Level Global"
-                >
-                  {profile?.rankLevelGlobal ? `#${fmtNumber(profile.rankLevelGlobal)}` : '—'}
-                </span>
+              <div className="text-base font-black text-center font-mono text-white mt-0.5 leading-none">
+                {fmtNumber(profile?.level || 0)}
               </div>
             </div>
 
             {/* PRESTIGE */}
-            <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3 min-w-0">
-              <div className="flex items-center gap-1 text-[10px] text-slate-500 uppercase tracking-wider font-bold">
-                <Skull className="w-3 h-3" /> Prestige
+            <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-2.5 min-w-0 h-[64px] flex flex-col justify-center items-center text-center">
+              <div className="flex items-center justify-center gap-1 text-[9px] text-slate-500 uppercase tracking-wider font-bold">
+                <Skull className="w-3 h-3 shrink-0" /> Prestige
               </div>
-              <div className="text-sm font-black font-mono text-center text-white mt-1">
+              <div className="text-base font-black font-mono text-slate-300 mt-0.5 leading-none">
                 {fmtNumber(profile?.prestigeLevel || 0)}
               </div>
             </div>
 
-            {/* STATUS AKUN */}
-            <div className="col-span-2 sm:col-span-1 min-w-0 flex flex-row flex-wrap items-center justify-start gap-1.5">
-
-              <span className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full border ${ownProfile
-                ? 'text-sky-300 border-sky-500/30 bg-sky-950/30'
-                : 'text-emerald-300 border-emerald-500/30 bg-emerald-950/30'
-                }`}>
-                {ownProfile
-                  ? <UserIcon className="w-3.5 h-3.5" />
-                  : <CheckCircle2 className="w-3.5 h-3.5" />}
-                {ownProfile ? 'Profil lain' : 'Akun terhubung'}
-              </span>
-
-              <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-full border ${profile?.isActive
-                ? 'text-emerald-300 border-emerald-500/30 bg-emerald-950/30'
-                : 'text-slate-400 border-slate-700 bg-slate-900/40'
-                }`}>
-                <span className={`w-1.5 h-1.5 rounded-full ${profile?.isActive ? 'bg-emerald-400' : 'bg-slate-500'
-                  }`} />
-                {profile?.isActive ? 'Aktif' : 'Tidak aktif'}
-              </span>
-            </div>
-
             {/* TERAKHIR AKTIF */}
-            <div className="col-span-2 sm:col-span-1 bg-[#12141C] border border-slate-800/50 rounded-xl p-3 min-w-0">
-              <div className="text-[10px] text-slate-500 text-center uppercase tracking-wider font-bold">
+            <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-2.5 min-w-0 h-[64px] flex flex-col justify-center items-center text-center">
+              <div className="text-[9px] text-slate-500 uppercase tracking-wider text-center font-bold">
                 Terakhir aktif
               </div>
-              <div className="text-xs font-bold font-mono text-slate-300 mt-1 text-center break-words">
+              <div className="text-[11px] font-bold font-mono text-slate-300 mt-0.5 text-center truncate">
                 {fmtDate(profile?.lastConnectionAt || '')}
               </div>
             </div>
-
+            <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-2.5 min-w-0 h-[64px] flex flex-col justify-center items-center text-center">
+              <div className="text-[9px] text-slate-500 uppercase tracking-wider font-bold">Terakhir Kerja</div>
+              <div className="text-[11px] font-bold font-mono text-slate-300 mt-0.5 truncate w-full">
+                {fmtDate(profile?.lastWorkAt || '')}
+              </div>
+            </div>
           </div>
 
-          <div className="mt-3 flex items-center gap-2 flex-wrap">
-            <h1 className="text-xl font-extrabold text-white truncate">{profile?.username || 'Memuat profil…'}</h1>
-            {loading && <RefreshCw className="w-4 h-4 text-emerald-400 animate-spin" />}
+          <SkillBars bars={profile?.skillBars} />
 
-          </div>
-          <div className="mt-1 flex items-center gap-2 text-xs text-slate-400 flex-wrap">
+          <div className="grid grid-cols-1 gap-3 mt-2">
+            
 
-            {country && (
-              <span className="inline-flex items-center gap-1.5">
-                <span className="text-slate-600">·</span>
-                {flagImgUrl(iso) && <img src={flagImgUrl(iso)} alt="" loading="lazy" className="w-4 h-3 object-cover rounded-[2px]" />}
-                {country.name}
-              </span>
-            )}
-            {profile?.mu && (
-              <span className="inline-flex items-center gap-1.5" title={profile.mu}>
-                <span className="text-slate-600">·</span>
-                {muAvatarUrl && (
-                  <img
-                    src={muAvatarUrl}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                    className="w-4 h-4 rounded-full object-cover border border-slate-700"
-                  />
-                )}
-                <span className="font-bold uppercase tracking-wider text-slate-500">MU</span>
-                <span className={muName ? 'text-slate-300 font-semibold truncate max-w-[160px]' : 'font-mono'}>
-                  {muName || profile.mu}
-                </span>
-              </span>
-            )}
-            {profile?.isPremium && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-full border text-amber-300 border-amber-500/30 bg-amber-950/30">
-                <Star className="w-3 h-3" />
-                Premium {(profile?.premiumMonthsCount ?? 0) > 0
-                  ? `${profile.premiumMonthsCount} bln`
-                  : 'Aktif'}
-              </span>
-            )}
-            {!profile?.isPremium && (profile?.premiumMonthsCount ?? 0) > 0 && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-full border text-slate-300 border-slate-600/40 bg-slate-900/50">
-                <Star className="w-3 h-3" />
-                Pernah premium {profile?.premiumMonthsCount ?? 0} bln
-              </span>
-            )}
-            {profile?.ministerTitle && profile.ministerTitle !== '-' && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-full border text-sky-300 border-sky-500/30 bg-sky-950/30">
-                {profile.ministerTitle}
-              </span>
-            )}
-            {profile?.liveWealthBreakdown && (
-              <>
-                {([
-                  ['Companies', profile.liveWealthBreakdown.companies],
-                  ['Items', profile.liveWealthBreakdown.items],
-                  ['Money', profile.liveWealthBreakdown.money],
-                  ['Equipments', profile.liveWealthBreakdown.equipments],
-                  ['Weapons', profile.liveWealthBreakdown.weapons],
-                 // ['Total', profile.liveWealthBreakdown.total],
-                ] as const).map(([label, value]) => value != null && (
-                  <span
-                    key={label}
-                    className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-full border text-slate-300 border-slate-700 bg-slate-900/50"
-                  >
-                    {label}: {fmtNumber(value)}
-                  </span>
-                ))}
-              </>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-5">
-
-            <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
+            <div className="bg-[transparant]  p-3">
               <div className="flex items-center gap-1 text-[10px] text-slate-500 uppercase tracking-wider font-bold">
                 <Shield className="w-3 h-3" /> Rank Militer
               </div>
-              <div
-                className="text-sm font-black text-center font-mono text-sky-400 mt-1 truncate"
-                title={militaryRankInfo.name}
-              >
-                {militaryRankInfo.name}
-              </div>
-              <div className="text-[10px] text-center font-mono text-slate-400">
-                Bonus +{militaryRankInfo.bonus}%
-              </div>
-              {nextMilitaryRank ? (
-                <>
-                  <div className="mt-2 h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-sky-500 transition-all"
-                      style={{ width: `${militaryRankProgress}%` }}
+              <div className="mt-2 flex items-center justify-left">
+                <div
+                  className="relative shrink-0"
+                  style={{ width: 120, height: 120 }}
+                  title={`Progres rank ${Math.round(militaryRankProgress)}%`}
+                >
+                  <svg width="120" height="120" viewBox="0 0 120 120" className="absolute inset-0" aria-hidden="true">
+                    <circle cx="60" cy="60" r="48" fill="none" stroke="#1e293b" strokeWidth="5" />
+                    <circle
+                      cx="60"
+                      cy="60"
+                      r="48"
+                      fill="none"
+                      stroke="#0ea5e9"
+                      strokeWidth="5"
+                      strokeLinecap="round"
+                      pathLength={100}
+                      strokeDasharray={`${militaryRankProgress} 100`}
+                      transform="rotate(-90 60 60)"
                     />
+                  </svg>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center px-2 text-center">
+                    <span className="text-base font-black font-mono text-sky-400 leading-none">
+                      {militaryRankStars}
+                    </span>
+                    <span className="mt-0.5 max-w-[92px] text-[9px] font-bold font-mono text-sky-300 leading-tight break-words">
+                      {militaryRankName}
+                    </span>
+                    <span className="mt-0.5 text-[9px] font-mono text-slate-400">
+                      {militaryRankInfo.bonus}%
+                    </span>
                   </div>
-                  <div className="mt-1 flex justify-between gap-2 text-[10px] font-mono text-slate-400">
-                    <span>{fmtNumber(profile?.damagesCount || 0)}</span>
-                    <span>{fmtNumber(nextMilitaryRank.lifetimeDamage)}</span>
-                  </div>
-                </>
-              ) : (
-                <div className="mt-2 text-[10px] text-center font-mono text-slate-400">
-                  Rank tertinggi
                 </div>
-              )}
-            </div>
-            <div className="relative bg-[#12141C] border border-slate-800/50 rounded-xl p-3 overflow-hidden">
-              <div className="flex items-center gap-1 text-[10px] text-slate-500 uppercase tracking-wider font-bold">
-                <Swords className="w-3 h-3 " /> Total Damage
-              </div>
-              <div className="text-sm font-black text-left font-mono text-rose-400 mt-1">{fmtNumber(profile?.damagesCount || 0)}</div>
-              <div
-                className="absolute bottom-3 right-3 max-w-[calc(100%-1.5rem)] truncate text-[10%] font-bold font-mono text-slate-300 bg-slate-800/80 rounded px-1.5 py-0.5"
-                title={profile?.rankDamageTier || '—'}
-              >
-                {profile?.rankDamageTier || '—'}
               </div>
             </div>
-            
           </div>
 
 
-            {/* STATISTIK & PERINGKAT */}
-            <div className="mt-5">
-              <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">
-                Statistik & Peringkat
+                {/* WEALTH BREAKDOWN */}
+                {profile?.liveWealthBreakdown && (
+                  <div className="col-span-full bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
+                    <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-2">
+                      <Coins  className="w-3.5 h-3.5 text-amber-300" /> Wealth
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+                      {([
+                        ['Companies', profile.liveWealthBreakdown.companies],
+                        ['Items', profile.liveWealthBreakdown.items],
+                        ['Money', profile.liveWealthBreakdown.money],
+                        ['Equipments', profile.liveWealthBreakdown.equipments],
+                        ['Weapons', profile.liveWealthBreakdown.weapons],
+                      ] as const).map(([label, value]) => value != null && (
+                        <div key={label} className="rounded-lg border border-slate-800 bg-slate-900/40 px-2.5 py-2 min-w-0">
+                          <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                            {label}
+                          </div>
+                          <div className="text-xs font-black font-mono text-slate-200 mt-0.5 truncate">
+                            {fmtNumber(value)}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <RankingsSection rows={profile?.rankingRows} history={rankingHistory} />
+
+                
+                <div className="col-span-full text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">
+                
               </div>
-
-              <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3">
-
-                {/* DAMAGE */}
-                <div className="relative bg-[#12141C] border border-slate-800/50 rounded-xl p-3 min-w-0 min-h-[90px]">
-                  <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">
-                    Damage
-                  </div>
-                  <div className="text-xl font-black font-mono text-white mt-1 pr-12">
-                    {fmtNumber(profile?.damagesCount || profile?.rankDamageValue || 0)}
-                  </div>
-                  <div className={`text-[10px] font-bold font-mono mt-0.5 ${trendClass(snapDelta?.damages)}`}>
-                    {snapDelta?.damages != null
-                      ? `${fmtSignedInt(snapDelta.damages)} ${snapDelta.label}`
-                      : 'data baru dimuat hari ini'}
-                  </div>
-                  <div className={`absolute bottom-3 right-3 text-[10px] font-bold font-mono text-slate-300 bg-slate-800/80 rounded px-1.5 py-0.5 ${rankClass(snapDelta?.rankDamages)}`}>
-                    {profile?.rankDamageGlobal ? `#${fmtNumber(profile.rankDamageGlobal)}` : '—'}
-                    {snapDelta?.rankDamages != null && snapDelta.rankDamages !== 0 && (
-                      <span className="ml-1">({fmtSignedInt(snapDelta.rankDamages)})</span>
-                    )}
-                  </div>
-                </div>
-
-                {/* WEEKLY DAMAGE */}
-                <div className="relative bg-[#12141C] border border-slate-800/50 rounded-xl p-3 min-w-0 min-h-[90px]">
-                  <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">
-                    Weekly Damage
-                  </div>
-                  <div className="text-xl font-black font-mono text-white mt-1 pr-12">
-                    {fmtNumber(profile?.rankWeeklyDamage || 0)}
-                  </div>
-                  <div className={`text-[10px] font-bold font-mono mt-0.5 ${trendClass(snapDelta?.weeklyDamages)}`}>
-                    {snapDelta?.weeklyDamages != null
-                      ? `${fmtSignedInt(snapDelta.weeklyDamages)} ${snapDelta.label}`
-                      : 'data baru dimuat hari ini'}
-                  </div>
-                  <div className="absolute bottom-3 right-3 text-[10px] font-bold font-mono text-slate-300 bg-slate-800/80 rounded px-1.5 py-0.5">
-                    {profile?.rankWeeklyGlobal ? `#${fmtNumber(profile.rankWeeklyGlobal)}` : '—'}
-                  </div>
-                </div>
-
-                {/* WEALTH */}
-                <div className="relative bg-[#12141C] border border-slate-800/50 rounded-xl p-3 min-w-0 min-h-[90px]">
-                  <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">
-                    Wealth
-                  </div>
-                  <div className="text-xl font-black font-mono text-white mt-1 pr-12">
-                    {fmtNumber(profile?.liveWealth ?? profile?.rankWealthValue ?? 0)}
-                  </div>
-                  <div className={`text-[10px] font-bold font-mono mt-0.5 ${trendClass(snapDelta?.wealth)}`}>
-                    {snapDelta?.wealth != null
-                      ? `${fmtSignedMoney(snapDelta.wealth)} ${snapDelta.label}`
-                      : 'data baru dimuat hari ini'}
-                  </div>
-                  <div className={`absolute bottom-3 right-3 text-[10px] font-bold font-mono text-slate-300 bg-slate-800/80 rounded px-1.5 py-0.5 ${rankClass(snapDelta?.rankWealth)}`}>
-                    {profile?.rankWealthGlobal ? `#${fmtNumber(profile.rankWealthGlobal)}` : '—'}
-                    {snapDelta?.rankWealth != null && snapDelta.rankWealth !== 0 && (
-                      <span className="ml-1">({fmtSignedInt(snapDelta.rankWealth)})</span>
-                    )}
-                  </div>
-                </div>
-
-                {/* DAMAGE HARI INI */}
+                <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">
+        sasaran hari ini
+      </div>
                 <div className="col-span-full bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 text-[10px] text-slate-500 uppercase tracking-wider font-bold">
@@ -744,7 +1026,7 @@ export default function SayaProfile({ config }: SayaProfileProps) {
                         className="text-rose-300 font-black"
                         title={
                           statDamageDelta != null
-                            ? `Dari stat damages: +${fmtNumber(statDamageDelta)} sejak ${snapDelta?.label || 'snapshot terakhir'} · rincian battle ${fmtNumber(scanDamageTotal)}`
+                            ? `Dari stat damages live − snapshot H-1: +${fmtNumber(statDamageDelta)} · rincian battle ${fmtNumber(scanDamageTotal)}`
                             : 'Hasil scan battle ranking'
                         }
                       >
@@ -797,20 +1079,9 @@ export default function SayaProfile({ config }: SayaProfileProps) {
                   )}
                 </div>
 
-                {/* AKTIVITAS */}
-                <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
-
-                  <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
-                    <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Terakhir Kerja</div>
-                    <div className="text-xs font-bold font-mono text-slate-300 mt-1">{fmtDate(profile?.lastWorkAt || '')}</div>
-                  </div>
-                </div>
-
               </div>
             </div>
           </div>
-        </div>
-      </div>
       );
       
 };

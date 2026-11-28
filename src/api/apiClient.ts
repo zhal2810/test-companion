@@ -19,10 +19,53 @@ export const fetchWarera = async (procedure: string, input?: any, _explicitToken
   }
 };
 
+// POST variant untuk input yang tidak boleh di-coerce jadi number oleh query string.
+// Contoh: entityId berupa ObjectId numeric-only — GET query parser bisa mengubahnya.
+export const fetchWareraPost = async (
+  procedure: string,
+  input?: Record<string, unknown>,
+): Promise<{ success: boolean; error: string | null; data: any }> => {
+  try {
+    const response = await api.post(`/${procedure}`, { input: input ?? {} });
+    return { success: true, error: null, data: normalizeWareraPayload(response.data) };
+  } catch (error: any) {
+    return { success: false, error: error.message, data: null };
+  }
+};
+
 export interface WareraBatchCall {
   procedure: string;
   input?: any;
 }
+
+// GET batch — dipakai saat proxy deployed belum menerima body POST.
+// Input tiap prosedur dikirim sebagai JSON pada key "0", "1", ...
+export const fetchWareraBatchGet = async (
+  calls: WareraBatchCall[],
+): Promise<{ success: boolean; error: string | null; results: any[] }> => {
+  if (calls.length === 0) return { success: true, error: null, results: [] };
+  try {
+    const names = calls.map((c) => c.procedure).join(',');
+    const params: Record<string, any> = {};
+    calls.forEach((c, i) => { params[String(i)] = c.input ?? {}; });
+    const response = await api.get(`/${names}`, { params });
+    const raw = response.data?.results;
+    const results = Array.isArray(raw)
+      ? raw.map((entry: any) => normalizeWareraPayload(entry))
+      : calls.map(() => null);
+    return {
+      success: response.data?.success !== false,
+      error: response.data?.error || null,
+      results,
+    };
+  } catch (error: any) {
+    return {
+      success: false,
+      error: error?.message || 'Gagal memanggil batch WarEra',
+      results: calls.map(() => null),
+    };
+  }
+};
 
 // Kirim beberapa prosedur WarEra dalam satu HTTP request.
 // Proxy menerima body { "0": input0, "1": input1, ... } pada /api/players/p1,p2,p3.
