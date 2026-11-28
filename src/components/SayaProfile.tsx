@@ -436,16 +436,8 @@ function MiniSparkline({ history, color }: { history: RankingHistoryDay[]; color
   );
 }
 
-// Rank game: angka lebih kecil = lebih baik. delta > 0 berarti rank naik.
-// Pakai snapshot H-1 vs rank live dari user.getUserById.
-function rankTrend(history: RankingHistoryDay[], liveRank: number): number | null {
-  if (!history.length || !liveRank) return null;
-  const last = history[history.length - 1];
-  if (!last.rank) return null;
-  return last.rank - liveRank;
-}
-
-// Delta nilai live vs snapshot terakhir (H-1).
+// Delta nilai live vs snapshot terakhir (H-1). Dipakai arrow di kartu Rankings.
+// Positif = nilai naik, negatif = nilai turun, 0 = statis.
 function latestDelta(history: RankingHistoryDay[], current: number): number | null {
   if (!history.length) return null;
   return current - history[history.length - 1].value;
@@ -480,7 +472,7 @@ function RankingsSection({
                 </div>
                 <div className="mt-0.5 flex items-center gap-1 text-[8px] sm:text-[9px] font-mono">
                   {(() => {
-                    const delta = rankTrend(history[row.key] || [], row.rank);
+                    const delta = latestDelta(history[row.key] || [], row.value);
                     if (delta == null || delta === 0) {
                       return <span className="text-slate-600">—</span>;
                     }
