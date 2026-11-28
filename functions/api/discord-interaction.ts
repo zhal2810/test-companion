@@ -795,8 +795,62 @@ async function fetchItemTurnover(itemCode: string): Promise<TurnoverData | null>
   }
 }
 
+interface FlowWindow {
+  hours: number;
+  totals: {
+    money: number;
+    quantity: number;
+    txCount: number;
+    uniqueBuyers: number;
+    uniqueSellers: number;
+    avgPrice: number;
+  };
+  partial: boolean;
+}
+
+async function fetchItemFlow(itemCode: string): Promise<FlowWindow[] | null> {
+  try {
+    const qs = new URLSearchParams({
+      itemCode,
+      hours: '6',
+      windows: '1,2,3,4,5,6',
+      rolling: '1',
+      pages: '12',
+    }).toString();
+    const res = await fetchWithTimeout(
+      `${COMPANION_BASE}/api/tracker/item-turnover?${qs}`,
+      20000,
+    );
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    const windows = json?.data?.windows;
+    return Array.isArray(windows) && windows.length > 0 ? (windows as FlowWindow[]) : null;
+  } catch (e) {
+    console.log(`[DISCORD] fetchItemFlow error: ${e}`);
+    return null;
+  }
+}
+
 function compactId(n: number): string {
   return fmtCompact(n);
+}
+
+function formatFlowLines(windows: FlowWindow[], candles: Candle[]): string[] {
+  return windows.map((w) => {
+    const t = w.totals;
+    const cs = candles.slice(-w.hours);
+    const open = Number(cs[0]?.open ?? 0);
+    const close = Number(cs[cs.length - 1]?.close ?? open);
+    let pricePart = ' · arah harga tak tersedia';
+    if (open > 0 && cs.length > 0) {
+      const pct = ((close - open) / open) * 100;
+      const direction = close > open ? 'Naik' : close < open ? 'Turun' : 'Stabil';
+      const pressure = close > open ? 'BUY' : close < open ? 'JUAL' : 'NETRAL';
+      pricePart = ` · ${direction} ${Math.abs(pct).toFixed(1)}% · tekanan ${pressure} (${fmtPriceUnit(open)}→${fmtPriceUnit(close)} G)`;
+    }
+    const partial = w.partial ? ' · parsial' : '';
+    return `${w.hours}h · Volume ${fmtCompact(t.quantity)} unit @${fmtPriceUnit(t.avgPrice)} G · ${fmtCompact(t.uniqueBuyers)}/${fmtCompact(t.uniqueSellers)}${pricePart}${partial}`;
+  });
 }
 
 const MEDALS = ['🥇', '🥈', '🥉'];
@@ -2020,16 +2074,17 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    const [items, candles, orders] = await Promise.all([
+    const [items, candles, orders, flow] = await Promise.all([
       fetchMarketItems(),
       fetchCandles(match.code, 'week'),
       fetchOrders(match.code, 100),
+      fetchItemFlow(match.code),
     ]);
     const bidSide = buildSideStats(orders.buy, true);
     const askSide = buildSideStats(orders.sell, false);
     const hasDepth = bidSide.levels.length > 0 || askSide.levels.length > 0;
     console.log(
-      `[DISCORD] /item ${match.code} items=${items.length} candles=${candles.length} bid=${orders.buy.length} ask=${orders.sell.length}`,
+      `[DISCORD] /item ${match.code} items=${items.length} candles=${candles.length} bid=${orders.buy.length} ask=${orders.sell.length} flow=${flow?.length ?? 0}`,
     );
     const item = items.find((it) => String(it.itemCode) === match.code);
     const rows = buildMarketRows(item ? [item] : []);
@@ -2105,6 +2160,25 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
           { name: 'Top Ask', value: row.topAsk ? `${fmtPrice(row.topAsk)} G` : '—', inline: true },
           { name: 'Kedalaman Book', value: `${fmtPrice(row.depthValue)} G`, inline: true },
         ],
+      });
+    }
+
+    if (flow && flow.length > 0) {
+      const flow6 = flow.find((w) => w.hours === 6) ?? flow[flow.length - 1];
+      embeds.push({
+        color: 0x22c55e,
+        title: `${match.name} · Aliran Transaksi`,
+        url: `${COMPANION_BASE}/bursa/item/${match.code}`,
+        fields: [
+          {
+            name: 'Volume transaksi jadi',
+            value: clip(formatFlowLines(flow, candles).join('\n'), 1024),
+            inline: false,
+          },
+        ],
+        footer: {
+          text: `${fmtCompact(flow6.totals.txCount)} tx · A/B = pembeli/penjual unik · @ = rata-rata · qty beli = qty jual`,
+        },
       });
     }
 
@@ -2276,7 +2350,7 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
             '`/market +optional[item]` — harga, likuiditas, tren 24h/7d, spread. Kosong = semua item.',
             '`/turnover <item>` — volume 24 jam + top buyer/seller per item.',
             '`/activity [24h|7d]` — top buyer/seller global.',
-            '`/item <item>` — grafik candle + kedalaman market.',
+            '`/item <item>` — grafik candle 48 jam + aliran transaksi 1–6 jam + kedalaman market.',
             '`/search <nama> <item>` — pembelian item 30 hari (default personal). Pakai `mu:`, `country:`, `party:` untuk target lain. Contoh: `/search zxz steel`, `/search country:Indonesia steel`.',
             '`/order <user> [item]` — order terbuka + posisi antrian.',
           ].join('\n'),

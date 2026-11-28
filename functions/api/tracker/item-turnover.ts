@@ -30,6 +30,11 @@ export const onRequestGet: PagesFunction = async (context) => {
   const hours = Number(url.searchParams.get('hours') || 24);
   const maxPages = Number(url.searchParams.get('pages') || 30);
   const backfillUsers = url.searchParams.get('backfillUsers') === '1';
+  const rolling = url.searchParams.get('rolling') === '1';
+  const windows = (url.searchParams.get('windows') || '')
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isFinite(n) && n >= 1 && n <= hours);
 
   if (!isValidItemCode(itemCode)) {
     return Response.json({ success: false, error: 'itemCode tidak valid' }, { status: 400, headers });
@@ -42,6 +47,8 @@ export const onRequestGet: PagesFunction = async (context) => {
       hours,
       maxPages,
       backfillUsers,
+      rolling,
+      windows,
       key: getOwnerToken(env),
       creds: getTableCreds(env, 'item_turnover'),
       countryCreds: getTableCreds(env, 'countries'),

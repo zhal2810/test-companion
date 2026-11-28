@@ -37,19 +37,30 @@ export interface TurnoverTrade {
   sellerCountry?: string;
 }
 
+export interface ItemTurnoverTotals {
+  money: number;
+  quantity: number;
+  txCount: number;
+  uniqueBuyers: number;
+  uniqueSellers: number;
+  avgPrice: number;
+}
+
+export interface ItemTurnoverWindow {
+  hours: number;
+  from: string;
+  to: string;
+  totals: ItemTurnoverTotals;
+  partial: boolean;
+}
+
 export interface ItemTurnoverData {
   itemCode: string;
   windowHours: number;
   from: string;
   to: string;
-  totals: {
-    money: number;
-    quantity: number;
-    txCount: number;
-    uniqueBuyers: number;
-    uniqueSellers: number;
-    avgPrice: number;
-  };
+  totals: ItemTurnoverTotals;
+  windows?: ItemTurnoverWindow[];
   topBuyers: TurnoverUser[];
   topSellers: TurnoverUser[];
   recent: TurnoverTrade[];
@@ -73,6 +84,10 @@ interface TurnoverOptions {
   countryCreds?: SbCreds | null;
   /** Paksa fetch semua slice window untuk backfill item_turnover_users. */
   backfillUsers?: boolean;
+  /** Rolling 60m: pakai live tx saja, jangan agregat bucket Jam UTC dari DB. */
+  rolling?: boolean;
+  /** Window turunan (jam) yang dihitung dari tx live yang sama. */
+  windows?: number[];
 }
 
 interface UserAgg {
@@ -154,15 +169,20 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   const maxPages = Math.max(1, Math.min(Number(options.maxPages) || 10, options.backfillUsers ? 120 : 40));
   const limit = Math.max(1, Math.min(Number(options.limit) || 100, 100));
   const timeoutMs = Number(options.timeoutMs) || 10000;
+  const rolling = !!options.rolling;
+  const windowHours = [...new Set((options.windows || [])
+    .map((n) => Number(n))
+    .filter((n) => Number.isFinite(n) && n >= 1 && n <= hours))]
+    .sort((a, b) => a - b);
   const now = Date.now();
   const fromMs = now - hours * 3600 * 1000;
   const from = new Date(fromMs).toISOString();
   const to = new Date(now).toISOString();
   const itemLower = itemCode.toLowerCase();
 
-  // 1. Coba ambil data agregat dari DB dulu (hemat API).
+  // 1. Coba ambil data agregat dari DB dulu (hemat API). Rolling mode wajib live.
   let dbRows: any[] = [];
-  if (options.creds) {
+  if (!rolling && options.creds) {
     try {
       dbRows = await sbSelect(
         options.creds,
@@ -330,6 +350,42 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   const partial = apiFailed || pageCapHit;
   const partialReason: 'page-cap' | 'api-failed' | null = pageCapHit ? 'page-cap' : apiFailed ? 'api-failed' : null;
 
+  const summarizeWindow = (wh: number): ItemTurnoverWindow => {
+    const startMs = now - wh * 3600 * 1000;
+    let money = 0;
+    let quantity = 0;
+    let txCount = 0;
+    const buyers = new Set<string>();
+    const sellers = new Set<string>();
+    for (const tx of merged) {
+      const t = txTime(tx);
+      if (t < startMs || t > now) continue;
+      money += toNum(tx?.money);
+      quantity += toNum(tx?.quantity);
+      txCount += 1;
+      const buyerId = String(tx?.buyerId || '');
+      const sellerId = String(tx?.sellerId || '');
+      if (buyerId) buyers.add(buyerId);
+      if (sellerId) sellers.add(sellerId);
+    }
+    return {
+      hours: wh,
+      from: new Date(startMs).toISOString(),
+      to,
+      totals: {
+        money,
+        quantity,
+        txCount,
+        uniqueBuyers: buyers.size,
+        uniqueSellers: sellers.size,
+        avgPrice: quantity > 0 ? money / quantity : 0,
+      },
+      partial,
+    };
+  };
+  const rollingWindows = windowHours.map(summarizeWindow);
+  const rollingTotals = rolling ? summarizeWindow(hours).totals : null;
+
   const buyerAgg = new Map<string, UserAgg>();
   const sellerAgg = new Map<string, UserAgg>();
   const hourAgg = new Map<number, { money: number; quantity: number; txCount: number; buyers: Set<string>; sellers: Set<string> }>();
@@ -423,7 +479,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   }
 
   // 6. Write-through agregat user (item_turnover_users)
-  if (options.creds && !partial && (buyerAgg.size > 0 || sellerAgg.size > 0)) {
+  if (!rolling && options.creds && !partial && (buyerAgg.size > 0 || sellerAgg.size > 0)) {
     const nowMs2 = Date.now();
     const userRows: any[] = [];
     
@@ -490,7 +546,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   }
 
   // 7. Write-through agregat jam (item_turnover) — retensi 3 hari via cron.
-  if (options.creds && !partial && hourAgg.size > 0) {
+  if (!rolling && options.creds && !partial && hourAgg.size > 0) {
     const nowMs2 = Date.now();
     const rows = [...hourAgg.entries()]
       .filter(([bucket]) => bucket >= fromMs && bucket + 3600000 <= nowMs2 - 60000)
@@ -519,7 +575,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   let topSellers: TurnoverUser[] = [];
   const currentHourStart = Math.floor(now / 3600000) * 3600000;
   let usedDbUsers = false;
-  if (options.creds) {
+  if (!rolling && options.creds) {
     try {
       const userRows: any[] = [];
       for (let offset = 0; offset < 20000; offset += 1000) {
@@ -722,7 +778,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
     windowHours: hours,
     from,
     to,
-    totals: {
+    totals: rollingTotals ?? {
       money: totalMoney,
       quantity: totalQuantity,
       txCount: totalTx,
@@ -730,6 +786,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
       uniqueSellers: sellerAgg.size,
       avgPrice: totalQuantity > 0 ? totalMoney / totalQuantity : 0,
     },
+    ...(rollingWindows.length > 0 ? { windows: rollingWindows } : {}),
     topBuyers: topBuyers.map(withUser),
     topSellers: topSellers.map(withUser),
     recent,
