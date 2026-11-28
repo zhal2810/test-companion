@@ -47,13 +47,25 @@ Deno.serve(async (req: Request) => {
   if (!safeEqual(expected, received)) return json({ success: false, error: 'Unauthorized' }, 401);
 
   try {
+    const rawBody = await req.text().catch(() => '');
+    let forwarded: any = {};
+    try { forwarded = rawBody ? JSON.parse(rawBody) : {}; } catch { forwarded = {}; }
+
+    const url = new URL(req.url);
+    const testMode =
+      url.searchParams.get('test') === '1' ||
+      url.searchParams.get('force') === '1' ||
+      forwarded?.test === true ||
+      forwarded?.force === true;
+    if (testMode) forwarded.test = true;
+
     const res = await fetch(CLOUDFLARE_SIGNAL_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'x-cron-secret': expected,
       },
-      body: '{}',
+      body: JSON.stringify(forwarded),
     });
     const text = await res.text();
     let body: unknown = text;

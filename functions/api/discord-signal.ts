@@ -87,6 +87,19 @@ function chunkContent(blocks: string[], maxChars = WEBHOOK_MAX_CHARS): string[] 
   return chunks;
 }
 
+async function postWebhook(webhook: string, content: string): Promise<void> {
+  const res = await fetch(webhook, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content }),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    console.error(`[DISCORD-SIGNAL] webhook HTTP ${res.status}: ${body.slice(0, 200)}`);
+    throw new Error(`webhook HTTP ${res.status}`);
+  }
+}
+
 export const onRequestPost: PagesFunction = async (context) => {
   const env = (context.env || {}) as SignalEnv;
   const expected = env.CRON_SECRET || '';
@@ -101,6 +114,21 @@ export const onRequestPost: PagesFunction = async (context) => {
   }
 
   try {
+    const payload: any = await context.request.json().catch(() => ({}));
+    const testMode =
+      new URL(context.request.url).searchParams.get('test') === '1' ||
+      payload?.test === true ||
+      payload?.force === true;
+
+    if (testMode) {
+      await postWebhook(webhook, [
+        '🔔 TEST · DISCORD SIGNAL',
+        'Webhook terhubung. Rantai cron → Edge Function → Cloudflare → Discord OK.',
+        `Waktu: ${new Date().toISOString()}`,
+      ].join('\n'));
+      return json({ success: true, test: true, sent: 1 });
+    }
+
     const overview = await fetchJson(`${COMPANION_BASE}/api/tracker/market-overview`);
     const rows: MarketRow[] = overview?.data?.items ?? [];
     if (!Array.isArray(rows) || rows.length === 0) {
@@ -195,21 +223,16 @@ export const onRequestPost: PagesFunction = async (context) => {
     }
 
     let sent = 0;
-    for (const content of chunkContent(blocks)) {
-      const res = await fetch(webhook, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content }),
-      });
-      if (!res.ok) {
-        const body = await res.text().catch(() => '');
-        console.error(`[DISCORD-SIGNAL] webhook HTTP ${res.status}: ${body.slice(0, 200)}`);
-        return json(
-          { success: false, checked, signals: signals.length, sent, error: `webhook HTTP ${res.status}` },
-          502,
-        );
+    try {
+      for (const content of chunkContent(blocks)) {
+        await postWebhook(webhook, content);
+        sent += 1;
       }
-      sent += 1;
+    } catch (e: any) {
+      return json(
+        { success: false, checked, signals: signals.length, sent, error: e?.message || 'Gagal kirim webhook' },
+        502,
+      );
     }
 
     console.log(`[DISCORD-SIGNAL] checked=${checked} signals=${signals.join(',')} sent=${sent}`);
