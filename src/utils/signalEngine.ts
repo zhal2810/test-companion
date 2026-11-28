@@ -372,7 +372,7 @@ export function computeMarketSignal(
 
   const confidence =
     Math.abs(score) >= 4 ? 'high' :
-    Math.abs(score) >= 3 ? 'medium' : 'low';
+    Math.abs(score) >= 2 ? 'medium' : 'low';
 
   return {
     signal,

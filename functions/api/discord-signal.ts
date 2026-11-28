@@ -194,7 +194,7 @@ export const onRequestPost: PagesFunction = async (context) => {
       );
 
       if (
-        result.confidence !== 'high' ||
+        result.confidence === 'low' ||
         (result.signal !== 'buy' && result.signal !== 'sell')
       ) {
         continue;
@@ -212,7 +212,7 @@ export const onRequestPost: PagesFunction = async (context) => {
 
       signals.push(code);
       blocks.push([
-        `${emoji} ${label} · HIGH · ${code.toUpperCase()}`,
+        `${emoji} ${label} · ${result.confidence.toUpperCase()} · ${code.toUpperCase()}`,
         `Fair Value ${fmtPrice(result.fairValue?.fairValue ?? price)} G · pasar ${fmtPrice(price)} G (${dev >= 0 ? '+' : ''}${dev.toFixed(2)}%)`,
         `Book bid/ask ${ratio} · RSI ${rsi}`,
       ].join('\n'));
