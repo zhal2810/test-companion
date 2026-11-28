@@ -9,11 +9,9 @@
 // POST /api/discord-signal
 // Header: x-cron-secret: <CRON_SECRET>
 
-import type { Candle } from '../../src/api/apiClient';
 import {
   calculateOrderBookImbalance,
   computeMarketSignal,
-  computeTechnicalSignal,
 } from '../../src/utils/signalEngine';
 import { ITEM_CHOICES } from './_shared/discordItems';
 
@@ -33,6 +31,16 @@ interface MarketRow {
   topSell?: { price?: number; qty?: number };
   bookBuy?: { price?: number; quantity?: number }[];
   bookSell?: { price?: number; quantity?: number }[];
+}
+
+interface SignalRow {
+  code: string;
+  signal: 'buy' | 'sell';
+  confidence: 'high' | 'medium';
+  price: number;
+  fairValue: number;
+  book: string;
+  dev: number;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -136,7 +144,7 @@ export const onRequestPost: PagesFunction = async (context) => {
     }
 
     const allowed = new Set(ITEM_CHOICES.map((it) => it.code.toLowerCase()));
-    const blocks: string[] = [];
+    const signalRows: SignalRow[] = [];
     const signals: string[] = [];
     let checked = 0;
 
@@ -150,13 +158,6 @@ export const onRequestPost: PagesFunction = async (context) => {
       const prices = (Array.isArray(row.spark) ? row.spark : [])
         .map((p) => Number(p))
         .filter((p) => Number.isFinite(p) && p > 0);
-      const candles: Candle[] = prices.map((close, i) => ({
-        time: i,
-        open: close,
-        high: close,
-        low: close,
-        close,
-      }));
 
       const bookOrders = [
         ...(Array.isArray(row.bookBuy) ? row.bookBuy : []).map((o) => ({
@@ -200,31 +201,66 @@ export const onRequestPost: PagesFunction = async (context) => {
         continue;
       }
 
-      const technical = computeTechnicalSignal(candles);
-      const isBuy = result.signal === 'buy';
       const dev = result.fairValue?.deviationPercent ?? 0;
-      const ratio = orderBook && Number.isFinite(orderBook.imbalanceRatio)
+      const book = orderBook && Number.isFinite(orderBook.imbalanceRatio)
         ? orderBook.imbalanceRatio.toFixed(2)
         : '—';
-      const rsi = technical.hasSufficientData ? technical.rsi.toFixed(1) : '—';
-      const label = isBuy ? 'BUY' : 'JUAL';
-      const emoji = isBuy ? '🟢' : '🔴';
 
       signals.push(code);
-      blocks.push([
-        `${emoji} ${label} · ${result.confidence.toUpperCase()} · ${code.toUpperCase()}`,
-        `Fair Value ${fmtPrice(result.fairValue?.fairValue ?? price)} G · pasar ${fmtPrice(price)} G (${dev >= 0 ? '+' : ''}${dev.toFixed(2)}%)`,
-        `Book bid/ask ${ratio} · RSI ${rsi}`,
-      ].join('\n'));
+      signalRows.push({
+        code: code.toUpperCase(),
+        signal: result.signal as 'buy' | 'sell',
+        confidence: result.confidence as 'high' | 'medium',
+        price,
+        fairValue: result.fairValue?.fairValue ?? price,
+        book,
+        dev,
+      });
     }
 
-    if (blocks.length === 0) {
+    if (signalRows.length === 0) {
       return json({ success: true, checked, signals: 0, sent: 0 });
     }
 
+    const groupOrder = ['sell:high', 'sell:medium', 'buy:high', 'buy:medium'];
+    const groups = new Map<string, SignalRow[]>();
+    for (const row of signalRows) {
+      const key = `${row.signal}:${row.confidence}`;
+      const list = groups.get(key) ?? [];
+      list.push(row);
+      groups.set(key, list);
+    }
+
+    const blocks: string[] = [];
+    for (const key of groupOrder) {
+      const list = groups.get(key);
+      if (!list?.length) continue;
+      list.sort((a, b) => Math.abs(b.dev) - Math.abs(a.dev));
+
+      const first = list[0];
+      const isBuy = first.signal === 'buy';
+      const emoji = isBuy ? '🟢' : '🔴';
+      const label = isBuy ? 'BUY' : 'SELL';
+      const lines = [
+        `${emoji} ${label} (${first.confidence.toUpperCase()}) · ${list.length} item`,
+        'ITEM       PRICE/FV     BOOK   DEV',
+        ...list.map((r) => {
+          const pair = `${fmtPrice(r.price)}/${fmtPrice(r.fairValue)}`;
+          const devText = `${r.dev >= 0 ? '+' : ''}${r.dev.toFixed(2)}%`;
+          return `${r.code.padEnd(10)}${pair.padEnd(13)}${r.book.padEnd(6)}${devText}`;
+        }),
+      ];
+      blocks.push(lines.join('\n'));
+    }
+
+    const contents = chunkContent(blocks);
+    const stamp = new Date().toISOString().slice(11, 16);
+    contents[contents.length - 1] +=
+      `\n\n_Sinyal pembantu. Keputusan tetap di tanganmu. · ${stamp} UTC_`;
+
     let sent = 0;
     try {
-      for (const content of chunkContent(blocks)) {
+      for (const content of contents) {
         await postWebhook(webhook, content);
         sent += 1;
       }
