@@ -2163,25 +2163,6 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
       });
     }
 
-    if (flow && flow.length > 0) {
-      const flow6 = flow.find((w) => w.hours === 6) ?? flow[flow.length - 1];
-      embeds.push({
-        color: 0x22c55e,
-        title: `${match.name} · Aliran Transaksi`,
-        url: `${COMPANION_BASE}/bursa/item/${match.code}`,
-        fields: [
-          {
-            name: 'Volume transaksi jadi',
-            value: clip(formatFlowLines(flow, candles).join('\n'), 1024),
-            inline: false,
-          },
-        ],
-        footer: {
-          text: `${fmtCompact(flow6.totals.txCount)} tx · A/B = pembeli/penjual unik · @ = rata-rata · qty beli = qty jual`,
-        },
-      });
-    }
-
     if (hasDepth) {
       embeds.push({
         color: 0x0f3c91,
@@ -2199,13 +2180,24 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
       if (depthBytes) files.push({ bytes: depthBytes, name: 'depth-card.png' });
     }
 
-    if (embeds.length === 0) {
+    let flowContent = '';
+    if (flow && flow.length > 0) {
+      const flow6 = flow.find((w) => w.hours === 6) ?? flow[flow.length - 1];
+      flowContent = clip([
+        `**${match.name} · Aliran Transaksi**`,
+        ...formatFlowLines(flow, candles),
+        `${fmtCompact(flow6.totals.txCount)} tx · A/B = pembeli/penjual unik · @ = rata-rata · qty beli = qty jual`,
+      ].join('\n'), 1990);
+    }
+    const payload = { ...(flowContent ? { content: flowContent } : {}), embeds };
+
+    if (embeds.length === 0 && !flowContent) {
       await editFollowup(appId, token, { content: 'Data item tidak tersedia.' });
       return;
     }
 
     if (files.length > 0) {
-      const result = await editFollowupWithAttachments(appId, token, { embeds }, files);
+      const result = await editFollowupWithAttachments(appId, token, payload, files);
       if (result !== 'OK') {
         const fallbackEmbeds = embeds.map((e: any) => {
           const copy = { ...e };
@@ -2218,10 +2210,10 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
           }
           return copy;
         });
-        await editFollowup(appId, token, { embeds: fallbackEmbeds });
+        await editFollowup(appId, token, { ...payload, embeds: fallbackEmbeds });
       }
     } else {
-      await editFollowup(appId, token, { embeds });
+      await editFollowup(appId, token, payload);
     }
   } catch (e: any) {
     console.log(`[DISCORD] handleItem error: ${e?.message || e}`);
