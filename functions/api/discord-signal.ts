@@ -14,6 +14,11 @@ import {
   computeMarketSignal,
 } from '../../src/utils/signalEngine';
 import { ITEM_CHOICES } from './_shared/discordItems';
+import {
+  loadSignalStates,
+  markSignalSent,
+  shouldSendSignal,
+} from './_shared/discordSignalState';
 
 const COMPANION_BASE = 'https://test-companion.pages.dev';
 const WEBHOOK_MAX_CHARS = 1800;
@@ -21,6 +26,7 @@ const WEBHOOK_MAX_CHARS = 1800;
 interface SignalEnv {
   CRON_SECRET?: string;
   DISCORD_SIGNAL_WEBHOOK_URL?: string;
+  DB?: D1Database;
 }
 
 interface MarketRow {
@@ -145,7 +151,6 @@ export const onRequestPost: PagesFunction = async (context) => {
 
     const allowed = new Set(ITEM_CHOICES.map((it) => it.code.toLowerCase()));
     const signalRows: SignalRow[] = [];
-    const signals: string[] = [];
     let checked = 0;
 
     for (const row of rows) {
@@ -206,7 +211,6 @@ export const onRequestPost: PagesFunction = async (context) => {
         ? orderBook.imbalanceRatio.toFixed(2)
         : '—';
 
-      signals.push(code);
       signalRows.push({
         code: code.toUpperCase(),
         signal: result.signal as 'buy' | 'sell',
@@ -219,12 +223,48 @@ export const onRequestPost: PagesFunction = async (context) => {
     }
 
     if (signalRows.length === 0) {
-      return json({ success: true, checked, signals: 0, sent: 0 });
+      return json({ success: true, checked, signals: 0, skipped: 0, sent: 0 });
+    }
+
+    let selectedRows: SignalRow[] = [];
+    let skipped = 0;
+    try {
+      const states = await loadSignalStates(
+        env.DB,
+        signalRows.map((r) => r.code),
+      );
+      selectedRows = signalRows.filter((r) =>
+        shouldSendSignal(r, states.get(r.code.toLowerCase())),
+      );
+      skipped = signalRows.length - selectedRows.length;
+    } catch (e: any) {
+      console.error(`[DISCORD-SIGNAL] state error: ${e?.message || e}`);
+      return json(
+        {
+          success: false,
+          checked,
+          signals: signalRows.length,
+          skipped: signalRows.length,
+          sent: 0,
+          error: 'D1 state tidak tersedia',
+        },
+        500,
+      );
+    }
+
+    if (selectedRows.length === 0) {
+      return json({
+        success: true,
+        checked,
+        signals: signalRows.length,
+        skipped,
+        sent: 0,
+      });
     }
 
     const groupOrder = ['sell:high', 'sell:medium', 'buy:high', 'buy:medium'];
     const groups = new Map<string, SignalRow[]>();
-    for (const row of signalRows) {
+    for (const row of selectedRows) {
       const key = `${row.signal}:${row.confidence}`;
       const list = groups.get(key) ?? [];
       list.push(row);
@@ -264,15 +304,32 @@ export const onRequestPost: PagesFunction = async (context) => {
         await postWebhook(webhook, content);
         sent += 1;
       }
+      await markSignalSent(env.DB, selectedRows);
     } catch (e: any) {
       return json(
-        { success: false, checked, signals: signals.length, sent, error: e?.message || 'Gagal kirim webhook' },
+        {
+          success: false,
+          checked,
+          signals: selectedRows.length,
+          skipped,
+          sent,
+          error: e?.message || 'Gagal kirim webhook',
+        },
         502,
       );
     }
 
-    console.log(`[DISCORD-SIGNAL] checked=${checked} signals=${signals.join(',')} sent=${sent}`);
-    return json({ success: true, checked, signals: signals.length, items: signals, sent });
+    console.log(
+      `[DISCORD-SIGNAL] checked=${checked} selected=${selectedRows.map((r) => r.code).join(',')} skipped=${skipped} sent=${sent}`,
+    );
+    return json({
+      success: true,
+      checked,
+      signals: selectedRows.length,
+      items: selectedRows.map((r) => r.code.toLowerCase()),
+      skipped,
+      sent,
+    });
   } catch (e: any) {
     console.error(`[DISCORD-SIGNAL] error: ${e?.message || e}`);
     return json({ success: false, error: e?.message || 'Gagal hitung sinyal' }, 500);
