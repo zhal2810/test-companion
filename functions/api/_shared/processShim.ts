@@ -13,8 +13,24 @@ if (typeof g.process === 'undefined') {
 // Stub ini harus dipasang sebelum modul satori dievaluasi.
 if (typeof g.WorkerGlobalScope !== 'undefined' && g.self && !g.self.location) {
   try {
-    g.self.location = { href: 'https://bot.local/' };
-  } catch {
-    // Kalau global read-only, biarkan: satori akan melaporkan error aslinya.
+    const loc = {
+      href: 'https://bot.local/',
+      origin: 'https://bot.local',
+      protocol: 'https:',
+      host: 'bot.local',
+      hostname: 'bot.local',
+      port: '',
+      pathname: '/',
+      search: '',
+      hash: ''
+    };
+    Object.defineProperty(g.self, 'location', {
+      value: loc,
+      writable: true,
+      configurable: true,
+      enumerable: true
+    });
+  } catch (e) {
+    try { (g.self as any).location = { href: 'https://bot.local/' }; } catch {}
   }
 }
