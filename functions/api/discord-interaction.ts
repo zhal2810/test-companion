@@ -281,7 +281,7 @@ async function editFollowupWithAttachment(
   const url = `https://discord.com/api/v10/webhooks/${appId}/${token}/messages/@original`;
   const form = new FormData();
   form.append('payload_json', JSON.stringify(payload));
-  form.append('files[0]', new Blob([bytes], { type: 'image/png' }), 'profile-card.png');
+  form.append('files[0]', new Blob([new Uint8Array(bytes)], { type: 'image/png' }), 'profile-card.png');
 
   const res = await fetch(url, { method: 'PATCH', body: form });
   if (!res.ok) {
@@ -302,7 +302,7 @@ async function editFollowupWithAttachments(
   const form = new FormData();
   form.append('payload_json', JSON.stringify(payload));
   files.forEach((file, i) => {
-    form.append(`files[${i}]`, new Blob([file.bytes], { type: 'image/png' }), file.name);
+    form.append(`files[${i}]`, new Blob([new Uint8Array(file.bytes)], { type: 'image/png' }), file.name);
   });
 
   const res = await fetch(url, { method: 'PATCH', body: form });

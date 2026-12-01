@@ -26,7 +26,7 @@ test-companion/
 
 ## Prasyarat
 
-- Node.js 18+ (LTS direkomendasikan)
+- Node.js 26+ (lihat `package.json` `engines`)
 - npm atau yarn
 
 ## Instalasi

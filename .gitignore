@@ -27,6 +27,11 @@ scripts/game_config.json
 scripts/game_config_official.json
 scripts/traits.txt
 
+# Supabase CLI local state (jangan commit)
+supabase/.temp/
+supabase/.branches/
+supabase/functions/.deno/
+
 # Generated / local scratch (jangan commit)
 __pycache__/
 *.py[cod]
