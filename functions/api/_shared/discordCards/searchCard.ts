@@ -4,7 +4,7 @@ import { renderSatoriPng } from './render';
 import { COLOR, FONT_NAME } from '../profileCardLayout';
 import { fmtPriceUnit, fmtCompact } from '../discordFormat';
 
-export interface SearchCardRow { when: string; qty: number; price: number; total: number; }
+export interface SearchCardRow { when: string; qty: number; price: number; total: number; count?: number; }
 export interface SearchCardInput {
   targetLabel: string;
   targetType: string;
@@ -42,22 +42,24 @@ export async function renderSearchCard(input: SearchCardInput, assetBase: string
   children.push(stat(735, 'HALAMAN', `${input.offset + 1}-${input.offset + rows.length}`, `${rows.length} baris`));
 
   const ty = 190;
-  children.push(h('div', { style: { position: 'absolute', left: 30, top: ty, fontSize: 15, fontWeight: 700, color: COLOR.cyan } }, 'TRANSAKSI TERAKHIR'));
+  children.push(h('div', { style: { position: 'absolute', left: 30, top: ty, fontSize: 15, fontWeight: 700, color: COLOR.cyan } }, 'HARGA TERAKHIR'));
   const hy = ty + 24;
-  ['WAKTU', 'QTY', 'HARGA', 'TOTAL'].forEach((t, i) => {
-    const xs = [30, 360, 560, 760];
-    const ws = [320, 180, 180, 180];
-    const al = i === 0 ? 'left' : 'right';
-    children.push(h('div', { style: { position: 'absolute', left: xs[i], top: hy, width: ws[i], fontSize: 10, color: COLOR.muted, textAlign: al as any } }, t));
+  const cols = [
+    { x: 30, w: 240, label: 'HARGA', align: 'left' },
+    { x: 290, w: 300, label: 'WAKTU', align: 'left' },
+    { x: 610, w: 160, label: 'QTY TOTAL', align: 'right' },
+    { x: 790, w: 180, label: 'TOTAL', align: 'right' },
+  ];
+  cols.forEach((col) => {
+    children.push(h('div', { style: { position: 'absolute', left: col.x, top: hy, width: col.w, fontSize: 10, color: COLOR.muted, textAlign: col.align as any } }, col.label));
   });
   rows.forEach((r, i) => {
     const y = hy + 20 + i * 28;
-    const xs = [30, 360, 560, 760];
-    const ws = [320, 180, 180, 180];
-    const vals = [r.when, fmtC(r.qty), `${fmtP(r.price)} G`, `${fmtC(r.total)} G`];
-    const colors = [COLOR.soft, COLOR.white, COLOR.soft, COLOR.cyan];
+    const count = r.count && r.count > 1 ? ` (${r.count}x)` : '';
+    const vals = [`${fmtP(r.price)} G`, r.when, fmtC(r.qty), `${fmtC(r.total)} G${count}`];
+    const colors = [COLOR.cyan, COLOR.soft, COLOR.white, COLOR.cyan];
     children.push(h('div', { style: { position: 'absolute', left: 30, top: y, width: 940, height: 28, borderBottom: '1px solid rgba(255,255,255,0.04)', display: 'flex', alignItems: 'center' } }, vals.map((v, j) =>
-      h('div', { style: { position: 'absolute', left: xs[j] - 30, width: ws[j], fontSize: 13, color: colors[j], textAlign: (j === 0 ? 'left' : 'right') as any } }, v)
+      h('div', { style: { position: 'absolute', left: cols[j].x - 30, width: cols[j].w, fontSize: 13, color: colors[j], textAlign: cols[j].align as any } }, v)
     )));
   });
   children.push(h('div', { style: { position: 'absolute', left: 30, top: H - 28, fontSize: 11, color: COLOR.footer } }, 'sumber : trustme bro :) · WarEra Companion'));

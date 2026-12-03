@@ -63,6 +63,7 @@ import {
   fetchPurchases,
   type Purchase,
   type PurchaseEntityType,
+  type PurchaseSearchResult,
   type PurchaseSearchTarget,
 } from './_shared/purchaseSearch';
 import { REMOVED_ITEM_CODES } from './_shared/candles';
@@ -3053,6 +3054,41 @@ const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Se
 const MAX_SEARCH_TARGETS = 5;
 const MAX_SEARCH_ROWS = 5;
 
+interface PurchasePriceGroup {
+  price: number;
+  qty: number;
+  money: number;
+  firstAt: number;
+  lastAt: number;
+  count: number;
+}
+
+// Gabungkan pembelian yang harganya sama. Key memakai format tampilan 3 desimal
+// supaya dua harga yang terlihat sama tidak muncul sebagai baris terpisah.
+function groupPurchasesByPrice(txs: Purchase[]): PurchasePriceGroup[] {
+  const groups = new Map<string, PurchasePriceGroup>();
+  for (const tx of txs) {
+    const qty = Number(tx.quantity) || 0;
+    const money = Number(tx.money) || 0;
+    const unitPrice = Number(tx.unitPrice) || (qty > 0 ? money / qty : 0);
+    const key = Number.isFinite(unitPrice) ? fmtPriceUnit(unitPrice) : '0.000';
+    const at = Number(tx.at) || 0;
+
+    let group = groups.get(key);
+    if (!group) {
+      group = { price: Number(key), qty: 0, money: 0, firstAt: at, lastAt: at, count: 0 };
+      groups.set(key, group);
+    }
+    group.qty += qty;
+    group.money += money;
+    group.count += 1;
+    if (at && (!group.firstAt || at < group.firstAt)) group.firstAt = at;
+    if (at > group.lastAt) group.lastAt = at;
+  }
+
+  return [...groups.values()].sort((a, b) => b.lastAt - a.lastAt || b.price - a.price);
+}
+
 function normalizeSearchText(value: string): string {
   return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
@@ -3076,7 +3112,8 @@ type SearchTargetType = 'user' | 'mu' | 'country' | 'party';
 function parseSearchQuery(raw: string): { name: string; itemCode: string; itemLabel: string; targetType: SearchTargetType } | null {
   const parts = raw.trim().split(/\s+/).filter(Boolean);
   if (parts.length < 2) return null;
-  for (let take = 1; take <= Math.min(2, parts.length - 1); take++) {
+  // Coba suffix terpanjang dulu supaya "cooked fish" tidak kebaca "fish".
+  for (let take = Math.min(2, parts.length - 1); take >= 1; take--) {
     const itemRaw = parts.slice(parts.length - take).join(' ');
     const itemCode = resolveItemCode(itemRaw);
     if (!itemCode) continue;
@@ -3201,24 +3238,30 @@ function fmtShortWIB(ms: number): string {
 function buildPurchaseEmbed(
   target: PurchaseSearchTarget,
   itemLabel: string,
-  txs: Purchase[],
+  groups: PurchasePriceGroup[],
   truncated: boolean,
   offset: number,
 ) {
-  const sorted = [...txs].sort((a, b) => b.at - a.at);
-  const totalQty = sorted.reduce((sum, tx) => sum + tx.quantity, 0);
-  const totalMoney = sorted.reduce((sum, tx) => sum + tx.money, 0);
+  const totalQty = groups.reduce((sum, group) => sum + group.qty, 0);
+  const totalMoney = groups.reduce((sum, group) => sum + group.money, 0);
+  const txCount = groups.reduce((sum, group) => sum + group.count, 0);
   const avgPrice = totalQty > 0 ? totalMoney / totalQty : 0;
-  const range = sorted.length > 0
-    ? `${fmtShortWIB(sorted[sorted.length - 1].at)} → ${fmtShortWIB(sorted[0].at)} WIB`
+  const minAt = groups.reduce((min, group) => {
+    if (!group.firstAt) return min;
+    return !min || group.firstAt < min ? group.firstAt : min;
+  }, 0);
+  const maxAt = groups.reduce((max, group) => Math.max(max, group.lastAt), 0);
+  const range = groups.length > 0 && minAt > 0
+    ? `${fmtShortWIB(minAt)} → ${fmtShortWIB(maxAt)} WIB`
     : '30 hari terakhir';
 
-  const rows = sorted.slice(offset, offset + MAX_SEARCH_ROWS);
-  const lines = rows.map((tx) =>
-    `• ${fmtShortWIB(tx.at)} · ${nl(tx.quantity)} × ${money(tx.unitPrice)} = ${money(tx.money)}`,
-  );
-  const remaining = sorted.length - offset - rows.length;
-  if (remaining > 0) lines.push(`_…${remaining} transaksi lain_`);
+  const rows = groups.slice(offset, offset + MAX_SEARCH_ROWS);
+  const lines = rows.map((group) => {
+    const count = group.count > 1 ? ` (${group.count}x)` : '';
+    return `• ${fmtPriceUnit(group.price)} G · ${fmtShortWIB(group.lastAt)} · ${nl(group.qty)} qty = ${money(group.money)}${count}`;
+  });
+  const remaining = groups.length - offset - rows.length;
+  if (remaining > 0) lines.push(`_…${remaining} grup harga lain_`);
 
   const color = target.type === 'user'
     ? 0x22c55e
@@ -3240,7 +3283,8 @@ function buildPurchaseEmbed(
       {
         name: 'Ringkasan',
         value: [
-          `Transaksi: ${sorted.length}`,
+          `Transaksi: ${txCount}`,
+          `Grup harga: ${groups.length}`,
           `Total qty: ${nl(totalQty)}`,
           `Total beli: ${money(totalMoney)}`,
           `Harga rata-rata: ${money(avgPrice)}/qty`,
@@ -3248,7 +3292,7 @@ function buildPurchaseEmbed(
         inline: false,
       },
       {
-        name: offset > 0 ? `Transaksi (${offset + 1}–${offset + rows.length})` : 'Transaksi terakhir',
+        name: offset > 0 ? `Harga (${offset + 1}–${offset + rows.length})` : 'Harga terakhir',
         value: lines.length ? lines.join('\n') : '_Tidak ada transaksi pembelian dalam 30 hari._',
         inline: false,
       },
@@ -3285,18 +3329,21 @@ async function sendSearchResult(
   offset: number,
   env: Env,
   withButton: boolean,
+  prefetched?: PurchaseSearchResult,
 ): Promise<void> {
-  const { txs, truncated } = await fetchPurchases({
+  const purchases = prefetched ?? await fetchPurchases({
     target,
     itemCode,
     days: 30,
     ownerToken: getOwnerToken(env),
   });
-  const hasMore = offset + MAX_SEARCH_ROWS < txs.length;
+  const { txs, truncated } = purchases;
+  const groups = groupPurchasesByPrice(txs);
+  const hasMore = offset + MAX_SEARCH_ROWS < groups.length;
   const embed = buildPurchaseEmbed(
     target,
     `${itemName(itemCode)} (${itemCode})`,
-    txs,
+    groups,
     truncated,
     offset,
   );
@@ -3304,11 +3351,10 @@ async function sendSearchResult(
   const components = withButton && hasMore
     ? searchComponents(target, itemCode, offset + MAX_SEARCH_ROWS)
     : [];
-  const sorted = [...txs].sort((a, b) => b.at - a.at);
-  const totalQty = sorted.reduce((sum, tx) => sum + tx.quantity, 0);
-  const totalMoney = sorted.reduce((sum, tx) => sum + tx.money, 0);
+  const totalQty = groups.reduce((sum, group) => sum + group.qty, 0);
+  const totalMoney = groups.reduce((sum, group) => sum + group.money, 0);
   const avgPrice = totalQty > 0 ? totalMoney / totalQty : 0;
-  const pageRows = sorted.slice(offset, offset + MAX_SEARCH_ROWS);
+  const pageRows = groups.slice(offset, offset + MAX_SEARCH_ROWS);
   try {
     const bytes = await renderSearchCard({
       targetLabel: target.label,
@@ -3317,20 +3363,16 @@ async function sendSearchResult(
       totalQty,
       totalMoney,
       avgPrice,
-      txCount: sorted.length,
+      txCount: txs.length,
       offset,
       hasMore,
-      rows: pageRows.map((tx: any) => {
-        const qty = Number(tx.quantity || 0);
-        const moneyVal = Number(tx.money || 0);
-        const price = Number(tx.price || 0) || (qty > 0 ? moneyVal / qty : 0);
-        return {
-          when: new Date(Number(tx.at || 0)).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }),
-          qty,
-          price,
-          total: moneyVal,
-        };
-      }),
+      rows: pageRows.map((group) => ({
+        when: fmtShortWIB(group.lastAt),
+        qty: group.qty,
+        price: group.price,
+        total: group.money,
+        count: group.count,
+      })),
     }, COMPANION_BASE);
     await attachCard(appId, token, { content: '', embeds: [{ color: 0x38bdf8, title: (embed as any).title, url: (embed as any).url, footer: (embed as any).footer }], components }, bytes);
   } catch (cardErr) {
@@ -3363,12 +3405,12 @@ async function handleSearch(interaction: any, env: Env): Promise<void> {
 
     const ownerToken = getOwnerToken(env);
     const results = await Promise.all(
-      targets.map(async (target) => ({
-        target,
-        ...(await fetchPurchases({ target, itemCode: parsed.itemCode, days: 30, ownerToken })),
-      })),
+      targets.map(async (target) => {
+        const purchases = await fetchPurchases({ target, itemCode: parsed.itemCode, days: 30, ownerToken });
+        return { target, ...purchases, groups: groupPurchasesByPrice(purchases.txs) };
+      }),
     );
-    const withTx = results.filter((r) => r.txs.length > 0);
+    const withTx = results.filter((r) => r.groups.length > 0);
     const shown = withTx.length > 0 ? withTx : results.slice(0, 1);
 
     // Satu target → bisa pasang tombol Next. Beberapa target → tanpa tombol
@@ -3382,17 +3424,18 @@ async function handleSearch(interaction: any, env: Env): Promise<void> {
         0,
         env,
         true,
+        shown[0],
       );
       return;
     }
 
     const embeds = shown.map((r) =>
-      buildPurchaseEmbed(r.target, parsed.itemLabel, r.txs, r.truncated, 0),
+      buildPurchaseEmbed(r.target, parsed.itemLabel, r.groups, r.truncated, 0),
     );
     const first = shown[0];
-    const firstTxs = [...first.txs].sort((a, b) => b.at - a.at);
-    const firstQty = firstTxs.reduce((sum, tx) => sum + tx.quantity, 0);
-    const firstMoney = firstTxs.reduce((sum, tx) => sum + tx.money, 0);
+    const firstGroups = first.groups;
+    const firstQty = firstGroups.reduce((sum, group) => sum + group.qty, 0);
+    const firstMoney = firstGroups.reduce((sum, group) => sum + group.money, 0);
     try {
       const bytes = await renderSearchCard({
         targetLabel: first.target.label,
@@ -3401,20 +3444,16 @@ async function handleSearch(interaction: any, env: Env): Promise<void> {
         totalQty: firstQty,
         totalMoney: firstMoney,
         avgPrice: firstQty > 0 ? firstMoney / firstQty : 0,
-        txCount: firstTxs.length,
+        txCount: first.txs.length,
         offset: 0,
         hasMore: false,
-        rows: firstTxs.slice(0, 5).map((tx: any) => {
-          const qty = Number(tx.quantity || 0);
-          const money = Number(tx.money || 0);
-          const price = Number(tx.price || 0) || (qty > 0 ? money / qty : 0);
-          return {
-            when: new Date(Number(tx.at || 0)).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }),
-            qty,
-            price,
-            total: money,
-          };
-        }),
+        rows: firstGroups.slice(0, MAX_SEARCH_ROWS).map((group) => ({
+          when: fmtShortWIB(group.lastAt),
+          qty: group.qty,
+          price: group.price,
+          total: group.money,
+          count: group.count,
+        })),
       }, COMPANION_BASE);
       await attachCard(appId, token, { content: '', embeds: [{ color: 0x38bdf8, title: (embeds[0] as any)?.title || 'Search', url: (embeds[0] as any)?.url, footer: { text: 'sumber : trustme bro :)' } }] }, bytes);
     } catch (cardErr) {
