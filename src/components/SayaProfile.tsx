@@ -691,7 +691,9 @@ export default function SayaProfile({ config }: SayaProfileProps) {
         100,
         Math.max(
           0,
-          ((profile?.damagesCount ?? 0) / Math.max(1, nextMilitaryRank.lifetimeDamage)) * 100,
+          (((profile?.damagesCount ?? 0) - militaryRankInfo.lifetimeDamage) /
+            Math.max(1, nextMilitaryRank.lifetimeDamage - militaryRankInfo.lifetimeDamage)) *
+            100,
         ),
       )
     : 100;
@@ -923,7 +925,7 @@ export default function SayaProfile({ config }: SayaProfileProps) {
           <div className="grid grid-cols-1 gap-3 mt-2">
             
 
-            <div className="bg-[transparant]  p-3">
+            <div className="bg-transparent p-3">
               <div className="flex items-center gap-1 text-[10px] text-slate-500 uppercase tracking-wider font-bold">
                 <Shield className="w-3 h-3" /> Rank Militer
               </div>
@@ -1063,7 +1065,7 @@ export default function SayaProfile({ config }: SayaProfileProps) {
                               {row.rank > 0 ? `#${fmtNumber(row.rank)}` : '—'}/{fmtNumber(row.totalParticipants)}
                             </span>
                             <span className="ml-auto shrink-0 text-slate-200 font-bold">{fmtNumber(row.damage)}</span>
-                            {row.isActive && <span className="shrink-0 text-[8px] text-emerald-400">LIVE</span>}
+                            {row.isActive && <span className="shrink-0 text-[8px] text-emerald-400">Active</span>}
                           </div>
                         );
                       })}

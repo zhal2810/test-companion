@@ -22,7 +22,7 @@ export interface ProfileCardData {
   countryName?: string;
   muName?: string;
   partyName?: string;
-  /** 0–100, dari damagesCount / lifetimeDamage rank berikutnya. */
+  /** 0–100, progres dari ambang rank saat ini ke ambang rank berikutnya. */
   progress?: number;
   /** Delta nilai live vs snapshot H-1 (D1). */
   valueDeltas?: { damages?: number | null; wealth?: number | null; weeklyDamages?: number | null };

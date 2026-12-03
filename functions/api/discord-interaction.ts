@@ -214,8 +214,17 @@ async function profileCardBytes(
     ? `${country.code ? `${String(country.code).toUpperCase()} ` : ''}${country.name}`
     : '—';
   const nextRankInfo = getNextMilitaryRank(Number(p.militaryRank) || 0);
+  const currentRankDamage = Number(rankInfo?.lifetimeDamage) || 0;
   const progress = nextRankInfo
-    ? Math.min(100, Math.max(0, (Number(current.damages) / Math.max(1, nextRankInfo.lifetimeDamage)) * 100))
+    ? Math.min(
+        100,
+        Math.max(
+          0,
+          ((Number(current.damages) - currentRankDamage) /
+            Math.max(1, nextRankInfo.lifetimeDamage - currentRankDamage)) *
+            100,
+        ),
+      )
     : 100;
   const topDamage = [...(damageToday?.against ?? [])]
     .sort((a, b) => Number(b?.damage) - Number(a?.damage))
