@@ -577,27 +577,20 @@ if (privateUserIds.length === 0) {
             </div>
             <span className="text-[10px] font-mono text-slate-600">{orders.count} order</span>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
-              <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Buy Orders Total</div>
-              <div className="text-base font-black font-mono text-sky-400 mt-0.5">{formatMoney(orders.buyTotal)}</div>
-            </div>
-            <div className="bg-[#12141C] border border-slate-800/50 rounded-xl p-3">
-              <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Sell Orders Total</div>
-              <div className="text-base font-black font-mono text-slate-200 mt-0.5 text-right">{formatMoney(orders.sellTotal)}</div>
-            </div>
-          </div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
             {([
-              { key: 'buy' as const, title: 'Buy Order', list: orders.buys, accent: 'text-sky-400' },
-              { key: 'sell' as const, title: 'Sell Order', list: orders.sells, accent: 'text-rose-400' },
+              { key: 'buy' as const, title: 'Buy Order', list: orders.buys, accent: 'text-sky-400', total: orders.buyTotal },
+              { key: 'sell' as const, title: 'Sell Order', list: orders.sells, accent: 'text-rose-400', total: orders.sellTotal },
             ]).map((tbl) => {
               if (tbl.list.length === 0) return null;
               return (
                 <div key={tbl.key} className="bg-[#0C0D13] border border-slate-800/50 rounded-xl overflow-hidden">
-                  <div className="px-3 py-2 border-b border-slate-800/25 text-[10px] font-bold uppercase tracking-wider">
-                    <span className={tbl.accent}>{tbl.title}</span>
-                    <span className="text-slate-600 font-mono"> · {tbl.list.length}</span>
+                  <div className="px-3 py-2 border-b border-slate-800/25 flex items-center justify-between gap-2">
+                    <div className="text-[10px] font-bold uppercase tracking-wider">
+                      <span className={tbl.accent}>{tbl.title}</span>
+                      <span className="text-slate-600 font-mono"> · {tbl.list.length}</span>
+                    </div>
+                    <span className={`text-[11px] font-black font-mono ${tbl.accent}`}>{formatMoney(tbl.total)}</span>
                   </div>
                   <div className="grid grid-cols-[0.7fr_1.6fr_0.8fr_0.6fr] text-[9px] font-bold text-slate-500 uppercase px-3 py-1.5 border-b border-slate-800/25">
                     <span className="text-center">User</span>
