@@ -47,7 +47,7 @@ import {
   clip,
   profitFooter,
   profitItemName,
-  profitTable,
+  type ProfitReport,
 } from './_shared/profitRanking';
 import {
   buildCombatCandidateList,
@@ -625,21 +625,13 @@ function fmtPct(n: number | null): string {
   return `${n >= 0 ? '+' : ''}${n.toFixed(2)}%`;
 }
 
-function pad(s: string, width: number): string {
-  return s.length >= width ? s.slice(0, width) : s + ' '.repeat(width - s.length);
-}
-
-function padStart(s: string, width: number): string {
-  return s.length >= width ? s.slice(0, width) : ' '.repeat(width - s.length) + s;
-}
-
-function marketTable(rows: MarketRow[]): string {
-  const header =
-    `${pad('Item', 10)}${padStart('Price', 8)}${padStart('Lik', 5)}${padStart('24h', 7)}${padStart('7d', 7)}${padStart('Sprd', 7)}`;
-  const lines = rows.map((r) =>
-    `${pad(r.name, 10)}${padStart(fmtPrice(r.price), 8)}${padStart(`${r.liquidity}%`, 5)}${padStart(fmtPct(r.change24h), 7)}${padStart(fmtPct(r.change7d), 7)}${padStart(r.spreadAbs === null ? '—' : fmtPrice(r.spreadAbs), 7)}`,
-  );
-  return ['```', header, ...lines, '```'].join('\n');
+/** Versi mobile: satu item = 2 baris pendek, tanpa tabel monospace. */
+function marketMobile(rows: MarketRow[]): string {
+  if (rows.length === 0) return '_Data market kosong_';
+  return rows.map((r) => [
+    `**${r.name}** · ${fmtPrice(r.price)} G`,
+    `24h ${fmtPct(r.change24h)} · 7d ${fmtPct(r.change7d)} · Lik ${r.liquidity}%`,
+  ].join('\n')).join('\n');
 }
 
 async function handleMarket(interaction: any, env: Env): Promise<void> {
@@ -700,7 +692,7 @@ async function handleMarket(interaction: any, env: Env): Promise<void> {
       color: 0x38bdf8,
       title: 'Market Overview',
       url: `${COMPANION_BASE}/bursa/item`,
-      description: marketTable(rows),
+      description: clip(marketMobile(rows), 4096),
       footer: { text: `${rows.length} item · Lik = likuiditas % · Sprd = spread ask-bid (G)` },
     };
     try {
@@ -1095,10 +1087,14 @@ function buildOptimizeEmbed(report: OptimizeReport) {
     title: `Optimasi Pabrik · ${report.username}`,
     url: `${COMPANION_BASE}/tools/pabrik`,
     description: [
-      `Company aktif: ${activeCompanies}/${report.companies} · Karyawan aktif: ${activeEmployees}/${report.employees}`,
-      `Profit: ${compactId(report.baselineProfit)} -> ${compactId(report.finalProfit)} G/hari`,
-      `Gain: **+${compactId(gain)} G/hari** · 30h: +${compactId(gain * OPTIMIZE_DAYS)} G (langsung +${compactId(report.immediateGainPerDay)} G)`,
-      `PP: ${compactId(report.baselinePP)} -> ${compactId(report.finalPP)} (${report.finalPP - report.baselinePP >= 0 ? '+' : ''}${compactId(report.finalPP - report.baselinePP)})`,
+      `Company aktif: ${activeCompanies}/${report.companies}`,
+      `Karyawan aktif: ${activeEmployees}/${report.employees}`,
+      `Profit: ${compactId(report.baselineProfit)} → ${compactId(report.finalProfit)} G/hari`,
+      `Gain: **+${compactId(gain)} G/hari**`,
+      `Langsung: +${compactId(report.immediateGainPerDay)} G/hari`,
+      `${OPTIMIZE_DAYS} hari: +${compactId(gain * OPTIMIZE_DAYS)} G`,
+      `PP: ${compactId(report.baselinePP)} → ${compactId(report.finalPP)}`
+      + ` (${report.finalPP - report.baselinePP >= 0 ? '+' : ''}${compactId(report.finalPP - report.baselinePP)})`,
     ].join('\n'),
     fields,
     footer: {
@@ -1171,6 +1167,16 @@ async function handleOptimize(interaction: any, env: Env): Promise<void> {
 
 // ─── Profit ranking ───────────────────────────────────────────────────────────
 
+/** Versi mobile: ranking jadi daftar, bukan tabel monospace lebar. */
+function profitListMobile(report: ProfitReport, showPrice = false): string {
+  if (report.rows.length === 0) return '_Tidak ada item_';
+  return report.rows.map((row, i) => {
+    const mode = row.mode === 'internal' ? 'INT' : 'BUY';
+    const price = showPrice ? ` · ${fmtPriceUnit(row.price)} G` : '';
+    return `${i + 1}. **${row.name}** — ${row.profitPerDay.toFixed(2)} G/hari\n↳ ${mode}${price}`;
+  }).join('\n');
+}
+
 async function handleProfit(interaction: any, env: Env): Promise<void> {
   const appId = env.DISCORD_APPLICATION_ID;
   const token = interaction.token;
@@ -1194,15 +1200,13 @@ async function handleProfit(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    const table = profitTable(report);
     const lines: string[] = [];
     lines.push(`Company: **${report.selectedCompanies}/${report.totalCompanies}**${report.companyLimit > 0 ? ` (limit skill ${report.companyLimit})` : ''}`);
-    lines.push(`Mode: **${report.mode}** · PP ${Math.round(report.ppPerDay)}/hari · upah ${report.wagesPerDay.toFixed(2)} G/hari`);
+    lines.push(`Mode: **${report.mode}** · PP ${Math.round(report.ppPerDay)}/hari`);
+    lines.push(`Upah: ${report.wagesPerDay.toFixed(2)} G/hari`);
     lines.push('');
     lines.push(`Top profit jika ${report.selectedCompanies} company diganti:`);
-    lines.push('```');
-    lines.push(clip(table, 1800));
-    lines.push('```');
+    lines.push(profitListMobile(report));
 
     const best = report.rows[0];
     if (best?.mode === 'internal' && best.internalSplit) {
@@ -1215,16 +1219,18 @@ async function handleProfit(interaction: any, env: Env): Promise<void> {
       lines.push(`Saran pabrik (${report.selectedCompanies} slot):`);
       for (const s of report.suggestions) {
         const status = s.disabled && s.fromName.startsWith('disable ') ? 'Swap' : s.disabled ? 'Enable' : 'Ganti';
-        lines.push(`- ${status}: ${s.fromName} -> ${s.toName} · +${s.deltaPerDay.toFixed(2)} G/hari`);
+        lines.push(`• ${status}: ${s.fromName} → ${s.toName}`);
+        lines.push(`  ↳ +${s.deltaPerDay.toFixed(2)} G/hari`);
       }
     }
 
     lines.push('');
     if (report.switchCount > 0) {
-      lines.push(`Ganti prod: ${report.switchCount} pabrik × 5 concrete = ${report.switchCostConcrete} concrete (~${report.switchCostGold.toFixed(2)} G)`);
+      lines.push(`Ganti prod: ${report.switchCount} pabrik × 5 concrete`);
+      lines.push(`Biaya: ${report.switchCostConcrete} concrete (~${report.switchCostGold.toFixed(2)} G)`);
       lines.push(`Payback: ${report.paybackDays !== null ? `${report.paybackDays.toFixed(2)} hari` : '—'}`);
     } else {
-      lines.push('Ganti prod: tidak ada saran ganti (sudah optimal/limit).');
+      lines.push('Ganti prod: tidak ada saran (sudah optimal/limit).');
     }
 
     const embed = {
@@ -1269,11 +1275,14 @@ async function handleAe(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    const table = profitTable(report, true);
     const embed = {
       color: 0x38bdf8,
-      title: clip(`${report.username} — ${Math.round(report.ppPerDay)} PP/hari`, 256),
-      description: `\`\`\`\n${clip(table, 4080)}\n\`\`\``,
+      title: clip(`AE ${level} · ${report.username}`, 256),
+      description: clip([
+        `PP ${Math.round(report.ppPerDay)}/hari`,
+        '',
+        profitListMobile(report, true),
+      ].join('\n'), 4096),
       footer: { text: clip(profitFooter(report), 2048) },
     };
     await editFollowup(appId, token, { embeds: [embed] });
@@ -1384,16 +1393,19 @@ function combatDateLabel(iso: string | null): string {
     : '—';
 }
 
-function combatSkillLines(data: CombatPageData, build: CombatBuildView): string[] {
-  const lines = build.skillChanges.length === 0
-    ? ['Skill sudah sesuai untuk Soldier.']
-    : build.skillChanges.slice(0, 12).map((change: CombatSkillChange) =>
-      `• ${change.name}: ${change.from} → ${change.to}${change.kind === 'economic' ? ' (ekonomi)' : ''}`);
-  lines.push(
-    `• SP ${data.budget.spent}/${data.budget.total} · sisa ${Math.max(0, data.budget.available)}`
-    + ` · PP ${data.budget.ppSpent}/${data.budget.ppTotal}`,
-  );
-  return lines;
+function combatSkillChangeLines(build: CombatBuildView, kind: 'combat' | 'economic'): string[] {
+  return build.skillChanges
+    .filter((change) => change.kind === kind)
+    .slice(0, 12)
+    .map((change) => `• ${change.name} ${change.from} → ${change.to}`);
+}
+
+function combatPointLines(data: CombatPageData): string[] {
+  return [
+    `• SP ${data.budget.spent}/${data.budget.total}`,
+    `• Sisa ${Math.max(0, data.budget.available)} SP`,
+    `• PP ${data.budget.ppSpent}/${data.budget.ppTotal}`,
+  ];
 }
 
 function combatBarValue(n: number): string {
@@ -1411,13 +1423,35 @@ const COMBAT_PERCENT_STATS = new Set<GearStatKey>([
   'criticalChance', 'criticalDamages', 'precision', 'dodge', 'percentAttack', 'healthRegenPercent',
 ]);
 
+const COMBAT_SHORT_STAT: Record<GearStatKey, string> = {
+  attack: 'Atk',
+  criticalChance: 'Crit',
+  criticalDamages: 'CritDmg',
+  armor: 'Armor',
+  dodge: 'Dodge',
+  precision: 'Prec',
+  percentAttack: 'Atk',
+  healthRegenPercent: 'Heal',
+};
+
+const COMBAT_SHORT_SLOT: Record<GearSlot, string> = {
+  weapon: 'Senjata',
+  helmet: 'Helm',
+  chest: 'Rompi',
+  pants: 'Celana',
+  boots: 'Sepatu',
+  gloves: 'Gloves',
+  ammo: 'Ammo',
+  food: 'Food',
+};
+
 function combatGearStatText(piece: GearPiece): string {
   return Object.entries(piece.stats ?? {})
     .filter(([, value]) => Number(value) !== 0)
     .map(([key, value]) => {
       const stat = key as GearStatKey;
       const pct = COMBAT_PERCENT_STATS.has(stat);
-      const label = STAT_LABELS[stat] ?? stat;
+      const label = COMBAT_SHORT_STAT[stat] ?? stat;
       const sign = pct && (stat === 'percentAttack' || stat === 'healthRegenPercent') ? '+' : '';
       return `${label} ${sign}${value}${pct ? '%' : ''}`;
     })
@@ -1429,34 +1463,42 @@ const COMBAT_GEAR_ORDER: GearSlot[] = [
 ];
 
 function combatGearLines(data: CombatPageData, build: CombatBuildView): string[] {
-  return COMBAT_GEAR_ORDER.map((slot) => {
+  const lines: string[] = [];
+  for (const slot of COMBAT_GEAR_ORDER) {
     const piece = build.gear[slot];
-    const label = SLOT_LABEL[slot] ?? slot;
-    if (!piece) return `• ${label} — kosong`;
+    const label = COMBAT_SHORT_SLOT[slot] ?? slot;
+    if (!piece) {
+      lines.push(`• ${label} · kosong`);
+      continue;
+    }
+    const same = data.currentCodes[slot] === piece.code ? ' · tetap' : '';
     const stats = combatGearStatText(piece);
-    const same = data.currentCodes[slot] === piece.code ? ' (tetap)' : '';
-    return `• ${label} — ${piece.name} (${piece.rarity})${stats ? ` · ${stats}` : ''}${same}`;
-  });
+    lines.push(`• ${label} · ${piece.name}${same}`);
+    if (stats) lines.push(`  ↳ ${stats}`);
+  }
+  return lines;
 }
 
 function combatCostLines(build: CombatBuildView): string[] {
   return [
-    `• Biaya gear ${combatGold(build.buildCost)} G`,
+    `• Gear ${combatGold(build.buildCost)} G`,
     `• Cost/1k ${combatGold(build.money.costPer1k)} G`,
-    `• ammo ${combatGold(build.economy.breakdown.ammo)} G · food ${combatGold(build.economy.breakdown.food)} G`
-    + ` · pill ${combatGold(build.economy.breakdown.pill)} G · wear ${combatGold(build.economy.breakdown.gear)} G`,
+    `• Ammo ${combatGold(build.economy.breakdown.ammo)} G`,
+    `• Food ${combatGold(build.economy.breakdown.food)} G`,
+    `• Pill ${combatGold(build.economy.breakdown.pill)} G`,
+    `• Wear ${combatGold(build.economy.breakdown.gear)} G`,
   ];
 }
 
 function combatDamageLines(data: CombatPageData, build: CombatBuildView): string[] {
   const current = data.currentDamage;
   return [
-    `• burst ${compactId(build.burstDamage)}${combatDelta(build.burstDamage, current.burst)}`
-    + ` · ${combatGold(build.burstHits)} hit · ${compactId(build.perHit)}/hit`,
-    `• session ${compactId(build.sessionDamage)}${combatDelta(build.sessionDamage, current.session)} (8 jam)`
-    + ` · ${combatGold(build.sessionHits)} hit`,
-    `• live bars ${compactId(build.liveDamage)}${combatDelta(build.liveDamage, current.live)}`
-    + ` · HP ${combatBarValue(data.bars.hpNow)}/${combatBarValue(data.bars.hpMax)}`
+    `• burst ${compactId(build.burstDamage)}${combatDelta(build.burstDamage, current.burst)}`,
+    `  ↳ ${combatGold(build.burstHits)} hit · ${compactId(build.perHit)}/hit`,
+    `• session ${compactId(build.sessionDamage)}${combatDelta(build.sessionDamage, current.session)}`,
+    `  ↳ ${combatGold(build.sessionHits)} hit · 8 jam`,
+    `• live ${compactId(build.liveDamage)}${combatDelta(build.liveDamage, current.live)}`,
+    `  ↳ HP ${combatBarValue(data.bars.hpNow)}/${combatBarValue(data.bars.hpMax)}`
     + ` · Hunger ${combatBarValue(data.bars.hungerNow)}/${combatBarValue(data.bars.hungerMax)}`,
   ];
 }
@@ -1464,39 +1506,39 @@ function combatDamageLines(data: CombatPageData, build: CombatBuildView): string
 function buildCombatPageEmbed(data: CombatPageData, index: number): any {
   const build = data.builds[index];
   const total = data.builds.length;
-  const goldTag = build.gold ? ' · GOLD' : '';
   const scope = data.scope ?? 'both';
-  const name = cleanName(data.username, 32);
-  const pageTag = data.selection.mode === 'all'
-    ? ` · #${index + 1}/${total}`
-    : '';
-  const variantTag = build.variant === 'smallest'
-    ? ' · DPD terkecil'
+  const name = cleanName(data.username, 20);
+  const page = data.selection.mode === 'all' ? ` ${index + 1}/${total}` : '';
+  const gold = build.gold ? ' · GOLD' : '';
+  const titleBase = scope === 'gear'
+    ? `GEAR · ${name}`
+    : scope === 'skills'
+      ? `SKILLS · ${name}`
+      : `COMBAT · ${name}`;
+  const title = `${titleBase}${page}${gold}`;
+  const variantLine = build.variant === 'smallest'
+    ? 'Varian: DPD terkecil'
     : build.variant === 'largest'
-      ? ' · DPD terbesar'
+      ? 'Varian: DPD terbesar'
       : build.variant === 'transition'
-        ? ' · transisi +/−'
+        ? 'Varian: transisi +/−'
         : '';
-  const title = scope === 'gear'
-    ? `Rekomendasi gear ${name}${pageTag}${variantTag}${goldTag}`
-    : `Combat Build · ${scope === 'skills' ? 'SKILLS · ' : ''}${name}${pageTag}${variantTag}${goldTag}`;
-  const presetTag = scope === 'gear' && data.preset && data.preset !== 'auto'
-    ? ` · preset ${data.preset}`
-    : '';
-  const header = `Lv ${data.level}${data.prestigeLevel ? ` · Prestige ${data.prestigeLevel}` : ''}`
-    + ` · Rank +${data.militaryRankPercent}% · battle +${combatRate(data.battleBonusPercent)}% · pill ON`;
   const detail = scope === 'skills'
-    ? 'Gear profil dipakai, tidak diubah.'
+    ? 'Gear profil dipakai.'
     : scope === 'gear'
-      ? `Gear optimizer${presetTag} · window 8h`
-      : 'Optimasi skill + gear · window 8h';
+      ? `Gear optimizer${data.preset && data.preset !== 'auto' ? ` · ${data.preset}` : ''}`
+      : 'Skill + gear optimizer';
   const selectionLine = data.selection.mode === 'all'
-    ? `${total} build pilihan dari ${data.totalCandidates} kandidat`
-    : `Satu build terbaik dari ${data.totalCandidates} kandidat`;
+    ? `${total}/${data.totalCandidates} kandidat`
+    : `1/${data.totalCandidates} kandidat`;
 
   const fields: any[] = [];
   if (scope !== 'gear') {
-    fields.push({ name: 'Damage', value: clampField(combatDamageLines(data, build).join('\n')), inline: false });
+    fields.push({
+      name: 'Damage',
+      value: clampField(combatDamageLines(data, build).join('\n')),
+      inline: false,
+    });
   }
   if (scope !== 'skills') {
     fields.push({
@@ -1506,14 +1548,34 @@ function buildCombatPageEmbed(data: CombatPageData, index: number): any {
     });
   }
   if (scope === 'gear') {
-    fields.push({ name: 'Damage', value: clampField(combatDamageLines(data, build).join('\n')), inline: false });
-    fields.push({ name: 'Skill tetap', value: 'Tidak diubah pada mode gear.', inline: false });
-  } else {
     fields.push({
-      name: 'Perubahan skill',
-      value: clampField(combatSkillLines(data, build).join('\n')),
+      name: 'Damage',
+      value: clampField(combatDamageLines(data, build).join('\n')),
       inline: false,
     });
+  } else {
+    const combatLines = combatSkillChangeLines(build, 'combat');
+    const economicLines = combatSkillChangeLines(build, 'economic');
+    fields.push({
+      name: 'Skill combat',
+      value: clampField(combatLines.length ? combatLines.join('\n') : 'Sudah optimal.'),
+      inline: false,
+    });
+    if (economicLines.length) {
+      fields.push({
+        name: 'Skill ekonomi',
+        value: clampField(economicLines.join('\n')),
+        inline: false,
+      });
+    }
+    fields.push({
+      name: 'Poin',
+      value: clampField(combatPointLines(data).join('\n')),
+      inline: false,
+    });
+  }
+  if (scope === 'gear') {
+    fields.push({ name: 'Skill', value: 'Tidak diubah.', inline: false });
   }
   fields.push({ name: 'Cost', value: clampField(combatCostLines(build).join('\n')), inline: false });
 
@@ -1522,13 +1584,15 @@ function buildCombatPageEmbed(data: CombatPageData, index: number): any {
     title,
     url: `${COMPANION_BASE}/tools/optimizer`,
     description: [
-      header,
+      `Lv ${data.level} · P${data.prestigeLevel} · Rank +${data.militaryRankPercent}%`,
+      `battle +${combatRate(data.battleBonusPercent)}% · pill ON · 8h`,
       detail,
+      ...(variantLine ? [variantLine] : []),
       selectionLine,
       ...(data.warnings.length ? [`Catatan: ${data.warnings.join(' · ')}`] : []),
     ].join('\n'),
     fields,
-    footer: { text: 'Soldier · engine /tools/optimizer · harga live' },
+    footer: { text: 'Soldier · harga live' },
   };
 }
 
@@ -1682,8 +1746,10 @@ function buildRunEmbed(report: RunDamageReport) {
     color: 0x20a15c,
     title: `Damage ${report.username}`,
     description: [
-      `**live** ${runCompact(report.liveDamage)}`,
-      `**8h** ${runCompact(report.eightHourDamage)}`,
+      `**live** ${runCompact(report.liveDamage)} · ${runCompact(report.liveHits)} hit`,
+      `**8 jam** ${runCompact(report.eightHourDamage)} · ${runCompact(report.eightHourHits)} hit`,
+      `**Per hit** ${runCompact(report.burst)}`,
+      `Battle +${report.battleBonusPercent.toFixed(2)}% · pill ON`,
     ].join('\n'),
     fields: [
       {
@@ -1696,7 +1762,7 @@ function buildRunEmbed(report: RunDamageReport) {
       },
       {
         name: 'Gear',
-        value: `\`\`\`\n${report.gearLines.join('\n')}\n\`\`\``,
+        value: report.gearMobile.join('\n'),
         inline: false,
       },
     ],
@@ -2079,42 +2145,18 @@ function fmtQtyK(v: number): string {
   return fmtCompact(v);
 }
 
-function sideAttribution(side: SideStats): string {
-  const rows: [string, string, string][] = [
-    ['▸ Personal', `${side.personalUsers} orang`, fmtQtyK(side.personalQty)],
-    ['▸ MU', `${side.muCount} MU`, fmtQtyK(side.muQty)],
-    ['▸ Country', `${side.countryCount} negara`, fmtQtyK(side.countryQty)],
-  ];
-  return [
-    '```',
-    ...rows.map(([label, count, qty]) => `${pad(label, 13)}${pad(count, 12)}${padStart(qty, 9)}`),
-    '```',
-  ].join('\n');
-}
-
 function formatDepthTable(side: SideStats, isBid: boolean): string {
   const levels = side.levels.slice(0, 10);
   if (levels.length === 0) return 'Tidak ada order.';
 
-  const fmtP = (p: number) => p.toFixed(3);
-
-  if (isBid) {
-    const header = `${padStart('DEPTH', 8)} ${padStart('SIZE', 8)} ${padStart('PRICE', 7)} ${padStart('ORD', 4)} ${padStart('TOTAL', 9)}`;
-    const lines = levels.map((l) => {
-      const cells = [fmtQtyK(l.depth), fmtQtyK(l.qty), fmtP(l.price), String(l.orders), fmtQtyK(l.price * l.qty)];
-      const widths = [8, 8, 7, 4, 9];
-      return cells.map((c, i) => padStart(c, widths[i])).join(' ');
-    });
-    return ['```', header, ...lines, '```'].join('\n');
-  }
-
-  const header = `${padStart('TOTAL', 9)} ${padStart('ORD', 4)} ${padStart('PRICE', 7)} ${padStart('SIZE', 8)} ${padStart('DEPTH', 8)}`;
-  const lines = levels.map((l) => {
-    const cells = [fmtQtyK(l.price * l.qty), String(l.orders), fmtP(l.price), fmtQtyK(l.qty), fmtQtyK(l.depth)];
-    const widths = [9, 4, 7, 8, 8];
-    return cells.map((c, i) => padStart(c, widths[i])).join(' ');
-  });
-  return ['```', header, ...lines, '```'].join('\n');
+  return levels.map((l) => {
+    const total = fmtQtyK(l.price * l.qty);
+    const head = `• ${l.price.toFixed(3)} G · ${fmtQtyK(l.qty)} qty · ${l.orders} ord`;
+    const tail = isBid
+      ? `↳ depth ${fmtQtyK(l.depth)} · total ${total} G`
+      : `↳ total ${total} G · depth ${fmtQtyK(l.depth)}`;
+    return `${head}\n  ${tail}`;
+  }).join('\n');
 }
 
 async function handleItem(interaction: any, env: Env): Promise<void> {
@@ -2422,11 +2464,11 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
           name: 'Strategi',
           value: [
             '`/optimize <user>` — optimasi pabrik & rencana mutasi karyawan.',
-            '`/ae level:6` — ranking 20 item dari engine AE level 1-7 (tanpa user, tanpa upah).',
-            '`/combat user:... rate:0` — build Soldier dari /tools/optimizer (skill + gear). rate 0 = auto + semua kandidat + Prev/Next; rate >0 = satu build netCost terbaik.',
-            '`/skills user:...` — optimasi skill saja, gear profil dikunci. Butuh reset skill tersedia.',
-            '`/gear user:... preset:auto` — optimasi gear saja, plan + ekonomi tetap. Preset: auto/current/rare/epic/legendary/mythic.',
-            '`/run username:... bonus:... food:...` — damage live dan total 8 jam dari skill + gear. Contoh: `/run username:zxz bonus:74.21 food:cookedFish`.',
+            '`/ae level:6` — ranking 20 item dari engine AE level 1–7.',
+            '`/combat user…` — optimasi skill + gear.',
+            '`/skills user…` — optimasi skill saja, gear tetap.',
+            '`/gear user…` — rekomendasi gear saja, skill tetap.',
+            '`/run user bonus food` — damage live + total 8 jam.',
           ].join('\n'),
           inline: false,
         },
@@ -2435,7 +2477,6 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
           value: [
             'Item bisa ditulis pakai kode atau nama. Autocomplete tersedia.',
             'Contoh: `/turnover ammo`, `/market steel`, `/activity 7d`.',
-            
           ].join('\n'),
           inline: false,
         },
@@ -2593,7 +2634,8 @@ async function sendTxResult(
     .sort((a, b) => a.profit - b.profit)[0] || null;
 
   const inventoryLine = (i: InventoryItem): string =>
-    `• ${itemName(i.itemCode)} · ${fmtGold(i.qty)} qty × ${fmtGold(i.avgCost)} G · ${fmtGold(i.totalCost)} G`;
+    `• ${itemName(i.itemCode)} — ${fmtGold(i.totalCost)} G\n`
+    + `  ↳ ${fmtGold(i.qty)} qty × ${fmtGold(i.avgCost)} G`;
 
   const inventoryValue = ledger.inventoryItems.length === 0
     ? 'Tidak ada sisa stok\nTotal: 0 G'
@@ -3337,9 +3379,12 @@ function buildPurchaseEmbed(
     : '30 hari terakhir';
 
   const rows = groups.slice(offset, offset + MAX_SEARCH_ROWS);
-  const lines = rows.map((group) => {
-    const count = group.count > 1 ? ` (${group.count}x)` : '';
-    return `• ${fmtPriceUnit(group.price)} G · ${fmtShortWIB(group.lastAt)} · ${nl(group.qty)} qty = ${money(group.money)}${count}`;
+  const lines = rows.flatMap((group) => {
+    const count = group.count > 1 ? ` · ${group.count}x` : '';
+    return [
+      `• ${fmtPriceUnit(group.price)} G · ${fmtShortWIB(group.lastAt)}${count}`,
+      `  ↳ ${nl(group.qty)} qty · ${money(group.money)}`,
+    ];
   });
   const remaining = groups.length - offset - rows.length;
   if (remaining > 0) lines.push(`_…${remaining} grup harga lain_`);

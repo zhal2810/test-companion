@@ -861,8 +861,11 @@ export async function buildCombatCandidateList(
   builds.sort((a, b) => b.stats.dPD - a.stats.dPD);
   const totalCandidates = builds.length;
 
-  const mode: CombatSelection['mode'] = rateAuto ? 'all' : 'single';
-  if (rateAuto && builds.length > 0) {
+  // Mode auto 3-variant hanya untuk /combat. /skills dan /gear harus kasih
+  // satu rekomendasi damage tertinggi, bukan varian "DPD terkecil".
+  const autoVariants = rateAuto && effectiveScope === 'both';
+  const mode: CombatSelection['mode'] = autoVariants ? 'all' : 'single';
+  if (autoVariants && builds.length > 0) {
     const smallest = builds[builds.length - 1];
     const largest = builds[0];
     const transition = pickTransition(builds);
@@ -877,8 +880,10 @@ export async function buildCombatCandidateList(
       picked.push({ ...build, variant });
     }
     builds = picked;
-  } else if (!rateAuto && rate > 0 && builds.length > 0) {
-    builds = [pickByNetCost(builds)];
+  } else if (builds.length > 0) {
+    builds = !rateAuto && rate > 0 && effectiveScope === 'both'
+      ? [pickByNetCost(builds)]
+      : [builds[0]];
   }
 
   const usage = planUsage(ctx, input.imported.combat);
@@ -984,8 +989,10 @@ export interface RunDamageReport {
   hpMax: number;
   hungerNow: number;
   hungerMax: number;
-  /** Nama gear + stat, tanpa harga. */
+  /** Nama gear + stat, tanpa harga (tampilan monospace/card). */
   gearLines: string[];
+  /** Versi mobile: satu slot = 2 baris pendek. */
+  gearMobile: string[];
 }
 
 function runGearLines(gear: UnitGear): string[] {
@@ -1002,6 +1009,25 @@ function runGearLines(gear: UnitGear): string[] {
       })
       .join(' · ');
     return `${label.padEnd(14)}${piece.name}${stats ? ` · ${stats}` : ''}`;
+  });
+}
+
+function runGearMobile(gear: UnitGear): string[] {
+  return RUN_GEAR_ORDER.flatMap((slot) => {
+    const label = SLOT_LABEL[slot] ?? slot;
+    const piece = gear[slot];
+    if (!piece) return [`• ${label} · kosong`];
+    const stats = Object.entries(piece.stats ?? {})
+      .filter(([, value]) => Number(value) !== 0)
+      .map(([key, value]) => {
+        const stat = key as GearStatKey;
+        const percent = stat === 'percentAttack' || stat === 'healthRegenPercent';
+        return `${RUN_STAT_LABEL[stat] ?? stat} ${percent ? '+' : ''}${value}${percent ? '%' : ''}`;
+      })
+      .join(' · ');
+    const lines = [`• ${label} · ${piece.name}`];
+    if (stats) lines.push(`  ↳ ${stats}`);
+    return lines;
   });
 }
 
@@ -1052,5 +1078,6 @@ export async function buildRunDamageReport(
     hungerNow,
     hungerMax,
     gearLines: runGearLines(gear),
+    gearMobile: runGearMobile(gear),
   };
 }
