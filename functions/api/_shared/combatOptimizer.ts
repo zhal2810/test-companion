@@ -504,6 +504,14 @@ function fallbackBuild(ctx: OptimizerContext, current: SkillPlan): GeneratedBuil
 
 export type GearPreset = 'auto' | 'current' | 'rare' | 'epic' | 'legendary' | 'mythic';
 
+/** Mode yang mustahil dijalankan sekarang (mis. /skills saat reset terkunci). */
+export class CombatBlockedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CombatBlockedError';
+  }
+}
+
 const PRESET_TIERS: Record<string, number> = {
   rare: 2, epic: 3, legendary: 4, mythic: 5,
 };
@@ -749,6 +757,16 @@ export async function buildCombatCandidateList(
 
   const input = await loadInput(base, userId);
   if (!input) return null;
+
+  // /skills tidak mungkin jalan saat reset skill masih terkunci.
+  if (scope === 'skills' && input.skillReset.locked) {
+    const until = input.skillReset.availableAt
+      ? ` s/d ${new Date(input.skillReset.availableAt).toISOString().slice(0, 16).replace('T', ' ')} UTC`
+      : '';
+    throw new CombatBlockedError(
+      `Skill reset masih terkunci${until}. Pakai /gear untuk optimasi gear, atau /combat setelah reset.`,
+    );
+  }
 
   // Kalau skill reset masih terkunci, `both` turun jadi gear-only.
   const effectiveScope: OptimizeScope = scope === 'both' && input.skillReset.locked ? 'gear' : scope;

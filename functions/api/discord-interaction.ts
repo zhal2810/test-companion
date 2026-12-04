@@ -52,6 +52,7 @@ import {
 import {
   buildCombatCandidateList,
   buildRunDamageReport,
+  CombatBlockedError,
   type CombatBuildView,
   type CombatMoney,
   type CombatPageData,
@@ -1616,6 +1617,10 @@ async function handleCombatCommand(
 
     await editCombatPage(appId, token, data, 0, rateX1000);
   } catch (e: any) {
+    if (e instanceof CombatBlockedError) {
+      await editFollowup(appId, token, { content: e.message });
+      return;
+    }
     console.log(`[DISCORD] handleCombat error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: 'Gagal menghitung build combat.' });
   }
@@ -2386,7 +2391,9 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
           value: [
             '`/optimize <user>` — optimasi pabrik & rencana mutasi karyawan.',
             '`/ae level:6` — ranking 20 item dari engine AE level 1-7 (tanpa user, tanpa upah).',
-            '`/combat user:... rate:0` — build Soldier dari /tools/optimizer. rate 0 = auto + semua kandidat + Prev/Next; rate >0 = satu build netCost terbaik.',
+            '`/combat user:... rate:0` — build Soldier dari /tools/optimizer (skill + gear). rate 0 = auto + semua kandidat + Prev/Next; rate >0 = satu build netCost terbaik.',
+            '`/skills user:...` — optimasi skill saja, gear profil dikunci. Butuh reset skill tersedia.',
+            '`/gear user:... preset:auto` — optimasi gear saja, plan + ekonomi tetap. Preset: auto/current/rare/epic/legendary/mythic.',
             '`/run username:... bonus:... food:...` — damage live dan total 8 jam dari skill + gear. Contoh: `/run username:zxz bonus:74.21 food:cookedFish`.',
           ].join('\n'),
           inline: false,
@@ -2704,6 +2711,10 @@ async function handleComponent(interaction: any, env: Env): Promise<void> {
       const index = Math.max(0, Math.min(data.builds.length - 1, Math.round(requestedIndex)));
       await editCombatPage(appId, token, data, index, rateX1000);
     } catch (e: any) {
+      if (e instanceof CombatBlockedError) {
+        await editFollowup(appId, token, { content: e.message });
+        return;
+      }
       console.log(`[DISCORD] handleComponent combat error: ${e?.message || e}`);
       await editFollowup(appId, token, { content: 'Gagal memuat halaman build combat.' });
     }
