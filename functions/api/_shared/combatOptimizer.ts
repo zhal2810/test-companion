@@ -91,6 +91,17 @@ export interface CombatBuildView {
   money: CombatMoney;
   skillChanges: CombatSkillChange[];
   gold: boolean;
+  /** Total damage kalau HP + hunger penuh (satu bar, tanpa regen window). */
+  burstDamage: number;
+  burstHits: number;
+  /** Total damage dari bar live saat profil di-import. */
+  liveDamage: number;
+  liveHits: number;
+  /** Total damage window aktif (8 jam pill ON). */
+  sessionDamage: number;
+  sessionHits: number;
+  /** Damage rata-rata per pukulan. */
+  perHit: number;
 }
 
 export interface CombatIncome {
@@ -131,6 +142,22 @@ export interface CombatPageData {
   scope?: OptimizeScope;
   /** Preset tier gear untuk mode gear. */
   preset?: GearPreset;
+  /** Battle bonus (%) yang dipakai di perhitungan. */
+  battleBonusPercent: number;
+  /** Bar live profil saat import. */
+  bars: { hpNow: number; hpMax: number; hungerNow: number; hungerMax: number };
+  /** Gear yang dipakai profil sekarang (kode per slot) untuk tanda "(tetap)". */
+  currentCodes: Partial<Record<GearSlot, string>>;
+  /** Damage profil sekarang, pembanding delta di kartu. */
+  currentDamage: {
+    burst: number;
+    burstHits: number;
+    live: number;
+    liveHits: number;
+    session: number;
+    sessionHits: number;
+    perHit: number;
+  };
 }
 
 interface CombatInput {
@@ -156,11 +183,43 @@ interface CombatInput {
   healthMax: number;
   hungerNow: number;
   hungerMax: number;
+  /** Battle bonus (%) dari option command. */
+  battleBonusPercent: number;
   warnings: string[];
 }
 
 const SKILL_RESET_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 const CACHE_TTL_MS = 5 * 60 * 1000;
+const DEFAULT_BATTLE_BONUS = 75;
+
+/** Total damage untuk satu set bar penuh / bar live / window 8 jam. */
+function damageWindows(
+  stats: CombatStats,
+  gear: UnitGear,
+  bars: { hpNow: number; hpMax: number; hungerNow: number; hungerMax: number },
+) {
+  const perHit = Math.max(1e-6, stats.eDPHBurst);
+  const expected = Math.max(1e-6, stats.expectedHealthPerHit);
+  const foodHealPct = gear.food?.healPercent ?? 0;
+  const healPerHunger = (foodHealPct / 100) * stats.maxHealth;
+  const oneBarHealth = stats.maxHealth + (gear.food ? stats.maxHunger * healPerHunger : 0);
+  const burstHits = oneBarHealth / expected;
+  const hpMax = bars.hpMax > 0 ? bars.hpMax : stats.maxHealth;
+  const hungerMax = bars.hungerMax > 0 ? bars.hungerMax : stats.maxHunger;
+  const hpNow = Math.min(hpMax, Math.max(0, bars.hpNow));
+  const hungerNow = Math.min(hungerMax, Math.max(0, bars.hungerNow));
+  const liveHealth = hpNow + (gear.food ? hungerNow * healPerHunger : 0);
+  const liveHits = liveHealth / expected;
+  return {
+    perHit,
+    burst: burstHits * perHit,
+    burstHits,
+    live: liveHits * perHit,
+    liveHits,
+    session: stats.dPD,
+    sessionHits: stats.hitsPerDay,
+  };
+}
 const EQUIPMENT_TTL_MS = 24 * 60 * 60 * 1000;
 const GEAR_SLOTS: GearSlot[] = [
   'weapon', 'helmet', 'chest', 'pants', 'boots', 'gloves', 'ammo', 'food',
@@ -420,6 +479,7 @@ function contextFor(input: CombatInput, rate: number): OptimizerContext {
     prestigeLevel: input.prestigeLevel,
     bountyPer1000: rate,
     pillPrice: input.prices.cocain || DEFAULT_SETTINGS.pillPrice,
+    battleBonusPercent: input.battleBonusPercent,
     strategicBonus: input.strategicBonus,
   };
   const assumptions = {
@@ -458,11 +518,13 @@ function toBuildView(
   ctx: OptimizerContext,
   current: SkillPlan,
   currentEconomic: Record<EconomicSkillKey, number> | null,
+  bars: { hpNow: number; hpMax: number; hungerNow: number; hungerMax: number },
 ): CombatBuildView {
   const buildCtx: OptimizerContext = { ...ctx, economicPlan: build.economic };
   const settings = settingsForPlan(buildCtx, build.plan);
   const stats = computeCombatStats(effectiveLevels(build.plan), build.gear, settings);
   const economy = economyFor(buildCtx, build.plan, build.gear, stats, 'combat');
+  const windows = damageWindows(stats, build.gear, bars);
   return {
     key: build.key,
     hours: settings.hoursPerDay,
@@ -474,6 +536,13 @@ function toBuildView(
     money: moneyView(economy),
     skillChanges: skillChanges(current, build.plan, currentEconomic, build.economic.level),
     gold: Boolean(build.gold),
+    burstDamage: windows.burst,
+    burstHits: windows.burstHits,
+    liveDamage: windows.live,
+    liveHits: windows.liveHits,
+    sessionDamage: windows.session,
+    sessionHits: windows.sessionHits,
+    perHit: windows.perHit,
   };
 }
 
@@ -545,7 +614,12 @@ function scopeGearOptions(
   return next;
 }
 
-function generatedKey(input: CombatInput, scope: OptimizeScope, preset: GearPreset): string {
+function generatedKey(
+  input: CombatInput,
+  scope: OptimizeScope,
+  preset: GearPreset,
+  battleBonusPercent: number,
+): string {
   const gearKey = Object.entries(input.currentGear)
     .map(([slot, piece]) => `${slot}:${piece?.code ?? ''}`)
     .sort()
@@ -556,6 +630,7 @@ function generatedKey(input: CombatInput, scope: OptimizeScope, preset: GearPres
     input.prestigeLevel,
     scope,
     preset,
+    battleBonusPercent,
     gearKey,
     JSON.stringify(input.imported.combat),
     GEAR_PRICE_CODES.map((code) => `${code}:${Math.round((input.prices[code] || 0) * 100)}`).join(','),
@@ -569,7 +644,7 @@ async function getGenerated(
   scope: OptimizeScope = 'both',
   preset: GearPreset = 'auto',
 ): Promise<{ builds: GeneratedBuild[]; warning: string | null }> {
-  const key = generatedKey(input, scope, preset);
+  const key = generatedKey(input, scope, preset, input.battleBonusPercent);
   const hit = generatedCache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return { builds: hit.builds, warning: null };
 
@@ -697,6 +772,7 @@ async function loadInput(
     healthMax: barMax(profile?.skills?.health),
     hungerNow: barValue(profile?.skills?.hunger),
     hungerMax: barMax(profile?.skills?.hunger),
+    battleBonusPercent: DEFAULT_BATTLE_BONUS,
     warnings,
   };
   inputCache.set(userId, { at: Date.now(), data });
@@ -750,34 +826,38 @@ export async function buildCombatCandidateList(
   rateAuto = false,
   scope: OptimizeScope = 'both',
   preset: GearPreset = 'auto',
+  battleBonusPercent = DEFAULT_BATTLE_BONUS,
 ): Promise<CombatPageData | null> {
-  const key = `${userId}:${rateAuto ? 'auto' : Math.round(rate * 1000)}:${scope}:${preset}`;
+  const bonus = Math.min(BATTLE_BONUS_CAP, Math.max(0, battleBonusPercent));
+  const key = `${userId}:${rateAuto ? 'auto' : Math.round(rate * 1000)}:${scope}:${preset}:${bonus}`;
   const hit = pageCache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.data;
 
-  const input = await loadInput(base, userId);
-  if (!input) return null;
+  const loaded = await loadInput(base, userId);
+  if (!loaded) return null;
+  const input: CombatInput = { ...loaded, battleBonusPercent: bonus };
 
-  // /skills tidak mungkin jalan saat reset skill masih terkunci.
-  if (scope === 'skills' && input.skillReset.locked) {
-    const until = input.skillReset.availableAt
-      ? ` s/d ${new Date(input.skillReset.availableAt).toISOString().slice(0, 16).replace('T', ' ')} UTC`
-      : '';
-    throw new CombatBlockedError(
-      `Skill reset masih terkunci${until}. Pakai /gear untuk optimasi gear, atau /combat setelah reset.`,
-    );
-  }
-
-  // Kalau skill reset masih terkunci, `both` turun jadi gear-only.
-  const effectiveScope: OptimizeScope = scope === 'both' && input.skillReset.locked ? 'gear' : scope;
+  const effectiveScope: OptimizeScope = scope;
   const effectiveRate = rateAuto || rate <= 0 ? input.autoRate : rate;
   const ctx = contextFor(input, effectiveRate);
   const generated = await getGenerated(base, input, ctx, effectiveScope, preset);
   const warnings = [...input.warnings];
   if (generated.warning) warnings.push(generated.warning);
 
+  const bars = {
+    hpNow: input.healthNow,
+    hpMax: input.healthMax,
+    hungerNow: input.hungerNow,
+    hungerMax: input.hungerMax,
+  };
   let builds = generated.builds
-    .map((build) => toBuildView(build, ctx, input.imported.combat, input.imported.economic.level));
+    .map((build) => toBuildView(
+      build,
+      ctx,
+      input.imported.combat,
+      input.imported.economic.level,
+      bars,
+    ));
   builds.sort((a, b) => b.stats.dPD - a.stats.dPD);
   const totalCandidates = builds.length;
 
@@ -815,6 +895,12 @@ export async function buildCombatCandidateList(
     currentStats,
     'combat',
   );
+  const currentDamage = damageWindows(currentStats, input.currentGear, bars);
+  const currentCodes: Partial<Record<GearSlot, string>> = {};
+  for (const slot of GEAR_SLOTS) {
+    const piece = input.currentGear[slot];
+    if (piece) currentCodes[slot] = piece.code;
+  }
 
   const data: CombatPageData = {
     username: input.username,
@@ -852,6 +938,10 @@ export async function buildCombatCandidateList(
     warnings,
     scope: effectiveScope,
     preset,
+    battleBonusPercent: bonus,
+    bars,
+    currentCodes,
+    currentDamage,
   };
   pageCache.set(key, { at: Date.now(), data });
   return data;

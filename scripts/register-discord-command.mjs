@@ -165,6 +165,14 @@ const commands = [
         min_value: 0,
         max_value: 2,
       },
+      {
+        type: 10, // NUMBER
+        name: 'bonus',
+        description: 'Battle bonus dalam persen (0–95). Default: 75',
+        required: false,
+        min_value: 0,
+        max_value: 95,
+      },
     ],
   },
   {
@@ -185,6 +193,14 @@ const commands = [
         min_value: 0,
         max_value: 2,
       },
+      {
+        type: 10, // NUMBER
+        name: 'bonus',
+        description: 'Battle bonus dalam persen (0–95). Default: 75',
+        required: false,
+        min_value: 0,
+        max_value: 95,
+      },
     ],
   },
   {
@@ -204,6 +220,14 @@ const commands = [
         required: false,
         min_value: 0,
         max_value: 2,
+      },
+      {
+        type: 10, // NUMBER
+        name: 'bonus',
+        description: 'Battle bonus dalam persen (0–95). Default: 75',
+        required: false,
+        min_value: 0,
+        max_value: 95,
       },
       {
         type: 3, // STRING

@@ -69,7 +69,7 @@ import {
 } from './_shared/purchaseSearch';
 import { REMOVED_ITEM_CODES } from './_shared/candles';
 
-import { getMilitaryRankByLevel, getNextMilitaryRank } from '../../src/data/combatConfig';
+import { getMilitaryRankByLevel, getNextMilitaryRank, SLOT_LABEL, STAT_LABELS, type GearSlot, type GearStatKey, type GearPiece } from '../../src/data/combatConfig';
 import { renderProfileCard } from './_shared/profileCard';
 import { renderDiscordCard, type DiscordCardData } from './_shared/discordCards/render';
 import { renderTurnoverCard } from './_shared/discordCards/turnoverCard';
@@ -1385,24 +1385,79 @@ function combatDateLabel(iso: string | null): string {
 }
 
 function combatSkillLines(data: CombatPageData, build: CombatBuildView): string[] {
-  if (data.skillReset.locked) {
-    return [
-      `Terkunci s/d **${combatDateLabel(data.skillReset.availableAt)}** (sisa ${data.skillReset.daysLeft.toFixed(1)} hari)`,
-      `Reset terakhir: ${combatDateLabel(data.skillReset.lastAt)}`,
-      'Memakai skill profil. Tanpa rekomendasi skill.',
-    ];
-  }
-  if (build.skillChanges.length === 0) return ['Skill sudah sesuai untuk Soldier.'];
-  return build.skillChanges.slice(0, 12).map((change: CombatSkillChange) =>
-    `• ${change.name}: ${change.from} → ${change.to}${change.kind === 'economic' ? ' (ekonomi)' : ''}`);
+  const lines = build.skillChanges.length === 0
+    ? ['Skill sudah sesuai untuk Soldier.']
+    : build.skillChanges.slice(0, 12).map((change: CombatSkillChange) =>
+      `• ${change.name}: ${change.from} → ${change.to}${change.kind === 'economic' ? ' (ekonomi)' : ''}`);
+  lines.push(
+    `• SP ${data.budget.spent}/${data.budget.total} · sisa ${Math.max(0, data.budget.available)}`
+    + ` · PP ${data.budget.ppSpent}/${data.budget.ppTotal}`,
+  );
+  return lines;
 }
 
-function combatMoneyLines(money: CombatMoney): string[] {
+function combatBarValue(n: number): string {
+  const v = Number(n) || 0;
+  return Number.isInteger(v) ? String(v) : v.toFixed(1).replace('.', ',');
+}
+
+function combatDelta(value: number, base: number): string {
+  const diff = value - base;
+  if (!Number.isFinite(diff) || Math.abs(diff) < 0.5) return '';
+  return ` (${diff >= 0 ? '+' : '−'}${compactId(Math.abs(diff))})`;
+}
+
+const COMBAT_PERCENT_STATS = new Set<GearStatKey>([
+  'criticalChance', 'criticalDamages', 'precision', 'dodge', 'percentAttack', 'healthRegenPercent',
+]);
+
+function combatGearStatText(piece: GearPiece): string {
+  return Object.entries(piece.stats ?? {})
+    .filter(([, value]) => Number(value) !== 0)
+    .map(([key, value]) => {
+      const stat = key as GearStatKey;
+      const pct = COMBAT_PERCENT_STATS.has(stat);
+      const label = STAT_LABELS[stat] ?? stat;
+      const sign = pct && (stat === 'percentAttack' || stat === 'healthRegenPercent') ? '+' : '';
+      return `${label} ${sign}${value}${pct ? '%' : ''}`;
+    })
+    .join(' · ');
+}
+
+const COMBAT_GEAR_ORDER: GearSlot[] = [
+  'weapon', 'helmet', 'chest', 'pants', 'boots', 'gloves', 'ammo', 'food',
+];
+
+function combatGearLines(data: CombatPageData, build: CombatBuildView): string[] {
+  return COMBAT_GEAR_ORDER.map((slot) => {
+    const piece = build.gear[slot];
+    const label = SLOT_LABEL[slot] ?? slot;
+    if (!piece) return `• ${label} — kosong`;
+    const stats = combatGearStatText(piece);
+    const same = data.currentCodes[slot] === piece.code ? ' (tetap)' : '';
+    return `• ${label} — ${piece.name} (${piece.rarity})${stats ? ` · ${stats}` : ''}${same}`;
+  });
+}
+
+function combatCostLines(build: CombatBuildView): string[] {
   return [
-    `• Cost ${combatGold(money.totalCost)} G · Revenue ${combatGold(money.totalRevenue)} G`,
-    `• NET ${money.net >= 0 ? '+' : '−'}${combatGold(Math.abs(money.net))} G · ROI ${money.roi >= 0 ? '+' : '−'}${Math.abs(money.roi).toFixed(2)}%`,
-    `• net/1k ${money.netPer1k >= 0 ? '+' : '−'}${combatGold(Math.abs(money.netPer1k))} G · cost/1k ${combatGold(money.costPer1k)} G`,
-    `• netCost ${money.netCostPer1k >= 0 ? '+' : '−'}${combatGold(Math.abs(money.netCostPer1k))}/1k`,
+    `• Biaya gear ${combatGold(build.buildCost)} G`,
+    `• Cost/1k ${combatGold(build.money.costPer1k)} G`,
+    `• ammo ${combatGold(build.economy.breakdown.ammo)} G · food ${combatGold(build.economy.breakdown.food)} G`
+    + ` · pill ${combatGold(build.economy.breakdown.pill)} G · wear ${combatGold(build.economy.breakdown.gear)} G`,
+  ];
+}
+
+function combatDamageLines(data: CombatPageData, build: CombatBuildView): string[] {
+  const current = data.currentDamage;
+  return [
+    `• burst ${compactId(build.burstDamage)}${combatDelta(build.burstDamage, current.burst)}`
+    + ` · ${combatGold(build.burstHits)} hit · ${compactId(build.perHit)}/hit`,
+    `• session ${compactId(build.sessionDamage)}${combatDelta(build.sessionDamage, current.session)} (8 jam)`
+    + ` · ${combatGold(build.sessionHits)} hit`,
+    `• live bars ${compactId(build.liveDamage)}${combatDelta(build.liveDamage, current.live)}`
+    + ` · HP ${combatBarValue(data.bars.hpNow)}/${combatBarValue(data.bars.hpMax)}`
+    + ` · Hunger ${combatBarValue(data.bars.hungerNow)}/${combatBarValue(data.bars.hungerMax)}`,
   ];
 }
 
@@ -1410,12 +1465,11 @@ function buildCombatPageEmbed(data: CombatPageData, index: number): any {
   const build = data.builds[index];
   const total = data.builds.length;
   const goldTag = build.gold ? ' · GOLD' : '';
-  const reset = data.skillReset.locked
-    ? `terkunci s/d ${combatDateLabel(data.skillReset.availableAt)}`
-    : 'unlocked';
+  const scope = data.scope ?? 'both';
+  const name = cleanName(data.username, 32);
   const pageTag = data.selection.mode === 'all'
-    ? `#${index + 1}/${total}`
-    : `RATE · ${data.totalCandidates} kandidat`;
+    ? ` · #${index + 1}/${total}`
+    : '';
   const variantTag = build.variant === 'smallest'
     ? ' · DPD terkecil'
     : build.variant === 'largest'
@@ -1423,89 +1477,57 @@ function buildCombatPageEmbed(data: CombatPageData, index: number): any {
       : build.variant === 'transition'
         ? ' · transisi +/−'
         : '';
-  const rateLabel = data.rateAuto
-    ? `Rate auto ${combatRate(data.rate)}/1k`
-    : `Rate ${combatRate(data.rate)}/1k`;
-  const scopeTag = data.scope === 'skills'
-    ? ' · SKILLS'
-    : data.scope === 'gear'
-      ? ` · GEAR${data.preset && data.preset !== 'auto' ? ` ${data.preset}` : ''}`
-      : '';
+  const title = scope === 'gear'
+    ? `Rekomendasi gear ${name}${pageTag}${variantTag}${goldTag}`
+    : `Combat Build · ${scope === 'skills' ? 'SKILLS · ' : ''}${name}${pageTag}${variantTag}${goldTag}`;
+  const presetTag = scope === 'gear' && data.preset && data.preset !== 'auto'
+    ? ` · preset ${data.preset}`
+    : '';
+  const header = `Lv ${data.level}${data.prestigeLevel ? ` · Prestige ${data.prestigeLevel}` : ''}`
+    + ` · Rank +${data.militaryRankPercent}% · battle +${combatRate(data.battleBonusPercent)}% · pill ON`;
+  const detail = scope === 'skills'
+    ? 'Gear profil dipakai, tidak diubah.'
+    : scope === 'gear'
+      ? `Gear optimizer${presetTag} · window 8h`
+      : 'Optimasi skill + gear · window 8h';
+  const selectionLine = data.selection.mode === 'all'
+    ? `${total} build pilihan dari ${data.totalCandidates} kandidat`
+    : `Satu build terbaik dari ${data.totalCandidates} kandidat`;
+
+  const fields: any[] = [];
+  if (scope !== 'gear') {
+    fields.push({ name: 'Damage', value: clampField(combatDamageLines(data, build).join('\n')), inline: false });
+  }
+  if (scope !== 'skills') {
+    fields.push({
+      name: scope === 'gear' ? 'Gear rekomendasi' : 'Gear',
+      value: clampField(combatGearLines(data, build).join('\n')),
+      inline: false,
+    });
+  }
+  if (scope === 'gear') {
+    fields.push({ name: 'Damage', value: clampField(combatDamageLines(data, build).join('\n')), inline: false });
+    fields.push({ name: 'Skill tetap', value: 'Tidak diubah pada mode gear.', inline: false });
+  } else {
+    fields.push({
+      name: 'Perubahan skill',
+      value: clampField(combatSkillLines(data, build).join('\n')),
+      inline: false,
+    });
+  }
+  fields.push({ name: 'Cost', value: clampField(combatCostLines(build).join('\n')), inline: false });
 
   return {
     color: 0xa78bfa,
-    title: `Combat Build${scopeTag} · ${pageTag}${variantTag} · ${cleanName(data.username, 32)}${goldTag}`,
+    title,
     url: `${COMPANION_BASE}/tools/optimizer`,
     description: [
-      `Lv ${data.level}${data.prestigeLevel ? ` · Prestige ${data.prestigeLevel}` : ''} · Rank +${data.militaryRankPercent}% · ${rateLabel}`,
-      `Goal **Soldier** · window ${build.hours}h · bar penuh · pill ON · battle +75%`,
-      data.selection.mode === 'all'
-        ? `3 build pilihan dari ${data.totalCandidates} kandidat · DPD terkecil · DPD terbesar · transisi netCost +/−`
-        : `Satu build terbaik · netCost negatif terbesar dari ${data.totalCandidates} kandidat`,
-      `Reset skill: ${reset}`,
+      header,
+      detail,
+      selectionLine,
       ...(data.warnings.length ? [`Catatan: ${data.warnings.join(' · ')}`] : []),
     ].join('\n'),
-    fields: [
-      {
-        name: 'Damage',
-        value: clampField([
-          `• DPD ${compactId(build.stats.dPD)} · DPH ${compactId(build.stats.eDPHBurst)} · ${combatGold(build.economy.hits)} hit`,
-          `• Precision ${combatPct(build.stats.precision)} · Crit ${combatPct(build.stats.critChance)} · Crit dmg ${combatPct(build.stats.critDamage)}`,
-          `• Armor ${Math.round(build.stats.armorTotal)} · Dodge ${combatPct(build.stats.dodgeRate * 100)} · HP ${Math.round(build.stats.maxHealth)}`,
-        ].join('\n')),
-        inline: false,
-      },
-      {
-        name: 'Gear',
-        value: clampField([
-          ...build.gearLines.map((line) => `• ${line}`),
-          `Biaya gear: ${combatGold(build.buildCost)} G`,
-        ].join('\n')),
-        inline: false,
-      },
-      {
-        name: 'Economy',
-        value: clampField(combatMoneyLines(build.money).join('\n')),
-        inline: false,
-      },
-      {
-        name: 'Cost breakdown',
-        value: clampField([
-          `• ammo ${combatGold(build.economy.breakdown.ammo)} G · food ${combatGold(build.economy.breakdown.food)} G`,
-          `• pill ${combatGold(build.economy.breakdown.pill)} G · wear ${combatGold(build.economy.breakdown.gear)} G`,
-        ].join('\n')),
-        inline: false,
-      },
-      {
-        name: 'Income breakdown',
-        value: clampField([
-          `• case ${combatGold(build.economy.breakdown.cases)} G · red case ${combatGold(build.economy.breakdown.redCases)} G · scrap ${combatGold(build.economy.breakdown.scrap)} G`,
-          `• battle loot ${combatGold(build.economy.breakdown.battleLoot)} G · rate bounty ${combatGold(build.economy.breakdown.rate)} G`,
-          `• company ${combatGold(build.economy.breakdown.companies)} G · manager work ${combatGold(build.economy.breakdown.managerWork)} G · self-work ${combatGold(build.economy.breakdown.selfWork)} G`,
-        ].join('\n')),
-        inline: false,
-      },
-      {
-        name: 'Poin',
-        value: clampField([
-          `• SP ${data.budget.spent}/${data.budget.total} terpakai · sisa ${data.budget.available}`,
-          `• PP ${data.budget.ppSpent}/${data.budget.ppTotal} · locked non-combat ${data.budget.locked}`,
-          `• Mode: ${data.skillReset.locked ? 'profil' : 'respec'}`,
-        ].join('\n')),
-        inline: false,
-      },
-      {
-        name: data.scope === 'gear'
-          ? 'Skill tetap'
-          : (data.skillReset.locked ? 'Skill terkunci' : 'Saran skill'),
-        value: clampField(
-          data.scope === 'gear'
-            ? 'Tidak diubah pada mode gear.'
-            : combatSkillLines(data, build).join('\n'),
-        ),
-        inline: false,
-      },
-    ],
+    fields,
     footer: { text: 'Soldier · engine /tools/optimizer · harga live' },
   };
 }
@@ -1517,9 +1539,10 @@ function combatPageComponents(
   total: number,
   scope: string,
   preset: string,
+  battleBonusPercent: number,
 ): any[] {
   const customId = (nextIndex: number) =>
-    `cob_${userId}_${rateX1000}_${nextIndex}_${scope}_${preset}`;
+    `cob_${userId}_${rateX1000}_${nextIndex}_${scope}_${preset}_${battleBonusPercent}`;
   return [{
     type: 1,
     components: [
@@ -1562,6 +1585,7 @@ async function editCombatPage(
         data.builds.length,
         data.scope ?? 'both',
         data.preset ?? 'auto',
+        data.battleBonusPercent,
       )
       : [],
   });
@@ -1592,6 +1616,12 @@ async function handleCombatCommand(
     const preset = (['auto', 'current', 'rare', 'epic', 'legendary', 'mythic'].includes(rawPreset)
       ? rawPreset
       : 'auto') as 'auto' | 'current' | 'rare' | 'epic' | 'legendary' | 'mythic';
+    const bonusRaw = getNumberOption(interaction, 'bonus');
+    const bonus = bonusRaw === null ? 75 : bonusRaw;
+    if (!Number.isFinite(bonus) || bonus < 0 || bonus > 95) {
+      await editFollowup(appId, token, { content: 'Battle bonus harus angka 0–95.' });
+      return;
+    }
     const userId = await resolveUserId(raw);
     if (!userId) {
       await editFollowup(appId, token, { content: `User \`${raw.trim()}\` tidak ditemukan.` });
@@ -1602,10 +1632,12 @@ async function handleCombatCommand(
     const rateX1000 = Math.round(rate * COMBAT_RATE_SCALE);
     const rateAuto = rate <= 0;
     await editFollowup(appId, token, {
-      content: `Menghitung build ${scopeLabel} **${raw.trim()}** (${rateAuto ? 'rate auto' : `rate ${rate}`})…`,
+      content: `Menghitung build ${scopeLabel} **${raw.trim()}** (${rateAuto ? 'rate auto' : `rate ${rate}`}, battle +${bonus}%)…`,
     });
 
-    const data = await buildCombatCandidateList(COMPANION_BASE, userId, rate, rateAuto, scope, preset);
+    const data = await buildCombatCandidateList(
+      COMPANION_BASE, userId, rate, rateAuto, scope, preset, bonus,
+    );
     if (!data) {
       await editFollowup(appId, token, { content: 'Profil combat tidak ditemukan.' });
       return;
@@ -2698,11 +2730,13 @@ async function handleComponent(interaction: any, env: Env): Promise<void> {
     const preset = (['auto', 'current', 'rare', 'epic', 'legendary', 'mythic'].includes(rawPreset)
       ? rawPreset
       : 'auto') as 'auto' | 'current' | 'rare' | 'epic' | 'legendary' | 'mythic';
+    const parsedBonus = Number(parts[6]);
+    const bonus = Number.isFinite(parsedBonus) ? Math.min(95, Math.max(0, parsedBonus)) : 75;
     try {
       const userId = parts[1].toLowerCase();
       const rate = rateX1000 / COMBAT_RATE_SCALE;
       const data = await buildCombatCandidateList(
-        COMPANION_BASE, userId, rate, rateX1000 === 0, scope, preset,
+        COMPANION_BASE, userId, rate, rateX1000 === 0, scope, preset, bonus,
       );
       if (!data || data.builds.length === 0 || data.selection.mode !== 'all') {
         await editFollowup(appId, token, { content: 'Data build combat sudah tidak tersedia.' });

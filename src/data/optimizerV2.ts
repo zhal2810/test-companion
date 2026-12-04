@@ -136,6 +136,8 @@ export interface OptimizerContext {
   costFactors?: CostFactors;
   /** Override rate battle loot per 1k, untuk membandingkan kartu referensi. */
   battleLootRate?: number;
+  /** Gear beku: dipakai apa adanya, tanpa lewat genome tier/offset. */
+  fixedGear?: UnitGear;
   /** Kap beam optimizePlan; dipakai smoke perbandingan 300 vs 3000. */
   beamCap?: number;
   /** Target damage/hari untuk Soldier. 0 / null = maksimum. */
@@ -919,6 +921,7 @@ function bestConsumableIndex(
 }
 
 function setGearFor(ctx: OptimizerContext, g: Genome): UnitGear {
+  if (ctx.fixedGear) return { ...ctx.fixedGear };
   const gear: UnitGear = {};
   for (const slot of ARMOR_SLOTS) {
     const code = GEAR_SETS[slotTier(g.setTier, g.offsets, slot)]?.[slot];
@@ -1081,6 +1084,7 @@ function repairGenome(
   });
   // Gear minimal rare. Tiap slot armor clamp ke tier yang benar-benar ada;
   // kalau tidak ada, error eksplisit (tidak ada fallback diam-diam).
+  if (!ctx.fixedGear) {
   const validBases = validBaseTiers(ctx);
   if (!validBases.length) {
     throw new Error('Tidak ada base tier yang cocok untuk semua slot gear yang dikunci.');
@@ -1117,6 +1121,7 @@ function repairGenome(
       ? bestConsumableIndex(ctx, FOOD_CODES, indices, 'healthRegenPercent')
       : 0;
   }
+  }
 
   for (let guard = 0; guard < 200; guard++) {
     const parts = genomeToParts(ctx, g);
@@ -1139,9 +1144,17 @@ function repairGenome(
 function evaluateGenome(ctx: OptimizerContext, g: Genome): Evaluated | null {
   const { plan, economic, gear } = genomeToParts(ctx, g);
   // Tanpa fallback, gear bolong harus ditolak — kalau tidak, build tanpa helm
-  // jadi lebih murah dan malah menang.
-  if (REQUIRED_SLOTS.some((slot) => !gear[slot])) return null;
-  if (gear.weapon?.code !== 'knife' && !gear.ammo) return null;
+  // jadi lebih murah dan malah menang. Gear beku boleh tanpa food/ammo karena
+  // itu kondisi profil apa adanya.
+  const required = ctx.fixedGear
+    ? REQUIRED_SLOTS.filter((slot) => slot !== 'food' && slot !== 'ammo')
+    : REQUIRED_SLOTS;
+  if (required.some((slot) => !gear[slot])) return null;
+  if (ctx.fixedGear) {
+    if (!gear.weapon) return null;
+  } else if (gear.weapon?.code !== 'knife' && !gear.ammo) {
+    return null;
+  }
   const localCtx: OptimizerContext = { ...ctx, economicPlan: economic };
   const stats = computeCombatStats(effectiveLevels(plan), gear, settingsForPlan(localCtx, plan));
   const eco = economyFor(localCtx, plan, gear, stats, 'combat');
@@ -1285,6 +1298,11 @@ export async function generateOptimizedBuildsDetailed(
   const scope: OptimizeScope = typeof scopeOrSkills === 'boolean'
     ? (scopeOrSkills ? 'both' : 'gear')
     : scopeOrSkills;
+  // Mode skills: gear beku dipakai apa adanya (bisa gun/knife/tier rendah).
+  // `fixedGear` dibaca setGearFor/repairGenome, jadi ctx harus benar-benar diganti.
+  if (scope === 'skills' && Object.keys(currentGear).length) {
+    ctx = { ...ctx, fixedGear: { ...currentGear } };
+  }
   const sourceEconomic = ctx.economicPlan ?? emptyEconomicPlan();
   const popSize = Math.max(4, Math.round(ctx.popSize ?? POP_SIZE));
   const generations = Math.max(1, Math.round(ctx.generations ?? GENERATIONS));
@@ -1300,11 +1318,13 @@ export async function generateOptimizedBuildsDetailed(
   };
   const blank = genomeFromPlans(ctx, sourcePlan, sourceEconomic, currentGear);
   const validBases = validBaseTiers(ctx);
-  if (!validBases.length) {
+  if (!validBases.length && !ctx.fixedGear) {
     throw new Error('Tidak ada base tier yang cocok untuk semua slot gear yang dikunci.');
   }
-  const nearestBase = (tier: number) => validBases.reduce((best, value) =>
-    Math.abs(value - tier) < Math.abs(best - tier) ? value : best, validBases[0]);
+  // Gear beku tidak butuh tier valid; genome tetap dibuat supaya search skill jalan.
+  const baseCandidates = validBases.length ? validBases : [...SET_TIERS];
+  const nearestBase = (tier: number) => baseCandidates.reduce((best, value) =>
+    Math.abs(value - tier) < Math.abs(best - tier) ? value : best, baseCandidates[0]);
   const ammoIndices = availableAmmoIndices(ctx);
   const foodIndices = availableFoodIndices(ctx);
   const bestAmmo = bestConsumableIndex(ctx, AMMO_CODES, ammoIndices, 'percentAttack');
@@ -1318,7 +1338,7 @@ export async function generateOptimizedBuildsDetailed(
     return repairGenome(ctx, g, sourcePlan, sourceEconomic);
   };
   const randomSeed = (): Genome => {
-    const g = genomeAtTier(validBases[Math.floor(rand() * validBases.length)]);
+    const g = genomeAtTier(baseCandidates[Math.floor(rand() * baseCandidates.length)]);
     g.ammo = ammoIndices[Math.floor(rand() * ammoIndices.length)] ?? bestAmmo;
     g.food = foodIndices[Math.floor(rand() * foodIndices.length)] ?? bestFood;
     return repairGenome(ctx, g, sourcePlan, sourceEconomic);
@@ -1327,7 +1347,7 @@ export async function generateOptimizedBuildsDetailed(
   const baseGenome = genomeAtTier(baseTier);
 
   let population: Genome[] = [baseGenome];
-  for (const tier of validBases) {
+  for (const tier of baseCandidates) {
     if (tier !== baseTier) population.push(genomeAtTier(tier));
   }
   while (population.length < popSize) population.push(mutate(randomSeed(), ctx, rand));
