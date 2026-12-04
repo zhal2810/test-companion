@@ -30,6 +30,7 @@ import {
   economyFor,
   effectiveLevels,
   emptyCompanySlot,
+  GEAR_SET_CODES,
   generateOptimizedBuildsDetailed,
   importPlansDetailed,
   optimizeCombinedPlan,
@@ -37,6 +38,7 @@ import {
   settingsForPlan,
   type GeneratedBuild,
   type ImportedPlans,
+  type OptimizeScope,
   type OptimizerContext,
   type SkillPlan,
   type EconomyView,
@@ -125,6 +127,10 @@ export interface CombatPageData {
   currentEconomy: EconomyView;
   builds: CombatBuildView[];
   warnings: string[];
+  /** Cakupan optimasi yang dipakai saat generate. */
+  scope?: OptimizeScope;
+  /** Preset tier gear untuk mode gear. */
+  preset?: GearPreset;
 }
 
 interface CombatInput {
@@ -496,7 +502,42 @@ function fallbackBuild(ctx: OptimizerContext, current: SkillPlan): GeneratedBuil
   }
 }
 
-function generatedKey(input: CombatInput): string {
+export type GearPreset = 'auto' | 'current' | 'rare' | 'epic' | 'legendary' | 'mythic';
+
+const PRESET_TIERS: Record<string, number> = {
+  rare: 2, epic: 3, legendary: 4, mythic: 5,
+};
+
+/**
+ * Batasi `gearOptions` sesuai mode/preset sebelum generator jalan.
+ * `skills` mengunci gear ke gear profil; `current` sama untuk preset.
+ */
+function scopeGearOptions(
+  ctx: OptimizerContext,
+  input: CombatInput,
+  scope: OptimizeScope,
+  preset: GearPreset,
+): Record<GearSlot, GearPiece[]> {
+  if (scope !== 'skills' && preset === 'auto') return ctx.gearOptions;
+  const next: Record<GearSlot, GearPiece[]> = { ...ctx.gearOptions };
+  if (scope === 'skills' || preset === 'current') {
+    for (const slot of GEAR_SLOTS) {
+      const piece = input.currentGear[slot];
+      if (piece) next[slot] = [piece];
+    }
+    return next;
+  }
+  const tier = PRESET_TIERS[preset];
+  if (!tier) return next;
+  const codes = GEAR_SET_CODES[tier] ?? {};
+  for (const slot of GEAR_SLOTS) {
+    const code = codes[slot];
+    if (code) next[slot] = (ctx.gearOptions[slot] ?? []).filter((p) => p.code === code);
+  }
+  return next;
+}
+
+function generatedKey(input: CombatInput, scope: OptimizeScope, preset: GearPreset): string {
   const gearKey = Object.entries(input.currentGear)
     .map(([slot, piece]) => `${slot}:${piece?.code ?? ''}`)
     .sort()
@@ -505,6 +546,8 @@ function generatedKey(input: CombatInput): string {
     input.userId,
     input.level,
     input.prestigeLevel,
+    scope,
+    preset,
     gearKey,
     JSON.stringify(input.imported.combat),
     GEAR_PRICE_CODES.map((code) => `${code}:${Math.round((input.prices[code] || 0) * 100)}`).join(','),
@@ -515,20 +558,26 @@ async function getGenerated(
   base: string,
   input: CombatInput,
   ctx: OptimizerContext,
+  scope: OptimizeScope = 'both',
+  preset: GearPreset = 'auto',
 ): Promise<{ builds: GeneratedBuild[]; warning: string | null }> {
-  const key = generatedKey(input);
+  const key = generatedKey(input, scope, preset);
   const hit = generatedCache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return { builds: hit.builds, warning: null };
 
   let builds: GeneratedBuild[] = [];
   let warning: string | null = null;
+  const scopedCtx: OptimizerContext = {
+    ...ctx,
+    gearOptions: scopeGearOptions(ctx, input, scope, preset),
+  };
   try {
     const result = await generateOptimizedBuildsDetailed(
-      ctx,
+      scopedCtx,
       input.imported.combat,
       0,
       input.currentGear,
-      !input.skillReset.locked,
+      scope,
       true,
     );
     builds = result.builds ?? [];
@@ -691,17 +740,21 @@ export async function buildCombatCandidateList(
   userId: string,
   rate: number,
   rateAuto = false,
+  scope: OptimizeScope = 'both',
+  preset: GearPreset = 'auto',
 ): Promise<CombatPageData | null> {
-  const key = `${userId}:${rateAuto ? 'auto' : Math.round(rate * 1000)}`;
+  const key = `${userId}:${rateAuto ? 'auto' : Math.round(rate * 1000)}:${scope}:${preset}`;
   const hit = pageCache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.data;
 
   const input = await loadInput(base, userId);
   if (!input) return null;
 
+  // Kalau skill reset masih terkunci, `both` turun jadi gear-only.
+  const effectiveScope: OptimizeScope = scope === 'both' && input.skillReset.locked ? 'gear' : scope;
   const effectiveRate = rateAuto || rate <= 0 ? input.autoRate : rate;
   const ctx = contextFor(input, effectiveRate);
-  const generated = await getGenerated(base, input, ctx);
+  const generated = await getGenerated(base, input, ctx, effectiveScope, preset);
   const warnings = [...input.warnings];
   if (generated.warning) warnings.push(generated.warning);
 
@@ -779,6 +832,8 @@ export async function buildCombatCandidateList(
     currentEconomy,
     builds,
     warnings,
+    scope: effectiveScope,
+    preset,
   };
   pageCache.set(key, { at: Date.now(), data });
   return data;

@@ -1425,10 +1425,15 @@ function buildCombatPageEmbed(data: CombatPageData, index: number): any {
   const rateLabel = data.rateAuto
     ? `Rate auto ${combatRate(data.rate)}/1k`
     : `Rate ${combatRate(data.rate)}/1k`;
+  const scopeTag = data.scope === 'skills'
+    ? ' · SKILLS'
+    : data.scope === 'gear'
+      ? ` · GEAR${data.preset && data.preset !== 'auto' ? ` ${data.preset}` : ''}`
+      : '';
 
   return {
     color: 0xa78bfa,
-    title: `Combat Build · ${pageTag}${variantTag} · ${cleanName(data.username, 32)}${goldTag}`,
+    title: `Combat Build${scopeTag} · ${pageTag}${variantTag} · ${cleanName(data.username, 32)}${goldTag}`,
     url: `${COMPANION_BASE}/tools/optimizer`,
     description: [
       `Lv ${data.level}${data.prestigeLevel ? ` · Prestige ${data.prestigeLevel}` : ''} · Rank +${data.militaryRankPercent}% · ${rateLabel}`,
@@ -1489,8 +1494,14 @@ function buildCombatPageEmbed(data: CombatPageData, index: number): any {
         inline: false,
       },
       {
-        name: data.skillReset.locked ? 'Skill terkunci' : 'Saran skill',
-        value: clampField(combatSkillLines(data, build).join('\n')),
+        name: data.scope === 'gear'
+          ? 'Skill tetap'
+          : (data.skillReset.locked ? 'Skill terkunci' : 'Saran skill'),
+        value: clampField(
+          data.scope === 'gear'
+            ? 'Tidak diubah pada mode gear.'
+            : combatSkillLines(data, build).join('\n'),
+        ),
         inline: false,
       },
     ],
@@ -1503,9 +1514,11 @@ function combatPageComponents(
   rateX1000: number,
   index: number,
   total: number,
+  scope: string,
+  preset: string,
 ): any[] {
   const customId = (nextIndex: number) =>
-    `cob_${userId}_${rateX1000}_${nextIndex}`;
+    `cob_${userId}_${rateX1000}_${nextIndex}_${scope}_${preset}`;
   return [{
     type: 1,
     components: [
@@ -1541,12 +1554,23 @@ async function editCombatPage(
     content: pageLine,
     embeds: [buildCombatPageEmbed(data, index)],
     components: data.selection.mode === 'all'
-      ? combatPageComponents(data.userId, rateX1000, index, data.builds.length)
+      ? combatPageComponents(
+        data.userId,
+        rateX1000,
+        index,
+        data.builds.length,
+        data.scope ?? 'both',
+        data.preset ?? 'auto',
+      )
       : [],
   });
 }
 
-async function handleCombat(interaction: any, env: Env): Promise<void> {
+async function handleCombatCommand(
+  interaction: any,
+  env: Env,
+  scope: 'both' | 'skills' | 'gear',
+): Promise<void> {
   const appId = env.DISCORD_APPLICATION_ID;
   const token = interaction.token;
 
@@ -1563,19 +1587,24 @@ async function handleCombat(interaction: any, env: Env): Promise<void> {
       });
       return;
     }
+    const rawPreset = String(getOption(interaction, 'preset') || 'auto').toLowerCase();
+    const preset = (['auto', 'current', 'rare', 'epic', 'legendary', 'mythic'].includes(rawPreset)
+      ? rawPreset
+      : 'auto') as 'auto' | 'current' | 'rare' | 'epic' | 'legendary' | 'mythic';
     const userId = await resolveUserId(raw);
     if (!userId) {
       await editFollowup(appId, token, { content: `User \`${raw.trim()}\` tidak ditemukan.` });
       return;
     }
 
+    const scopeLabel = scope === 'skills' ? 'skill' : scope === 'gear' ? 'gear' : 'skill + gear';
     const rateX1000 = Math.round(rate * COMBAT_RATE_SCALE);
     const rateAuto = rate <= 0;
     await editFollowup(appId, token, {
-      content: `Menghitung build Soldier **${raw.trim()}** (${rateAuto ? 'rate auto' : `rate ${rate}`})…`,
+      content: `Menghitung build ${scopeLabel} **${raw.trim()}** (${rateAuto ? 'rate auto' : `rate ${rate}`})…`,
     });
 
-    const data = await buildCombatCandidateList(COMPANION_BASE, userId, rate, rateAuto);
+    const data = await buildCombatCandidateList(COMPANION_BASE, userId, rate, rateAuto, scope, preset);
     if (!data) {
       await editFollowup(appId, token, { content: 'Profil combat tidak ditemukan.' });
       return;
@@ -2653,14 +2682,21 @@ async function handleComponent(interaction: any, env: Env): Promise<void> {
     await handleOptimizeAll(appId, token, parts[2]);
     return;
   }
-  if (parts[0] === 'cob' && parts.length === 4 && /^[a-f0-9]{24}$/i.test(parts[1])) {
+  if (parts[0] === 'cob' && parts.length >= 4 && /^[a-f0-9]{24}$/i.test(parts[1])) {
     const rateX1000 = Number(parts[2]);
     const requestedIndex = Number(parts[3]);
     if (!Number.isFinite(rateX1000) || !Number.isFinite(requestedIndex)) return;
+    const scope = (['both', 'skills', 'gear'].includes(parts[4]) ? parts[4] : 'both') as 'both' | 'skills' | 'gear';
+    const rawPreset = parts[5] || 'auto';
+    const preset = (['auto', 'current', 'rare', 'epic', 'legendary', 'mythic'].includes(rawPreset)
+      ? rawPreset
+      : 'auto') as 'auto' | 'current' | 'rare' | 'epic' | 'legendary' | 'mythic';
     try {
       const userId = parts[1].toLowerCase();
       const rate = rateX1000 / COMBAT_RATE_SCALE;
-      const data = await buildCombatCandidateList(COMPANION_BASE, userId, rate, rateX1000 === 0);
+      const data = await buildCombatCandidateList(
+        COMPANION_BASE, userId, rate, rateX1000 === 0, scope, preset,
+      );
       if (!data || data.builds.length === 0 || data.selection.mode !== 'all') {
         await editFollowup(appId, token, { content: 'Data build combat sudah tidak tersedia.' });
         return;
@@ -3556,7 +3592,15 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
     }
     if (interaction.data?.name === 'combat') {
-      context.waitUntil(handleCombat(interaction, env));
+      context.waitUntil(handleCombatCommand(interaction, env, 'both'));
+      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+    }
+    if (interaction.data?.name === 'skills') {
+      context.waitUntil(handleCombatCommand(interaction, env, 'skills'));
+      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+    }
+    if (interaction.data?.name === 'gear') {
+      context.waitUntil(handleCombatCommand(interaction, env, 'gear'));
       return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
     }
     if (interaction.data?.name === 'run') {

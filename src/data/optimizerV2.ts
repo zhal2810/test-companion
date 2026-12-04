@@ -76,6 +76,14 @@ export const DEFAULT_COST_FACTORS: CostFactors = {
 export type SkillPinKey = CombatSkillKey | EconomicSkillKey;
 export type SkillPins = Partial<Record<SkillPinKey, boolean>>;
 
+/**
+ * Cakupan optimasi saat generate build.
+ * - `both`: skill + gear (perilaku lama).
+ * - `skills`: gear dikunci dari `currentGear`, hanya skill/prestige/ekonomi yang dicari.
+ * - `gear`: plan + ekonomi tetap, hanya gear/tier/ammo/food yang dicari.
+ */
+export type OptimizeScope = 'both' | 'skills' | 'gear';
+
 /** Battle loot /1k damage: ~0,082 round + 0,034 drop battle. Kontrak tidak termasuk — satu-satunya sumber kontrak ada di `ratePer1k`. */
 export const BATTLE_LOOT_PER_1K: Record<BattleLootMode, number> = {
   off: 0,
@@ -136,6 +144,10 @@ export interface OptimizerContext {
   targetCases?: number | null;
   /** Progress NSGA-II (0..1). */
   onProgress?: (fraction: number) => void;
+  /** Ukuran populasi NSGA-II. Default 40. */
+  popSize?: number;
+  /** Jumlah generasi NSGA-II. Default 16. */
+  generations?: number;
   goal: OptimizeGoal;
 }
 
@@ -1203,6 +1215,27 @@ function cloneGenome(g: Genome): Genome {
   };
 }
 
+/**
+ * Kunci gen yang tidak termasuk cakupan optimasi ke nilai awal (`blank`).
+ * `skills`: gear beku. `gear`: skill + ekonomi beku. `both`: tanpa perubahan.
+ */
+function applyScope(g: Genome, scope: OptimizeScope, blank: Genome): Genome {
+  if (scope === 'both') return g;
+  const out = cloneGenome(g);
+  if (scope === 'skills') {
+    out.setTier = blank.setTier;
+    out.offsets = [...blank.offsets];
+    out.ammo = blank.ammo;
+    out.food = blank.food;
+  } else {
+    out.cb = [...blank.cb];
+    out.cp = [...blank.cp];
+    out.eb = [...blank.eb];
+    out.ep = [...blank.ep];
+  }
+  return out;
+}
+
 function crossover(a: Genome, b: Genome, rand: () => number): Genome {
   const child = cloneGenome(a);
   const pick = (left: number[], right: number[]) => left.map((v, i) => (rand() < 0.5 ? v : right[i]));
@@ -1245,10 +1278,16 @@ export async function generateOptimizedBuildsDetailed(
   sourcePlan: SkillPlan,
   _budget = 0,
   currentGear: UnitGear = {},
-  optimizeSkills = true,
+  scopeOrSkills: OptimizeScope | boolean = 'both',
   allCandidates = false,
 ): Promise<OptimizedBuildResult> {
+  // Kompatibilitas: `optimizeSkills=false` lama setara mode `gear`.
+  const scope: OptimizeScope = typeof scopeOrSkills === 'boolean'
+    ? (scopeOrSkills ? 'both' : 'gear')
+    : scopeOrSkills;
   const sourceEconomic = ctx.economicPlan ?? emptyEconomicPlan();
+  const popSize = Math.max(4, Math.round(ctx.popSize ?? POP_SIZE));
+  const generations = Math.max(1, Math.round(ctx.generations ?? GENERATIONS));
   const rand = makeRandom(
     (ctx.level * 7919 + ctx.prestigePoints * 104729 + COMBAT_SKILLS.reduce(
       (sum, d) => sum + (sourcePlan.base[d.key] ?? 0) * 31, 0)) >>> 0,
@@ -1291,19 +1330,18 @@ export async function generateOptimizedBuildsDetailed(
   for (const tier of validBases) {
     if (tier !== baseTier) population.push(genomeAtTier(tier));
   }
-  if (optimizeSkills) {
-    while (population.length < POP_SIZE) population.push(mutate(randomSeed(), ctx, rand));
-  }
-  population = population.slice(0, POP_SIZE).map((g) => repairGenome(ctx, g, sourcePlan, sourceEconomic));
+  while (population.length < popSize) population.push(mutate(randomSeed(), ctx, rand));
+  population = population.slice(0, popSize)
+    .map((g) => repairGenome(ctx, applyScope(g, scope, blank), sourcePlan, sourceEconomic));
 
   const archive = new Map<string, Evaluated>();
   let evaluated: Evaluated[] = [];
-  for (let gen = 0; gen < GENERATIONS; gen++) {
+  for (let gen = 0; gen < generations; gen++) {
     const current = population.map(evalCached).filter((item): item is Evaluated => item !== null);
     for (const item of current) archive.set(item.key, item);
     evaluated = [...archive.values()];
-    if (!optimizeSkills || !current.length) {
-      ctx.onProgress?.((gen + 1) / GENERATIONS);
+    if (!current.length) {
+      ctx.onProgress?.((gen + 1) / generations);
       await new Promise<void>((resolve) => setTimeout(resolve, 16));
       continue;
     }
@@ -1319,9 +1357,9 @@ export async function generateOptimizedBuildsDetailed(
       return (a.crowd ?? 0) >= (b.crowd ?? 0) ? a : b;
     };
     const offspring: Genome[] = [];
-    while (offspring.length < POP_SIZE) {
+    while (offspring.length < popSize) {
       const child = mutate(crossover(tournament().genome, tournament().genome, rand), ctx, rand);
-      offspring.push(repairGenome(ctx, child, sourcePlan, sourceEconomic));
+      offspring.push(repairGenome(ctx, applyScope(child, scope, blank), sourcePlan, sourceEconomic));
     }
     // Survivor tetap seleksi Pareto + crowding di P ∪ Q; archive hanya pool akhir.
     const combined = new Map<string, Evaluated>();
@@ -1332,10 +1370,12 @@ export async function generateOptimizedBuildsDetailed(
     const sortedAll = [...combined.values()];
     paretoSort(sortedAll).forEach(assignCrowding);
     sortedAll.sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99) || (b.crowd ?? 0) - (a.crowd ?? 0));
-    population = sortedAll.slice(0, POP_SIZE).map((item) => cloneGenome(item.genome));
-    while (population.length < POP_SIZE) population.push(mutate(randomSeed(), ctx, rand));
+    population = sortedAll.slice(0, popSize).map((item) => cloneGenome(item.genome));
+    while (population.length < popSize) {
+      population.push(repairGenome(ctx, applyScope(mutate(randomSeed(), ctx, rand), scope, blank), sourcePlan, sourceEconomic));
+    }
     evaluated = [...archive.values()];
-    ctx.onProgress?.((gen + 1) / GENERATIONS);
+    ctx.onProgress?.((gen + 1) / generations);
     // Beri browser satu frame supaya progress bar sempat ter-render.
     await new Promise<void>((resolve) => setTimeout(resolve, 16));
   }
@@ -1389,7 +1429,10 @@ export async function generateOptimizedBuildsDetailed(
 
   // Pass deterministik: gear tier tertinggi + ammo/food terbaik + damage maksimum.
   let goldItem: Evaluated | null = null;
-  if (optimizeSkills) {
+  if (scope === 'skills') {
+    // Gear beku: gold = damage tertinggi dari archive, jangan ganti gear.
+    goldItem = [...evaluated].sort((a, b) => b.stats.dPD - a.stats.dPD)[0] ?? null;
+  } else if (scope === 'both') {
     const goldGenome = genomeAtTier(5);
     const bestGear = setGearFor(ctx, goldGenome);
     const goldCtx: OptimizerContext = { ...ctx, goal: 'dpd', economicPlan: emptyEconomicPlan() };

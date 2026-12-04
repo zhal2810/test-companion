@@ -168,6 +168,60 @@ const commands = [
     ],
   },
   {
+    name: 'skills',
+    description: 'Optimasi skill saja · gear profil dikunci',
+    options: [
+      {
+        type: 3, // STRING
+        name: 'user',
+        description: 'Username, ID user, atau link app.warera.io/user/...',
+        required: true,
+      },
+      {
+        type: 10, // NUMBER
+        name: 'rate',
+        description: 'Bounty G per 1k. 0 = auto + semua kandidat (default); >0 = satu build netCost terbaik',
+        required: false,
+        min_value: 0,
+        max_value: 2,
+      },
+    ],
+  },
+  {
+    name: 'gear',
+    description: 'Optimasi gear saja · plan + ekonomi tetap',
+    options: [
+      {
+        type: 3, // STRING
+        name: 'user',
+        description: 'Username, ID user, atau link app.warera.io/user/...',
+        required: true,
+      },
+      {
+        type: 10, // NUMBER
+        name: 'rate',
+        description: 'Bounty G per 1k. 0 = auto + semua kandidat (default); >0 = satu build netCost terbaik',
+        required: false,
+        min_value: 0,
+        max_value: 2,
+      },
+      {
+        type: 3, // STRING
+        name: 'preset',
+        description: 'Batasi tier gear. Default: auto (dicari bebas)',
+        required: false,
+        choices: [
+          { name: 'Auto', value: 'auto' },
+          { name: 'Current', value: 'current' },
+          { name: 'Rare', value: 'rare' },
+          { name: 'Epic', value: 'epic' },
+          { name: 'Legendary', value: 'legendary' },
+          { name: 'Mythic', value: 'mythic' },
+        ],
+      },
+    ],
+  },
+  {
     name: 'tx',
     description: 'Ringkasan FIFO trading 1–30 hari (default 1, max = 30), mulai Personal',
     options: [

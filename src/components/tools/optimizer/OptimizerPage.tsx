@@ -22,7 +22,7 @@ import {
 } from '../../../data/optimizerV2';
 import type {
   BattleLootMode, CompanySlot, CostFactors, EconomicSkillPlan, GeneratedBuild,
-  IncomeAssumptions, OptimizeGoal, OptimizerContext, SkillPins, SkillPlan,
+  IncomeAssumptions, OptimizeGoal, OptimizeScope, OptimizerContext, SkillPins, SkillPlan,
 } from '../../../data/optimizerV2';
 import { analyzeGearRolls } from '../../../data/gearRollAnalysis';
 import { formatPrice } from '../../../utils/priceHelper';
@@ -221,7 +221,7 @@ export default function OptimizerPage({ userId, token }: { userId?: string; toke
   const [lockedGear, setLockedGear] = useState<UnitGear>({});
   const [currentGear, setCurrentGear] = useState<UnitGear>({});
   const [buildPlan, setBuildPlan] = useState<SkillPlan | null>(null);
-  const [autoSkill, setAutoSkill] = useState(true);
+  const [mode, setMode] = useState<OptimizeScope>('both');
   const [expandedBuilds, setExpandedBuilds] = useState<number[]>([]);
   const [goal, setGoal] = useState<OptimizeGoal>('soldier');
   const [pins, setPins] = useState<SkillPins>({});
@@ -374,7 +374,7 @@ export default function OptimizerPage({ userId, token }: { userId?: string; toke
   }, [
     plan, gear, lockedGear, currentGear, level, prestigePoints, totalSkillPoints,
     economicPlan, lockedPoints, settings, assumptions, companies,
-    anyCompanies, goal, windowHours, autoSkill, pins, costFactors, targetDamage, targetCases,
+    anyCompanies, goal, windowHours, mode, pins, costFactors, targetDamage, targetCases,
   ]);
 
   function updatePlan(next: SkillPlan) {
@@ -496,6 +496,14 @@ export default function OptimizerPage({ userId, token }: { userId?: string; toke
     setExpandedBuilds([]);
     await new Promise<void>((resolve) => window.setTimeout(resolve, 30));
     const lockedOptions = { ...gearOptions };
+    if (mode === 'skills') {
+      // Gear beku: batasi opsi ke piece yang sedang dipakai supaya repair tidak
+      // memilih tier lain saat populasi di-seed.
+      (Object.keys(previewGear) as GearSlot[]).forEach((slot) => {
+        const piece = previewGear[slot];
+        if (piece) lockedOptions[slot] = [piece];
+      });
+    }
     if (Object.values(lockedGear).some(Boolean)) {
       // Kunci per-slot: gear campuran diperbolehkan, tiap slot ambil piece persis.
       (Object.keys(lockedGear) as GearSlot[]).forEach((slot) => {
@@ -512,10 +520,12 @@ export default function OptimizerPage({ userId, token }: { userId?: string; toke
       onProgress: (fraction) => setProgress(fraction),
     };
     try {
-      const result = await generateOptimizedBuildsDetailed(genCtx, plan, 0, previewGear, autoSkill);
+      const result = await generateOptimizedBuildsDetailed(genCtx, plan, 0, previewGear, mode);
       skipDirty.current = true;
-      setBuildPlan(result.plan);
-      if (autoSkill) setEconomicPlan(result.economicPlan);
+      if (mode !== 'gear') {
+        setBuildPlan(result.plan);
+        setEconomicPlan(result.economicPlan);
+      }
       setBuilds(result.builds);
       setProgress(1);
       setDirty(false);
@@ -528,6 +538,18 @@ export default function OptimizerPage({ userId, token }: { userId?: string; toke
     }
   }
 
+  function applyGenerated(applyGear: UnitGear, nextPlan: SkillPlan) {
+    if (mode !== 'gear') {
+      setBuildPlan({ ...nextPlan });
+      setRecommended({ ...nextPlan });
+    }
+    if (mode !== 'skills') {
+      setGear({ ...applyGear });
+      setLockedGear({ ...applyGear });
+    }
+    setDirty(true);
+  }
+
   function saveBuild(entryGear?: UnitGear) {
     const item = newSavedBuild(`Build ${saved.length + 1}`, entryGear ?? previewGear, {
       level, prestige: prestigePoints, militaryRankPct: settings.militaryRankPercent,
@@ -535,7 +557,7 @@ export default function OptimizerPage({ userId, token }: { userId?: string; toke
       economicPlan: economicPlan ? { level: { ...economicPlan.level }, prestige: { ...economicPlan.prestige } } : null,
       assumptions: { ...assumptions }, companies: companies.map((c) => ({ ...c })),
       pointsPerLevel, totalSkillPoints, lockedNonCombatPoints: lockedPoints, goal,
-      windowHours, pins, costFactors, targetDamage, targetCases,
+      windowHours, pins, costFactors, targetDamage, targetCases, mode,
     }, settings.pillEnabled);
     const next = [item, ...saved].slice(0, 20);
     setSaved(next);
@@ -581,6 +603,7 @@ export default function OptimizerPage({ userId, token }: { userId?: string; toke
     setCostFactors({ ...DEFAULT_COST_FACTORS, ...(entry.context.costFactors ?? {}) });
     setTargetDamage(entry.context.targetDamage ?? null);
     setTargetCases(entry.context.targetCases ?? null);
+    setMode(entry.context.mode ?? 'both');
     setSettings((s) => ({
       ...s,
       pillEnabled: entry.pill,
@@ -833,13 +856,30 @@ export default function OptimizerPage({ userId, token }: { userId?: string; toke
               className="w-32 rounded-lg border border-slate-800 bg-[#08090C] px-2 py-1.5 text-xs text-slate-200 outline-none"
             />
           </label>
-          <label className="flex items-center gap-2 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            <input type="checkbox" checked={autoSkill} onChange={(e) => setAutoSkill(e.target.checked)} className="accent-emerald-500" />
-            Auto saran skill
-          </label>
+          <div className="flex items-center gap-1 pb-0.5">
+            <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Mode</span>
+            {([
+              ['both', 'Skills + Gear'],
+              ['skills', 'Skills'],
+              ['gear', 'Gear'],
+            ] as const).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setMode(value)}
+                className={`rounded-lg border px-2 py-1 text-[10px] font-bold uppercase tracking-wider transition ${
+                  mode === value
+                    ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-300'
+                    : 'border-slate-800 text-slate-500 hover:border-slate-600 hover:text-slate-300'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <button
             type="button"
-            disabled={!buildPlan}
+            disabled={!buildPlan || mode === 'gear'}
             onClick={() => {
               if (!buildPlan) return;
               setPlan({ base: { ...buildPlan.base }, prestige: { ...buildPlan.prestige } });
@@ -1092,7 +1132,7 @@ export default function OptimizerPage({ userId, token }: { userId?: string; toke
                         >
                           {isSelected ? '✓ Selected' : 'Select'}
                         </button>
-                        <button type="button" onClick={() => { setGear({ ...gen.gear }); setLockedGear({ ...gen.gear }); setBuildPlan({ ...cardPlan }); setDirty(true); }} className="rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-300 hover:border-emerald-500/50">Pakai</button>
+                        <button type="button" onClick={() => applyGenerated(gen.gear, cardPlan)} className="rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-300 hover:border-emerald-500/50">Pakai</button>
                         <button type="button" title="Save build" onClick={() => saveBuild(gen.gear)} className="rounded-lg border border-slate-700 px-2 py-1.5 text-slate-300 hover:border-rose-400/50"><Save className="size-3.5" /></button>
                       </div>
                     </div>

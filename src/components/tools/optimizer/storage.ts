@@ -1,6 +1,6 @@
 import type {
   CompanySlot, CostFactors, EconomicSkillPlan, IncomeAssumptions,
-  SkillPins, SkillPlan,
+  OptimizeScope, SkillPins, SkillPlan,
 } from '../../../data/optimizerV2';
 import type { UnitGear } from '../../../data/combatConfig';
 
@@ -28,6 +28,7 @@ export interface SavedBuildContext {
   costFactors?: CostFactors;
   targetDamage?: number | null;
   targetCases?: number | null;
+  mode?: OptimizeScope;
 }
 
 export interface SavedBuild {
