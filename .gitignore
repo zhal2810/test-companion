@@ -51,3 +51,7 @@ install.sh
 DESIGN.md
 CLAUDE.md
 TODO.md
+# Self-hosted deploy (jangan commit secret / data)
+.dump.env
+.postgrest-service-key
+dump/

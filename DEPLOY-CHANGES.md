@@ -1,0 +1,54 @@
+# Perubahan Deploy VPS — 2026-12-07 (Phase 2)
+
+Dokumen ini mencatat perubahan yang dilakukan langsung di VPS production
+(`/opt/era`). File di `scripts/`, `deploy/`, dan `migration/` aman di-commit.
+**Jangan commit** `.env`, `.postgrest-service-key`, `dump/`, `node_modules/`.
+
+## Ringkasan
+
+Migrasi selesai dari Supabase (mati) ke PostgreSQL + PostgREST lokal:
+
+- `.env` diarahkan ke PostgREST lokal: `SUPABASE_URL=http://127.0.0.1:3002`
+  (plus `SUPABASE_CORE_*` / `SUPABASE_BIGDATA_*` ke URL yang sama), key = JWT
+  dari `.postgrest-service-key`.
+- Data CORE + BIGDATA di-dump dari Supabase lalu di-restore ke database lokal
+  `era`: 35 tabel, 921.583 baris, 0 mismatch.
+- Cron Supabase diganti 5 systemd timer lokal (lihat `deploy/systemd/`).
+
+## Perubahan di luar repo (konfigurasi server)
+
+1. `/etc/nginx/sites-available/era-internal`: `client_max_body_size 64m;`
+   (sebelumnya default 1 MB, menyebabkan HTTP 413 saat upsert
+   `item_turnover_users`). Terapkan ulang dengan
+   `sudo bash scripts/fix-nginx-body-limit.sh`.
+2. `/etc/systemd/system/era-*.{service,timer}`: dipasang dari `deploy/systemd/`
+   lewat `sudo bash scripts/install-timers.sh`.
+3. Swap: `/swapfile` 2 GB (batas provider = ukuran RAM). Atur ulang dengan
+   `sudo bash scripts/setup-swap.sh`.
+4. Database `era`: schema dari `migration/era_schema.sql` + `era_roles.sql`,
+   data dari dump, lalu `migration/era_post_restore.sql`.
+
+## Timer lokal
+
+| Unit | Jadwal | Endpoint / tabel |
+|---|---|---|
+| `era-contract-baseline` | 15 detik | `/api/tracker/contract-baseline-ingest` → `contract_baseline*` |
+| `era-bursa` | 5 menit | `/api/tracker/bursa-ingest?itemCode=...` → `bursa_candles`, `bursa_frontier` |
+| `era-turnover` | 5 menit | `/api/tracker/item-turnover?itemCode=...` → `item_turnover*` |
+| `era-market-tax` | 5 menit | `/api/tracker/market-tax?countryId=...` (10 negara terbesar) → `market_tx`, `seller_country`, `weekly_tax` |
+| `era-countries` | harian 03:00 UTC | `/api/tracker/country-refresh?countryId=...` → `countries` |
+
+## Script operasional
+
+- `scripts/dump-supabase.sh` — dump data-only dari Supabase (butuh `.dump.env`
+  berisi `CORE_DB_URL` & `BIGDATA_DB_URL`, hapus setelah selesai).
+- `scripts/restore-cutover.sh` — backup DB lokal, truncate, restore dua dump,
+  post-restore, verifikasi jumlah baris. Jalankan dengan `sudo`.
+- `scripts/seed_countries.mjs` — seed `countries` dari API WarEra (fallback).
+- `scripts/install-timers.sh` — pasang/lepas systemd timer.
+- `scripts/setup-swap.sh` — atur `/swapfile` (maks = RAM).
+- `scripts/fix-nginx-body-limit.sh` — perbaiki batas body nginx internal.
+
+## Belum termasuk (opsional)
+
+Daily snapshot `country_snapshots` 17:00 UTC, retensi data lama, backup harian.

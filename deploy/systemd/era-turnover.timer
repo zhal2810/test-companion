@@ -1,0 +1,12 @@
+[Unit]
+Description=Timer item turnover tiap 5 menit
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+AccuracySec=30s
+RandomizedDelaySec=15s
+Unit=era-turnover.service
+
+[Install]
+WantedBy=timers.target

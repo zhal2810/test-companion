@@ -1,0 +1,14 @@
+[Unit]
+Description=WarEra cron: market tax ingest (10 negara terbesar)
+After=network-online.target era-web.service
+Wants=era-web.service
+ConditionPathExists=/opt/era/scripts/cron/market-tax.sh
+
+[Service]
+Type=oneshot
+User=zxz
+WorkingDirectory=/opt/era
+ExecStart=/usr/bin/bash /opt/era/scripts/cron/market-tax.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=600

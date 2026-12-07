@@ -1,0 +1,16 @@
+CREATE ROLE era_service NOLOGIN BYPASSRLS;
+CREATE ROLE era_anon NOLOGIN;
+CREATE ROLE era_authenticator LOGIN NOINHERIT;
+
+GRANT era_service TO era_authenticator;
+GRANT era_anon TO era_authenticator;
+
+GRANT USAGE ON SCHEMA public TO era_authenticator, era_service, era_anon;
+
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO era_service;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO era_service;
+GRANT ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA public TO era_service;
+
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO era_service;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO era_service;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO era_service;

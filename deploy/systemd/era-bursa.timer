@@ -1,0 +1,12 @@
+[Unit]
+Description=Timer bursa candles tiap 5 menit
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=30s
+RandomizedDelaySec=15s
+Unit=era-bursa.service
+
+[Install]
+WantedBy=timers.target

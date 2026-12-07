@@ -1,0 +1,12 @@
+[Unit]
+Description=Timer refresh negara harian 03:00 UTC
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+Persistent=true
+AccuracySec=1min
+RandomizedDelaySec=5min
+Unit=era-countries.service
+
+[Install]
+WantedBy=timers.target
