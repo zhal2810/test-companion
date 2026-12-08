@@ -63,6 +63,9 @@ Migrasi selesai dari Supabase (mati) ke PostgreSQL + PostgREST lokal:
 - Timer `era-discord-signal` tiap 30 menit mengirim sinyal BUY/SELL ke webhook.
 - Command admin `/log`, `/error`, `/status`: ephemeral, khusus Administrator,
   dan **tidak ditampilkan** di `/help`.
+- Production **tidak memuat CSV `test_data/`**. Seed CSV hanya aktif saat dev
+  atau bila `USE_TEST_DATA=true`; selain itu semua data dibaca dari
+  PostgreSQL/PostgREST lokal.
 - Script bantu: `scripts/set-discord-env.sh` (isi secret tanpa echo),
   `scripts/apply-discord-deploy.sh` (root: migrasi + timer + restart),
   `scripts/deploy-server.sh` (build + pasang `dist/server.cjs`).
