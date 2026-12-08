@@ -12,7 +12,7 @@ import { callApi2OrCommunity } from '../_shared/api2';
 import { getSupabaseCreds, sbSelect, sbUpsertNew } from '../_shared/supabase';
 
 const ALLOWED_ORIGINS = [
-  'https://test-companion.pages.dev',
+  'https://www.warera-companion.web.id',
   'http://localhost:5173',
   'http://localhost:3000',
 ];

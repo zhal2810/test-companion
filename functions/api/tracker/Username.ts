@@ -10,7 +10,7 @@
 import { callCommunity } from '../_shared/community';
 
 const ALLOWED_ORIGINS = [
-  'https://test-companion.pages.dev',
+  'https://www.warera-companion.web.id',
   'http://localhost:5173',
   'http://localhost:3000',
 ];

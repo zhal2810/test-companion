@@ -5,7 +5,7 @@ import { callApi2OrCommunity } from '../_shared/api2';
 import { currentMonday, weekRangeUTC, isValidWeekStart } from '../_shared/week';
 
 const ALLOWED_ORIGINS = [
-  'https://test-companion.pages.dev',
+  'https://www.warera-companion.web.id',
   'http://localhost:5173',
   'http://localhost:3000',
 ];

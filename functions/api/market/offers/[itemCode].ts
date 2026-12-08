@@ -12,7 +12,7 @@ import { callCommunity } from '../../_shared/community';
 import { batchGetUsers } from '../../_shared/batchUsers';
 
 const ALLOWED_ORIGINS = [
-  'https://test-companion.pages.dev',
+  'https://www.warera-companion.web.id',
   'http://localhost:5173',
   'http://localhost:3000',
 ];
@@ -21,7 +21,7 @@ function cors(request: Request): Headers {
   const origin = request.headers.get('origin') || '';
   const allowed = ALLOWED_ORIGINS.includes(origin)
     ? origin
-    : 'https://test-companion.pages.dev';
+    : 'https://www.warera-companion.web.id';
 
   return new Headers({
     'Access-Control-Allow-Origin': allowed,

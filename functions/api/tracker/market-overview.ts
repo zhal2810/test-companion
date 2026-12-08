@@ -12,7 +12,7 @@ import { getSupabaseCreds, sbSelect } from '../_shared/supabase';
 import { isValidItemCode, REMOVED_ITEM_CODES } from '../_shared/candles';
 
 const ALLOWED_ORIGINS = [
-  'https://test-companion.pages.dev',
+  'https://www.warera-companion.web.id',
   'http://localhost:5173',
   'http://localhost:3000',
 ];
