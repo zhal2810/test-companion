@@ -306,6 +306,50 @@ const commands = [
       },
     ],
   },
+  // ── Admin monitoring (tidak muncul di /help, hanya untuk Administrator) ──
+  {
+    name: 'log',
+    description: 'Admin: tampilkan log terbaru service VPS',
+    default_member_permissions: '8',
+    dm_permission: false,
+    options: [
+      {
+        type: 3, // STRING
+        name: 'unit',
+        description: 'Service yang dicek (default era-web)',
+        required: false,
+        choices: [
+          { name: 'era-web', value: 'era-web' },
+          { name: 'era-discord-signal', value: 'era-discord-signal' },
+          { name: 'era-bursa', value: 'era-bursa' },
+          { name: 'era-turnover', value: 'era-turnover' },
+          { name: 'era-market-tax', value: 'era-market-tax' },
+          { name: 'era-countries', value: 'era-countries' },
+          { name: 'era-contract-baseline', value: 'era-contract-baseline' },
+        ],
+      },
+      {
+        type: 4, // INTEGER
+        name: 'lines',
+        description: 'Jumlah baris (5-40, default 20)',
+        required: false,
+        min_value: 5,
+        max_value: 40,
+      },
+    ],
+  },
+  {
+    name: 'error',
+    description: 'Admin: ringkasan unit gagal & warning/error terbaru',
+    default_member_permissions: '8',
+    dm_permission: false,
+  },
+  {
+    name: 'status',
+    description: 'Admin: status VPS, timer, dan cron terakhir',
+    default_member_permissions: '8',
+    dm_permission: false,
+  },
   {
     name: 'help',
     description: 'Tampilkan daftar command & contoh penggunaan bot',

@@ -88,15 +88,47 @@ import {
   renderMarketDepthCard,
 } from './_shared/discordCards/marketCard';
 import { COLOR } from './_shared/profileCardLayout';
+import {
+  buildErrorReport,
+  buildLogReport,
+  buildStatusReport,
+} from './_shared/adminMonitor';
 
-const COMPANION_BASE = 'https://test-companion.pages.dev';
+const DEFAULT_COMPANION_BASE = 'http://127.0.0.1:3000';
+let COMPANION_BASE = DEFAULT_COMPANION_BASE;
 const ID_REGEX = /(?:user\/)?([a-f0-9]{24})/i;
 const SHOW_IDS = false; // true = tampilkan ID mentah di footer field debug
 
 interface Env {
   DISCORD_PUBLIC_KEY: string;
   DISCORD_APPLICATION_ID: string;
-  DB?: D1Database;
+  COMPANION_BASE?: string;
+  /** Opsional: daftar user ID admin (dipisah koma). Kosong = pakai izin Administrator. */
+  DISCORD_ADMIN_IDS?: string;
+  [key: string]: any;
+}
+
+// Command monitoring admin. Sengaja TIDAK dimasukkan ke daftar /help.
+const ADMIN_COMMANDS = new Set(['log', 'error', 'status']);
+const ADMIN_PERMISSION = 8n; // Discord permission bit: Administrator
+
+function isAdminInteraction(interaction: any, env: Env): boolean {
+  const allow = String(env.DISCORD_ADMIN_IDS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const userId = String(
+    interaction?.member?.user?.id || interaction?.user?.id || '',
+  );
+  if (allow.length > 0) return allow.includes(userId);
+
+  const perms = interaction?.member?.permissions;
+  if (perms == null) return false;
+  try {
+    return (BigInt(perms) & ADMIN_PERMISSION) === ADMIN_PERMISSION;
+  } catch {
+    return false;
+  }
 }
 
 interface WareraProfile {
@@ -2491,6 +2523,38 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
   }
 }
 
+// ─── Admin monitoring (/log, /error, /status) ───────────────────────────────
+
+async function handleAdminCommand(interaction: any, env: Env): Promise<void> {
+  const appId = env.DISCORD_APPLICATION_ID;
+  const token = interaction.token;
+
+  try {
+    const name = String(interaction.data?.name || '');
+    const options: any[] = interaction.data?.options ?? [];
+    const get = (key: string) => options.find((o) => o.name === key)?.value;
+
+    let content: string;
+    if (name === 'log') {
+      content = await buildLogReport(
+        String(get('unit') || 'era-web'),
+        Number(get('lines') || 20),
+      );
+    } else if (name === 'error') {
+      content = await buildErrorReport();
+    } else {
+      content = await buildStatusReport(env as Record<string, any>);
+    }
+
+    await editFollowup(appId, token, { content });
+  } catch (e: any) {
+    console.log(`[DISCORD] handleAdminCommand error: ${e?.message || e}`);
+    await editFollowup(appId, token, {
+      content: `Gagal mengambil data: ${String(e?.message || e).slice(0, 200)}`,
+    });
+  }
+}
+
 // ─── Order (posisi antrian user) ─────────────────────────────────────────────
 
 function rankSide(orders: MarketOrder[], desc: boolean): Map<string, { pos: number; order: MarketOrder }> {
@@ -3110,9 +3174,9 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
     };
 
     const today = utcToday();
-    const baseline = await getLatestBaseline(env.DB, profile._id, today);
+    const baseline = await getLatestBaseline(env, profile._id, today);
     const delta = computeDelta(current, baseline, today);
-    await upsertToday(env.DB, profile._id, today, current);
+    await upsertToday(env, profile._id, today, current);
 
     const rankInfo = getMilitaryRankByLevel(Number(profile.militaryRank) || 0);
     const [rankDamageTrend, rankWealthTrend, rankWeeklyTrend] = await Promise.all([
@@ -3596,6 +3660,8 @@ export const onRequest: PagesFunction<Env> = async (context) => {
   const { request, env } = context;
   if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });
 
+  COMPANION_BASE = (env.COMPANION_BASE || DEFAULT_COMPANION_BASE).replace(/\/$/, '');
+
   const signature = request.headers.get('x-signature-ed25519') || '';
   const timestamp = request.headers.get('x-signature-timestamp') || '';
   const rawBody = await request.text();
@@ -3641,6 +3707,19 @@ export const onRequest: PagesFunction<Env> = async (context) => {
   }
 
   if (interaction.type === InteractionType.APPLICATION_COMMAND) {
+    if (ADMIN_COMMANDS.has(String(interaction.data?.name || ''))) {
+      if (!isAdminInteraction(interaction, env)) {
+        return Response.json({
+          type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+          data: { content: 'Command ini khusus admin.', flags: 64 },
+        });
+      }
+      context.waitUntil(handleAdminCommand(interaction, env));
+      return Response.json({
+        type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+        data: { flags: 64 },
+      });
+    }
     if (interaction.data?.name === 'help') {
       context.waitUntil(handleHelp(interaction, env));
       return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });

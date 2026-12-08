@@ -37,6 +37,7 @@ Migrasi selesai dari Supabase (mati) ke PostgreSQL + PostgREST lokal:
 | `era-turnover` | 5 menit | `/api/tracker/item-turnover?itemCode=...` → `item_turnover*` |
 | `era-market-tax` | 5 menit | `/api/tracker/market-tax?countryId=...` (10 negara terbesar) → `market_tx`, `seller_country`, `weekly_tax` |
 | `era-countries` | harian 03:00 UTC | `/api/tracker/country-refresh?countryId=...` → `countries` |
+| `era-discord-signal` | 30 menit | `/api/discord-signal` → kirim sinyal BUY/SELL ke webhook Discord |
 
 ## Script operasional
 
@@ -48,6 +49,23 @@ Migrasi selesai dari Supabase (mati) ke PostgreSQL + PostgREST lokal:
 - `scripts/install-timers.sh` — pasang/lepas systemd timer.
 - `scripts/setup-swap.sh` — atur `/swapfile` (maks = RAM).
 - `scripts/fix-nginx-body-limit.sh` — perbaiki batas body nginx internal.
+
+## Phase 3 — Discord bot di VPS
+
+- Handler Cloudflare Pages (`discord-interaction`, `discord-signal`) dijalankan di
+  Express lewat `functions/api/express-mount.ts`. Route dipasang **sebelum**
+  `express.json()` supaya raw body tersedia untuk verifikasi signature Discord.
+- D1 diganti PostgreSQL lokal: tabel `discord_signal_state` dan `profile_snapshots`
+  (`migration/discord_state.sql`), diakses lewat PostgREST.
+- Render kartu memakai `@resvg/resvg-wasm`; file `.wasm` dibaca dari `node_modules`
+  saat berjalan di Node.
+- `COMPANION_BASE` → `http://127.0.0.1:3000` (tidak lewat internet).
+- Timer `era-discord-signal` tiap 30 menit mengirim sinyal BUY/SELL ke webhook.
+- Command admin `/log`, `/error`, `/status`: ephemeral, khusus Administrator,
+  dan **tidak ditampilkan** di `/help`.
+- Script bantu: `scripts/set-discord-env.sh` (isi secret tanpa echo),
+  `scripts/apply-discord-deploy.sh` (root: migrasi + timer + restart),
+  `scripts/deploy-server.sh` (build + pasang `dist/server.cjs`).
 
 ## Belum termasuk (opsional)
 

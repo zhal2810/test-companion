@@ -30,6 +30,7 @@ SERVICES=(
   era-turnover
   era-market-tax
   era-countries
+  era-discord-signal
 )
 
 if [[ "$ACTION" == uninstall ]]; then

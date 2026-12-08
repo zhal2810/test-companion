@@ -1,8 +1,10 @@
+// functions/api/_shared/discordSignalState.ts
 // State dedupe untuk sinyal Discord.
-// Disimpan di D1 warera-d1 supaya cron tidak mengirim ulang sinyal yang sama
-// dengan harga yang tidak berubah.
+// Dulu di D1 warera-d1; sekarang di PostgreSQL lokal lewat PostgREST.
 //
-// Tabel: d1/discord_signal_state.sql
+// Tabel: migration/discord_state.sql (discord_signal_state)
+
+import { getTableCreds, sbSelect, sbUpsert } from './supabase';
 
 export const MIN_MOVE_PCT = 0.5;
 
@@ -21,25 +23,27 @@ export interface SignalState {
   sent_at: string;
 }
 
+type EnvLike = Record<string, any> | undefined | null;
+
 export async function loadSignalStates(
-  db: D1Database | undefined,
+  env: EnvLike,
   codes: string[],
 ): Promise<Map<string, SignalState>> {
   const map = new Map<string, SignalState>();
-  if (!db || codes.length === 0) throw new Error('D1 tidak tersedia');
+  if (!env || codes.length === 0) throw new Error('Database tidak tersedia');
 
-  const placeholders = codes.map(() => '?').join(',');
-  const rows = await db
-    .prepare(
-      `SELECT item_code, signal, confidence, last_price, sent_at
-         FROM discord_signal_state
-        WHERE item_code IN (${placeholders})`,
-    )
-    .bind(...codes)
-    .all<SignalState>();
+  const creds = getTableCreds(env, 'discord_signal_state');
+  if (!creds) throw new Error('Kredensial database tidak tersedia');
 
-  for (const row of rows.results ?? []) {
-    map.set(String(row.item_code).toLowerCase(), row);
+  const list = codes.map((c) => encodeURIComponent(c.toLowerCase())).join(',');
+  const rows = await sbSelect(
+    creds,
+    'discord_signal_state',
+    `select=item_code,signal,confidence,last_price,sent_at&item_code=in.(${list})`,
+  );
+
+  for (const row of rows ?? []) {
+    map.set(String(row.item_code).toLowerCase(), row as SignalState);
   }
   return map;
 }
@@ -60,32 +64,25 @@ export function shouldSendSignal(
 }
 
 export async function markSignalSent(
-  db: D1Database | undefined,
+  env: EnvLike,
   rows: SignalCandidate[],
 ): Promise<void> {
-  if (!db || rows.length === 0) return;
+  if (rows.length === 0) return;
+
+  const creds = getTableCreds(env, 'discord_signal_state');
+  if (!creds) throw new Error('Kredensial database tidak tersedia');
+
   const sentAt = new Date().toISOString();
-
-  const statements = rows.map((row) =>
-    db
-      .prepare(
-        `INSERT INTO discord_signal_state
-           (item_code, signal, confidence, last_price, sent_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(item_code) DO UPDATE SET
-           signal = excluded.signal,
-           confidence = excluded.confidence,
-           last_price = excluded.last_price,
-           sent_at = excluded.sent_at`,
-      )
-      .bind(
-        row.code.toLowerCase(),
-        row.signal,
-        row.confidence,
-        row.price,
-        sentAt,
-      ),
+  await sbUpsert(
+    creds,
+    'discord_signal_state',
+    rows.map((row) => ({
+      item_code: row.code.toLowerCase(),
+      signal: row.signal,
+      confidence: row.confidence,
+      last_price: row.price,
+      sent_at: sentAt,
+    })),
+    'item_code',
   );
-
-  await db.batch(statements);
 }

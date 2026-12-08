@@ -6,6 +6,7 @@ import fs from 'fs/promises';
 import dotenv from 'dotenv';
 dotenv.config(); // .env lokal (gitignored)
 import { handleWareraProxy, handleLiveMarketStats, callCommunity } from './src/utils/proxyHandler';
+import { mountDiscord } from './functions/api/express-mount';
 import { loadTestData } from './src/utils/testDataLoader';
 import { callApi2, batchApi2, callApi2OrCommunity, getOwnerToken } from './functions/api/_shared/api2';
 import { BURSA_ITEMS_FALLBACK, bucketStartMs, isValidItemCode, mergeTxIntoRow, tfSpec, type CandleRow, type CandleTF, type CandleTx } from './functions/api/_shared/candles';
@@ -206,9 +207,19 @@ async function startServer() {
       }
     },
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-API-Key'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-API-Key',
+      'X-Signature-Ed25519',
+      'X-Signature-Timestamp',
+      'X-Cron-Secret',
+    ],
     credentials: true,
   }));
+
+  // Discord: raw body untuk verifikasi signature, jadi harus sebelum express.json().
+  mountDiscord(app);
 
   app.use(express.json());
 
