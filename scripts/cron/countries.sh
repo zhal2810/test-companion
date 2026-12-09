@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # countries.sh — refresh semua negara dari WarEra (harian 03:00 UTC).
+# Dua tahap: ambil semua, lalu ulangi yang gagal setelah cooldown agar
+# gangguan sesaat / rate-limit tidak menggagalkan seluruh unit.
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
 
@@ -9,16 +11,41 @@ if ((${#IDS[@]} == 0)); then
   exit 1
 fi
 
-ok=0; fail=0
+refresh() { # $1=countryId
+  http_get "$BASE/api/tracker/country-refresh?countryId=${1}" 30 >/dev/null
+}
+
+ok=0
+failed=()
 for id in "${IDS[@]}"; do
-  if http_get "$BASE/api/tracker/country-refresh?countryId=${id}" 30 >/dev/null; then
+  if refresh "$id"; then
     ok=$((ok + 1))
   else
-    fail=$((fail + 1))
-    log "countries: gagal countryId=${id}"
+    failed+=("$id")
   fi
   sleep 0.7
 done
+fail=${#failed[@]}
+
+# Tahap 2: ulangi yang gagal setelah cooldown (rate-limit / blip biasanya pulih).
+if ((${#failed[@]} > 0)); then
+  log "countries: ${#failed[@]} gagal, retry setelah cooldown 30s"
+  sleep 30
+  still=()
+  for id in "${failed[@]}"; do
+    if refresh "$id"; then
+      ok=$((ok + 1))
+    else
+      still+=("$id")
+      log "countries: gagal countryId=${id}"
+    fi
+    sleep 1
+  done
+  fail=${#still[@]}
+fi
 
 log "countries: ok=${ok} fail=${fail} total=${#IDS[@]}"
-((fail == 0)) || exit 1
+
+# Hanya gagal total yang dianggap error; sebagian gagal cukup dicatat + dicoba ulang.
+((ok > 0)) || exit 1
+exit 0
