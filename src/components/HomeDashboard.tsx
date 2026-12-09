@@ -2,6 +2,7 @@ import React from 'react';
 import { useI18n } from '../i18n/I18nContext';
 import { useActiveBattlesCount } from '../hooks/useActiveBattlesCount';
 import Logo from './Logo';
+import TopDamagePanel from './TopDamagePanel';
 import {
   Landmark,
   TrendingUp,
@@ -75,6 +76,9 @@ export default function HomeDashboard({ config }: HomeDashboardProps) {
             <span className="text-[11px] text-slate-400">Pertempuran Aktif</span>
           </div>
         </div>
+
+        {/* TOP DAMAGE HARI INI */}
+        <TopDamagePanel limit={10} />
 
         {/* CARD TAB UTAMA */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
