@@ -1020,21 +1020,16 @@ async function handleTop(interaction: any, env: Env): Promise<void> {
     }
 
     const clean = (v: any) => String(v || '').replace(/[\r\n`*_]/g, '').slice(0, 32);
+    // Satu baris per peringkat: "# nama · damage" — sengaja ringkas.
     const lines = rows.slice(0, 10).map((r: any, i: number) => {
       const rank = MEDALS[i] ?? `\`${String(i + 1).padStart(2, ' ')}\``;
       const dmg = nl(Number(r.totalDamage) || 0);
-      if (group === 'country') {
-        const name = clean(r.countryName || r.countryCode || r.countryId);
-        return `${rank} **${name}** · ${dmg} damage\n┗ ${r.battles ?? 0} battle · ${nl(Number(r.players) || 0)} player`;
-      }
-      if (group === 'mu') {
-        const name = clean(r.muName || r.muId);
-        const tag = clean(r.muTag);
-        return `${rank} **${tag && tag !== name ? `[${tag}] ` : ''}${name}** · ${dmg} damage\n┗ ${r.battles ?? 0} battle`;
-      }
-      const name = clean(r.username || r.userId);
-      const meta = [r.countryName || r.countryCode, r.muName].map(clean).filter(Boolean).join(' · ');
-      return `${rank} **${name}**${meta ? ` · ${meta}` : ''} · ${dmg} damage\n┗ ${r.battles ?? 0} battle`;
+      const name = group === 'country'
+        ? clean(r.countryName || r.countryCode || r.countryId)
+        : group === 'mu'
+          ? clean(r.muName || r.muId)
+          : clean(r.username || r.userId);
+      return `${rank} **${name}** · ${dmg}`;
     }).join('\n');
 
     const groupLabel = group === 'user' ? 'User' : group === 'mu' ? 'MU' : 'Country';
