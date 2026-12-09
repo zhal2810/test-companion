@@ -67,8 +67,10 @@ export async function batchGetUsers(
   return out;
 
 function getPostgrest(): SbCreds | null {
-  const url = process.env?.SUPABASE_URL || '';
-  const key = process.env?.SUPABASE_SERVICE_KEY || '';
+  // Fallback chain sama seperti server.ts (CORE/BIGDATA env names).
+  const e: Record<string, any> = (typeof process !== 'undefined' ? (process as any).env ?? {} : {}) as any;
+  const url = e.SUPABASE_URL || e.SUPABASE_CORE_URL || e.SUPABASE_BIGDATA_URL || '';
+  const key = e.SUPABASE_SERVICE_KEY || e.SUPABASE_CORE_SERVICE_KEY || e.SUPABASE_BIGDATA_SERVICE_KEY || '';
   if (!url || !key) return null;
   return { url: String(url).replace(/\/$/, ''), key: String(key) };
 }

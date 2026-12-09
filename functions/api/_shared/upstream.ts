@@ -60,17 +60,28 @@ export const GAME_UA =
 
 type SbCreds = { url: string; key: string; env?: Record<string, any> };
 
-function getPostgrestCreds(env?: Record<string, any> | null): SbCreds | null {
-  const url =
-    env?.SUPABASE_URL ||
-    (typeof process !== 'undefined' ? process.env?.SUPABASE_URL : '') ||
-    '';
-  const key =
-    env?.SUPABASE_SERVICE_KEY ||
-    (typeof process !== 'undefined' ? process.env?.SUPABASE_SERVICE_KEY : '') ||
-    '';
+export function getPostgrestCreds(env?: Record<string, any> | null): SbCreds | null {
+  // Same fallback chain as server.ts (SB_CORE_URL/SB_CORE_KEY): production
+  // .env may only set the SUPABASE_CORE_*/SUPABASE_BIGDATA_* names, and a
+  // missing key here silently disables all cache reads/writes.
+  const procEnv: Record<string, any> =
+    typeof process !== 'undefined' ? ((process as any).env ?? {}) : {};
+  const pick = (...vals: any[]): string => {
+    for (const v of vals) if (v != null && String(v) !== '') return String(v);
+    return '';
+  };
+  const url = pick(
+    env?.SUPABASE_URL, procEnv.SUPABASE_URL,
+    env?.SUPABASE_CORE_URL, procEnv.SUPABASE_CORE_URL,
+    env?.SUPABASE_BIGDATA_URL, procEnv.SUPABASE_BIGDATA_URL,
+  );
+  const key = pick(
+    env?.SUPABASE_SERVICE_KEY, procEnv.SUPABASE_SERVICE_KEY,
+    env?.SUPABASE_CORE_SERVICE_KEY, procEnv.SUPABASE_CORE_SERVICE_KEY,
+    env?.SUPABASE_BIGDATA_SERVICE_KEY, procEnv.SUPABASE_BIGDATA_SERVICE_KEY,
+  );
   if (!url || !key) return null;
-  return { url: String(url).replace(/\/$/, ''), key: String(key) };
+  return { url: url.replace(/\/$/, ''), key };
 }
 
 async function readCache(

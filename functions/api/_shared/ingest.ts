@@ -2,7 +2,7 @@
 // Ingest tiers: fetch api2 via upstream (egress) and write DB cache + typed tables.
 // Full raw payload is always persisted in upstream_cache by upstream(); typed upserts
 // below only fill columns that actually exist in the schema.
-import { upstream } from './upstream.js';
+import { upstream, getPostgrestCreds } from './upstream.js';
 import { SbCreds, sbSelect, sbUpsert } from './supabase.js';
 
 export type Tier = 'static' | 'paged' | 'stream' | 'ondemand' | 'prune' | 'all';
@@ -12,10 +12,9 @@ function env(): Record<string, any> {
 }
 
 function pg(): SbCreds | null {
-  const url = process.env?.SUPABASE_URL || '';
-  const key = process.env?.SUPABASE_SERVICE_KEY || '';
-  if (!url || !key) return null;
-  return { url: String(url).replace(/\/$/, ''), key };
+  // Fallback chain SUPABASE_* -> SUPABASE_CORE_* -> SUPABASE_BIGDATA_*
+  // (same as server.ts); see getPostgrestCreds in upstream.ts.
+  return getPostgrestCreds(env());
 }
 
 function iso(days = 0): string {
