@@ -95,6 +95,9 @@ const TABLE_PROJECT_MAP: Record<string, SbProject> = {
   item_turnover: 'bigdata',
   item_turnover_users: 'bigdata',
   player_damage_daily: 'bigdata',
+  battles_meta: 'bigdata',
+  battle_damage: 'bigdata',
+  battle_damage_agg: 'bigdata',
   // CORE — baseline kontrak live (worker + panel Contract Damage)
   contract_baseline: 'core',
   contract_baseline_chain: 'core',

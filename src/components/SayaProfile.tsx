@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from 'react';
-import { AlertCircle, CheckCircle2, Coins, RefreshCw, Search, Shield, Skull, Star, Swords, User as UserIcon, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Coins, RefreshCw, Search, Shield, Skull, Star, Swords, Trophy, User as UserIcon, X } from 'lucide-react';
 import { getUserById } from '../services/warera/userService';
 import { getMuById } from '../services/warera/muService';
 import { getPartyById } from '../services/warera/partyService';
@@ -509,6 +509,7 @@ export default function SayaProfile({ config }: SayaProfileProps) {
   const [partyAvatarUrl, setPartyAvatarUrl] = useState<string | null>(null);
   const [damageToday, setDamageToday] = useState<PlayerDamageToday | null>(null);
   const [damageTodayLoading, setDamageTodayLoading] = useState(false);
+  const [topDamage, setTopDamage] = useState<any[]>([]);
   const [rankingHistory, setRankingHistory] = useState<Record<string, RankingHistoryDay[]>>({});
 
   const [query, setQuery] = useState('');
@@ -648,6 +649,18 @@ export default function SayaProfile({ config }: SayaProfileProps) {
       cancelled = true;
     };
   }, [profile?.userId]);
+
+  // Top damage hari ini (leaderboard global dari battle_damage extracts).
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/tracker/top-damage?group=player&limit=10')
+      .then((res) => (res.ok ? res.json() : null) as Promise<any>)
+      .then((json: any) => {
+        if (!cancelled) setTopDamage(json?.success && Array.isArray(json.data?.rows) ? json.data.rows : []);
+      })
+      .catch(() => { if (!cancelled) setTopDamage([]); });
+    return () => { cancelled = true; };
+  }, []);
 
   // History 7 hari semua rankingType (satu batch request). Tidak menulis DB.
   useEffect(() => {
@@ -1071,6 +1084,43 @@ export default function SayaProfile({ config }: SayaProfileProps) {
                       })}
                     </div>
                   )}
+
+                  {/* Top damage · Today — leaderboard global per player */}
+                  <div className="mt-3 border-t border-slate-800/60 pt-2.5">
+                    <div className="flex items-center gap-1.5 text-[10px] text-slate-500 uppercase tracking-wider font-bold mb-2">
+                      <Trophy className="w-3.5 h-3.5 text-amber-400" /> Top damage · Today
+                    </div>
+                    {topDamage.length === 0 ? (
+                      <p className="text-[10px] text-slate-600">Belum ada data top damage hari ini.</p>
+                    ) : (
+                      <div className="space-y-1">
+                        {topDamage.map((r: any, i: number) => {
+                          const rowIso = r.countryCode ? isoForCountry(r.countryCode, r.countryName) || String(r.countryCode).toLowerCase() : '';
+                          return (
+                            <div key={r.userId} className="flex items-center gap-2 rounded-lg border border-slate-800/50 bg-[#0A0B10] px-2.5 py-1.5 text-[10px]">
+                              <span className="shrink-0 w-5 text-slate-500 font-mono">#{i + 1}</span>
+                              {r.avatarUrl ? (
+                                <img src={r.avatarUrl} alt="" loading="lazy" className="w-5 h-5 rounded-full object-cover shrink-0" />
+                              ) : (
+                                <span className="w-5 h-5 rounded-full bg-slate-700 text-[8px] text-slate-300 flex items-center justify-center font-bold shrink-0">
+                                  {String(r.username || '?').charAt(0).toUpperCase()}
+                                </span>
+                              )}
+                              <span className="truncate min-w-0 text-slate-200 font-semibold" title={r.username}>{r.username}</span>
+                              <span className="ml-auto flex items-center gap-1 shrink-0">
+                                {rowIso && flagImgUrl(rowIso) && (
+                                  <img src={flagImgUrl(rowIso)} alt={r.countryName || ''} loading="lazy" className="w-4 h-3 object-cover rounded-[2px]" />
+                                )}
+                                <span className="text-slate-400">{r.countryCode ? String(r.countryCode).toUpperCase() : r.countryName || '—'}</span>
+                              </span>
+                              <span className="shrink-0 text-slate-400 truncate max-w-[110px]" title={r.muName || ''}>{r.muName || '—'}</span>
+                              <span className="shrink-0 text-rose-300 font-bold font-mono">{fmtNumber(r.totalDamage)}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
               </div>

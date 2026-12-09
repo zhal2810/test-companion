@@ -2,10 +2,10 @@
 // Ingest tiers: fetch api2 via upstream (egress) and write DB cache + typed tables.
 // Full raw payload is always persisted in upstream_cache by upstream(); typed upserts
 // below only fill columns that actually exist in the schema.
-import { upstream, getPostgrestCreds } from './upstream.js';
+import { upstream, getPostgrestCreds, getOwnerTokenEnv, allowApiEgress } from './upstream.js';
 import { SbCreds, sbSelect, sbUpsert } from './supabase.js';
 
-export type Tier = 'static' | 'paged' | 'stream' | 'ondemand' | 'prune' | 'all';
+export type Tier = 'static' | 'paged' | 'stream' | 'ondemand' | 'prune' | 'damage' | 'all';
 
 function env(): Record<string, any> {
   return { ...(process.env as any) };
@@ -84,6 +84,129 @@ async function insertRows(table: string, rows: any[]): Promise<number> {
 async function fetchProc(proc: string, input: unknown, ttlSec = 120): Promise<any> {
   const res = await upstream(proc, input, env(), { egress: true, ttlSec, timeoutMs: 15000 });
   return res.data;
+}
+
+// Real tRPC batch to api2 (one HTTP request per ranking round). Used only by
+// the battle-damage extract job on the VPS (allowApiEgress gate at call site);
+// results are persisted to battle_damage instead of upstream_cache.
+async function api2Batch(calls: { procedure: string; input: Record<string, any> }[]): Promise<any[]> {
+  if (!calls.length) return [];
+  const proc = calls.map((c) => c.procedure).join(',');
+  const body: Record<string, unknown> = {};
+  calls.forEach((c, i) => { body[String(i)] = c.input; });
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+    'User-Agent': 'Mozilla/5.0 (compatible; WarEraCompanion/1.0)',
+  };
+  const token = getOwnerTokenEnv(env());
+  if (token) headers['X-API-Key'] = token;
+  const res = await fetch(`https://api2.warera.io/trpc/${proc}?batch=1`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`api2 batch ${proc} -> HTTP ${res.status}`);
+  const json: any = await res.json().catch(() => null);
+  if (!Array.isArray(json)) throw new Error('api2 batch tanpa array hasil');
+  return json.map((e: any) => e?.result?.data ?? null);
+}
+
+export interface BattleDamageRow {
+  battle_id: string;
+  user_id: string;
+  side: string;
+  damage: number;
+  rank: number | null;
+  total_participants: number | null;
+  battle_date: string;
+  captured_at: string;
+}
+
+export interface BattleDamageAggRow {
+  battle_id: string;
+  group_type: string; // country | mu
+  group_id: string;
+  side: string;
+  damage: number;
+  rank: number | null;
+  total_participants: number | null;
+  battle_date: string;
+  captured_at: string;
+}
+
+// Fetch the full damage rankings of one battle for all three `type`s
+// (user / country / mu, both sides, all pages). Full ranking payloads are
+// NOT stored as-is; only extracts land in battle_damage (type=user) and
+// battle_damage_agg (type=country|mu, whose rows are few per battle).
+export async function extractBattleRankings(
+  battleId: string,
+  battleDate: string,
+): Promise<{ userRows: BattleDamageRow[]; aggRows: BattleDamageAggRow[] }> {
+  const userRows = new Map<string, BattleDamageRow>();
+  const aggRows = new Map<string, BattleDamageAggRow>();
+  const capturedAt = new Date().toISOString();
+  type Track = { cursor: string; seen: Set<string>; done: boolean };
+  const tracks = new Map<string, Track>();
+  const keyOf = (type: string, side: string) => `${type}:${side}`;
+  for (const type of ['user', 'country', 'mu']) {
+    for (const side of ['attacker', 'defender']) {
+      tracks.set(keyOf(type, side), { cursor: '', seen: new Set(), done: false });
+    }
+  }
+  const idOf = (type: string, r: any): string =>
+    String((type === 'user' ? r?.user : type === 'country' ? r?.country : r?.mu) || '');
+  for (let round = 0; round < 120; round++) {
+    const pending: { type: string; side: string; track: Track }[] = [];
+    for (const [k, track] of tracks) {
+      if (track.done) continue;
+      const [type, side] = k.split(':');
+      pending.push({ type, side, track });
+    }
+    if (!pending.length) break;
+    const results = await api2Batch(pending.map(({ type, side, track }) => ({
+      procedure: 'battleRanking.getRanking',
+      input: {
+        battleId,
+        dataType: 'damage',
+        type,
+        side,
+        ...(track.cursor ? { cursor: track.cursor } : {}),
+      },
+    })));
+    pending.forEach(({ type, side, track }, i) => {
+      const data: any = results[i];
+      const items: any[] = Array.isArray(data?.items) ? data.items : [];
+      const total = Number(data?.itemCount) || items.length;
+      for (const r of items) {
+        const gid = idOf(type, r);
+        if (!gid) continue;
+        const common = {
+          battle_id: battleId,
+          side,
+          damage: Number(r?.value) || 0,
+          rank: r?.rank != null ? Number(r.rank) : null,
+          total_participants: total || null,
+          battle_date: battleDate,
+          captured_at: capturedAt,
+        };
+        if (type === 'user') {
+          userRows.set(gid, { ...common, user_id: gid });
+        } else {
+          aggRows.set(`${type}:${gid}`, { ...common, group_type: type, group_id: gid });
+        }
+      }
+      const next = typeof data?.nextCursor === 'string' ? data.nextCursor : '';
+      if (!next || track.seen.has(next) || items.length === 0) { track.done = true; return; }
+      track.seen.add(next);
+      track.cursor = next;
+    });
+  }
+  return { userRows: [...userRows.values()], aggRows: [...aggRows.values()] };
+}
+
+export async function extractBattleRanking(battleId: string, battleDate: string): Promise<BattleDamageRow[]> {
+  return (await extractBattleRankings(battleId, battleDate)).userRows;
 }
 
 async function cursorGet(proc: string, scope: string): Promise<{ cursor: string | null; page: number }> {
@@ -530,6 +653,14 @@ export async function runPaged(maxPages = 5): Promise<void> {
   } catch (e: any) {
     await logRun('ingest-paged', 'paged', 'alliance.getById', 0, false, String(e?.message || e));
   }
+
+  // Battle damage extracts (type=user/country/mu) feeding the
+  // Top Damage leaderboard. Bounded per run; manual catch-up via tier=damage.
+  try {
+    await runBattleDamage(10);
+  } catch (e: any) {
+    await logRun('ingest-battle-damage', 'damage', 'battleRanking.getRanking', 0, false, String(e?.message || e));
+  }
 }
 
 export async function runStream(maxPages = 3): Promise<void> {
@@ -550,6 +681,26 @@ export async function runStream(maxPages = 3): Promise<void> {
         const now = new Date().toISOString();
         if (proc === 'battle.getBattles') {
           items += await insertRows('battle_history', rows.map((r: any) => ({ battle_id: String(r.battleId ?? r.id ?? r._id ?? ''), payload: r, captured_at: now })));
+          // Deduped battle metadata (one row per battle) — candidate pool
+          // for the damage extract and country grouping. Ended battles keep
+          // the date they ended; active ones use today (UTC).
+          const meta = rows.map((r: any) => {
+            const endedAt = r?.endedAt ? String(r.endedAt) : null;
+            return {
+              battle_id: String(r.battleId ?? r.id ?? r._id ?? ''),
+              war_id: r?.war ? String(r.war) : null,
+              attacker_country: r?.attacker?.country ? String(r.attacker.country) : null,
+              defender_country: r?.defender?.country ? String(r.defender.country) : null,
+              attacker_damages: Number(r?.attacker?.damages) || 0,
+              defender_damages: Number(r?.defender?.damages) || 0,
+              is_active: r?.isActive !== false,
+              ended_at: endedAt,
+              battle_date: endedAt ? endedAt.slice(0, 10) : now.slice(0, 10),
+              payload: r,
+              updated_at: now,
+            };
+          }).filter((m: any) => m.battle_id);
+          await upsert('battles_meta', meta, 'battle_id');
         } else if (proc === 'event.getEventsPaginated') {
           items += await insertRows('event_history', rows.map((r: any) => ({ event_id: String(r.eventId ?? r.id ?? r._id ?? ''), payload: r, captured_at: now })));
         } else if (proc === 'transaction.getPaginatedTransactions') {
@@ -566,6 +717,65 @@ export async function runStream(maxPages = 3): Promise<void> {
       await logRun('ingest-stream', 'stream', proc, 0, false, String(e?.message || e));
     }
   }
+}
+
+// Extract per-battle damage rankings (type=user/country/mu) into
+// battle_damage / battle_damage_agg. Candidates come from battles_meta
+// (active now, or ended today), biggest battles first. A battle is
+// re-extracted when active snapshots age out (10 min) and once more after
+// it ends (final capture >= ended_at); fresh captures are skipped.
+export async function runBattleDamage(maxBattles = 10): Promise<void> {
+  if (!allowApiEgress(env())) return;
+  const creds = pg();
+  if (!creds) return;
+  const today = new Date().toISOString().slice(0, 10);
+  let candidates: any[] = [];
+  try {
+    const cols = 'battle_id,attacker_damages,defender_damages,is_active,ended_at,battle_date';
+    const [active, ended] = await Promise.all([
+      sbSelect(creds, 'battles_meta', `is_active=eq.true&select=${cols}&limit=500`).catch(() => []),
+      sbSelect(creds, 'battles_meta', `battle_date=eq.${today}&is_active=eq.false&select=${cols}&limit=500`).catch(() => []),
+    ]);
+    const byId = new Map<string, any>();
+    for (const b of [...(active || []), ...(ended || [])]) byId.set(String(b.battle_id), b);
+    candidates = [...byId.values()].sort((a, b) =>
+      (Number(b.attacker_damages) + Number(b.defender_damages)) -
+      (Number(a.attacker_damages) + Number(a.defender_damages)));
+  } catch (e: any) {
+    await logRun('ingest-battle-damage', 'damage', 'battleRanking.getRanking', 0, false, String(e?.message || e));
+    return;
+  }
+
+  let processed = 0;
+  let totalRows = 0;
+  let lastError: string | undefined;
+  for (const b of candidates) {
+    if (processed >= maxBattles) break;
+    const battleId = String(b.battle_id || '');
+    if (!battleId) continue;
+    // Freshness: skip final captures and recent active snapshots.
+    try {
+      const prev: any[] = await sbSelect(creds, 'battle_damage', `battle_id=eq.${encodeURIComponent(battleId)}&select=captured_at&order=captured_at.desc&limit=1`);
+      const capturedAt = prev?.[0]?.captured_at ? Date.parse(prev[0].captured_at) : NaN;
+      if (Number.isFinite(capturedAt)) {
+        if (b.ended_at && capturedAt >= Date.parse(String(b.ended_at))) continue;
+        if (b.is_active && Date.now() - capturedAt < 10 * 60_000) continue;
+      }
+    } catch { /* no capture yet — proceed */ }
+    try {
+      const { userRows, aggRows } = await extractBattleRankings(battleId, String(b.battle_date || today));
+      for (let i = 0; i < userRows.length; i += 500) {
+        totalRows += await upsert('battle_damage', userRows.slice(i, i + 500), 'battle_id,user_id');
+      }
+      for (let i = 0; i < aggRows.length; i += 500) {
+        totalRows += await upsert('battle_damage_agg', aggRows.slice(i, i + 500), 'battle_id,group_type,group_id');
+      }
+      processed += 1;
+    } catch (e: any) {
+      lastError = String(e?.message || e);
+    }
+  }
+  await logRun('ingest-battle-damage', 'damage', 'battleRanking.getRanking', totalRows, processed > 0, lastError);
 }
 
 const ONDEMAND_PROCS: Record<string, { proc: string; key: string }> = {
@@ -711,4 +921,5 @@ export async function runTier(tier: Tier): Promise<void> {
   if (tier === 'stream' || tier === 'all') await runStream();
   if (tier === 'ondemand' || tier === 'all') await runOnDemand();
   if (tier === 'prune' || tier === 'all') await runPrune();
+  if (tier === 'damage') await runBattleDamage(25);
 }

@@ -1753,6 +1753,23 @@ async function startServer() {
     }
   });
 
+  // 2.4.4d Top Damage leaderboard (delegate ke handler functions)
+  app.get('/api/tracker/top-damage', async (req, res) => {
+    try {
+      const mod = await import('./functions/api/tracker/top-damage.js');
+      const request = new Request(`http://127.0.0.1:3000${req.originalUrl}`, { headers: req.headers as any });
+      const resp: any = await (mod as any).onRequestGet({ request, env: process.env, params: {} });
+      const body = await resp.text();
+      res.status(resp.status);
+      const ct = resp.headers?.get?.('content-type');
+      if (ct) res.set('Content-Type', ct);
+      res.send(body);
+    } catch (err: any) {
+      console.error('[Top Damage] Error:', err);
+      res.status(502).json({ success: false, error: err?.message || 'Gagal memuat top damage' });
+    }
+  });
+
   // 2.4.5 Trading Ingest (dev mirror of tracker/trading-ingest.ts)
   app.get('/api/tracker/trading-ingest', async (req, res) => {
     const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
