@@ -20,13 +20,17 @@ import {
   shouldSendSignal,
 } from './_shared/discordSignalState';
 
-const COMPANION_BASE = 'https://test-companion.pages.dev';
+const DEFAULT_COMPANION_BASE = 'http://127.0.0.1:3000';
+const COMPANION_BASE =
+  (typeof process !== 'undefined' && process.env?.COMPANION_BASE) ||
+  DEFAULT_COMPANION_BASE;
 const WEBHOOK_MAX_CHARS = 1800;
 
 interface SignalEnv {
   CRON_SECRET?: string;
   DISCORD_SIGNAL_WEBHOOK_URL?: string;
-  DB?: D1Database;
+  COMPANION_BASE?: string;
+  [key: string]: any;
 }
 
 interface MarketRow {
@@ -127,6 +131,8 @@ export const onRequestPost: PagesFunction = async (context) => {
     return json({ success: false, error: 'DISCORD_SIGNAL_WEBHOOK_URL belum diset' }, 500);
   }
 
+  const companionBase = (env.COMPANION_BASE || COMPANION_BASE).replace(/\/$/, '');
+
   try {
     const payload: any = await context.request.json().catch(() => ({}));
     const testMode =
@@ -137,13 +143,13 @@ export const onRequestPost: PagesFunction = async (context) => {
     if (testMode) {
       await postWebhook(webhook, [
         '🔔 TEST · DISCORD SIGNAL',
-        'Webhook terhubung. Rantai cron → Edge Function → Cloudflare → Discord OK.',
+        'Webhook terhubung. Rantai cron VPS → server lokal → Discord OK.',
         `Waktu: ${new Date().toISOString()}`,
       ].join('\n'));
       return json({ success: true, test: true, sent: 1 });
     }
 
-    const overview = await fetchJson(`${COMPANION_BASE}/api/tracker/market-overview`);
+    const overview = await fetchJson(`${companionBase}/api/tracker/market-overview`);
     const rows: MarketRow[] = overview?.data?.items ?? [];
     if (!Array.isArray(rows) || rows.length === 0) {
       return json({ success: false, error: 'market-overview kosong' }, 502);
@@ -230,7 +236,7 @@ export const onRequestPost: PagesFunction = async (context) => {
     let skipped = 0;
     try {
       const states = await loadSignalStates(
-        env.DB,
+        env,
         signalRows.map((r) => r.code),
       );
       selectedRows = signalRows.filter((r) =>
@@ -304,7 +310,7 @@ export const onRequestPost: PagesFunction = async (context) => {
         await postWebhook(webhook, content);
         sent += 1;
       }
-      await markSignalSent(env.DB, selectedRows);
+      await markSignalSent(env, selectedRows);
     } catch (e: any) {
       return json(
         {

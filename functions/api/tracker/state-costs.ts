@@ -21,7 +21,7 @@ import { getSupabaseCreds, sbSelect, sbUpsert, sbUpsertNew } from '../_shared/su
 import { mondayOf } from '../_shared/flow';
 
 const ALLOWED_ORIGINS = [
-  'https://test-companion.pages.dev',
+  'https://www.warera-companion.web.id',
   'http://localhost:5173',
   'http://localhost:3000',
 ];

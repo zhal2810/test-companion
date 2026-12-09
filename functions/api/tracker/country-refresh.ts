@@ -8,7 +8,7 @@ import { getSupabaseCreds, getTableCreds, sbUpsert } from '../_shared/supabase';
 const WARERA_API2 = 'https://api2.warera.io/trpc';
 
 const ALLOWED_ORIGINS = [
-  'https://test-companion.pages.dev',
+  'https://www.warera-companion.web.id',
   'http://localhost:5173',
   'http://localhost:3000',
 ];

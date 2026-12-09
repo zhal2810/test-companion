@@ -5,7 +5,6 @@
 import '../processShim'; // harus sebelum satori
 import satori from 'satori';
 import { initWasm, Resvg } from '@resvg/resvg-wasm';
-import resvgWasm from '@resvg/resvg-wasm/index_bg.wasm';
 import { h, type SatoriNode } from '../satoriElements';
 import {
   BOX_TEXT_OFFSET,
@@ -48,11 +47,36 @@ const ALLOWED_IMAGE_TYPES = new Set([
 let wasmReady: Promise<void> | null = null;
 const assetCache = new Map<string, Promise<ArrayBuffer>>();
 
+// Node (VPS) membaca file .wasm dari node_modules; Cloudflare memakai import wasm.
+async function loadResvgWasm(): Promise<any> {
+  if (typeof process !== 'undefined' && process.versions?.node) {
+    const { readFileSync } = await import('node:fs');
+    const { createRequire } = await import('node:module');
+    const bases = [process.argv[1], `${process.cwd()}/server.cjs`].filter(Boolean) as string[];
+    let lastError: unknown;
+    for (const base of bases) {
+      try {
+        const req = createRequire(base);
+        const wasmPath = req.resolve('@resvg/resvg-wasm/index_bg.wasm');
+        return readFileSync(wasmPath);
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    throw lastError ?? new Error('resvg wasm tidak ditemukan');
+  }
+  const mod: any = await import('@resvg/resvg-wasm/index_bg.wasm');
+  return mod.default ?? mod;
+}
+
 const ensureWasm = (): Promise<void> =>
-  (wasmReady ??= initWasm(resvgWasm).catch((e) => {
-    wasmReady = null;
-    throw e;
-  }));
+  (wasmReady ??= Promise.resolve()
+    .then(loadResvgWasm)
+    .then((wasm) => initWasm(wasm))
+    .catch((e) => {
+      wasmReady = null;
+      throw e;
+    }));
 
 function loadAsset(url: string, accept: string): Promise<ArrayBuffer> {
   let pending = assetCache.get(url);

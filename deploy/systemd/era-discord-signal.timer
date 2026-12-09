@@ -1,0 +1,12 @@
+[Unit]
+Description=Timer sinyal Discord tiap 30 menit
+
+[Timer]
+OnBootSec=6min
+OnUnitActiveSec=30min
+AccuracySec=1min
+RandomizedDelaySec=30s
+Unit=era-discord-signal.service
+
+[Install]
+WantedBy=timers.target

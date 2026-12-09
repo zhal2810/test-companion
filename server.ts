@@ -6,6 +6,7 @@ import fs from 'fs/promises';
 import dotenv from 'dotenv';
 dotenv.config(); // .env lokal (gitignored)
 import { handleWareraProxy, handleLiveMarketStats, callCommunity } from './src/utils/proxyHandler';
+import { mountDiscord } from './functions/api/express-mount';
 import { loadTestData } from './src/utils/testDataLoader';
 import { callApi2, batchApi2, callApi2OrCommunity, getOwnerToken } from './functions/api/_shared/api2';
 import { BURSA_ITEMS_FALLBACK, bucketStartMs, isValidItemCode, mergeTxIntoRow, tfSpec, type CandleRow, type CandleTF, type CandleTx } from './functions/api/_shared/candles';
@@ -206,9 +207,19 @@ async function startServer() {
       }
     },
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-API-Key'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-API-Key',
+      'X-Signature-Ed25519',
+      'X-Signature-Timestamp',
+      'X-Cron-Secret',
+    ],
     credentials: true,
   }));
+
+  // Discord: raw body untuk verifikasi signature, jadi harus sebelum express.json().
+  mountDiscord(app);
 
   app.use(express.json());
 
@@ -465,28 +476,35 @@ async function startServer() {
   // ─── In-Memory Storage for Supabase-backed tables (fallback when SUPABASE_URL not configured) ──
   const inMemoryStore = new Map<string, any[]>();
 
-  // Seed snapshot lokal dari test_data/*.csv agar dev jalan tanpa Supabase.
-  // Bila tabel Supabase ada, sbDev tetap memakai Supabase; CSV hanya fallback.
-  const seedResult = loadTestData();
-  if (seedResult.success && seedResult.data) {
-    inMemoryStore.set('countries', seedResult.data.countries);
-    inMemoryStore.set('country_players', seedResult.data.country_players);
-    inMemoryStore.set('market_prices', seedResult.data.market_prices);
-    inMemoryStore.set('market_history', seedResult.data.market_history);
-    inMemoryStore.set('alliances', seedResult.data.alliances);
-    inMemoryStore.set('alliance_members', seedResult.data.alliance_members);
-    inMemoryStore.set('regions', seedResult.data.regions);
-    console.log(
-      `[TEST_DATA] loaded ${seedResult.data.countries.length} countries, ` +
-        `${seedResult.data.country_players.length} players, ` +
-        `${seedResult.data.market_prices.length} prices, ` +
-        `${seedResult.data.market_history.length} history rows, ` +
-        `${seedResult.data.alliances.length} alliances, ` +
-        `${seedResult.data.alliance_members.length} alliance members, ` +
-        `${seedResult.data.regions.length} regions`
-    );
+  // Snapshot CSV test_data hanya untuk dev lokal. Production selalu memakai
+  // PostgreSQL/PostgREST lokal; CSV tidak boleh ikut terbaca di production.
+  const useTestData =
+    process.env.USE_TEST_DATA === 'true' || process.env.NODE_ENV !== 'production';
+
+  if (useTestData) {
+    const seedResult = loadTestData();
+    if (seedResult.success && seedResult.data) {
+      inMemoryStore.set('countries', seedResult.data.countries);
+      inMemoryStore.set('country_players', seedResult.data.country_players);
+      inMemoryStore.set('market_prices', seedResult.data.market_prices);
+      inMemoryStore.set('market_history', seedResult.data.market_history);
+      inMemoryStore.set('alliances', seedResult.data.alliances);
+      inMemoryStore.set('alliance_members', seedResult.data.alliance_members);
+      inMemoryStore.set('regions', seedResult.data.regions);
+      console.log(
+        `[TEST_DATA] loaded ${seedResult.data.countries.length} countries, ` +
+          `${seedResult.data.country_players.length} players, ` +
+          `${seedResult.data.market_prices.length} prices, ` +
+          `${seedResult.data.market_history.length} history rows, ` +
+          `${seedResult.data.alliances.length} alliances, ` +
+          `${seedResult.data.alliance_members.length} alliance members, ` +
+          `${seedResult.data.regions.length} regions`
+      );
+    } else {
+      console.warn(`[TEST_DATA] skipped: ${seedResult.error || 'no data'}`);
+    }
   } else {
-    console.warn(`[TEST_DATA] skipped: ${seedResult.error || 'no data'}`);
+    console.log('[DATA] production: test_data nonaktif, sumber = PostgreSQL/PostgREST lokal');
   }
 
   function queryInMemoryTable(table: string, queryStr: string): any[] {
@@ -619,7 +637,8 @@ async function startServer() {
     const [table, q] = path.split('?');
     const creds = sbResolve(table, sbUrl, sbKey);
 
-    // Mode dev: pakai CSV test_data lebih dulu bila tabel sudah di-seed.
+    // Mode dev: boleh pakai CSV test_data lebih dulu bila tabel sudah di-seed.
+    // Production: selalu PostgREST lokal (USE_TEST_DATA harus 'true' untuk override).
     const isProduction = process.env.NODE_ENV === 'production';
     const preferLocal =
       inMemoryStore.has(table) &&
@@ -639,12 +658,15 @@ async function startServer() {
       if (!r.ok) throw new Error(`Supabase ${r.status}`);
       const t = await r.text();
       return t ? JSON.parse(t) : [];
-    } catch {
+    } catch (e: any) {
+      if (isProduction) {
+        console.warn(`[DATA] PostgREST gagal (${table}): ${e?.message || e}`);
+      }
       return queryInMemoryTable(table, q || '');
     }
   }
 
-  // Fallback harga dari test_data (market_prices_terbaru.csv) saat API live kosong.
+  // Harga acuan dari tabel market_prices di PostgreSQL/PostgREST lokal.
   async function readMarketPricesFallback(): Promise<Record<string, number>> {
     const sbUrl = SB_CORE_URL;
     const sbKey = SB_CORE_KEY;

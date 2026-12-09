@@ -1,9 +1,12 @@
 // functions/api/_shared/profileSnapshot.ts
-// Simpan snapshot harian profil (damage/wealth/weekly/rank) ke D1 lalu hitung
-// delta terhadap snapshot terakhir sebelum hari ini ("since yesterday").
+// Simpan snapshot harian profil (damage/wealth/weekly/rank) ke PostgreSQL lokal
+// lewat PostgREST lalu hitung delta terhadap snapshot terakhir sebelum hari ini
+// ("sejak kemarin").
 //
-// Aman kalau binding DB tidak tersedia: semua fungsi mengembalikan null dan
+// Aman kalau kredensial DB tidak tersedia: semua fungsi mengembalikan null dan
 // pemanggil tetap bisa merender profil tanpa delta.
+
+import { getTableCreds, sbSelect, sbUpsert } from './supabase';
 
 export interface ProfileSnap {
   user_id: string;
@@ -38,24 +41,26 @@ function safeNumber(value: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+type EnvLike = Record<string, any> | undefined | null;
+
 export async function getLatestBaseline(
-  db: D1Database | undefined,
+  env: EnvLike,
   userId: string,
   today: string,
 ): Promise<ProfileSnap | null> {
-  if (!db) return null;
+  if (!env) return null;
   try {
-    const row = await db
-      .prepare(
-        `SELECT user_id, snapshot_date, damages, wealth, weekly_damages, rank_damages, rank_wealth
-           FROM profile_snapshots
-          WHERE user_id = ? AND snapshot_date < ?
-          ORDER BY snapshot_date DESC
-          LIMIT 1`,
-      )
-      .bind(userId, today)
-      .first<ProfileSnap>();
-    return row ?? null;
+    const creds = getTableCreds(env, 'profile_snapshots');
+    if (!creds) return null;
+    const rows = await sbSelect(
+      creds,
+      'profile_snapshots',
+      `select=user_id,snapshot_date,damages,wealth,weekly_damages,rank_damages,rank_wealth` +
+        `&user_id=eq.${encodeURIComponent(userId)}` +
+        `&snapshot_date=lt.${encodeURIComponent(today)}` +
+        `&order=snapshot_date.desc&limit=1`,
+    );
+    return (rows?.[0] as ProfileSnap) ?? null;
   } catch (e) {
     console.log(`[SNAPSHOT] baseline error: ${(e as any)?.message || e}`);
     return null;
@@ -63,36 +68,30 @@ export async function getLatestBaseline(
 }
 
 export async function upsertToday(
-  db: D1Database | undefined,
+  env: EnvLike,
   userId: string,
   today: string,
   input: SnapshotInput,
 ): Promise<void> {
-  if (!db) return;
+  if (!env) return;
   try {
-    await db
-      .prepare(
-        `INSERT INTO profile_snapshots
-           (user_id, snapshot_date, damages, wealth, weekly_damages, rank_damages, rank_wealth, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
-         ON CONFLICT(user_id, snapshot_date) DO UPDATE SET
-           damages = excluded.damages,
-           wealth = excluded.wealth,
-           weekly_damages = excluded.weekly_damages,
-           rank_damages = excluded.rank_damages,
-           rank_wealth = excluded.rank_wealth,
-           updated_at = datetime('now')`,
-      )
-      .bind(
-        userId,
-        today,
-        Math.round(safeNumber(input.damages)),
-        safeNumber(input.wealth),
-        Math.round(safeNumber(input.weeklyDamages)),
-        Math.round(safeNumber(input.rankDamages)),
-        Math.round(safeNumber(input.rankWealth)),
-      )
-      .run();
+    const creds = getTableCreds(env, 'profile_snapshots');
+    if (!creds) return;
+    await sbUpsert(
+      creds,
+      'profile_snapshots',
+      [{
+        user_id: userId,
+        snapshot_date: today,
+        damages: Math.round(safeNumber(input.damages)),
+        wealth: safeNumber(input.wealth),
+        weekly_damages: Math.round(safeNumber(input.weeklyDamages)),
+        rank_damages: Math.round(safeNumber(input.rankDamages)),
+        rank_wealth: Math.round(safeNumber(input.rankWealth)),
+        updated_at: new Date().toISOString(),
+      }],
+      'user_id,snapshot_date',
+    );
   } catch (e) {
     console.log(`[SNAPSHOT] upsert error: ${(e as any)?.message || e}`);
   }

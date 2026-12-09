@@ -1,0 +1,327 @@
+// functions/api/_shared/adminMonitor.ts
+// Perintah monitoring admin untuk bot Discord (khusus deployment VPS/Node).
+//
+// Semua data diambil dari host lokal:
+//   - journalctl  → log per service
+//   - systemctl   → unit gagal + jadwal timer
+//   - os/statfs   → RAM, load, disk
+//   - HTTP lokal  → health server + PostgREST
+//
+// Di Cloudflare Pages modul ini tidak dipakai (handler akan mengembalikan pesan).
+// Command hanya untuk admin; jangan didaftarkan di daftar /help.
+
+export const ADMIN_UNITS = [
+  'era-web',
+  'era-discord-signal',
+  'era-bursa',
+  'era-turnover',
+  'era-market-tax',
+  'era-countries',
+  'era-contract-baseline',
+] as const;
+
+type EnvLike = Record<string, any>;
+
+interface RunResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+const isNode =
+  typeof process !== 'undefined' && !!process.versions?.node;
+
+const ANSI = /\u001b\[[0-9;]*m/g;
+const stripAnsi = (s: string): string => s.replace(ANSI, '');
+
+const MAX_CHARS = 1850;
+
+function clamp(s: string, max = MAX_CHARS): string {
+  if (s.length <= max) return s;
+  return `${s.slice(0, max - 40)}\n… (dipotong)`;
+}
+
+function run(
+  cmd: string,
+  args: string[],
+  timeoutMs = 10000,
+): Promise<RunResult> {
+  return (async () => {
+    const { execFile } = await import('node:child_process');
+    return new Promise<RunResult>((resolve) => {
+      execFile(
+        cmd,
+        args,
+        {
+          timeout: timeoutMs,
+          maxBuffer: 4 * 1024 * 1024,
+          env: { ...process.env, SYSTEMD_COLORS: '0', SYSTEMD_PAGER: '' },
+        },
+        (err, stdout, stderr) => {
+          const code = err ? Number((err as any).code) : 0;
+          resolve({
+            code: Number.isFinite(code) ? code : 1,
+            stdout: String(stdout ?? ''),
+            stderr: String(stderr ?? ''),
+          });
+        },
+      );
+    });
+  })();
+}
+
+function fmtBytes(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return '0';
+  const gb = n / 1024 ** 3;
+  if (gb >= 1) return `${gb.toFixed(1)} GB`;
+  return `${(n / 1024 ** 2).toFixed(0)} MB`;
+}
+
+function fmtUptime(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (d > 0) return `${d}h ${h}j`;
+  if (h > 0) return `${h}j ${m}m`;
+  return `${m}m`;
+}
+
+function fmtDur(us: number): string {
+  if (!Number.isFinite(us) || us <= 0) return '-';
+  const s = Math.round(us / 1_000_000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return s % 60 ? `${m}m ${s % 60}s` : `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return m % 60 ? `${h}j ${m % 60}m` : `${h}j`;
+  return `${Math.floor(h / 24)}h ${h % 24}j`;
+}
+
+function fmtClock(us: number): string {
+  if (!Number.isFinite(us) || us <= 0) return '-';
+  return `${new Date(us / 1000).toISOString().slice(11, 19)}Z`;
+}
+
+// ─── /log ────────────────────────────────────────────────────────────────────
+
+export async function buildLogReport(unit: string, lines: number): Promise<string> {
+  if (!isNode) return 'Perintah ini hanya tersedia di server VPS.';
+
+  const u = (ADMIN_UNITS as readonly string[]).includes(unit) ? unit : 'era-web';
+  const n = Math.min(40, Math.max(5, Math.floor(Number(lines) || 20)));
+
+  const r = await run('/usr/bin/journalctl', [
+    '-q',
+    '-u',
+    u,
+    '-n',
+    String(n),
+    '--no-pager',
+    '-o',
+    'short-iso',
+  ]);
+
+  const body = stripAnsi(r.stdout || r.stderr).trim() || '(tidak ada output)';
+  return clamp(`📜 **Log \`${u}\`** — ${n} baris terakhir\n\`\`\`\n${body}\n\`\`\``);
+}
+
+// ─── /error ──────────────────────────────────────────────────────────────────
+
+export async function buildErrorReport(): Promise<string> {
+  if (!isNode) return 'Perintah ini hanya tersedia di server VPS.';
+
+  const failed = await run('/usr/bin/systemctl', [
+    '--failed',
+    '--no-pager',
+    '--plain',
+    '--no-legend',
+  ]);
+
+  const jargs = ['-q', '--no-pager', '-o', 'short-iso', '-n', '25', '-p', 'warning'];
+  for (const u of ADMIN_UNITS) jargs.push('-u', u);
+  const journal = await run('/usr/bin/journalctl', jargs);
+
+  const failedText = stripAnsi(failed.stdout).trim();
+  const journalText = stripAnsi(journal.stdout).trim();
+  const noEntries = !journalText || journalText === '-- No entries --';
+
+  const parts = [
+    '🩺 **Unit gagal**',
+    failedText ? `\`\`\`\n${failedText}\n\`\`\`` : '✅ Tidak ada unit gagal.',
+    '',
+    '⚠️ **Warning/error terbaru (era-*)**',
+    noEntries ? '✅ Tidak ada warning/error.' : `\`\`\`\n${journalText}\n\`\`\``,
+  ];
+
+  return clamp(parts.join('\n'));
+}
+
+// ─── /status ─────────────────────────────────────────────────────────────────
+
+async function countRows(env: EnvLike, table: string): Promise<string> {
+  const url = String(env.SUPABASE_URL || '').replace(/\/$/, '');
+  const key = String(env.SUPABASE_SERVICE_KEY || '');
+  if (!url || !key) return 'n/a';
+  try {
+    const res = await fetch(`${url}/rest/v1/${table}?select=*`, {
+      headers: {
+        apikey: key,
+        Authorization: `Bearer ${key}`,
+        Prefer: 'count=exact',
+        Range: '0-0',
+      },
+    });
+    const range = res.headers.get('content-range') || '';
+    const total = range.split('/')[1];
+    return total && total !== '*' ? total : 'n/a';
+  } catch {
+    return 'n/a';
+  }
+}
+
+export async function buildStatusReport(env: EnvLike = {}): Promise<string> {
+  if (!isNode) return 'Perintah ini hanya tersedia di server VPS.';
+
+  const os = await import('node:os');
+  const fsp = await import('node:fs/promises');
+
+  const load = os.loadavg();
+  const totalMem = os.totalmem();
+  const usedMem = totalMem - os.freemem();
+  const memPct = totalMem ? Math.round((usedMem / totalMem) * 100) : 0;
+
+  let disk = 'n/a';
+  try {
+    const st: any = await (fsp as any).statfs('/');
+    const total = Number(st.blocks) * Number(st.bsize);
+    const free = Number(st.bfree) * Number(st.bsize);
+    const used = total - free;
+    disk = `${fmtBytes(used)} / ${fmtBytes(total)} (${total ? Math.round((used / total) * 100) : 0}%)`;
+  } catch {
+    /* abaikan */
+  }
+
+  // Health server + PostgREST
+  let web = '❌ tidak merespons';
+  try {
+    const res = await fetch('http://127.0.0.1:3000/api/health', {
+      signal: AbortSignal.timeout(3000),
+    });
+    web = res.ok ? '✅ OK' : `❌ HTTP ${res.status}`;
+  } catch {
+    /* biarkan */
+  }
+
+  let db = 'n/a';
+  const dbUrl = String(env.SUPABASE_URL || '').replace(/\/$/, '');
+  const dbKey = String(env.SUPABASE_SERVICE_KEY || '');
+  if (dbUrl && dbKey) {
+    try {
+      const res = await fetch(`${dbUrl}/rest/v1/countries?select=code&limit=1`, {
+        headers: { apikey: dbKey, Authorization: `Bearer ${dbKey}` },
+        signal: AbortSignal.timeout(3000),
+      });
+      db = res.ok ? '✅ OK' : `❌ HTTP ${res.status}`;
+    } catch {
+      db = '❌ tidak merespons';
+    }
+  }
+
+  // Timer
+  const timersRes = await run('/usr/bin/systemctl', [
+    'list-timers',
+    'era-*',
+    '--all',
+    '--no-pager',
+    '--output=json',
+  ]);
+
+  let timers: any[] = [];
+  try {
+    timers = JSON.parse(timersRes.stdout || '[]');
+  } catch {
+    timers = [];
+  }
+
+  // Unit gagal
+  const failedRes = await run('/usr/bin/systemctl', [
+    '--failed',
+    '--no-pager',
+    '--plain',
+    '--no-legend',
+  ]);
+  const failedLines = stripAnsi(failedRes.stdout)
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  // Log terakhir tiap cron
+  const crons = [
+    'era-discord-signal',
+    'era-bursa',
+    'era-turnover',
+    'era-market-tax',
+    'era-countries',
+    'era-contract-baseline',
+  ];
+  const lastRuns = await Promise.all(
+    crons.map(async (u) => {
+      const r = await run(
+        '/usr/bin/journalctl',
+        ['-q', '-u', u, '-n', '1', '--no-pager', '-o', 'cat'],
+        4000,
+      );
+      const line =
+        stripAnsi(r.stdout).trim().split('\n').filter(Boolean).pop() ||
+        '(tidak ada output)';
+      return `• \`${u.replace('era-', '')}\`: ${line.slice(0, 110)}`;
+    }),
+  );
+
+  const [signalCount, snapshotCount] = await Promise.all([
+    countRows(env, 'discord_signal_state'),
+    countRows(env, 'profile_snapshots'),
+  ]);
+
+  const timerLines = timers
+    .filter((t) => t && t.unit)
+    .map((t) => {
+      const next = Number(t.next) || 0;
+      // systemctl JSON mengembalikan `left` sebagai timestamp absolut juga,
+      // jadi hitung sendiri dari selisih waktu sekarang.
+      const leftUs = next > 0 ? next - Date.now() * 1000 : 0;
+      const label = String(t.activates || t.unit).replace('era-', '').replace('.service', '');
+      const when =
+        next <= 0
+          ? 'next -'
+          : leftUs <= 0
+            ? '⏳ berjalan'
+            : `next ${fmtDur(leftUs)} (${fmtClock(next)})`;
+      return `• \`${label}\` — ${when}`;
+    });
+
+  const parts = [
+    `🖥️ **STATUS VPS** · ${new Date().toISOString().slice(11, 16)} UTC`,
+    `Uptime: ${fmtUptime(os.uptime())}`,
+    `Load: ${load.map((n) => n.toFixed(2)).join(' / ')}`,
+    `RAM: ${fmtBytes(usedMem)} / ${fmtBytes(totalMem)} (${memPct}%)`,
+    `Disk /: ${disk}`,
+    `Web :3000: ${web}`,
+    `DB PostgREST: ${db}`,
+    `Data sinyal: ${signalCount} · snapshot profil: ${snapshotCount}`,
+    `Unit gagal: ${failedLines.length ? `⚠️ ${failedLines.length}` : '✅ 0'}`,
+    '',
+    '⏱️ **Timer**',
+    timerLines.length ? timerLines.join('\n') : '(tidak ada timer)',
+    '',
+    '🗒️ **Cron terakhir**',
+    lastRuns.join('\n'),
+  ];
+
+  if (failedLines.length) {
+    parts.push('', '⚠️ **Detail unit gagal**', `\`\`\`\n${failedLines.join('\n')}\n\`\`\``);
+  }
+
+  return clamp(parts.join('\n'));
+}
