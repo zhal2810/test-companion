@@ -1,0 +1,11 @@
+[Unit]
+Description=Timer contract baseline tiap 15 detik
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=15s
+AccuracySec=1s
+Unit=era-contract-baseline.service
+
+[Install]
+WantedBy=timers.target

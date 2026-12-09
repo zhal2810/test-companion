@@ -1,0 +1,14 @@
+[Unit]
+Description=WarEra cron: bursa candles ingest
+After=network-online.target era-web.service
+Wants=era-web.service
+ConditionPathExists=/opt/era/scripts/cron/bursa.sh
+
+[Service]
+Type=oneshot
+User=zxz
+WorkingDirectory=/opt/era
+ExecStart=/usr/bin/bash /opt/era/scripts/cron/bursa.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=900
