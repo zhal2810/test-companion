@@ -306,6 +306,23 @@ const commands = [
       },
     ],
   },
+  {
+    name: 'top',
+    description: 'Top damage hari ini (default: user)',
+    options: [
+      {
+        type: 3, // STRING
+        name: 'kategori',
+        description: 'Kelompokkan berdasarkan total damage hari ini',
+        required: false,
+        choices: [
+          { name: 'User', value: 'user' },
+          { name: 'MU', value: 'mu' },
+          { name: 'Country', value: 'country' },
+        ],
+      },
+    ],
+  },
   // ── Admin monitoring (tidak muncul di /help, hanya untuk Administrator) ──
   {
     name: 'log',

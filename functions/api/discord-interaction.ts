@@ -991,6 +991,69 @@ async function handleActivity(interaction: any, env: Env): Promise<void> {
     await editFollowup(appId, token, { content: 'Gagal ambil data aktivitas pasar.' });
   }
 }
+async function fetchTopDamage(group: 'user' | 'mu' | 'country', env: Env): Promise<any | null> {
+  try {
+    const qs = new URLSearchParams({ group, limit: '10' }).toString();
+    const res = await fetchWithTimeout(`${COMPANION_BASE}/api/tracker/top-damage?${qs}`, 30000);
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    return json?.success && json?.data ? json.data : null;
+  } catch (e) {
+    console.log(`[DISCORD] fetchTopDamage error: ${e}`);
+    return null;
+  }
+}
+
+async function handleTop(interaction: any, env: Env): Promise<void> {
+  const appId = env.DISCORD_APPLICATION_ID;
+  const token = interaction.token;
+
+  try {
+    const raw = String(getOption(interaction, 'kategori') || 'user').toLowerCase();
+    const group: 'user' | 'mu' | 'country' = raw === 'mu' || raw === 'country' ? raw : 'user';
+    await editFollowup(appId, token, { content: '⏳ Sabar Ya Anak Baik...' });
+    const data = await fetchTopDamage(group, env);
+    const rows: any[] = Array.isArray(data?.rows) ? data.rows : [];
+    if (!data || rows.length === 0) {
+      await editFollowup(appId, token, { content: 'Belum ada data top damage hari ini. Coba lagi setelah ingest battle berjalan.' });
+      return;
+    }
+
+    const clean = (v: any) => String(v || '').replace(/[\r\n`*_]/g, '').slice(0, 32);
+    const lines = rows.slice(0, 10).map((r: any, i: number) => {
+      const rank = MEDALS[i] ?? `\`${String(i + 1).padStart(2, ' ')}\``;
+      const dmg = nl(Number(r.totalDamage) || 0);
+      if (group === 'country') {
+        const name = clean(r.countryName || r.countryCode || r.countryId);
+        return `${rank} **${name}** · ${dmg} damage\n┗ ${r.battles ?? 0} battle · ${nl(Number(r.players) || 0)} player`;
+      }
+      if (group === 'mu') {
+        const name = clean(r.muName || r.muId);
+        const tag = clean(r.muTag);
+        return `${rank} **${tag && tag !== name ? `[${tag}] ` : ''}${name}** · ${dmg} damage\n┗ ${r.battles ?? 0} battle`;
+      }
+      const name = clean(r.username || r.userId);
+      const meta = [r.countryName || r.countryCode, r.muName].map(clean).filter(Boolean).join(' · ');
+      return `${rank} **${name}**${meta ? ` · ${meta}` : ''} · ${dmg} damage\n┗ ${r.battles ?? 0} battle`;
+    }).join('\n');
+
+    const groupLabel = group === 'user' ? 'User' : group === 'mu' ? 'MU' : 'Country';
+    await editFollowup(appId, token, {
+      embeds: [{
+        color: 0xf43f5e,
+        title: `⚔️ Top Damage · Today — ${groupLabel}`,
+        url: `${COMPANION_BASE}/`,
+        description: safe(lines),
+        footer: { text: `${data.date || ''} · filter: /top kategori:user · mu · country`.trim() },
+      }],
+      content: '',
+    });
+  } catch (e: any) {
+    console.log(`[DISCORD] handleTop error: ${e?.message || e}`);
+    await editFollowup(appId, token, { content: 'Gagal ambil data top damage.' });
+  }
+}
+
 // ─── Auto Optimizer (Pabrik & Perusahaan) ─────────────────────────────────────
 
 function cleanName(value: string | undefined, max = 20): string {
@@ -2478,6 +2541,7 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
             '`/market +optional[item]` — harga, likuiditas, tren 24h/7d, spread. Kosong = semua item.',
             '`/turnover <item>` — volume 24 jam + top buyer/seller per item.',
             '`/activity [24h|7d]` — top buyer/seller global.',
+            '`/top [user|mu|country]` — top damage hari ini (default user).',
             '`/item <item>` — grafik candle 48 jam + breakdown transaksi 6 jam + kedalaman market.',
             '`/search <nama> <item>` — pembelian item 30 hari (default personal). Pakai `mu:`, `country:`, `party:` untuk target lain. Contoh: `/search zxz steel`, `/search country:Indonesia steel`.',
             '`/order <user> [item]` — order terbuka + posisi antrian.',
@@ -3744,6 +3808,10 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     }
     if (interaction.data?.name === 'activity') {
       context.waitUntil(handleActivity(interaction, env));
+      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+    }
+    if (interaction.data?.name === 'top') {
+      context.waitUntil(handleTop(interaction, env));
       return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
     }
     if (interaction.data?.name === 'turnover') {
