@@ -159,6 +159,59 @@ export async function buildErrorReport(): Promise<string> {
 
 // ─── /status ─────────────────────────────────────────────────────────────────
 
+interface CpuSample {
+  idle: number;
+  total: number;
+}
+
+function parseCpuLine(text: string): CpuSample | null {
+  const line = text.split('\n').find((l) => l.startsWith('cpu '));
+  if (!line) return null;
+  const nums = line.trim().split(/\s+/).slice(1).map(Number);
+  if (nums.length < 4 || nums.some((n) => !Number.isFinite(n))) return null;
+  // idle + iowait dianggap waktu menganggur (seperti top).
+  const idle = (nums[3] || 0) + (nums[4] || 0);
+  const total = nums.reduce((a, b) => a + b, 0);
+  return { idle, total };
+}
+
+/** Persentase CPU terpakai total, dihitung dari selisih dua sampel /proc/stat. */
+async function readCpuUsagePct(): Promise<number | null> {
+  try {
+    const fsp = await import('node:fs/promises');
+    const first = parseCpuLine(await fsp.readFile('/proc/stat', 'utf8'));
+    if (!first) return null;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const second = parseCpuLine(await fsp.readFile('/proc/stat', 'utf8'));
+    if (!second) return null;
+    const totalDelta = second.total - first.total;
+    const idleDelta = second.idle - first.idle;
+    if (totalDelta <= 0) return null;
+    const busy = (totalDelta - idleDelta) / totalDelta;
+    return Math.max(0, Math.min(100, Math.round(busy * 100)));
+  } catch {
+    return null;
+  }
+}
+
+/** RAM terpakai mengikuti top: total - MemAvailable (bukan MemFree). */
+async function readMemInfo(): Promise<{ total: number; used: number } | null> {
+  try {
+    const fsp = await import('node:fs/promises');
+    const text = await fsp.readFile('/proc/meminfo', 'utf8');
+    const get = (key: string): number => {
+      const m = text.match(new RegExp(`^${key}:\\s+(\\d+)`, 'm'));
+      return m ? Number(m[1]) * 1024 : 0;
+    };
+    const total = get('MemTotal');
+    const available = get('MemAvailable');
+    if (total > 0 && available > 0) return { total, used: total - available };
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 async function countRows(env: EnvLike, table: string): Promise<string> {
   const url = String(env.SUPABASE_URL || '').replace(/\/$/, '');
   const key = String(env.SUPABASE_SERVICE_KEY || '');
@@ -187,8 +240,9 @@ export async function buildStatusReport(env: EnvLike = {}): Promise<string> {
   const fsp = await import('node:fs/promises');
 
   const load = os.loadavg();
-  const totalMem = os.totalmem();
-  const usedMem = totalMem - os.freemem();
+  const [cpuPct, memInfo] = await Promise.all([readCpuUsagePct(), readMemInfo()]);
+  const totalMem = memInfo ? memInfo.total : os.totalmem();
+  const usedMem = memInfo ? memInfo.used : os.totalmem() - os.freemem();
   const memPct = totalMem ? Math.round((usedMem / totalMem) * 100) : 0;
 
   let disk = 'n/a';
@@ -305,6 +359,7 @@ export async function buildStatusReport(env: EnvLike = {}): Promise<string> {
     `🖥️ **STATUS VPS** · ${new Date().toISOString().slice(11, 16)} UTC`,
     `Uptime: ${fmtUptime(os.uptime())}`,
     `Load: ${load.map((n) => n.toFixed(2)).join(' / ')}`,
+    `CPU: ${cpuPct === null ? 'n/a' : `${cpuPct}%`}`,
     `RAM: ${fmtBytes(usedMem)} / ${fmtBytes(totalMem)} (${memPct}%)`,
     `Disk /: ${disk}`,
     `Web :3000: ${web}`,
