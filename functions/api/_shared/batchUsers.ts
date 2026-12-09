@@ -47,16 +47,19 @@ export async function batchGetUsers(
 
   const missing = uniq.filter((id) => !out.has(id));
   // Missing users go through upstream cache (egress only from VPS ingest worker).
-  // Watchlist ensures they get refreshed by era-ingest-ondemand.
+  // Watchlist ensures they get refreshed by era-ingest-ondemand (which now
+  // also fills user_profiles). Merge-upsert with status='pending' so rows
+  // already marked done before that typed fill existed get reprocessed from
+  // the warm cache instead of being ignored forever.
   if (missing.length > 0 && typeof process !== 'undefined') {
-    const { sbUpsertNew } = await import('./supabase');
+    const { sbUpsert } = await import('./supabase');
     const sb = getPostgrest();
     if (sb) {
       try {
-        await sbUpsertNew(
+        await sbUpsert(
           sb,
           'ingest_watchlist',
-          missing.map((id) => ({ entity_type: 'user', entity_id: id })),
+          missing.map((id) => ({ entity_type: 'user', entity_id: id, status: 'pending' })),
           'entity_type,entity_id',
         );
       } catch {

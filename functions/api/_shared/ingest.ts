@@ -604,8 +604,57 @@ export async function runOnDemand(maxItems = 100): Promise<void> {
       );
       continue;
     }
+    if (Number(row.attempts || 0) >= 5) {
+      await sbUpsert(
+        creds,
+        'ingest_watchlist',
+        [{ entity_type: row.entity_type, entity_id: row.entity_id, status: 'failed', attempts: nextAttempts, last_attempt: new Date().toISOString(), last_error: 'max_attempts' }],
+        'entity_type,entity_id',
+      );
+      continue;
+    }
     try {
-      await fetchProc(def.proc, { [def.key]: row.entity_id }, 1800);
+      const json = await fetchProc(def.proc, { [def.key]: row.entity_id }, 1800);
+      // Typed fill for users: batchGetUsers reads `user_profiles`, so warming
+      // upstream_cache alone never resolves names/avatars (UI fell back to
+      // truncated IDs). Upsert the profile fields the payload actually has.
+      if (String(row.entity_type) === 'user') {
+        const u: any = resultData(json);
+        const username = u?.username || u?.name;
+        if (username) {
+          const str = (...vals: any[]): string | undefined => {
+            for (const v of vals) {
+              if (typeof v === 'string' && v !== '') return v;
+              if (typeof v === 'number') return String(v);
+            }
+            return undefined;
+          };
+          const num = (...vals: any[]): number | undefined => {
+            for (const v of vals) {
+              if (v != null && v !== '' && Number.isFinite(Number(v))) return Number(v);
+            }
+            return undefined;
+          };
+          const profile: Record<string, any> = {
+            user_id: String(row.entity_id),
+            username: String(username),
+            updated_at: new Date().toISOString(),
+          };
+          const countryId = str(u.countryId, u.country_id, u.country);
+          if (countryId) profile.country_id = countryId;
+          const avatarUrl = str(u.avatarUrl, u.avatar);
+          if (avatarUrl) profile.avatar_url = avatarUrl;
+          const level = num(u.level);
+          if (level != null) profile.level = level;
+          const prestige = num(u.prestigeLevel, u.prestige_level);
+          if (prestige != null) profile.prestige_level = prestige;
+          const rank = num(u.militaryRank, u.military_rank);
+          if (rank != null) profile.military_rank = rank;
+          const damages = num(u.damagesCount, u.damages_count);
+          if (damages != null) profile.damages_count = damages;
+          await upsert('user_profiles', [profile], 'user_id');
+        }
+      }
       await sbUpsert(
         creds,
         'ingest_watchlist',
@@ -633,9 +682,10 @@ export async function enqueueWatchlist(items: { entity_type: string; entity_id: 
         apikey: creds.key,
         Authorization: `Bearer ${creds.key}`,
         'Content-Type': 'application/json',
-        Prefer: 'resolution=ignore-duplicates,return=minimal',
+        Prefer: 'resolution=merge-duplicates,return=minimal',
       },
-      body: JSON.stringify(items),
+      // Reset existing rows to pending so done/failed entries are reprocessed.
+      body: JSON.stringify(items.map((it) => ({ ...it, status: 'pending' }))),
     });
     if (!res.ok) { /* ignore */ }
   } catch {}

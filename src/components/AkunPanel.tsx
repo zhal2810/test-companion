@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, User as UserIcon, TrendingUp, Wallet, Package } from 'lucide-react';
-import { fetchWarera } from '../api/apiClient';
-import { callOfficialBatch } from '../api/wareraOfficial';
+import { fetchWarera, fetchWareraBatch } from '../api/apiClient';
 import {
   getAccountIngest,
   getAccountTxs,
@@ -68,7 +67,9 @@ function fmtCompact(v: number): string {
   return v.toLocaleString('id-ID', { maximumFractionDigits: 2 });
 }
 
-// Batch nama+avatar via api2 langsung (1 request, CORS *, tanpa key).
+// Batch nama+avatar lewat proxy server /api/players (upstream cache di VPS).
+// Jangan panggil shim server-shared dari browser: tidak ada kredensial DB di
+// browser, jadi upstream selalu kosong dan semua nama jatuh ke fallback ID.
 // Menggantikan N x getUserById sequential yang gampang gantung.
 async function batchUserLite(ids: string[]): Promise<{ id: string; name: string; avatar: string }[]> {
   if (ids.length === 0) return [];
@@ -77,13 +78,14 @@ async function batchUserLite(ids: string[]): Promise<{ id: string; name: string;
     procedure: 'user.getUserById',
     input: { userId: id },
   }));
-  const results = await callOfficialBatch(calls);
+  const batch = await fetchWareraBatch(calls);
+  const results = batch.results;
   const out: Record<string, { id: string; name: string; avatar: string }> = {};
 
   if (Array.isArray(results) && results.length > 0) {
     ids.forEach((id, index) => {
-      const entry = results[index] as { result?: { data?: any }; data?: any } | null | undefined;
-      const user = entry?.result?.data ?? entry?.data;
+      // fetchWareraBatch menormalisasi payload: hasil[i] = objek user langsung.
+      const user = results[index] as any;
       out[id] = {
         id,
         name: String(user?.username || user?.name || id.slice(0, 8)),
