@@ -1,9 +1,9 @@
 // functions/api/_shared/batchUsers.ts
-// Resolve banyak user: cache Supabase user_profiles dulu, sisanya via tRPC batch
-// (api2, cadangan api4): POST https://api2.warera.io/trpc/user.getUserById,...?batch=1
-// body {"0":{"userId":"..."},"1":...} -> [{result:{data:{username,avatarUrl,country}}}, ...]
-// 1 request per 50 user (limit komunitas ~500/mnt — jauh di bawah).
-// Fallback: null (pemanggil lanjut ke getUserLite per user).
+// Resolve banyak user dari tabel user_profiles (PostgREST). User yang belum
+// ada TIDAK di-fetch langsung di jalur request — mereka di-enqueue ke
+// ingest_watchlist dan diisi worker era-ingest-ondemand (upstream VPS), jadi
+// tampilan pertama bisa fallback ID dan tampilan berikutnya sudah benar.
+// Creds boleh tidak dioper pemanggil; fungsi mengambilnya dari env sendiri.
 
 import { SbCreds, sbSelect } from './supabase.js';
 
@@ -21,12 +21,18 @@ export async function batchGetUsers(
   const out = new Map<string, BatchUser>();
   const uniq = [...new Set((userIds || []).filter(Boolean))];
 
-  if (creds && uniq.length > 0) {
+  // Pemanggil lama (endpoint user-profiles, market-activity inline server.ts)
+  // tidak mengoper creds — dulu lookup profilnya terlewati total sehingga UI
+  // (Antrian Order, Aktivitas Pasar) jatuh ke fallback potongan ID. Ambil
+  // creds dari env bila tidak dioper.
+  const effectiveCreds = creds ?? getPostgrest();
+
+  if (effectiveCreds && uniq.length > 0) {
     for (let i = 0; i < uniq.length; i += 200) {
       const chunk = uniq.slice(i, i + 200);
       try {
         const rows: any[] = await sbSelect(
-          creds,
+          effectiveCreds,
           'user_profiles',
           `user_id=in.(${chunk.join(',')})&select=user_id,username,avatar_url,country_id`,
         );
