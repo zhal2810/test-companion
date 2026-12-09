@@ -1,0 +1,13 @@
+[Unit]
+Description=Timer ingest paginated tiap 1 jam
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=1h
+Persistent=true
+AccuracySec=1min
+RandomizedDelaySec=2min
+Unit=era-ingest-paged.service
+
+[Install]
+WantedBy=timers.target

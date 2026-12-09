@@ -1,0 +1,15 @@
+[Unit]
+Description=WarEra ingest: prune stream history (>90d)
+After=network-online.target era-web.service
+Wants=era-web.service
+ConditionPathExists=/opt/era/scripts/cron/ingest-prune.sh
+
+[Service]
+Type=oneshot
+User=zxz
+WorkingDirectory=/opt/era
+EnvironmentFile=-/opt/era/.env
+ExecStart=/usr/bin/bash /opt/era/scripts/cron/ingest-prune.sh
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=600

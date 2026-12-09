@@ -1,0 +1,12 @@
+[Unit]
+Description=Timer snapshot harian countries 17:00 UTC
+
+[Timer]
+OnCalendar=*-*-* 17:00:00
+Persistent=true
+AccuracySec=1min
+RandomizedDelaySec=5min
+Unit=era-daily-snapshot.service
+
+[Install]
+WantedBy=timers.target

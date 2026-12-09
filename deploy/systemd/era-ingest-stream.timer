@@ -1,0 +1,12 @@
+[Unit]
+Description=Timer ingest streams tiap 2 menit
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+Persistent=true
+AccuracySec=15s
+Unit=era-ingest-stream.service
+
+[Install]
+WantedBy=timers.target

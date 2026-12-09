@@ -135,7 +135,6 @@ export default function TrackingHeader({ model }: { model: TrackingViewModel }) 
         <div className="lg:hidden sticky top-0 z-10 -mx-1 px-1 py-1.5 bg-[#07080D]">
           <div className="flex gap-1 p-1 rounded-xl border border-slate-800/50 bg-[#0C0D13]">
             {([
-              ['rincian', 'Rincian'],
               ['income', 'Income'],
               ['spending', 'Spending']
             ] as const).map(([id, label]) => (

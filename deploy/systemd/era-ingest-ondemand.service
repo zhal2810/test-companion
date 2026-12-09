@@ -1,0 +1,15 @@
+[Unit]
+Description=WarEra ingest: on-demand watchlist (30s)
+After=network-online.target era-web.service
+Wants=era-web.service
+ConditionPathExists=/opt/era/scripts/cron/ingest-ondemand.sh
+
+[Service]
+Type=oneshot
+User=zxz
+WorkingDirectory=/opt/era
+EnvironmentFile=-/opt/era/.env
+ExecStart=/usr/bin/bash /opt/era/scripts/cron/ingest-ondemand.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=300

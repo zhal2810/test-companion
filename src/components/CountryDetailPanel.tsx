@@ -544,7 +544,7 @@ export default function CountryDetailPanel() {
       </Section>
 
       {countryId === INDONESIA_COUNTRY_ID && (
-        <Section title="Kalkulator FIFO (Indonesia)" icon={<Coins className="w-3.5 h-3.5 text-emerald-400" />}>
+        <Section title="Donasi & Biaya Negara (Indonesia)" icon={<Coins className="w-3.5 h-3.5 text-emerald-400" />}>
           <TrackingPanel countryId={countryId} />
         </Section>
       )}

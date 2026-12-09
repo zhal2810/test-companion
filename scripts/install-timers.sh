@@ -30,7 +30,13 @@ SERVICES=(
   era-turnover
   era-market-tax
   era-countries
+  era-daily-snapshot
   era-discord-signal
+  era-ingest-static
+  era-ingest-paged
+  era-ingest-stream
+  era-ingest-ondemand
+  era-ingest-prune
 )
 
 if [[ "$ACTION" == uninstall ]]; then

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, User as UserIcon, TrendingUp, Wallet, Package } from 'lucide-react';
 import { fetchWarera } from '../api/apiClient';
-import { executeOfficialBatch } from '../api/wareraOfficial';
+import { callOfficialBatch } from '../api/wareraOfficial';
 import {
   getAccountIngest,
   getAccountTxs,
@@ -77,13 +77,13 @@ async function batchUserLite(ids: string[]): Promise<{ id: string; name: string;
     procedure: 'user.getUserById',
     input: { userId: id },
   }));
-  const result = await executeOfficialBatch(calls);
+  const results = await callOfficialBatch(calls);
   const out: Record<string, { id: string; name: string; avatar: string }> = {};
 
-  if (result.success) {
+  if (Array.isArray(results) && results.length > 0) {
     ids.forEach((id, index) => {
-      const entry = result.data[index] as { result?: { data?: any } } | undefined;
-      const user = entry?.result?.data;
+      const entry = results[index] as { result?: { data?: any }; data?: any } | null | undefined;
+      const user = entry?.result?.data ?? entry?.data;
       out[id] = {
         id,
         name: String(user?.username || user?.name || id.slice(0, 8)),
@@ -91,7 +91,7 @@ async function batchUserLite(ids: string[]): Promise<{ id: string; name: string;
       };
     });
   } else {
-    logger.warn('API_REQUEST', 'batch user lookup failed', result.details);
+    logger.warn('API_REQUEST', 'batch user lookup failed (empty result)');
   }
 
   for (const id of ids) {

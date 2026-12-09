@@ -1,5 +1,6 @@
 // src/utils/proxyHandler.ts
-// Handler tRPC WarEra resmi (api2.warera.io) — 100% OFFICIAL TANPA PROXY KOMUNITAS
+// Handler tRPC WarEra via upstream cache (VPS egress only)
+import { upstream, allowApiEgress, getOwnerTokenEnv } from '../../functions/api/_shared/upstream.js';
 
 interface ProxyRequest {
   procedure: string;
@@ -9,50 +10,27 @@ interface ProxyRequest {
   queryParams?: Record<string, string>;
 }
 
-const OFFICIAL_API_BASE = 'https://api2.warera.io';
-
 export async function callOfficialProxy(
   procedure: string,
   input: unknown,
   token?: string | null,
   timeoutMs = 8000,
 ): Promise<any | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-    };
-    if (token) {
-      headers['X-API-Key'] = token;
-    }
-
-    const response = await fetch(`${OFFICIAL_API_BASE}/trpc/${procedure}`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(input ?? {}),
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-
-    if (!response.ok) {
-      return null;
-    }
-
-    const json: any = await response.json();
-    if (json && json.result) {
-      return { result: json.result };
-    }
-    return json;
-  } catch {
-    clearTimeout(timer);
-    return null;
-  }
+  const env: any = { ...(process.env as any) };
+  if (token) env.OWNER_API_TOKEN = token;
+  const egress = allowApiEgress(env);
+  const res = await upstream(procedure, input, env, {
+    egress,
+    timeoutMs,
+    useToken: !!token,
+    ttlSec: 120,
+  });
+  if (res.data && res.data.result) return res.data;
+  if (res.data) return res.data;
+  return null;
 }
 
-// Backward-compat alias untuk callCommunity -> dialihkan ke official
+// Backward-compat alias
 export async function callCommunity(
   procedure: string,
   input: unknown,

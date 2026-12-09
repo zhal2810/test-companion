@@ -1,0 +1,15 @@
+[Unit]
+Description=WarEra ingest: static snapshots (15m)
+After=network-online.target era-web.service
+Wants=era-web.service
+ConditionPathExists=/opt/era/scripts/cron/ingest-static.sh
+
+[Service]
+Type=oneshot
+User=zxz
+WorkingDirectory=/opt/era
+EnvironmentFile=-/opt/era/.env
+ExecStart=/usr/bin/bash /opt/era/scripts/cron/ingest-static.sh static
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=1800

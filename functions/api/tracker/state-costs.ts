@@ -566,19 +566,16 @@ export const onRequestGet: PagesFunction = async (context) => {
 
     // 6) Gaji pemerintahan (government.getByCountryId + gameConfig).
     // Upah harian dibayar dari kas negara, basis = CORE development.
-    // Presiden = presidentWagePercent (3%), anggota lain = memberWagePercent (1%).
-    // Pos yang kosong tidak menambah biaya.
+    // Setelah update game: hanya Presiden (presidentWagePercent) dan
+    // Wakil Presiden (vicePresidentWagePercent) yang menerima gaji.
     const gov = govJson?.result?.data;
     const govCfg = gameJson?.result?.data?.government || {};
-    const presidentPct = toNumber(govCfg.presidentWagePercent) || 3;
-    const memberPct = toNumber(govCfg.memberWagePercent) || 1;
+    const presidentPct = toNumber(govCfg.presidentWagePercent) || 5;
+    const vicePct = toNumber(govCfg.vicePresidentWagePercent) || toNumber(govCfg.memberWagePercent) || 2.5;
     const coreDev = toNumber(country.coreDevelopment);
     const govDefs: { role: string; userId: string; percent: number }[] = [
       { role: 'PRESIDENT', userId: String(gov?.president || ''), percent: presidentPct },
-      { role: 'VICE_PRESIDENT', userId: String(gov?.vicePresident || ''), percent: memberPct },
-      { role: 'MIN_OF_DEFENSE', userId: String(gov?.minOfDefense || ''), percent: memberPct },
-      { role: 'MIN_OF_ECONOMY', userId: String(gov?.minOfEconomy || ''), percent: memberPct },
-      { role: 'MIN_OF_FOREIGN_AFFAIRS', userId: String(gov?.minOfForeignAffairs || ''), percent: memberPct },
+      { role: 'VICE_PRESIDENT', userId: String(gov?.vicePresident || ''), percent: vicePct },
     ];
     const govNames = new Map<string, string>();
     const govIds = govDefs.map((r) => r.userId).filter(Boolean);
@@ -647,7 +644,7 @@ export const onRequestGet: PagesFunction = async (context) => {
           calculator: { orders, laws },
           government: {
             presidentWagePercent: presidentPct,
-            memberWagePercent: memberPct,
+            memberWagePercent: vicePct,
             coreDevelopment: round2(coreDev),
             total: round2(govTotal),
             roles: govRoles,

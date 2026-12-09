@@ -1,5 +1,9 @@
 # Cloudflare Pages / Workers — konfigurasi D1 + env bindings.
 # Isi database_id setelah: npx wrangler d1 create warera-d1
+# ============================================================================
+# LEGACY — Cloudflare Pages/D1 TIDAK dipakai di production (VPS + PostgREST).
+# File ini hanya referensi historis; jangan andalkan untuk deploy.
+# ============================================================================
 name = "test-companion"
 compatibility_date = "2026-01-01"
 pages_build_output_dir = "dist"

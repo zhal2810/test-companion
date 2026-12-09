@@ -252,7 +252,7 @@ export const onRequestPost: PagesFunction = async (context) => {
           signals: signalRows.length,
           skipped: signalRows.length,
           sent: 0,
-          error: 'D1 state tidak tersedia',
+          error: 'State sinyal tidak tersedia (PostgREST)',
         },
         500,
       );

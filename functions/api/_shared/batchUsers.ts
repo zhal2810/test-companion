@@ -5,7 +5,7 @@
 // 1 request per 50 user (limit komunitas ~500/mnt — jauh di bawah).
 // Fallback: null (pemanggil lanjut ke getUserLite per user).
 
-import { SbCreds, sbSelect } from './supabase';
+import { SbCreds, sbSelect } from './supabase.js';
 
 export interface BatchUser {
   username: string;
@@ -46,61 +46,30 @@ export async function batchGetUsers(
   }
 
   const missing = uniq.filter((id) => !out.has(id));
-  for (let i = 0; i < missing.length; i += 50) {
-    const chunk = missing.slice(i, i + 50);
-    const proc = chunk.map(() => 'user.getUserById').join(',');
-    const body: Record<string, unknown> = {};
-    chunk.forEach((id, k) => {
-      body[String(k)] = { userId: id };
-    });
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  // Missing users go through upstream cache (egress only from VPS ingest worker).
+  // Watchlist ensures they get refreshed by era-ingest-ondemand.
+  if (missing.length > 0 && typeof process !== 'undefined') {
+    const { sbUpsertNew } = await import('./supabase');
+    const sb = getPostgrest();
+    if (sb) {
       try {
-        // api2 dulu, api4 cadangan (host game client langsung).
-        const bases = ['https://api2.warera.io', 'https://api4.warera.io'];
-        let done = false;
-        for (const base of bases) {
-          try {
-            const res = await fetch(`${base}/trpc/${proc}?batch=1`, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Accept: 'application/json',
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-              },
-              body: JSON.stringify(body),
-              signal: ctrl.signal,
-            });
-            if (!res.ok) continue;
-            const json: any = await res.json();
-            if (Array.isArray(json)) {
-              json.forEach((entry: any, k: number) => {
-                const u = entry?.result?.data;
-                if (u && (u.username || u._id)) {
-                  out.set(chunk[k], {
-                    username: String(u.username || chunk[k].slice(0, 8)),
-                    avatarUrl: u.avatarUrl ? String(u.avatarUrl) : '',
-                    country: String(u.country || ''),
-                  });
-                }
-              });
-              done = true;
-              break;
-            }
-          } catch {
-            // coba base berikut
-          }
-        }
-        clearTimeout(timer);
-        if (done) break;
+        await sbUpsertNew(
+          sb,
+          'ingest_watchlist',
+          missing.map((id) => ({ entity_type: 'user', entity_id: id })),
+          'entity_type,entity_id',
+        );
       } catch {
-        // retry sekali
-      } finally {
-        clearTimeout(timer);
+        // ignore
       }
-      await new Promise((r) => setTimeout(r, 500));
     }
   }
   return out;
+
+function getPostgrest(): SbCreds | null {
+  const url = process.env?.SUPABASE_URL || '';
+  const key = process.env?.SUPABASE_SERVICE_KEY || '';
+  if (!url || !key) return null;
+  return { url: String(url).replace(/\/$/, ''), key: String(key) };
+}
 }

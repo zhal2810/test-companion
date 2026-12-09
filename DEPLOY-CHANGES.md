@@ -70,6 +70,16 @@ Migrasi selesai dari Supabase (mati) ke PostgreSQL + PostgREST lokal:
   `scripts/apply-discord-deploy.sh` (root: migrasi + timer + restart),
   `scripts/deploy-server.sh` (build + pasang `dist/server.cjs`).
 
+## Phase 4 — daily snapshot pindah ke VPS (2026-12-09)
+
+- Workflow GitHub Actions `daily-snapshot.yml` (target Supabase) **digantikan**
+  systemd timer lokal `era-daily-snapshot` (17:00 UTC).
+- Runner: `scripts/cron/daily-snapshot.sh` — baca `countries` via PostgREST,
+  hapus+insert `country_snapshots` untuk hari ini, prune > `SNAPSHOT_RETENTION_DAYS`
+  (default 7). Butuh curl + python3 (sama seperti cron era-* lain).
+- Unit: `deploy/systemd/era-daily-snapshot.{service,timer}` dan terdaftar di
+  `scripts/install-timers.sh`.
+
 ## Belum termasuk (opsional)
 
-Daily snapshot `country_snapshots` 17:00 UTC, retensi data lama, backup harian.
+Backup harian DB; retensi data lama selain `country_snapshots`.

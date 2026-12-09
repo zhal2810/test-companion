@@ -214,6 +214,7 @@ async function startServer() {
       'X-Signature-Ed25519',
       'X-Signature-Timestamp',
       'X-Cron-Secret',
+      'X-Ingest-Token',
     ],
     credentials: true,
   }));
@@ -222,6 +223,16 @@ async function startServer() {
   mountDiscord(app);
 
   app.use(express.json());
+
+  // Ingest internal (X-Ingest-Token gate): refresh api2 -> DB cache.
+  app.post('/api/ingest/run', async (req, res) => {
+    try {
+      const mod = await import('./functions/api/ingest/run.js');
+      await mod.default(req as any, res as any);
+    } catch (e: any) {
+      res.status(500).json({ error: String(e?.message || e) });
+    }
+  });
 
   // 1. Health
   app.get('/api/health', (req, res) => {
@@ -2785,18 +2796,16 @@ app.get('/api/tracker/state-costs', async (req, res) => {
       }
       // 6) Gaji pemerintahan (government.getByCountryId + gameConfig).
       // Upah harian dibayar dari kas negara, basis = CORE development.
-      // Presiden = presidentWagePercent (3%), anggota lain = memberWagePercent (1%).
+      // Setelah update game: hanya Presiden (presidentWagePercent) dan
+      // Wakil Presiden (vicePresidentWagePercent) yang menerima gaji.
       const gov = (govJson as any)?.result?.data;
       const govCfg = (gameJson as any)?.result?.data?.government || {};
-      const presidentPct = num(govCfg.presidentWagePercent) || 3;
-      const memberPct = num(govCfg.memberWagePercent) || 1;
+      const presidentPct = num(govCfg.presidentWagePercent) || 5;
+      const vicePct = num(govCfg.vicePresidentWagePercent) || num(govCfg.memberWagePercent) || 2.5;
       const coreDev = num(country.coreDevelopment);
       const govDefs: { role: string; userId: string; percent: number }[] = [
         { role: 'PRESIDENT', userId: String(gov?.president || ''), percent: presidentPct },
-        { role: 'VICE_PRESIDENT', userId: String(gov?.vicePresident || ''), percent: memberPct },
-        { role: 'MIN_OF_DEFENSE', userId: String(gov?.minOfDefense || ''), percent: memberPct },
-        { role: 'MIN_OF_ECONOMY', userId: String(gov?.minOfEconomy || ''), percent: memberPct },
-        { role: 'MIN_OF_FOREIGN_AFFAIRS', userId: String(gov?.minOfForeignAffairs || ''), percent: memberPct },
+        { role: 'VICE_PRESIDENT', userId: String(gov?.vicePresident || ''), percent: vicePct },
       ];
       const govNames = new Map<string, string>();
       const govIds = govDefs.map((r) => r.userId).filter(Boolean);
@@ -2848,7 +2857,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
           },
           government: {
             presidentWagePercent: presidentPct,
-            memberWagePercent: memberPct,
+            memberWagePercent: vicePct,
             coreDevelopment: r2(coreDev),
             total: r2(govTotal),
             roles: govRoles,

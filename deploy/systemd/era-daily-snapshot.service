@@ -1,0 +1,14 @@
+[Unit]
+Description=WarEra cron: snapshot harian country_snapshots (17:00 UTC)
+After=network-online.target era-web.service
+Wants=era-web.service
+ConditionPathExists=/opt/era/scripts/cron/daily-snapshot.sh
+
+[Service]
+Type=oneshot
+User=zxz
+WorkingDirectory=/opt/era
+ExecStart=/usr/bin/bash /opt/era/scripts/cron/daily-snapshot.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=600

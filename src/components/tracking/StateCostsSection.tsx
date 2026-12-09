@@ -241,9 +241,7 @@ export default function StateCostsSection({ model }: { model: TrackingViewModel 
                       <span className="text-[10px] text-slate-500">/hari</span>
                     </div>
                   </div>
-                  <div className="text-[9px] text-slate-600 mt-0.5">
-                    core dev {formatMoney(costs.government.coreDevelopment)}
-                  </div>
+                  
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mt-2.5">
                     {costs.government.roles.map((r) => (
                       <div key={r.role} className="bg-[#0C0D13] border border-slate-800/50 rounded-xl p-2 min-w-0">

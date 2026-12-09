@@ -17,7 +17,7 @@ Production runs on a **VPS as user `zxz`**, not on Cloudflare/Supabase:
 
 ## Deploy (VPS)
 - App: from repo run `bash scripts/deploy-server.sh` -> esbuild bundles `server.ts` to `/opt/era/dist/server.cjs`, then `sudo systemctl restart era-web`. Honors `ERA_SRC`/`ERA_DEST`.
-- Cron: systemd timers in `deploy/systemd/era-*.{service,timer}` -> installed to `/etc/systemd/system` by `scripts/install-timers.sh` (reads units/scripts from `/opt/era/...`, runs as `zxz`). Timers: contract-baseline, bursa, turnover, market-tax, countries, discord-signal.
+- Cron: systemd timers in `deploy/systemd/era-*.{service,timer}` -> installed to `/etc/systemd/system` by `scripts/install-timers.sh` (reads units/scripts from `/opt/era/...`, runs as `zxz`). Timers: contract-baseline, bursa, turnover, market-tax, countries, daily-snapshot, discord-signal.
 - **Editing repo copies of `scripts/cron/*` or `deploy/systemd/*` does NOT change production** — also update `/opt/era/{scripts/cron,deploy/systemd}` (keep runners `chmod 0755`) or `install-timers.sh` won't pick the change up.
 - After fixing a failed unit: `systemctl reset-failed era-<name>.service`; inspect with `journalctl -u era-<name> -n 50`.
 
@@ -38,7 +38,7 @@ Production runs on a **VPS as user `zxz`**, not on Cloudflare/Supabase:
 - Secrets must never reach the browser. `OWNER_API_TOKEN`, PostgREST/Supabase service keys, Discord secrets live only in `/opt/era/.env` (prod), local `.env` (gitignored; `server.ts` loads it via dotenv), or CI secrets. Never commit them.
 - Table routing: `functions/api/_shared/supabase.ts` uses `TABLE_PROJECT_MAP`/`getTableCreds`; `server.ts` has core-vs-bigdata dual-project env logic. Check routing before assuming a single DB.
 - `server.ts` serves local `test_data/`/in-memory when `NODE_ENV !== 'production'` or `USE_TEST_DATA=true`; in production it always prefers the local PostgREST. Local dev often needs both `npm run dev` + `npm run dev:client`.
-- CI: `.github/workflows/daily-snapshot.yml` — check secrets/steps before changing automation.
+- `.github/workflows/daily-snapshot.yml` is the OLD GitHub Actions snapshot (targets Supabase). Production snapshot now runs via the `era-daily-snapshot` systemd timer (`scripts/cron/daily-snapshot.sh`, PostgREST local, 17:00 UTC).
 
 ## When unsure
 Trust `package.json`, `tsconfig.json`, `vite.config.ts`, `server.ts`, `scripts/`, and `deploy/systemd/` over README. For tracker/API behavior read the handler in `functions/api/tracker/*` AND its `server.ts` counterpart.

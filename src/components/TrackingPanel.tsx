@@ -10,7 +10,7 @@ export default function TrackingPanel({ countryId: propCountryId = DEFAULT_COUNT
   const [countryId] = useState(propCountryId);
   const [weekStart, setWeekStart] = useState(() => mondayOf(new Date()));
   const isCurrentWeek = weekStart === mondayOf(new Date());
-  const [sub, setSub] = useState<'rincian' | 'income' | 'spending'>('rincian');
+  const [sub, setSub] = useState<'rincian' | 'income' | 'spending'>('income');
   const show = (tab: string) => `${sub === tab ? 'block tab-enter' : 'hidden'} lg:block`;
 
   const trading = useTradingData(countryId, weekStart);
