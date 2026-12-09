@@ -3715,9 +3715,11 @@ export const onRequest: PagesFunction<Env> = async (context) => {
         });
       }
       context.waitUntil(handleAdminCommand(interaction, env));
+      const isStatus = interaction.data?.name === 'status';
       return Response.json({
         type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
-        data: { flags: 64 },
+        // /status tampil publik agar member lain bisa lihat; /log & /error tetap ephemeral.
+        data: isStatus ? {} : { flags: 64 },
       });
     }
     if (interaction.data?.name === 'help') {
