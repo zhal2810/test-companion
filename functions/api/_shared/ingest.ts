@@ -82,7 +82,13 @@ async function insertRows(table: string, rows: any[]): Promise<number> {
 }
 
 async function fetchProc(proc: string, input: unknown, ttlSec = 120): Promise<any> {
-  const res = await upstream(proc, input, env(), { egress: true, ttlSec, timeoutMs: 15000 });
+  // api2 validates optional inputs as `string | undefined`; sending an explicit
+  // null (e.g. cursor on the first page) is rejected with HTTP 400. Drop nullish
+  // keys so the first request is a valid "no cursor" call.
+  const clean = input && typeof input === 'object' && !Array.isArray(input)
+    ? Object.fromEntries(Object.entries(input as Record<string, unknown>).filter(([, v]) => v != null))
+    : input;
+  const res = await upstream(proc, clean, env(), { egress: true, ttlSec, timeoutMs: 15000 });
   return res.data;
 }
 
