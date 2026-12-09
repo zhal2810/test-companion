@@ -20,18 +20,22 @@ if [[ ! -e node_modules ]]; then
 fi
 
 echo "== build server.ts =="
+builddir="$(mktemp -d)"
+trap 'rm -rf "$builddir"' EXIT
+outfile="$builddir/server.cjs"
+
 ./node_modules/.bin/esbuild server.ts \
   --bundle --platform=node --format=cjs --packages=external --sourcemap \
-  --outfile=/tmp/era-server-build.cjs
+  --outfile="$outfile"
 
-node --check /tmp/era-server-build.cjs
+node --check "$outfile"
 
 backup="$DEST/server.cjs.bak.$(date +%Y%m%d-%H%M%S)"
 cp -a "$DEST/server.cjs" "$backup"
 echo "backup: $backup"
 
-cp /tmp/era-server-build.cjs "$DEST/server.cjs"
-[[ -f /tmp/era-server-build.cjs.map ]] && cp /tmp/era-server-build.cjs.map "$DEST/server.cjs.map"
+cp "$outfile" "$DEST/server.cjs"
+[[ -f "$outfile.map" ]] && cp "$outfile.map" "$DEST/server.cjs.map"
 
 echo "== restart era-web =="
 sudo systemctl restart era-web
