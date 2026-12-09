@@ -95,6 +95,25 @@ sama dengan handler ingest (`/api/ingest/run`). Kalau mau strict
 desain ulang kecil (mis. env terpisah dibaca `fetchProc`, atau proses
 worker terpisah dari `era-web`).
 
+### F. Endpoint tidak aktif (menurut explorer, dicek Nov 2026)
+
+**Removed — menjawab 404 "No procedure found", jangan dijadwalkan/dipakai:**
+
+- `sanction.getPaginated` (diganti sistem karma) — sudah dikeluarkan dari ingest.
+- `workOffer.getById`, `workOffer.getWorkOffersPaginated`,
+  `workOffer.getWageStats`, `workOffer.getWorkOfferByCompanyId` —
+  `getById`/`getWorkOffersPaginated` sudah dikeluarkan dari ingest.
+- `work.getStatsByWorker`, `work.getStatsByWorkerAndCompany`
+- `worker.getTotalWorkersCount`, `worker.getWorkers` — wrapper web
+  `getWorkersByUserId` tidak punya pemanggil dan sudah dihapus dari
+  `src/api/apiClient.ts` (sejak v0.27 pakai `employee.getCompanyRoster`).
+
+**Deprecated — masih menjawab, tapi client game sudah tidak memanggilnya:**
+
+- `upgrade.getMapUpgrades`, `upgradeConstruction.getMapConstructions`
+  (dihapus dari tier static ingest; tidak ada kode pemakai lain).
+- `ranking.getRanking` (penggantinya `ranking.getRankingPage`, sudah terjadwal).
+
 ### E. Lainnya
 
 - `batchApi2` masih sequential per-call lewat `callApi2`; belum pakai

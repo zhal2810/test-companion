@@ -247,27 +247,9 @@ export const getProductionBonus = async (_companyId: string, _token: string | nu
   return { success: true, error: null, data: { depositBonus: 0, total: 0 } };
 };
 
-/**
- * @deprecated v0.27: player-worker (fidelity/energi) diganti karyawan NPC.
- * Dipakai hanya bila perlu data worker lama; perhitungan baru pakai getCompanyRoster.
- */
-export const getWorkersByUserId = async (userId: string, token: string | null = null): Promise<{ success: boolean; error: string | null; data: Record<string, any[]> }> => {
-  try {
-    const result = await fetchWarera('worker.getWorkers', { userId, perPage: 100 }, token);
-    if (!result.success) throw new Error(result.error || 'Gagal mengambil pekerja');
-
-    const groups = Array.isArray(result.data?.workersPerCompany) ? result.data.workersPerCompany : [];
-    const workersByCompanyId = groups.reduce((acc: Record<string, any[]>, group: any) => {
-      const companyId = group?.company?._id || group?.company?.id;
-      if (companyId) acc[companyId] = Array.isArray(group.workers) ? group.workers : [];
-      return acc;
-    }, {});
-
-    return { success: true, error: null, data: workersByCompanyId };
-  } catch (err: any) {
-    return { success: false, error: err.message, data: {} };
-  }
-};
+// worker.getWorkers dihapus: procedure-nya removed dari API (404, dicek
+// explorer 2026-11-07) dan wrapper getWorkersByUserId tidak punya pemanggil
+// (sejak v0.27 player-worker diganti karyawan NPC, pakai getCompanyRoster).
 
 /**
  * Manager satu company (v0.27). Satu slot manager per company, unlock Lv 10.

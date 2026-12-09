@@ -149,8 +149,10 @@ const STATIC_PROCS = [
   'gameStat.getPpMoneyValue',
   'gameStat.getPpMoneyValueByItem',
   'itemTrading.getPrices',
-  'upgrade.getMapUpgrades',
-  'upgradeConstruction.getMapConstructions',
+  // upgrade.getMapUpgrades / upgradeConstruction.getMapConstructions removed
+  // from this list: explorer marks them deprecated — still answering, but the
+  // game client no longer calls them (map upgrades/constructions gone in
+  // v0.28.3) and no code path here consumes them.
   'shop.getLastGifts',
   'shop.getSubscribedUsers',
   'shop.getTopGiftGivers',
@@ -165,14 +167,17 @@ const STATIC_PROCS = [
 // the schema, so payloads persist raw in upstream_cache only.
 // (company.getCompanies is handled separately below: ID-only discovery
 // into `factories`, like the old factory-discovery tracker endpoint.)
+// NOTE: 'workOffer.getWorkOffersPaginated' and 'sanction.getPaginated' were
+// removed from this list — the explorer marks both REMOVED from the API
+// (404 "No procedure found": workOffer checked 2026-11-07, sanction
+// 2026-11-23 replaced by the karma system). Scheduling them could never
+// succeed.
 const PAGED_CURSOR_PROCS = [
   'party.getManyPaginated',
   'tournament.getManyPaginated',
   'article.getArticlesPaginated',
   'mercenaryContractAuction.getPaginatedAuctions',
-  'workOffer.getWorkOffersPaginated',
   'ranking.getRankingPage',
-  'sanction.getPaginated',
   'managerOffer.getManyPaginated',
 ];
 
@@ -462,6 +467,69 @@ export async function runPaged(maxPages = 5): Promise<void> {
   } catch (e: any) {
     await logRun('ingest-paged', 'paged', 'user.getUsersByCountry', 0, false, String(e?.message || e));
   }
+
+  // Per-country details (cache warming): one call per country per procedure.
+  // Payloads persist raw in upstream_cache; typed mapping stays with the
+  // existing routes (country-refresh / state-costs read through upstream).
+  try {
+    const creds = pg();
+    if (creds) {
+      const countries: any[] = await sbSelect(creds, 'countries', 'select=country_id&limit=500');
+      const procs: { proc: string; ttl: number }[] = [
+        { proc: 'country.getCountryById', ttl: 300 },
+        { proc: 'government.getByCountryId', ttl: 300 },
+        { proc: 'countryDiplomacy.getByCountry', ttl: 300 },
+        { proc: 'country.getStrategicResourceBonuses', ttl: 900 },
+      ];
+      const okCount: Record<string, number> = Object.fromEntries(procs.map((p) => [p.proc, 0]));
+      for (const c of countries || []) {
+        const cid = String(c.country_id || '');
+        if (!cid) continue;
+        for (const { proc, ttl } of procs) {
+          try {
+            const json = await fetchProc(proc, { countryId: cid }, ttl);
+            if (resultData(json) != null) okCount[proc] += 1;
+          } catch { /* one country failing must not abort the loop */ }
+          await new Promise((r) => setTimeout(r, 25));
+        }
+      }
+      for (const { proc } of procs) {
+        await logRun('ingest-paged', 'paged', proc, okCount[proc], okCount[proc] > 0);
+      }
+    }
+  } catch (e: any) {
+    await logRun('ingest-paged', 'paged', 'country.getCountryById', 0, false, String(e?.message || e));
+  }
+
+  // Per-alliance details (cache warming): detail + strategic bonuses for
+  // every alliance already known in the `alliances` table.
+  try {
+    const creds = pg();
+    if (creds) {
+      const alliances: any[] = await sbSelect(creds, 'alliances', 'select=alliance_id&limit=500');
+      const procs: { proc: string; ttl: number }[] = [
+        { proc: 'alliance.getById', ttl: 1800 },
+        { proc: 'alliance.getStrategicResourceBonuses', ttl: 3600 },
+      ];
+      const okCount: Record<string, number> = Object.fromEntries(procs.map((p) => [p.proc, 0]));
+      for (const a of alliances || []) {
+        const aid = String(a.alliance_id || '');
+        if (!aid) continue;
+        for (const { proc, ttl } of procs) {
+          try {
+            const json = await fetchProc(proc, { allianceId: aid }, ttl);
+            if (resultData(json) != null) okCount[proc] += 1;
+          } catch { /* one alliance failing must not abort the loop */ }
+          await new Promise((r) => setTimeout(r, 25));
+        }
+      }
+      for (const { proc } of procs) {
+        await logRun('ingest-paged', 'paged', proc, okCount[proc], okCount[proc] > 0);
+      }
+    }
+  } catch (e: any) {
+    await logRun('ingest-paged', 'paged', 'alliance.getById', 0, false, String(e?.message || e));
+  }
 }
 
 export async function runStream(maxPages = 3): Promise<void> {
@@ -510,7 +578,8 @@ const ONDEMAND_PROCS: Record<string, { proc: string; key: string }> = {
   poll: { proc: 'poll.getPoll', key: 'pollId' },
   election: { proc: 'election.getElection', key: 'electionId' },
   itemOffer: { proc: 'itemOffer.getById', key: 'itemOfferId' },
-  workOffer: { proc: 'workOffer.getById', key: 'workOfferId' },
+  // workOffer.getById removed: procedure REMOVED from API (404, checked
+  // 2026-11-07) — a watchlist entry for it could only ever fail.
   subGiftDrop: { proc: 'subGiftDrop.getView', key: 'dropId' },
   tournamentTeam: { proc: 'tournamentTeam.getById', key: 'tournamentTeamId' },
 };
