@@ -11,7 +11,7 @@ fi
 
 ok=0; fail=0
 for it in "${ITEMS[@]}"; do
-  if http_get "$BASE/api/tracker/item-turnover?itemCode=${it}&hours=24&pages=5" 120 >/dev/null; then
+  if http_get "$BASE/api/tracker/item-turnover?itemCode=${it}&hours=24&pages=12" 120 >/dev/null; then
     ok=$((ok + 1))
   else
     fail=$((fail + 1))

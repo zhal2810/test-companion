@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { RefreshCw, Trophy } from 'lucide-react';
 import { flagImgUrl, isoForCountry } from '../utils/countryFlag';
 
@@ -23,12 +23,17 @@ export default function TopDamagePanel({ limit = 10, embedded = false }: { limit
   const [rows, setRows] = useState<any[]>([]);
   const [date, setDate] = useState<string>('');
   const [loading, setLoading] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
 
   const load = (g: GroupKey) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoading(true);
-    fetch(`/api/tracker/top-damage?group=${g}&limit=${limit}`)
+    fetch(`/api/tracker/top-damage?group=${g}&limit=${limit}`, { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null) as Promise<any>)
       .then((json: any) => {
+        if (controller.signal.aborted) return;
         if (json?.success && Array.isArray(json.data?.rows)) {
           setRows(json.data.rows);
           setDate(String(json.data.date || ''));
@@ -36,11 +41,24 @@ export default function TopDamagePanel({ limit = 10, embedded = false }: { limit
           setRows([]);
         }
       })
-      .catch(() => setRows([]))
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (err?.name === 'AbortError' || controller.signal.aborted) return;
+        setRows([]);
+      })
+      .finally(() => {
+        if (abortRef.current === controller && !controller.signal.aborted) {
+          setLoading(false);
+        }
+      });
   };
 
-  useEffect(() => { load(group); }, [group, limit]);
+  useEffect(() => {
+    setRows([]);
+    load(group);
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, [group, limit]);
 
   const shell = embedded
     ? 'mt-3 border-t border-slate-800/60 pt-2.5'
@@ -50,7 +68,7 @@ export default function TopDamagePanel({ limit = 10, embedded = false }: { limit
     if (group === 'country') {
       const iso = r.countryCode ? isoForCountry(r.countryCode, r.countryName) || String(r.countryCode).toLowerCase() : '';
       return (
-        <div key={r.countryId || i} className="flex items-center gap-2 rounded-lg border border-slate-800/50 bg-[#0A0B10] px-2.5 py-1.5 text-[11px]">
+        <div key={`${group}-${r.countryId || i}`} className="flex items-center gap-2 rounded-lg border border-slate-800/50 bg-[#0A0B10] px-2.5 py-1.5 text-[11px]">
           <span className="shrink-0 w-5 text-slate-500 font-mono">#{i + 1}</span>
           {iso && flagImgUrl(iso) && (
             <img src={flagImgUrl(iso)} alt={r.countryName || ''} loading="lazy" className="w-5 h-4 object-cover rounded-[2px] shrink-0" />
@@ -64,11 +82,12 @@ export default function TopDamagePanel({ limit = 10, embedded = false }: { limit
       );
     }
     if (group === 'mu') {
+      const showTag = Boolean(r.muTag && r.muTag !== r.muName);
       return (
-        <div key={r.muId || i} className="flex items-center gap-2 rounded-lg border border-slate-800/50 bg-[#0A0B10] px-2.5 py-1.5 text-[11px]">
+        <div key={`${group}-${r.muId || i}`} className="flex items-center gap-2 rounded-lg border border-slate-800/50 bg-[#0A0B10] px-2.5 py-1.5 text-[11px]">
           <span className="shrink-0 w-5 text-slate-500 font-mono">#{i + 1}</span>
           <span className="truncate min-w-0 text-slate-200 font-semibold" title={r.muName || r.muId}>
-            {r.muTag ? `[${r.muTag}] ` : ''}{r.muName || r.muId}
+            {showTag ? `[${r.muTag}] ` : ''}{r.muName || r.muId}
           </span>
           <span className="text-slate-500 shrink-0">{r.battles} battle</span>
           <span className="ml-auto shrink-0 text-rose-300 font-bold font-mono">{fmtNumber(r.totalDamage)}</span>
@@ -76,7 +95,7 @@ export default function TopDamagePanel({ limit = 10, embedded = false }: { limit
       );
     }
     return (
-      <div key={r.userId || i} className="flex items-center gap-2 rounded-lg border border-slate-800/50 bg-[#0A0B10] px-2.5 py-1.5 text-[11px]">
+      <div key={`${group}-${r.userId || i}`} className="flex items-center gap-2 rounded-lg border border-slate-800/50 bg-[#0A0B10] px-2.5 py-1.5 text-[11px]">
         <span className="shrink-0 w-5 text-slate-500 font-mono">#{i + 1}</span>
         {r.avatarUrl ? (
           <img src={r.avatarUrl} alt="" loading="lazy" className="w-5 h-5 rounded-full object-cover shrink-0" />

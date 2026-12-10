@@ -1652,6 +1652,7 @@ async function startServer() {
         backfillUsers,
         key: getOwnerToken(null),
         creds: sbResolve('item_turnover', SB_BIGDATA_URL, SB_BIGDATA_KEY),
+        countryCreds: sbResolve('countries', SB_CORE_URL, SB_CORE_KEY),
       });
       res.set('Cache-Control', 'public, max-age=30');
       res.json({ success: true, data });

@@ -2,9 +2,11 @@
 // Renderer umum kartu Discord 1000x563. Template statis berisi gradient,
 // glow bar, divider, 4 box kosong, dan footer. Semua teks di-overlay.
 
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import '../processShim'; // harus sebelum satori
-import satori from 'satori';
-import { initWasm, Resvg } from '@resvg/resvg-wasm';
+import * as SatoriMod from 'satori';
+import { Resvg } from '@resvg/resvg-js';
 import { h, type SatoriNode } from '../satoriElements';
 import {
   BOX_TEXT_OFFSET,
@@ -15,6 +17,23 @@ import {
   LAYOUT,
   ROOT_STYLE,
 } from '../profileCardLayout';
+
+function pickSatori(mod: any): any {
+  if (typeof mod === 'function') return mod;
+  if (mod && typeof mod === 'object') {
+    if (typeof mod.default === 'function') return mod.default;
+    if (typeof mod.default?.default === 'function') return mod.default.default;
+    if (typeof mod.satori === 'function') return mod.satori;
+  }
+  return mod;
+}
+const satoriFn = pickSatori(SatoriMod as any);
+const satori = ((node: any, options: any) => {
+  if (typeof satoriFn !== 'function') {
+    throw new TypeError(`satori export is not a function (got ${typeof satoriFn})`);
+  }
+  return satoriFn(node, options);
+}) as (node: any, options: any) => Promise<string>;
 
 export interface DiscordCardSection {
   label: string;
@@ -44,53 +63,23 @@ const ALLOWED_IMAGE_TYPES = new Set([
   'image/svg+xml',
 ]);
 
-let wasmReady: Promise<void> | null = null;
-const assetCache = new Map<string, Promise<ArrayBuffer>>();
+const DEFAULT_ASSETS_DIR = '/opt/era/dist/assets';
+const assetCache = new Map<string, Promise<Buffer>>();
 
-// Node (VPS) membaca file .wasm dari node_modules; Cloudflare memakai import wasm.
-async function loadResvgWasm(): Promise<any> {
-  if (typeof process !== 'undefined' && process.versions?.node) {
-    const { readFileSync } = await import('node:fs');
-    const { createRequire } = await import('node:module');
-    const bases = [process.argv[1], `${process.cwd()}/server.cjs`].filter(Boolean) as string[];
-    let lastError: unknown;
-    for (const base of bases) {
-      try {
-        const req = createRequire(base);
-        const wasmPath = req.resolve('@resvg/resvg-wasm/index_bg.wasm');
-        return readFileSync(wasmPath);
-      } catch (e) {
-        lastError = e;
-      }
-    }
-    throw lastError ?? new Error('resvg wasm tidak ditemukan');
-  }
-  const mod: any = await import('@resvg/resvg-wasm/index_bg.wasm');
-  return mod.default ?? mod;
+function getAssetsDir(): string {
+  const dir = typeof process !== 'undefined' ? process.env?.ASSETS_DIR : undefined;
+  return (dir || DEFAULT_ASSETS_DIR).replace(/\/$/, '');
 }
 
-const ensureWasm = (): Promise<void> =>
-  (wasmReady ??= Promise.resolve()
-    .then(loadResvgWasm)
-    .then((wasm) => initWasm(wasm))
-    .catch((e) => {
-      wasmReady = null;
-      throw e;
-    }));
-
-function loadAsset(url: string, accept: string): Promise<ArrayBuffer> {
-  let pending = assetCache.get(url);
+function loadAsset(filename: string): Promise<Buffer> {
+  const filePath = path.join(getAssetsDir(), filename);
+  let pending = assetCache.get(filePath);
   if (!pending) {
-    pending = fetch(url, { headers: { Accept: accept } })
-      .then((res) => {
-        if (!res.ok) throw new Error(`asset HTTP ${res.status}: ${url}`);
-        return res.arrayBuffer();
-      })
-      .catch((e) => {
-        assetCache.delete(url);
-        throw e;
-      });
-    assetCache.set(url, pending);
+    pending = readFile(filePath).catch((e) => {
+      assetCache.delete(filePath);
+      throw e;
+    });
+    assetCache.set(filePath, pending);
   }
   return pending;
 }
@@ -105,6 +94,31 @@ function bytesToBase64(bytes: Uint8Array): string {
 
 function dataUrl(type: string, bytes: Uint8Array): string {
   return `data:${type};base64,${bytesToBase64(bytes)}`;
+}
+
+/**
+ * Deteksi tipe gambar dari magic bytes, bukan dari header Content-Type.
+ * media.warera.io kadang menyajikan WebP dengan header image/jpeg; kalau
+ * dipercaya, satori mencoba parse sebagai JPEG lalu melempar "Invalid JPEG"
+ * dan seluruh kartu gagal dirender.
+ */
+function sniffImageType(bytes: Uint8Array): string | null {
+  const at = (i: number) => bytes[i] ?? -1;
+  if (at(0) === 0x89 && at(1) === 0x50 && at(2) === 0x4e && at(3) === 0x47) return 'image/png';
+  if (at(0) === 0xff && at(1) === 0xd8 && at(2) === 0xff) return 'image/jpeg';
+  if (at(0) === 0x47 && at(1) === 0x49 && at(2) === 0x46 && at(3) === 0x38) return 'image/gif';
+  if (
+    at(0) === 0x52 && at(1) === 0x49 && at(2) === 0x46 && at(3) === 0x46 &&
+    at(8) === 0x57 && at(9) === 0x45 && at(10) === 0x42 && at(11) === 0x50
+  ) return 'image/webp';
+
+  // SVG: hanya kalau benar-benar diawali <svg / <?xml ... <svg, bukan HTML error page.
+  let i = 0;
+  while (i < bytes.length && i < 64 && (bytes[i] === 0xef || bytes[i] === 0xbb || bytes[i] === 0xbf ||
+    bytes[i] === 0x20 || bytes[i] === 0x09 || bytes[i] === 0x0a || bytes[i] === 0x0d)) i++;
+  const head = new TextDecoder().decode(bytes.subarray(i, Math.min(bytes.length, i + 256))).toLowerCase();
+  if (head.startsWith('<svg') || (head.startsWith('<?xml') && head.includes('<svg'))) return 'image/svg+xml';
+  return null;
 }
 
 const truncate = (value: string, max: number): string =>
@@ -128,11 +142,20 @@ export async function avatarDataUrl(raw: string | undefined): Promise<string | n
     });
     if (!res.ok) return null;
 
-    const type = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-    if (!ALLOWED_IMAGE_TYPES.has(type)) return null;
-
+    const headerType = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
     const bytes = new Uint8Array(await res.arrayBuffer());
-    return bytes.length > 0 ? dataUrl(type, bytes) : null;
+    if (bytes.length === 0) return null;
+
+    // Percayai isi file, bukan header: WebP berlabel image/jpeg bikin satori crash.
+    const actualType = sniffImageType(bytes);
+    if (!actualType || !ALLOWED_IMAGE_TYPES.has(actualType)) {
+      console.log(
+        `[DISCORD CARD] avatar skip unsupported bytes (header=${headerType || 'none'}, actual=${actualType || 'unknown'}): ${url.pathname}`,
+      );
+      return null;
+    }
+
+    return dataUrl(actualType, bytes);
   } catch (e) {
     console.log(`[DISCORD CARD] avatar fetch skip: ${(e as any)?.message || e}`);
     return null;
@@ -273,14 +296,12 @@ function buildCardNode(data: DiscordCardData, template: string): SatoriNode {
 
 export async function renderSatoriPng(
   node: SatoriNode,
-  assetBase: string,
+  _assetBase: string,
   width = CARD_WIDTH,
   height = CARD_HEIGHT,
   background = COLOR.bgEnd,
 ): Promise<Uint8Array> {
-  await ensureWasm();
-  const base = assetBase.replace(/\/$/, '');
-  const font = await loadAsset(`${base}/assets/special-elite-latin-400-normal.woff`, 'font/woff');
+  const font = await loadAsset('special-elite-latin-400-normal.woff');
   const svg = await satori(node as any, {
     width,
     height,
@@ -289,19 +310,21 @@ export async function renderSatoriPng(
       { name: FONT_NAME, data: font, weight: 700, style: 'normal' },
     ],
   });
+  if (typeof svg !== 'string') {
+    throw new TypeError(`satori returned ${typeof svg} instead of SVG string`);
+  }
   return new Resvg(svg, {
     font: { loadSystemFonts: false },
     background,
   }).render().asPng();
 }
 
-/** Render PNG 1000x563. Melempar error kalau font/WASM/template gagal. */
+/** Render PNG 1000x563. Melempar error kalau font/template gagal. */
 export async function renderDiscordCard(
   data: DiscordCardData,
   assetBase: string,
 ): Promise<Uint8Array> {
-  const base = assetBase.replace(/\/$/, '');
-  const templateBytes = await loadAsset(`${base}/assets/discord-card-default.png`, 'image/png');
+  const templateBytes = await loadAsset('discord-card-default.png');
   return renderSatoriPng(
     buildCardNode(data, dataUrl('image/png', new Uint8Array(templateBytes))),
     assetBase,

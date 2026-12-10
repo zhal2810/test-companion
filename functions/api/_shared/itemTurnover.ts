@@ -324,6 +324,21 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
     failed: slice.failed,
   }));
 
+  // Sebuah bucket jam hanya boleh ditulis kalau SEMUA slice 30 menit yang
+  // menutupinya selesai penuh. Request boleh parsial (mis. satu slice kena
+  // page-cap), tapi bucket lain yang sudah lengkap tetap disimpan supaya
+  // item bervolume tinggi tidak kehilangan seluruh write-through.
+  const isSliceComplete = (slice: SliceState): boolean =>
+    slice.done && !slice.partial && !slice.failed;
+  const bucketHasFullLive = (bucket: number): boolean => {
+    const parts = sliceStates.filter((slice) => slice.end > bucket && slice.start < bucket + 3600000);
+    return parts.length > 0 && parts.every(isSliceComplete);
+  };
+  const isWritableBucket = (bucket: number, nowMs2: number): boolean =>
+    bucket >= fromMs &&
+    bucket + 3600000 <= nowMs2 - 60000 &&
+    (dbBuckets.has(bucket) || bucketHasFullLive(bucket));
+
   // Semua slice gagal → baru lempar error (UI bisa tampilkan "coba lagi").
   if (slices.every((slice) => slice.pages === 0)) {
     throw new Error('Gagal mengambil transaksi turnover');
@@ -479,7 +494,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   }
 
   // 6. Write-through agregat user (item_turnover_users)
-  if (!rolling && options.creds && !partial && (buyerAgg.size > 0 || sellerAgg.size > 0)) {
+  if (!rolling && options.creds && (buyerAgg.size > 0 || sellerAgg.size > 0)) {
     const nowMs2 = Date.now();
     const userRows: any[] = [];
     
@@ -522,6 +537,8 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
     }
 
     for (const [bucket, users] of hourUserAgg) {
+      // Jangan tulis agregat user dari bucket yang slice-nya belum lengkap.
+      if (!(bucket >= fromMs && bucket + 3600000 <= nowMs2 - 60000 && bucketHasFullLive(bucket))) continue;
       for (const [userId, agg] of users) {
         userRows.push({
           item_code: itemCode,
@@ -546,10 +563,10 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   }
 
   // 7. Write-through agregat jam (item_turnover) — retensi 3 hari via cron.
-  if (!rolling && options.creds && !partial && hourAgg.size > 0) {
+  if (!rolling && options.creds && hourAgg.size > 0) {
     const nowMs2 = Date.now();
     const rows = [...hourAgg.entries()]
-      .filter(([bucket]) => bucket >= fromMs && bucket + 3600000 <= nowMs2 - 60000)
+      .filter(([bucket]) => isWritableBucket(bucket, nowMs2))
       .map(([bucket, agg]) => ({
         item_code: itemCode,
         bucket_start: new Date(bucket).toISOString(),
@@ -682,7 +699,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
         const id = String(row?.country_id || '');
         if (!id) continue;
         const code = String(row?.code || '').toUpperCase();
-        const name = String(row?.name || code || id.slice(0, 8));
+        const name = String(row?.name || code || 'Country');
         countryInfo.set(id, { code, name });
       }
     } catch (err) {
@@ -691,7 +708,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   }
   const countryLabel = (id: string) => {
     const c = countryInfo.get(id);
-    return c ? (c.code || c.name) : id.slice(0, 8);
+    return c ? (c.code || c.name) : 'Country';
   };
 
   const muIds = new Set<string>();
@@ -713,7 +730,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
       [...muIds].forEach((muId, i) => {
         const data = results[i]?.result?.data;
         if (!data) return;
-        const name = String(data?.name || muId.slice(0, 8));
+        const name = String(data?.name || 'MU');
         muNames.set(muId, name);
         const av = String(data?.avatarUrl || '');
         if (av) muAvatars.set(muId, av);
@@ -722,7 +739,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
       console.error('[item_turnover] gagal resolve MU:', err);
     }
   }
-  const muLabel = (id: string) => muNames.get(id) || (id.length === 24 ? id.slice(0, 8) : id || 'MU');
+  const muLabel = (id: string) => muNames.get(id) || 'MU';
 
   const withUser = (user: TurnoverUser): TurnoverUser => {
     const cInfo = user.source === 'country' && user.country ? countryInfo.get(user.country) : undefined;

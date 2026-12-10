@@ -309,8 +309,9 @@ async function profileCardBytes(
     );
     return { bytes };
   } catch (e) {
-    const message = (e as any)?.message || String(e);
-    console.log(`[DISCORD] profile card render error: ${message}`);
+    const err = e as any;
+    const message = err?.message || String(e);
+    console.error('[DISCORD] profile card render error:', err?.stack || e);
     return { bytes: null, error: message };
   }
 }
