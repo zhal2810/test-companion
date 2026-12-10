@@ -1072,9 +1072,7 @@ export default function SayaProfile({ config }: SayaProfileProps) {
                       })}
                     </div>
                   )}
-
-                  {/* Top damage · Today — filter User / MU / Country terpisah */}
-                  <TopDamagePanel embedded limit={10} />
+      
                 </div>
 
               </div>
