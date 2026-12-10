@@ -3814,7 +3814,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
         ruling_party: c.rulingParty ? String(c.rulingParty) : null,
         updated_at: nowIso,
         captured_at: nowIso,
-      }], 'country_id', false);
+      }], 'country_id', true);
       res.json({ success: true, data: { countryId, savedAt: nowIso } });
     } catch (err: any) {
       console.error('[Tracker Country Refresh Error]', err);
