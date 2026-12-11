@@ -36,7 +36,7 @@ const NavItem: React.FC<NavItemProps> = ({
 }) => {
   const isActive = activeIndex === index;
   const distance = Math.abs(activeIndex - index);
-  const spotlightOpacity = isActive ? 1 : Math.max(0, 1 - distance * 0.6);
+  const spotlightOpacity = isActive ? 1 : Math.max(0,  - distance * 0);
   const isFloating = variant === 'floating';
 
   return (
@@ -111,7 +111,7 @@ export function SpotlightNav({
         'grid items-center overflow-clip isolate',
         isFloating
           ? 'fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-50 grid-cols-5 md:hidden w-[320px] max-w-[calc(100vw-2rem)] rounded-2xl border border-emerald-500/20 bg-[#0C0D13]/95 p-1 shadow-[0_8px_32px_rgba(0,0,0,0.55)] backdrop-blur-md'
-          : 'relative hidden grid-cols-5 rounded-xl border border-slate-800/50 bg-slate-900/80 p-1 md:grid',
+          : 'relative hidden grid-cols-5 rounded-xl border border-emerald-800/50 bg-emerald-900/80 p-1 md:grid',
         className,
       )}
     >

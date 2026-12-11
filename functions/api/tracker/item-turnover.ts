@@ -31,6 +31,7 @@ export const onRequestGet: PagesFunction = async (context) => {
   const maxPages = Number(url.searchParams.get('pages') || 30);
   const backfillUsers = url.searchParams.get('backfillUsers') === '1';
   const rolling = url.searchParams.get('rolling') === '1';
+  const readOnly = url.searchParams.get('mode') === 'read' || url.searchParams.get('readOnly') === '1';
   const windows = (url.searchParams.get('windows') || '')
     .split(',')
     .map((s) => Number(s.trim()))
@@ -48,6 +49,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       maxPages,
       backfillUsers,
       rolling,
+      readOnly,
       windows,
       key: getOwnerToken(env),
       creds: getTableCreds(env, 'item_turnover'),

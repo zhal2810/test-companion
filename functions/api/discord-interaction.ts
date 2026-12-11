@@ -804,17 +804,22 @@ interface TurnoverData {
   topBuyers: TurnoverUser[];
   topSellers: TurnoverUser[];
   partial: boolean;
-  partialReason: 'page-cap' | 'api-failed' | null;
+  partialReason: 'page-cap' | 'api-failed' | 'db-gap' | null;
   scanned: number;
   pages: number;
+  source?: 'db' | 'live';
+  asOf?: string | null;
+  buckets?: number;
 }
 
-async function fetchItemTurnover(itemCode: string): Promise<TurnoverData | null> {
+async function fetchItemTurnover(itemCode: string, mode: 'read' | 'compute' = 'compute'): Promise<TurnoverData | null> {
   try {
-    const qs = new URLSearchParams({ itemCode, hours: '24', pages: '12' }).toString();
+    const qs = new URLSearchParams({ itemCode, hours: '24', pages: '12', mode }).toString();
+    // read (DB-only) harusnya <beberapa detik; compute live bisa puluhan
+    // detik saat cold — beri 45s, followup token Discord berlaku 15 menit.
     const res = await fetchWithTimeout(
       `${COMPANION_BASE}/api/tracker/item-turnover?${qs}`,
-      12000,
+      mode === 'read' ? 8000 : 45000,
     );
     if (!res.ok) return null;
     const json: any = await res.json();
@@ -2442,16 +2447,31 @@ async function handleTurnover(interaction: any, env: Env): Promise<void> {
 
     await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik **${match.name}** · 24h...` });
 
-    const data = await Promise.race([
-      fetchItemTurnover(match.code),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 18000)),
-    ]);
+    // Jalan tengah: coba DB-only dulu (cepat, tanpa egress api2). Pakai
+    // hasilnya bila segar (bucket DB <=3 jam) dan ada top list; selain itu
+    // fallback compute live dengan timeout panjang di fetchItemTurnover.
+    const dbData = await fetchItemTurnover(match.code, 'read');
+    const dbAsOfMs = dbData?.asOf ? Date.parse(dbData.asOf) : NaN;
+    const dbUsable = !!dbData
+      && (dbData.totals?.txCount ?? 0) > 0
+      && (dbData.topBuyers?.length ?? 0) + (dbData.topSellers?.length ?? 0) > 0
+      && Number.isFinite(dbAsOfMs)
+      && Date.now() - dbAsOfMs <= 3 * 3600 * 1000;
+    const data = dbUsable ? dbData : await fetchItemTurnover(match.code, 'compute');
     if (!data) {
       await editFollowup(appId, token, { content: `Data turnover **${match.name}** timeout/kosong. Coba lagi sebentar.` });
       return;
     }
 
     const totals = data.totals ?? ({} as TurnoverData['totals']);
+    const isDbSource = data.source === 'db';
+    const asOfMs = data.asOf ? Date.parse(data.asOf) : NaN;
+    const asOfLabel = Number.isFinite(asOfMs)
+      ? new Date(asOfMs).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+      : null;
+    const sourceLabel = isDbSource
+      ? `DB per ${asOfLabel ?? '—'}${data.partial ? '' : ' (jam berjalan belum masuk)'}`
+      : 'live';
     const fullEmbed = {
       color: 0x22c55e,
       title: `${match.name} · Turnover 24 jam`,
@@ -2475,7 +2495,7 @@ async function handleTurnover(interaction: any, env: Env): Promise<void> {
         { name: 'Top Seller', value: activityLines(data.topSellers), inline: false },
       ],
       footer: {
-        text: `item=${match.code} · window=${data.windowHours ?? 24}h · scan=${nl(data.scanned ?? 0)} tx · pages=${data.pages ?? 0}`,
+        text: `item=${match.code} · window=${data.windowHours ?? 24}h · scan=${nl(data.scanned ?? 0)} tx · pages=${data.pages ?? 0} · sumber=${sourceLabel}`,
       },
     };
 
@@ -2500,7 +2520,7 @@ async function handleTurnover(interaction: any, env: Env): Promise<void> {
         color: 0x22c55e,
         title: `${match.name} · Turnover ${data.windowHours ?? 24} jam`,
         url: `${COMPANION_BASE}/bursa/item/${match.code}`,
-        footer: { text: `${match.code} · ${data.partial ? 'parsial' : 'lengkap'} · sumber: trustme bro :)` },
+        footer: { text: `${match.code} · ${data.partial ? 'parsial' : 'lengkap'} · ${sourceLabel} · trustme bro :)` },
       };
       await attachCard(appId, token, { embeds: [minimalEmbed], content: '' }, turnoverBytes);
     } catch (cardErr) {

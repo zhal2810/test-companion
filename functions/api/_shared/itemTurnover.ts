@@ -65,10 +65,16 @@ export interface ItemTurnoverData {
   topSellers: TurnoverUser[];
   recent: TurnoverTrade[];
   partial: boolean;
-  partialReason: 'page-cap' | 'api-failed' | null;
+  partialReason: 'page-cap' | 'api-failed' | 'db-gap' | null;
   scanned: number;
   pages: number;
   nextCursor: string | null;
+  /** 'db' bila readOnly (tanpa egress api2), 'live' bila scan live. */
+  source?: 'db' | 'live';
+  /** Bucket DB terakhir (ISO) untuk mode read; null bila tidak diketahui. */
+  asOf?: string | null;
+  /** Jumlah bucket jam DB yang tercakup dalam window (mode read). */
+  buckets?: number;
 }
 
 interface TurnoverOptions {
@@ -86,6 +92,8 @@ interface TurnoverOptions {
   backfillUsers?: boolean;
   /** Rolling 60m: pakai live tx saja, jangan agregat bucket Jam UTC dari DB. */
   rolling?: boolean;
+  /** DB-only: tanpa scan live api2, tanpa write-through. Untuk Discord. */
+  readOnly?: boolean;
   /** Window turunan (jam) yang dihitung dari tx live yang sama. */
   windows?: number[];
 }
@@ -197,16 +205,25 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   const dbBuckets = new Set(dbRows.map((r) => new Date(r.bucket_start).getTime()));
   const latestDbBucket = dbRows.length ? Math.max(...dbRows.map((r) => new Date(r.bucket_start).getTime())) : 0;
 
+  // Mode readOnly (Discord): DB saja. Tanpa bucket DB tidak ada yang bisa
+  // disajikan — lempar agar pemanggil bisa fallback ke compute live.
+  const readOnly = !!options.readOnly && !rolling;
+  if (readOnly && dbRows.length === 0) {
+    throw new Error('data turnover di DB kosong');
+  }
+
   // 2. Tentukan slice mana yang perlu ditarik dari live API.
   // Slice ditarik jika: (a) tidak ada di DB, atau (b) jam berjalan (paling baru).
   const MAX_SLICES = 48;
   const sliceMs = Math.max(0.5, hours / MAX_SLICES) * 3600 * 1000;
   const sliceEnds: number[] = [];
-  for (let end = now; end > fromMs; end -= sliceMs) {
-    const bucketOfSlice = Math.floor(end / 3600000) * 3600000;
-    // Jam berjalan (terakhir) WAJIB live. Sisanya kalau sudah ada di DB, skip.
-    if (options.backfillUsers || bucketOfSlice >= latestDbBucket || !dbBuckets.has(bucketOfSlice)) {
-      sliceEnds.push(end);
+  if (!readOnly) {
+    for (let end = now; end > fromMs; end -= sliceMs) {
+      const bucketOfSlice = Math.floor(end / 3600000) * 3600000;
+      // Jam berjalan (terakhir) WAJIB live. Sisanya kalau sudah ada di DB, skip.
+      if (options.backfillUsers || bucketOfSlice >= latestDbBucket || !dbBuckets.has(bucketOfSlice)) {
+        sliceEnds.push(end);
+      }
     }
   }
 
@@ -340,7 +357,8 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
     (dbBuckets.has(bucket) || bucketHasFullLive(bucket));
 
   // Semua slice gagal → baru lempar error (UI bisa tampilkan "coba lagi").
-  if (slices.every((slice) => slice.pages === 0)) {
+  // Mode readOnly tidak punya slice (merged kosong) — jangan ikut aturan ini.
+  if (!readOnly && slices.every((slice) => slice.pages === 0)) {
     throw new Error('Gagal mengambil transaksi turnover');
   }
 
@@ -362,8 +380,16 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   const pages = slices.reduce((sum, slice) => sum + slice.pages, 0);
   const apiFailed = slices.some((slice) => slice.failed);
   const pageCapHit = slices.some((slice) => slice.partial && !slice.failed);
-  const partial = apiFailed || pageCapHit;
-  const partialReason: 'page-cap' | 'api-failed' | null = pageCapHit ? 'page-cap' : apiFailed ? 'api-failed' : null;
+  // readOnly: parsial bila ada bucket jam selesai yang hilang dari window.
+  const dbGap = readOnly && dbBuckets.size < Math.max(1, hours - 1);
+  const partial = apiFailed || pageCapHit || dbGap;
+  const partialReason: 'page-cap' | 'api-failed' | 'db-gap' | null = pageCapHit
+    ? 'page-cap'
+    : apiFailed
+      ? 'api-failed'
+      : dbGap
+        ? 'db-gap'
+        : null;
 
   const summarizeWindow = (wh: number): ItemTurnoverWindow => {
     const startMs = now - wh * 3600 * 1000;
@@ -494,7 +520,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   }
 
   // 6. Write-through agregat user (item_turnover_users)
-  if (!rolling && options.creds && (buyerAgg.size > 0 || sellerAgg.size > 0)) {
+  if (!readOnly && !rolling && options.creds && (buyerAgg.size > 0 || sellerAgg.size > 0)) {
     const nowMs2 = Date.now();
     const userRows: any[] = [];
     
@@ -563,7 +589,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   }
 
   // 7. Write-through agregat jam (item_turnover) — retensi 3 hari via cron.
-  if (!rolling && options.creds && hourAgg.size > 0) {
+  if (!readOnly && !rolling && options.creds && hourAgg.size > 0) {
     const nowMs2 = Date.now();
     const rows = [...hourAgg.entries()]
       .filter(([bucket]) => isWritableBucket(bucket, nowMs2))
@@ -592,6 +618,10 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   let topSellers: TurnoverUser[] = [];
   const currentHourStart = Math.floor(now / 3600000) * 3600000;
   let usedDbUsers = false;
+  // Untuk totals mode readOnly: unique buyer/seller sebenarnya dari DB users.
+  let dbUniqueBuyers = 0;
+  let dbUniqueSellers = 0;
+  let dbUserRowCount = 0;
   if (!rolling && options.creds) {
     try {
       const userRows: any[] = [];
@@ -657,6 +687,9 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
         topBuyers = rankUsers(dbBuy, 'quantity');
         topSellers = rankUsers(dbSell, 'money');
         usedDbUsers = true;
+        dbUniqueBuyers = dbBuy.size;
+        dbUniqueSellers = dbSell.size;
+        dbUserRowCount = userRows.length;
       }
     } catch (err) {
       console.error('[item_turnover_users] gagal baca agregat:', err);
@@ -723,7 +756,8 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   }
   const muNames = new Map<string, string>();
   const muAvatars = new Map<string, string>();
-  if (muIds.size > 0) {
+  // readOnly: jangan egress ke api2 untuk resolve MU — label fallback 'MU'.
+  if (!readOnly && muIds.size > 0) {
     try {
       const calls = [...muIds].map((muId) => ({ procedure: 'mu.getById', input: { muId } }));
       const results = await batchApi2(calls, options.key ?? null, timeoutMs);
@@ -799,8 +833,8 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
       money: totalMoney,
       quantity: totalQuantity,
       txCount: totalTx,
-      uniqueBuyers: buyerAgg.size,
-      uniqueSellers: sellerAgg.size,
+      uniqueBuyers: readOnly && usedDbUsers ? dbUniqueBuyers : buyerAgg.size,
+      uniqueSellers: readOnly && usedDbUsers ? dbUniqueSellers : sellerAgg.size,
       avgPrice: totalQuantity > 0 ? totalMoney / totalQuantity : 0,
     },
     ...(rollingWindows.length > 0 ? { windows: rollingWindows } : {}),
@@ -809,8 +843,11 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
     recent,
     partial,
     partialReason,
-    scanned,
+    scanned: readOnly ? dbUserRowCount : scanned,
     pages,
     nextCursor: null,
+    source: readOnly ? 'db' : 'live',
+    asOf: latestDbBucket ? new Date(latestDbBucket).toISOString() : null,
+    buckets: dbBuckets.size,
   };
 }

@@ -1644,12 +1644,14 @@ async function startServer() {
     const hours = Number(req.query.hours || 24);
     const maxPages = Number(req.query.pages || 30);
     const backfillUsers = String(req.query.backfillUsers || '') === '1';
+    const readOnly = String(req.query.mode || '') === 'read' || String(req.query.readOnly || '') === '1';
     try {
       const data = await fetchItemTurnover({
         itemCode,
         hours,
         maxPages,
         backfillUsers,
+        readOnly,
         key: getOwnerToken(null),
         creds: sbResolve('item_turnover', SB_BIGDATA_URL, SB_BIGDATA_KEY),
         countryCreds: sbResolve('countries', SB_CORE_URL, SB_CORE_KEY),
