@@ -190,15 +190,23 @@ export default function CountryDetailPanel() {
   const country = useMemo<CountryEntry | null>(() => {
     if (!liveCountryData) return countryBase;
     const rankings = liveCountryData.rankings || {};
+    const liveWealth = rankings?.countryWealth?.value;
+    const mergedWealth = liveWealth ?? countryBase?.wealth ?? liveCountryData.money ?? null;
+    const mergedPop = liveCountryData.currentPopulation ?? countryBase?.pop ?? null;
     return {
       ...countryBase,
       ...liveCountryData,
       id: countryId,
       name: liveCountryData.name || countryBase?.name,
-      wealth: liveCountryData.money ?? countryBase?.wealth,
+      money: liveCountryData.money ?? countryBase?.money,
+      wealth: mergedWealth,
+      wealthRank: rankings?.countryWealth?.rank ?? countryBase?.wealthRank,
+      wealthPerCapita: mergedWealth != null && mergedPop != null && Number(mergedPop) > 0
+        ? Number(mergedWealth) / Number(mergedPop)
+        : countryBase?.wealthPerCapita ?? null,
       dev: liveCountryData.averageDevelopment ?? countryBase?.dev,
       coreDev: liveCountryData.coreDevelopment ?? countryBase?.coreDev,
-      pop: liveCountryData.currentPopulation ?? countryBase?.pop,
+      pop: mergedPop,
       active: rankings?.countryActivePopulation?.value ?? countryBase?.active,
       taxIncome: liveCountryData.taxes?.income ?? countryBase?.taxIncome,
       taxMarket: liveCountryData.taxes?.market ?? countryBase?.taxMarket,
@@ -318,7 +326,12 @@ export default function CountryDetailPanel() {
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 mt-4">
-          <StatBox label="Wealth (money)" value={fmtCompact(country.wealth)} sub={country.wealthRank ? `rank ${country.wealthRank}` : undefined} accent="text-amber-300" />
+          <StatBox
+            label="Wealth (total)"
+            value={fmtCompact(country.wealth)}
+            sub={`${country.wealthRank ? `rank ${country.wealthRank}` : 'rank —'}${country.money != null ? ` · kas ${fmtCompact(country.money)}` : ''}`}
+            accent="text-amber-300"
+          />
           <StatBox label="Dev avg" value={fmtNum(country.dev)} sub={`core ${fmtNum(country.coreDev)}`} />
           <StatBox label="Pop" value={fmtInt(country.pop)} />
           <StatBox label="Active" value={fmtInt(country.active)} />

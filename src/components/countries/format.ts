@@ -17,6 +17,19 @@ export function fmtInt(value: number | null | undefined): string {
   return Math.round(Number(value)).toLocaleString('id-ID');
 }
 
+export function fmtDay(value: string | null | undefined): string {
+  if (!value) return '—';
+  const iso = value.length === 10 ? `${value}T00:00:00Z` : value;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleDateString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
 export function fmtDate(value: string | null | undefined): string {
   if (!value) return '—';
   const date = new Date(value);

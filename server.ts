@@ -3455,13 +3455,20 @@ app.get('/api/tracker/state-costs', async (req, res) => {
         if (list) list.push(row);
         else memberRowsByAlliance.set(allianceId, [row]);
       }
-      // Kelompokkan snapshot per tanggal (YYYY-MM-DD): terbaru vs sebelumnya.
+      // Kelompokkan snapshot per tanggal (YYYY-MM-DD). Baseline delta = snapshot
+      // terbaru yang lebih lama dari tanggal data countries (bukan selalu days[1]).
       const dayOf = (iso: string) => String(iso).slice(0, 10);
       const days = Array.from(new Set(snaps.map((s: any) => dayOf(s.captured_at)))).sort().reverse();
+      const currentDay = (countries as any[])
+        .map((c: any) => dayOf(c.captured_at || ''))
+        .filter((day: string) => /^\d{4}-\d{2}-\d{2}$/.test(day))
+        .sort()
+        .reverse()[0] || dayOf(new Date().toISOString());
+      const prevDay: string | null = days.find((day: string) => day < currentDay) || null;
       const prevByCountry = new Map<string, any>();
-      if (days.length >= 2) {
+      if (prevDay) {
         for (const s of snaps) {
-          if (dayOf(s.captured_at) === days[1] && !prevByCountry.has(s.country_id)) {
+          if (dayOf(s.captured_at) === prevDay && !prevByCountry.has(s.country_id)) {
             prevByCountry.set(s.country_id, s);
           }
         }
@@ -3504,7 +3511,9 @@ app.get('/api/tracker/state-costs', async (req, res) => {
         const rankings = c.rankings && typeof c.rankings === 'object' ? c.rankings : {};
         const income = c.income && typeof c.income === 'object' ? c.income : null;
         const prev = prevByCountry.get(c.country_id) || null;
-        const wealth = num(c.money) ?? num(c.country_wealth);
+        // `wealth` = total kekayaan negara (sama dengan metrik country_snapshots).
+        // `money` = kas negara, tetap dikirim terpisah.
+        const wealth = num(c.country_wealth) ?? num(c.money);
         const dev = num(c.average_development);
         const pop = num(c.current_population);
         const active = num(c.active_population);
@@ -3571,7 +3580,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
         };
       });
       res.set('Cache-Control', 'public, max-age=120');
-      res.json({ success: true, data: { countries: out, prevDay: days[1] || null, fetchedAt: new Date().toISOString() } });
+      res.json({ success: true, data: { countries: out, prevDay, fetchedAt: new Date().toISOString() } });
     } catch (err: any) {
       console.error('[Tracker Countries Error]', err);
       res.status(502).json({ success: false, error: 'Gagal mengambil data negara' });

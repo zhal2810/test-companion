@@ -4,7 +4,7 @@ import { RefreshCw, ArrowUpDown, GitCompareArrows, X } from 'lucide-react';
 import { getCountries, getOpenOrders } from '../api/trackerApi';
 import { logger } from '../core/logger';
 import CountryFlag from './countries/CountryFlag';
-import { fmtCompact, fmtInt, fmtNum, slugify } from './countries/format';
+import { fmtCompact, fmtDay, fmtInt, fmtNum, slugify } from './countries/format';
 import type { CountryEntry } from './countries/types';
 
 function DeltaBadge({ pct }: { pct: number | null | undefined }) {
@@ -133,7 +133,7 @@ export default function CountriesPanel() {
     return () => { cancelled = true; };
   }, [compareList]);
 
-  const snapshotAge = useMemo(() => {
+  const dataAge = useMemo(() => {
     const timestamp = entries.map((entry) => entry.capturedAt).filter(Boolean).sort().reverse()[0];
     if (!timestamp) return null;
     const minutes = Math.round((Date.now() - new Date(timestamp).getTime()) / 60_000);
@@ -164,7 +164,10 @@ export default function CountriesPanel() {
         <div>
           <h3 className="text-sm font-bold tracking-tight text-white uppercase">Negara</h3>
           <p className="text-[10px] text-slate-500">
-            {entries.length} negara {snapshotAge ? `· snapshot ${snapshotAge}` : ''}{prevDay ? ` · delta vs ${prevDay}` : ' · delta — (belum ada snapshot kemarin)'}
+            {entries.length} negara {dataAge ? `· data ${dataAge}` : ''}
+            {prevDay
+              ? <span title="Snapshot harian disimpan 17:00 UTC"> · delta vs snapshot {fmtDay(prevDay)}</span>
+              : ' · delta — (snapshot pembanding belum ada)'}
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
