@@ -267,13 +267,18 @@ else
   info "server.ts or runtime bundle missing; skipped"
 fi
 
-if [[ -d "$REPO/dist/assets" && -d "$RUNTIME/dist/assets" ]]; then
-  repo_js=$(find "$REPO/dist/assets" -maxdepth 1 -name 'index-*.js' -printf '%f\n' 2>/dev/null | sort | tail -1)
-  rt_js=$(find "$RUNTIME/dist/assets" -maxdepth 1 -name 'index-*.js' -printf '%f\n' 2>/dev/null | sort | tail -1)
+# Compare the bundle each side actually serves (from index.html), not every
+# leftover index-*.js in assets/. Old hashed files are kept for cache safety.
+if [[ -f "$REPO/dist/index.html" && -f "$RUNTIME/dist/index.html" ]]; then
+  repo_js=$(grep -o 'assets/index-[A-Za-z0-9_-]*\.js' "$REPO/dist/index.html" | head -1 | sed 's#assets/##')
+  rt_js=$(grep -o 'assets/index-[A-Za-z0-9_-]*\.js' "$RUNTIME/dist/index.html" | head -1 | sed 's#assets/##')
   info "frontend (repo):    ${repo_js:-none}"
   info "frontend (runtime): ${rt_js:-none}"
-  if [[ -n "$repo_js" && "$repo_js" != "$rt_js" ]]; then
+  if [[ -n "$repo_js" && -n "$rt_js" && "$repo_js" != "$rt_js" ]]; then
     warn "deployed frontend differs from the repo build (copy dist assets to /opt/era/dist)"
+    problems=$((problems + 1))
+  elif [[ -n "$rt_js" && ! -f "$RUNTIME/dist/assets/$rt_js" ]]; then
+    warn "runtime index.html references $rt_js but the file is missing in dist/assets"
     problems=$((problems + 1))
   elif [[ -n "$repo_js" ]]; then
     ok "frontend asset names match"
