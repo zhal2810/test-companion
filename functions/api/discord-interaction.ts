@@ -3253,12 +3253,10 @@ async function handleUsage(interaction: any, env: Env): Promise<void> {
     await editFollowup(appId, token, { content: "Gagal ambil statistik." });
   }
 }
-function toK(text: string): string {
+function compactNumbers(text: string): string {
   return text.replace(/\d+(\.\d+)?/g, (m) => {
     const n = Number(m);
-    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-    return m;
+    return n >= 1_000 ? fmtCompact(n) : m;
   });
 }
 async function handleSignal(interaction: any, env: Env): Promise<void> {
@@ -3316,7 +3314,9 @@ async function handleSignal(interaction: any, env: Env): Promise<void> {
           const label = found ? found[1] : "ALASAN";
           const value = found ? text.replace(found[0], "") : text;
           const shown =
-            label === "VOL 24H" || label === "WAR HITS" ? toK(value) : value;
+            label === "VOL 24H" || label === "WAR HITS"
+              ? compactNumbers(value)
+              : value;
           return `${label.padEnd(9)}: ${shown}`;
         })
         .join("\n");
@@ -3341,6 +3341,44 @@ async function handleSignal(interaction: any, env: Env): Promise<void> {
     console.log(`[DISCORD] handleSignal error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: "Gagal ambil market signal." });
   }
+}
+
+function battleMatchText(aWon: number, dWon: number, need: number, aCode: string, dCode: string): string {
+  const aNeed = Math.max(0, need - aWon);
+  const dNeed = Math.max(0, need - dWon);
+  if (aNeed <= 1 && dNeed <= 1) return "Match point";
+  if (aNeed <= 1) return `${aCode || "Attacker"} match point`;
+  if (dNeed <= 1) return `${dCode || "Defender"} match point`;
+  return `${aCode || "A"} butuh ${aNeed} · ${dCode || "D"} butuh ${dNeed}`;
+}
+
+function formatBattleLine(r: any, index: number): string {
+  const a = r?.attacker || {};
+  const d = r?.defender || {};
+  const aCode = String(a.code || "").toUpperCase();
+  const dCode = String(d.code || "").toUpperCase();
+  const aFlag = flagEmoji(aCode);
+  const dFlag = flagEmoji(dCode);
+  const aName = `${aFlag} ${String(a.name || "-")}`.trim();
+  const dName = `${dFlag} ${String(d.name || "-")}`.trim();
+  const aWon = Number(a.won) || 0;
+  const dWon = Number(d.won) || 0;
+  const need = Math.max(Number(r?.roundsToWin) || 2, 1);
+  const lr = r?.liveRound;
+  const roundNo = Number(lr?.number) || Number(r?.rounds) || 0;
+  const k = (v: unknown) => fmtCompact(Number(v) || 0);
+
+  const parts = [
+    `**${index + 1}. ${aName}** vs **${dName}** \`${aWon}-${dWon}\``,
+    [`Ronde ${roundNo}`, battleMatchText(aWon, dWon, need, aCode, dCode), String(r?.region || "").trim().slice(0, 20)]
+      .filter(Boolean)
+      .join(" · "),
+    `Damage **${k(r?.totalDamage)}** · Hit ${aFlag} **${k(a.hits)}** / ${dFlag} **${k(d.hits)}**`,
+  ];
+  if (lr) {
+    parts.push(`Ronde ini ${aFlag} **${k(lr.attackerDamage)}** / ${dFlag} **${k(lr.defenderDamage)}**`);
+  }
+  return parts.join("\n");
 }
 
 async function handleBattle(interaction: any, env: Env): Promise<void> {
@@ -3368,52 +3406,20 @@ async function handleBattle(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    const lines = rows.map((r, i) => {
-      const a = r?.attacker || {};
-      const d = r?.defender || {};
-      const aCode = String(a.code || "").toUpperCase();
-      const dCode = String(d.code || "").toUpperCase();
-      const aFlag = flagEmoji(aCode);
-      const dFlag = flagEmoji(dCode);
-      const aName = `${aFlag} ${String(a.name || "-")}`.trim();
-      const dName = `${dFlag} ${String(d.name || "-")}`.trim();
-      const aWon = Number(a.won) || 0;
-      const dWon = Number(d.won) || 0;
-      const need = Math.max(Number(r?.roundsToWin) || 2, 1);
-      const aNeed = Math.max(0, need - aWon);
-      const dNeed = Math.max(0, need - dWon);
-      let matchText: string;
-      if (aNeed <= 1 && dNeed <= 1) matchText = "Match point";
-      else if (aNeed <= 1) matchText = `${aCode || a.name || "Attacker"} match point`;
-      else if (dNeed <= 1) matchText = `${dCode || d.name || "Defender"} match point`;
-      else matchText = `${aCode || "A"} butuh ${aNeed} · ${dCode || "D"} butuh ${dNeed}`;
+    const lines = rows.map(formatBattleLine);
+    const shown: string[] = [];
+    for (const line of lines) {
+      if ([...shown, line].join("\n\n").length > 4000) break;
+      shown.push(line);
+    }
+    const sisa = lines.length - shown.length;
 
-      const lr = r?.liveRound;
-      const roundNo = Number(lr?.number) || Number(r?.rounds) || 0;
-      const region = String(r?.region || "").trim();
-      const regionText = region ? `\`${region.slice(0, 20)}\`` : "-";
-      const sync = String(lr?.fetchedAt || r?.fetchedAt || r?.updatedAt || "").slice(11, 19) || "-";
-
-      const parts = [
-        `**${i + 1}. ${aName} vs ${dName}**`,
-        `└ Ronde ${roundNo} · Skor ${nl(aWon)}-${nl(dWon)} (target ${need}) · ${matchText} · Damage **${nl(Number(r?.totalDamage) || 0)}**`,
-        `   Hit ${aFlag} ${nl(Number(a.hits) || 0)} · ${dFlag} ${nl(Number(d.hits) || 0)} · Region ${regionText} · sync ${sync}Z`,
-      ];
-      if (lr) {
-        const ad = Number(lr.attackerDamage) || 0;
-        const dd = Number(lr.defenderDamage) || 0;
-        parts.push(`   Round dmg ${aFlag} ${nl(ad)} · ${dFlag} ${nl(dd)} (total ${nl(ad + dd)})`);
-      }
-      return parts.join("\n");
-    });
-
-    const footer = `${rows.length} battle aktif · ${String(json?.updatedAt || "").slice(11, 19)}Z`;
     await editFollowup(appId, token, {
       embeds: [{
         color: 0xf59e0b,
         title: "⚔️ War Aktif",
-        description: clip(lines.join("\n\n"), 4096),
-        footer: { text: footer },
+        description: shown.join("\n\n") + (sisa ? `\n\n+${sisa} battle lagi` : ""),
+        footer: { text: `Diperbarui ${String(json?.updatedAt || "").slice(11, 16)} UTC` },
       }],
       content: "",
     });
@@ -3447,7 +3453,9 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
             "`/turnover <item>` — volume 24 jam + top buyer/seller per item.",
             "`/activity [24h|7d]` — top buyer/seller global.",
             "`/top [user|mu|country]` — top damage hari ini (default user).",
-            "`/usage [item]` - pemakaian ammo harian (default heavyAmmo).\n`/signal [item]` - sinyal market food/ammo terbaru (BUY/SELL/BALANCED).\n`/battle [limit]` - battle aktif + damage hari ini (limit 5-20).",
+            "`/usage [item]` — pemakaian ammo harian (default heavyAmmo).",
+            "`/signal [item]` — sinyal market food/ammo terbaru (BUY/SELL/BALANCED).",
+            "`/battle [limit]` — battle aktif + damage ronde ini (limit 5-20).",
             "`/item <item>` — grafik candle 48 jam + breakdown transaksi 6 jam + kedalaman market.",
             "`/search <nama> <item>` — pembelian item 30 hari (default personal). Pakai `mu:`, `country:`, `party:` untuk target lain. Contoh: `/search zxz steel`, `/search country:Indonesia steel`.",
             "`/order <user> [item]` — order terbuka + posisi antrian.",

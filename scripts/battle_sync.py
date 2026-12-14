@@ -203,7 +203,42 @@ def main() -> int:
 
     log(f"synced active battles count={len(rows)}")
 
-    # 3. Round aktif + damage per sisi dari battle.getLiveBattleData (batch, hemat request)
+    # 3. Isi tabel regions sekali kalau kosong (mapping region battle -> nama)
+    try:
+        existing = sb_request(sb_base, sb_key, "GET", "regions?select=region_id&limit=1")
+        if not existing:
+            data = trpc_post("region.getAll", {}, api_key)
+            entries: list[dict] = []
+            if isinstance(data, dict):
+                for key, rg in data.items():
+                    if isinstance(rg, dict):
+                        item = dict(rg)
+                        item.setdefault("_id", key)
+                        entries.append(item)
+            elif isinstance(data, list):
+                entries = [r for r in data if isinstance(r, dict)]
+
+            region_rows: list[dict] = []
+            for rg in entries:
+                rid = str(rg.get("regionId") or rg.get("_id") or rg.get("id") or "").strip()
+                if not rid:
+                    continue
+                name = str(rg.get("name") or rg.get("regionName") or rg.get("code") or rid)
+                region_rows.append({
+                    "region_id": rid,
+                    "region_name": name,
+                    "name": name,
+                    "code": str(rg.get("code") or ""),
+                    "country_id": str(rg.get("countryId") or rg.get("country") or rg.get("country_id") or ""),
+                    "updated_at": now_iso,
+                })
+            for i in range(0, len(region_rows), chunk_size):
+                sb_request(sb_base, sb_key, "POST", "regions", payload=region_rows[i:i + chunk_size], prefer="resolution=merge-duplicates,return=minimal")
+            log(f"synced regions count={len(region_rows)}")
+    except Exception as err:
+        log(f"warn: region sync gagal: {err}")
+
+    # 4. Round aktif + damage per sisi dari battle.getLiveBattleData (batch, hemat request)
     battle_ids = [str(r["battle_id"]) for r in rows if r.get("battle_id")]
     live_rows: list[dict] = []
     try:
