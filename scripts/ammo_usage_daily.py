@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Scan battle aktif WarEra dan tulis pemakaian ammo harian (UTC) ke Postgres.
 
 Sumber: battle.getBattles (isActive=true) -> currentRound.<side>.lastHits[]
@@ -220,6 +220,8 @@ def main(argv: list[str]) -> int:
 
     file_env = load_env()
     sb_base = env_get(file_env, "SUPABASE_CORE_URL", "SUPABASE_URL", "SUPABASE_BIGDATA_URL").rstrip("/")
+    if sb_base and not sb_base.endswith("/rest/v1"):
+        sb_base = sb_base + "/rest/v1"
     sb_key = env_get(
         file_env,
         "SUPABASE_CORE_SERVICE_KEY",

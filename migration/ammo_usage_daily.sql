@@ -1,4 +1,4 @@
-﻿-- ==============================================================================
+-- ==============================================================================
 -- Pemakaian ammo harian (UTC) dari scan battle.getBattles -> lastHits.
 --
 -- Jalankan sekali sebagai postgres:

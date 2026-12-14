@@ -1,4 +1,4 @@
-﻿[Unit]
+[Unit]
 Description=Timer ammo usage daily (scan battle lastHits tiap 30 detik)
 
 [Timer]

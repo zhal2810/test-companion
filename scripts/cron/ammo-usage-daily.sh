@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env bash
+#!/usr/bin/env bash
 # ammo-usage-daily.sh - scan battle aktif dan tulis pemakaian ammo harian (UTC).
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
