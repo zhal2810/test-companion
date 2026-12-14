@@ -27,3 +27,10 @@ CREATE TABLE IF NOT EXISTS public.market_signal_daily (
 );
 
 CREATE INDEX IF NOT EXISTS idx_orderbook_item_ts ON public.trading_orderbook_snapshots (item_code, snapshot_at DESC);
+
+-- PostgREST memakai role era_service (BYPASSRLS).
+GRANT ALL PRIVILEGES ON TABLE public.trading_orderbook_snapshots TO era_service;
+GRANT ALL PRIVILEGES ON TABLE public.market_signal_daily TO era_service;
+
+-- Muat ulang schema cache PostgREST agar tabel langsung terlihat.
+NOTIFY pgrst, 'reload schema';
