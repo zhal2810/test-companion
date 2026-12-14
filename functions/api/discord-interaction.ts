@@ -3371,18 +3371,40 @@ async function handleBattle(interaction: any, env: Env): Promise<void> {
     const lines = rows.map((r, i) => {
       const a = r?.attacker || {};
       const d = r?.defender || {};
-      const aName = `${flagEmoji(String(a.code || "").toUpperCase())} ${String(a.name || "-")}`.trim();
-      const dName = `${flagEmoji(String(d.code || "").toUpperCase())} ${String(d.name || "-")}`.trim();
-      const score = `${nl(Number(a.won) || 0)}-${nl(Number(d.won) || 0)}`;
-      const need = Number(r?.roundsToWin) || 2;
+      const aCode = String(a.code || "").toUpperCase();
+      const dCode = String(d.code || "").toUpperCase();
+      const aFlag = flagEmoji(aCode);
+      const dFlag = flagEmoji(dCode);
+      const aName = `${aFlag} ${String(a.name || "-")}`.trim();
+      const dName = `${dFlag} ${String(d.name || "-")}`.trim();
+      const aWon = Number(a.won) || 0;
+      const dWon = Number(d.won) || 0;
+      const need = Math.max(Number(r?.roundsToWin) || 2, 1);
+      const aNeed = Math.max(0, need - aWon);
+      const dNeed = Math.max(0, need - dWon);
+      let matchText: string;
+      if (aNeed <= 1 && dNeed <= 1) matchText = "Match point";
+      else if (aNeed <= 1) matchText = `${aCode || a.name || "Attacker"} match point`;
+      else if (dNeed <= 1) matchText = `${dCode || d.name || "Defender"} match point`;
+      else matchText = `${aCode || "A"} butuh ${aNeed} · ${dCode || "D"} butuh ${dNeed}`;
+
+      const lr = r?.liveRound;
+      const roundNo = Number(lr?.number) || Number(r?.rounds) || 0;
       const region = String(r?.region || "").trim();
-      const regionText = region ? `\`${region.slice(0, 12)}\`` : "-";
-      const sync = String(r?.fetchedAt || r?.updatedAt || "").slice(11, 19) || "-";
-      return [
+      const regionText = region ? `\`${region.slice(0, 20)}\`` : "-";
+      const sync = String(lr?.fetchedAt || r?.fetchedAt || r?.updatedAt || "").slice(11, 19) || "-";
+
+      const parts = [
         `**${i + 1}. ${aName} vs ${dName}**`,
-        `└ Skor ${score} · butuh ${need} ronde · Damage **${nl(Number(r?.totalDamage) || 0)}**`,
-        `   Hit ${nl(Number(a.hits) || 0)}/${nl(Number(d.hits) || 0)} · Ronde ${nl(Number(r?.rounds) || 0)} · Region ${regionText} · sync ${sync}Z`,
-      ].join("\n");
+        `└ Ronde ${roundNo} · Skor ${nl(aWon)}-${nl(dWon)} (target ${need}) · ${matchText} · Damage **${nl(Number(r?.totalDamage) || 0)}**`,
+        `   Hit ${aFlag} ${nl(Number(a.hits) || 0)} · ${dFlag} ${nl(Number(d.hits) || 0)} · Region ${regionText} · sync ${sync}Z`,
+      ];
+      if (lr) {
+        const ad = Number(lr.attackerDamage) || 0;
+        const dd = Number(lr.defenderDamage) || 0;
+        parts.push(`   Round dmg ${aFlag} ${nl(ad)} · ${dFlag} ${nl(dd)} (total ${nl(ad + dd)})`);
+      }
+      return parts.join("\n");
     });
 
     const footer = `${rows.length} battle aktif · ${String(json?.updatedAt || "").slice(11, 19)}Z`;

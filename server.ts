@@ -4233,10 +4233,12 @@ app.get('/api/tracker/state-costs', async (req, res) => {
       const sbUrl = DB_CORE_URL;
       const sbKey = DB_CORE_KEY;
       const todayUtc = new Date().toISOString().slice(0, 10);
-      const [cacheRows, damageRows, countryRows] = await Promise.all([
+      const [cacheRows, damageRows, countryRows, regionRows, liveRows] = await Promise.all([
         sbDev(sbUrl, sbKey, 'active_battles_cache?select=battle_id,battle_data,fetched_at&order=fetched_at.desc&limit=200').catch(() => []),
         sbDev(sbUrl, sbKey, `battle_daily_stats?date_utc=eq.${todayUtc}&select=battle_id,total_damage`).catch(() => []),
         sbDev(sbUrl, sbKey, 'countries?select=country_id,name,code&limit=250').catch(() => []),
+        sbDev(sbUrl, sbKey, 'regions?select=region_id,name,code&limit=500').catch(() => []),
+        sbDev(sbUrl, sbKey, 'battle_live_round?select=battle_id,round_id,round_number,attacker_damages,defender_damages,attacker_points,defender_points,fetched_at&limit=200').catch(() => []),
       ]);
 
       const damageMap = new Map<string, number>();
@@ -4254,9 +4256,33 @@ app.get('/api/tracker/state-costs', async (req, res) => {
         countryMap.set(id, { name: r?.name ? String(r.name) : '', code: r?.code ? String(r.code) : '' });
       }
 
+      const regionMap = new Map<string, { name?: string; code?: string }>();
+      for (const r of (Array.isArray(regionRows) ? regionRows : []) as any[]) {
+        const id = String(r?.region_id || '').trim();
+        if (!id) continue;
+        regionMap.set(id, { name: r?.name ? String(r.name) : '', code: r?.code ? String(r.code) : '' });
+      }
+
+      const liveMap = new Map<string, any>();
+      for (const r of (Array.isArray(liveRows) ? liveRows : []) as any[]) {
+        const id = String(r?.battle_id || '').trim();
+        if (!id) continue;
+        liveMap.set(id, r);
+      }
+
       const num = (v: unknown): number => {
         const n = Number(v);
         return Number.isFinite(n) ? n : 0;
+      };
+      const prettifyRegion = (code: string): string => {
+        if (!code) return '';
+        const parts = code.split('-');
+        const rest = /^[a-z]{2}$/.test(parts[0] || '') ? parts.slice(1) : parts;
+        return rest.filter(Boolean).map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(' ');
+      };
+      const regionLabelOf = (id: string): string => {
+        const r = regionMap.get(id);
+        return prettifyRegion(r?.name || r?.code || id);
       };
       const idOf = (v: unknown): string => {
         if (typeof v === 'string') return v.trim();
@@ -4285,11 +4311,14 @@ app.get('/api/tracker/state-costs', async (req, res) => {
           const attacker = b?.attacker || {};
           const defender = b?.defender || {};
           const totalDamage = Math.max(damageMap.get(id) ?? 0, num(attacker?.damages) + num(defender?.damages));
+          const regionId = String(attacker?.region || b?.region || defender?.region || '').trim();
+          const live = liveMap.get(id);
           return {
             id,
             type: String(b?.type || 'war'),
             isActive: b?.isActive !== false,
-            region: String(b?.region || defender?.region || attacker?.region || ''),
+            regionId,
+            region: regionLabelOf(regionId),
             attacker: {
               id: idOf(attacker?.country),
               name: labelOf(attacker?.country),
@@ -4307,6 +4336,15 @@ app.get('/api/tracker/state-costs', async (req, res) => {
             rounds: Array.isArray(b?.rounds) ? b.rounds.length : 0,
             roundsToWin: num(b?.roundsToWin) || 2,
             currentRound: b?.currentRound ?? null,
+            liveRound: live ? {
+              id: String(live?.round_id || ''),
+              number: num(live?.round_number),
+              attackerDamage: num(live?.attacker_damages),
+              defenderDamage: num(live?.defender_damages),
+              attackerPoints: num(live?.attacker_points),
+              defenderPoints: num(live?.defender_points),
+              fetchedAt: String(live?.fetched_at || ''),
+            } : null,
             totalDamage,
             updatedAt: String(b?.updatedAt || b?.createdAt || ''),
             fetchedAt: String(r?.fetched_at || ''),

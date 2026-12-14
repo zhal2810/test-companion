@@ -174,6 +174,12 @@ def extract_round_rows(battle: dict, snapshot_at: str) -> list[dict]:
             if side_obj is None and isinstance(r.get("sides"), dict):
                 side_obj = r["sides"].get(side)
             damage_total, hit_count = pick_side_damage(side_obj)
+            # roundsHistory pakai field datar: attackerDamages / defenderDamages
+            flat = r.get(f"{side}Damages")
+            if flat is None:
+                flat = r.get(f"{side}damages")
+            if flat is not None:
+                damage_total = to_num(flat)
             key = (battle_id, round_id, side)
             if key in seen:
                 continue
@@ -238,6 +244,34 @@ def main() -> int:
             fail += 1
             log(f"fail battle={bid} err={e}")
         time.sleep(0.6)
+
+    # round aktif: damage asli dari battle_live_round (getLiveBattleData via battle_sync)
+    try:
+        live_rows = sb_request(
+            sb_base, sb_key, "GET",
+            "battle_live_round?select=battle_id,round_number,attacker_damages,defender_damages,fetched_at",
+        )
+        if isinstance(live_rows, list):
+            live_by_battle: dict[str, dict] = {}
+            for lr in live_rows:
+                if isinstance(lr, dict) and lr.get("battle_id"):
+                    live_by_battle[str(lr["battle_id"])] = lr
+            hit_by_key: dict[tuple[str, int, str], int] = {}
+            for row in detail_rows:
+                hit_by_key[(str(row["battle_id"]), int(row["round_id"]), str(row["side"]))] = to_int(row.get("hit_count"), 0)
+            for bid, lr in live_by_battle.items():
+                rn = to_int(lr.get("round_number"), 0)
+                for side in ("attacker", "defender"):
+                    detail_rows.append({
+                        "battle_id": bid,
+                        "round_id": rn,
+                        "side": side,
+                        "damage_total": to_num(lr.get(f"{side}_damages")),
+                        "hit_count": hit_by_key.get((bid, rn, side), 0),
+                        "snapshot_at": str(lr.get("fetched_at") or snapshot_at),
+                    })
+    except Exception as e:
+        log(f"warn: gagal baca battle_live_round: {e}")
 
     chunk_size = 100
     for i in range(0, len(detail_rows), chunk_size):

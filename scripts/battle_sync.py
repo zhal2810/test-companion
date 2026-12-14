@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -51,6 +53,54 @@ def trpc_post(procedure: str, payload: dict, api_key: str = "") -> dict:
     with urllib.request.urlopen(req, timeout=30) as res:
         data = json.loads(res.read().decode("utf-8"))
     return data.get("result", {}).get("data") or {}
+
+def trpc_batch(calls: list[tuple[str, dict]], api_key: str = "", attempt: int = 0) -> list[dict]:
+    """Kirim banyak prosedur dalam 1 POST (protokol ?batch=1), return data per call."""
+    if not calls:
+        return []
+    proc = ",".join(name for name, _ in calls)
+    body = {str(i): payload for i, (_, payload) in enumerate(calls)}
+    url = f"{API2}/{proc}?batch=1"
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "Mozilla/5.0 (compatible; WarEraCompanion/1.0)",
+    }
+    if api_key:
+        headers["X-API-Key"] = api_key
+    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as res:
+            raw = json.loads(res.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        if err.code == 429 and attempt < 3:
+            time.sleep(0.6 * (attempt + 1))
+            return trpc_batch(calls, api_key, attempt + 1)
+        raise
+    if not isinstance(raw, list):
+        return []
+    out: list[dict] = []
+    for entry in raw:
+        data = entry.get("result", {}).get("data") if isinstance(entry, dict) else None
+        out.append(data if isinstance(data, dict) else {})
+    return out
+
+
+def to_num(v: object) -> float:
+    try:
+        return float(v) if v is not None else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def to_int(v: object, default: int = 0) -> int:
+    try:
+        if v is None:
+            return default
+        return int(float(v))
+    except (TypeError, ValueError):
+        return default
+
 
 def sb_headers(key: str, prefer: str = "") -> dict[str, str]:
     h = {
@@ -121,6 +171,34 @@ def main() -> int:
         sb_request(sb_base, sb_key, "POST", "active_battles_cache", payload=rows[i:i + chunk_size], prefer="resolution=merge-duplicates,return=minimal")
 
     log(f"synced active battles count={len(rows)}")
+
+    # 3. Round aktif + damage per sisi dari battle.getLiveBattleData (batch, hemat request)
+    battle_ids = [str(r["battle_id"]) for r in rows if r.get("battle_id")]
+    live_rows: list[dict] = []
+    try:
+        for i in range(0, len(battle_ids), 50):
+            chunk = battle_ids[i:i + 50]
+            results = trpc_batch([("battle.getLiveBattleData", {"battleId": bid}) for bid in chunk], api_key)
+            for bid, data in zip(chunk, results):
+                rnd = data.get("round") if isinstance(data, dict) else None
+                if not isinstance(rnd, dict):
+                    continue
+                live_rows.append({
+                    "battle_id": bid,
+                    "round_id": str(rnd.get("roundId") or rnd.get("id") or "").strip(),
+                    "round_number": to_int(rnd.get("number") or rnd.get("roundNumber")),
+                    "attacker_damages": to_num(rnd.get("attackerDamages")),
+                    "defender_damages": to_num(rnd.get("defenderDamages")),
+                    "attacker_points": to_num(rnd.get("attackerPoints")),
+                    "defender_points": to_num(rnd.get("defenderPoints")),
+                    "fetched_at": now_iso,
+                })
+        for i in range(0, len(live_rows), chunk_size):
+            sb_request(sb_base, sb_key, "POST", "battle_live_round", payload=live_rows[i:i + chunk_size], prefer="resolution=merge-duplicates,return=minimal")
+        log(f"synced live rounds count={len(live_rows)}")
+    except Exception as err:
+        log(f"warn: live round sync gagal: {err}")
+
     return 0
 
 if __name__ == "__main__":
