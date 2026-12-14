@@ -14,7 +14,7 @@ import {
   InteractionType,
   InteractionResponseType,
   verifyKey,
-} from 'discord-interactions';
+} from "discord-interactions";
 import {
   computeDelta,
   fmtSignedInt,
@@ -24,23 +24,23 @@ import {
   upsertToday,
   utcToday,
   type SnapshotDelta,
-} from './_shared/profileSnapshot';
+} from "./_shared/profileSnapshot";
 import {
   calculateLedger,
   type InventoryItem,
   type LedgerEntityMode,
   type LedgerItemTotal,
-} from './_shared/ledger';
+} from "./_shared/ledger";
 import {
   buildOptimization,
   OPTIMIZE_DAYS,
   type OptimizeReport,
-} from './_shared/companyOptimizer';
+} from "./_shared/companyOptimizer";
 import {
   getPausedActivePairs,
   type PlanEmployee,
   type PlanStep,
-} from '../../src/services/optimizer/laborOptimizer';
+} from "../../src/services/optimizer/laborOptimizer";
 import {
   buildEngineRanking,
   buildProfitRanking,
@@ -48,7 +48,7 @@ import {
   profitFooter,
   profitItemName,
   type ProfitReport,
-} from './_shared/profitRanking';
+} from "./_shared/profitRanking";
 import {
   buildCombatCandidateList,
   buildRunDamageReport,
@@ -58,43 +58,54 @@ import {
   type CombatPageData,
   type CombatSkillChange,
   type RunDamageReport,
-} from './_shared/combatOptimizer';
-import { getOwnerToken } from './_shared/api2';
+} from "./_shared/combatOptimizer";
+import { getOwnerToken } from "./_shared/api2";
 import {
   fetchPurchases,
   type Purchase,
   type PurchaseEntityType,
   type PurchaseSearchResult,
   type PurchaseSearchTarget,
-} from './_shared/purchaseSearch';
-import { REMOVED_ITEM_CODES } from './_shared/candles';
+} from "./_shared/purchaseSearch";
+import { REMOVED_ITEM_CODES } from "./_shared/candles";
 
-import { getMilitaryRankByLevel, getNextMilitaryRank, SLOT_LABEL, STAT_LABELS, type GearSlot, type GearStatKey, type GearPiece } from '../../src/data/combatConfig';
-import { renderProfileCard } from './_shared/profileCard';
-import { renderDiscordCard, type DiscordCardData } from './_shared/discordCards/render';
-import { renderTurnoverCard } from './_shared/discordCards/turnoverCard';
-import { renderTxCard } from './_shared/discordCards/txCard';
-import { renderProfitCard } from './_shared/discordCards/profitCard';
-import { renderOrderCard } from './_shared/discordCards/orderCard';
-import { renderSearchCard } from './_shared/discordCards/searchCard';
-import { renderOptimizeCard } from './_shared/discordCards/optimizeCard';
-import { renderRunCard } from './_shared/discordCards/runCard';
-import { getMarketActivityData } from './_shared/marketActivity';
-import { fmtPriceUnit, fmtCompact } from './_shared/discordFormat';
-import { itemName, ITEM_CHOICES } from './_shared/discordItems';
+import {
+  getMilitaryRankByLevel,
+  getNextMilitaryRank,
+  SLOT_LABEL,
+  STAT_LABELS,
+  type GearSlot,
+  type GearStatKey,
+  type GearPiece,
+} from "../../src/data/combatConfig";
+import { renderProfileCard } from "./_shared/profileCard";
+import {
+  renderDiscordCard,
+  type DiscordCardData,
+} from "./_shared/discordCards/render";
+import { renderTurnoverCard } from "./_shared/discordCards/turnoverCard";
+import { renderTxCard } from "./_shared/discordCards/txCard";
+import { renderProfitCard } from "./_shared/discordCards/profitCard";
+import { renderOrderCard } from "./_shared/discordCards/orderCard";
+import { renderSearchCard } from "./_shared/discordCards/searchCard";
+import { renderOptimizeCard } from "./_shared/discordCards/optimizeCard";
+import { renderRunCard } from "./_shared/discordCards/runCard";
+import { getMarketActivityData } from "./_shared/marketActivity";
+import { fmtPriceUnit, fmtCompact } from "./_shared/discordFormat";
+import { itemName, ITEM_CHOICES } from "./_shared/discordItems";
 import {
   renderMarketItemCard,
   renderMarketOverviewCard,
   renderMarketDepthCard,
-} from './_shared/discordCards/marketCard';
-import { COLOR } from './_shared/profileCardLayout';
+} from "./_shared/discordCards/marketCard";
+import { COLOR } from "./_shared/profileCardLayout";
 import {
   buildErrorReport,
   buildLogReport,
   buildStatusReport,
-} from './_shared/adminMonitor';
+} from "./_shared/adminMonitor";
 
-const DEFAULT_COMPANION_BASE = 'http://127.0.0.1:3000';
+const DEFAULT_COMPANION_BASE = "http://127.0.0.1:3000";
 let COMPANION_BASE = DEFAULT_COMPANION_BASE;
 const ID_REGEX = /(?:user\/)?([a-f0-9]{24})/i;
 const SHOW_IDS = false; // true = tampilkan ID mentah di footer field debug
@@ -109,16 +120,16 @@ interface Env {
 }
 
 // Command monitoring admin. Sengaja TIDAK dimasukkan ke daftar /help.
-const ADMIN_COMMANDS = new Set(['log', 'error', 'status']);
+const ADMIN_COMMANDS = new Set(["log", "error", "status"]);
 const ADMIN_PERMISSION = 8n; // Discord permission bit: Administrator
 
 function isAdminInteraction(interaction: any, env: Env): boolean {
-  const allow = String(env.DISCORD_ADMIN_IDS || '')
-    .split(',')
+  const allow = String(env.DISCORD_ADMIN_IDS || "")
+    .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
   const userId = String(
-    interaction?.member?.user?.id || interaction?.user?.id || '',
+    interaction?.member?.user?.id || interaction?.user?.id || "",
   );
   if (allow.length > 0) return allow.includes(userId);
 
@@ -132,7 +143,7 @@ function isAdminInteraction(interaction: any, env: Env): boolean {
 }
 
 interface WareraProfile {
-  dates?: { 
+  dates?: {
     lastConnectionAt?: string;
   };
   _id: string;
@@ -163,27 +174,50 @@ interface WareraProfile {
   infos?: { isPremium?: boolean };
 }
 
-interface CountryInfo { _id: string; name?: string; code?: string }
-interface MuInfo { _id: string; name?: string }
-interface PartyInfo { _id: string; name?: string; leader?: string }
+interface CountryInfo {
+  _id: string;
+  name?: string;
+  code?: string;
+}
+interface MuInfo {
+  _id: string;
+  name?: string;
+}
+interface PartyInfo {
+  _id: string;
+  name?: string;
+  leader?: string;
+}
 interface DamageTodayLite {
   totalDamage?: number;
   battles?: unknown[];
-  against?: Array<{ name?: string; code?: string; damage?: number; battles?: number }>;
+  against?: Array<{
+    name?: string;
+    code?: string;
+    damage?: number;
+    battles?: number;
+  }>;
 }
 
 const nl = (n: number | undefined): string => fmtCompact(n);
 
 const money = (n: number | undefined): string => {
   const v = fmtCompact(n);
-  return v === '—' ? '—' : `${v} G`;
+  return v === "—" ? "—" : `${v} G`;
 };
 
-async function callProcedure<T>(procedure: string, params: Record<string, string>): Promise<T | null> {
+async function callProcedure<T>(
+  procedure: string,
+  params: Record<string, string>,
+): Promise<T | null> {
   const qs = new URLSearchParams(params).toString();
-  const res = await fetchWithTimeout(`${COMPANION_BASE}/api/players/${procedure}?${qs}`, 8000, {
-    headers: { Accept: 'application/json' },
-  });
+  const res = await fetchWithTimeout(
+    `${COMPANION_BASE}/api/players/${procedure}?${qs}`,
+    8000,
+    {
+      headers: { Accept: "application/json" },
+    },
+  );
   if (!res.ok) return null;
   const json: any = await res.json();
   return (json?.result?.data as T) ?? null;
@@ -199,11 +233,13 @@ async function rankTrend(
   liveRank: number,
 ): Promise<number | null> {
   try {
-    const rows = await callProcedure<any[]>(
-      'rankingSnapshot.getHistory',
-      { entityId, rankingType, range: '30d' },
-    );
-    if (!Array.isArray(rows) || rows.length === 0 || !Number(liveRank)) return null;
+    const rows = await callProcedure<any[]>("rankingSnapshot.getHistory", {
+      entityId,
+      rankingType,
+      range: "30d",
+    });
+    if (!Array.isArray(rows) || rows.length === 0 || !Number(liveRank))
+      return null;
     const prevRank = Number(rows[rows.length - 1]?.rank) || 0;
     return prevRank > 0 ? prevRank - Number(liveRank) : null;
   } catch {
@@ -215,17 +251,24 @@ async function resolveUserId(input: string): Promise<string | null> {
   const idMatch = input.match(ID_REGEX);
   if (idMatch) return idMatch[1].toLowerCase();
 
-  const search = await callProcedure<{ userIds?: string[] }>('search.searchAnything', {
-    searchText: input.trim(),
-  });
+  const search = await callProcedure<{ userIds?: string[] }>(
+    "search.searchAnything",
+    {
+      searchText: input.trim(),
+    },
+  );
   const first = search?.userIds?.[0];
-  return typeof first === 'string' && first.length > 0 ? first.toLowerCase() : null;
+  return typeof first === "string" && first.length > 0
+    ? first.toLowerCase()
+    : null;
 }
 
 function flagEmoji(code?: string): string {
-  if (!code || code.length !== 2) return '';
+  if (!code || code.length !== 2) return "";
   const upper = code.toUpperCase();
-  return String.fromCodePoint(...[...upper].map((c) => 0x1f1e6 + (c.charCodeAt(0) - 65)));
+  return String.fromCodePoint(
+    ...[...upper].map((c) => 0x1f1e6 + (c.charCodeAt(0) - 65)),
+  );
 }
 
 /**
@@ -242,11 +285,15 @@ async function profileCardBytes(
   delta: SnapshotDelta | null,
   baselineDate: string | null,
   damageToday: DamageTodayLite | null,
-  rankArrows: { damages: number | null; wealth: number | null; weeklyDamages: number | null },
+  rankArrows: {
+    damages: number | null;
+    wealth: number | null;
+    weeklyDamages: number | null;
+  },
 ): Promise<{ bytes: Uint8Array | null; error?: string }> {
   const countryName = country?.name
-    ? `${country.code ? `${String(country.code).toUpperCase()} ` : ''}${country.name}`
-    : '—';
+    ? `${country.code ? `${String(country.code).toUpperCase()} ` : ""}${country.name}`
+    : "—";
   const nextRankInfo = getNextMilitaryRank(Number(p.militaryRank) || 0);
   const currentRankDamage = Number(rankInfo?.lifetimeDamage) || 0;
   const progress = nextRankInfo
@@ -263,14 +310,17 @@ async function profileCardBytes(
   const topDamage = [...(damageToday?.against ?? [])]
     .sort((a, b) => Number(b?.damage) - Number(a?.damage))
     .slice(0, 2)
-    .map((row) => ({ name: String(row?.name || row?.code || '—'), damage: Number(row?.damage) || 0 }));
+    .map((row) => ({
+      name: String(row?.name || row?.code || "—"),
+      damage: Number(row?.damage) || 0,
+    }));
 
   try {
     const bytes = await renderProfileCard(
       {
-        username: String(p.username || p._id || 'Unknown'),
-        avatarUrl: typeof p.avatarUrl === 'string' ? p.avatarUrl : undefined,
-        rankName: String(rankInfo?.name || 'Initiate').toUpperCase(),
+        username: String(p.username || p._id || "Unknown"),
+        avatarUrl: typeof p.avatarUrl === "string" ? p.avatarUrl : undefined,
+        rankName: String(rankInfo?.name || "Initiate").toUpperCase(),
         level: Number(p.leveling?.level) || 0,
         prestigeLevel: Number(p.leveling?.prestigeLevel) || 0,
         isActive: Boolean(p.isActive),
@@ -281,8 +331,8 @@ async function profileCardBytes(
         weeklyDamages: Number(current.weeklyDamages) || 0,
         rankWeeklyDamages: Number(current.rankWeeklyDamages) || 0,
         countryName,
-        muName: mu?.name || '—',
-        partyName: party?.name || '—',
+        muName: mu?.name || "—",
+        partyName: party?.name || "—",
         progress,
         valueDeltas: {
           damages: delta?.damages ?? null,
@@ -291,11 +341,14 @@ async function profileCardBytes(
         },
         rankArrows,
         tiers: {
-          damages: String(p.rankings?.userDamages?.tier || ''),
-          wealth: String(p.rankings?.userWealth?.tier || ''),
-          weeklyDamages: String(p.rankings?.weeklyUserDamages?.tier || ''),
+          damages: String(p.rankings?.userDamages?.tier || ""),
+          wealth: String(p.rankings?.userWealth?.tier || ""),
+          weeklyDamages: String(p.rankings?.weeklyUserDamages?.tier || ""),
         },
-        damageToday: { total: Number(damageToday?.totalDamage) || 0, top: topDamage },
+        damageToday: {
+          total: Number(damageToday?.totalDamage) || 0,
+          top: topDamage,
+        },
         wealthBreakdown: {
           companies: Number(p.stats?.wealth?.companies) || undefined,
           items: Number(p.stats?.wealth?.items) || undefined,
@@ -311,7 +364,7 @@ async function profileCardBytes(
   } catch (e) {
     const err = e as any;
     const message = err?.message || String(e);
-    console.error('[DISCORD] profile card render error:', err?.stack || e);
+    console.error("[DISCORD] profile card render error:", err?.stack || e);
     return { bytes: null, error: message };
   }
 }
@@ -324,16 +377,22 @@ async function editFollowupWithAttachment(
 ): Promise<string> {
   const url = `https://discord.com/api/v10/webhooks/${appId}/${token}/messages/@original`;
   const form = new FormData();
-  form.append('payload_json', JSON.stringify(payload));
-  form.append('files[0]', new Blob([new Uint8Array(bytes)], { type: 'image/png' }), 'profile-card.png');
+  form.append("payload_json", JSON.stringify(payload));
+  form.append(
+    "files[0]",
+    new Blob([new Uint8Array(bytes)], { type: "image/png" }),
+    "profile-card.png",
+  );
 
-  const res = await fetch(url, { method: 'PATCH', body: form });
+  const res = await fetch(url, { method: "PATCH", body: form });
   if (!res.ok) {
     const body = await res.text();
-    console.log(`[DISCORD] editFollowup(attachment) HTTP ${res.status}: ${body}`);
+    console.log(
+      `[DISCORD] editFollowup(attachment) HTTP ${res.status}: ${body}`,
+    );
     return `PATCH HTTP ${res.status}: ${body.slice(0, 200)}`;
   }
-  return 'OK';
+  return "OK";
 }
 
 async function editFollowupWithAttachments(
@@ -344,18 +403,24 @@ async function editFollowupWithAttachments(
 ): Promise<string> {
   const url = `https://discord.com/api/v10/webhooks/${appId}/${token}/messages/@original`;
   const form = new FormData();
-  form.append('payload_json', JSON.stringify(payload));
+  form.append("payload_json", JSON.stringify(payload));
   files.forEach((file, i) => {
-    form.append(`files[${i}]`, new Blob([new Uint8Array(file.bytes)], { type: 'image/png' }), file.name);
+    form.append(
+      `files[${i}]`,
+      new Blob([new Uint8Array(file.bytes)], { type: "image/png" }),
+      file.name,
+    );
   });
 
-  const res = await fetch(url, { method: 'PATCH', body: form });
+  const res = await fetch(url, { method: "PATCH", body: form });
   if (!res.ok) {
     const body = await res.text();
-    console.log(`[DISCORD] editFollowup(attachments) HTTP ${res.status}: ${body}`);
+    console.log(
+      `[DISCORD] editFollowup(attachments) HTTP ${res.status}: ${body}`,
+    );
     return `PATCH HTTP ${res.status}: ${body.slice(0, 200)}`;
   }
-  return 'OK';
+  return "OK";
 }
 
 /** Render kartu umum lalu tempel sebagai attachment ke pesan followup yang sudah ada. */
@@ -366,12 +431,21 @@ async function attachCard(
   card: DiscordCardData | Uint8Array,
 ): Promise<void> {
   try {
-    const bytes = card instanceof Uint8Array ? card : await renderDiscordCard(card, COMPANION_BASE);
+    const bytes =
+      card instanceof Uint8Array
+        ? card
+        : await renderDiscordCard(card, COMPANION_BASE);
     const embeds = Array.isArray(payload?.embeds) ? payload.embeds : [];
     const targetEmbed = embeds[embeds.length - 1] ?? null;
-    if (targetEmbed) targetEmbed.image = { url: 'attachment://profile-card.png' };
-    const result = await editFollowupWithAttachment(appId, token, payload, bytes);
-    if (result !== 'OK') console.log(`[DISCORD] attachCard: ${result}`);
+    if (targetEmbed)
+      targetEmbed.image = { url: "attachment://profile-card.png" };
+    const result = await editFollowupWithAttachment(
+      appId,
+      token,
+      payload,
+      bytes,
+    );
+    if (result !== "OK") console.log(`[DISCORD] attachCard: ${result}`);
   } catch (e) {
     console.log(`[DISCORD] attachCard error: ${(e as any)?.message || e}`);
   }
@@ -399,42 +473,58 @@ function buildEmbed(
     ? `${flagEmoji(country.code)} ${country.name}`.trim()
     : p.country
       ? `\`${p.country}\``
-      : '—';
-  const muName = mu?.name || (p.mu ? `\`${p.mu.slice(0, 8)}…\`` : '—');
-  const partyName = party?.name || (p.party ? `\`${p.party.slice(0, 8)}…\`` : '—');
+      : "—";
+  const muName = mu?.name || (p.mu ? `\`${p.mu.slice(0, 8)}…\`` : "—");
+  const partyName =
+    party?.name || (p.party ? `\`${p.party.slice(0, 8)}…\`` : "—");
 
-  const deltaLine = (diff: number | null, format: (n: number) => string): string => {
-    if (diff === null) return '_baseline disimpan, delta besok_';
-    return `${trendDot(diff)} ${format(diff)} ${delta?.label ?? ''}`.trim();
+  const deltaLine = (
+    diff: number | null,
+    format: (n: number) => string,
+  ): string => {
+    if (diff === null) return "_baseline disimpan, delta besok_";
+    return `${trendDot(diff)} ${format(diff)} ${delta?.label ?? ""}`.trim();
   };
 
   const rankDamage = damage?.rank
-    ? `#${nl(damage.rank)}${delta?.rankDamages != null ? ` ${trendDot(delta.rankDamages)} ${fmtSignedInt(delta.rankDamages)}` : ''}`
-    : '—';
+    ? `#${nl(damage.rank)}${delta?.rankDamages != null ? ` ${trendDot(delta.rankDamages)} ${fmtSignedInt(delta.rankDamages)}` : ""}`
+    : "—";
   const rankWealth = wealth?.rank
-    ? `#${nl(wealth.rank)}${delta?.rankWealth != null ? ` ${trendDot(delta.rankWealth)} ${fmtSignedInt(delta.rankWealth)}` : ''}`
-    : '—';
+    ? `#${nl(wealth.rank)}${delta?.rankWealth != null ? ` ${trendDot(delta.rankWealth)} ${fmtSignedInt(delta.rankWealth)}` : ""}`
+    : "—";
   const weeklyHead = weekly?.value
-    ? `${nl(weekly.value)}${weekly.rank ? ` · #${nl(weekly.rank)}` : ''}`
-    : '—';
+    ? `${nl(weekly.value)}${weekly.rank ? ` · #${nl(weekly.rank)}` : ""}`
+    : "—";
 
-  const dmgDelta = delta ? `\n${deltaLine(delta.damages, fmtSignedInt)}` : '';
-  const wealthDelta = delta ? `\n${deltaLine(delta.wealth, fmtSignedMoney)}` : '';
-  const weeklyDelta = delta ? `\n${deltaLine(delta.weeklyDamages, fmtSignedInt)}` : '';
+  const dmgDelta = delta ? `\n${deltaLine(delta.damages, fmtSignedInt)}` : "";
+  const wealthDelta = delta
+    ? `\n${deltaLine(delta.wealth, fmtSignedMoney)}`
+    : "";
+  const weeklyDelta = delta
+    ? `\n${deltaLine(delta.weeklyDamages, fmtSignedInt)}`
+    : "";
 
   const damageTodayRows: string[] = [];
-  if (damageToday && (Number(damageToday.totalDamage) > 0 || (damageToday.against?.length ?? 0) > 0)) {
-    const battleCount = Array.isArray(damageToday.battles) ? damageToday.battles.length : 0;
+  if (
+    damageToday &&
+    (Number(damageToday.totalDamage) > 0 ||
+      (damageToday.against?.length ?? 0) > 0)
+  ) {
+    const battleCount = Array.isArray(damageToday.battles)
+      ? damageToday.battles.length
+      : 0;
     damageTodayRows.push(
-      `Total: ${nl(Number(damageToday.totalDamage) || 0)}${battleCount > 0 ? ` · ${battleCount} battle` : ''}`,
+      `Total: ${nl(Number(damageToday.totalDamage) || 0)}${battleCount > 0 ? ` · ${battleCount} battle` : ""}`,
     );
     const top = [...(damageToday.against ?? [])]
       .sort((a, b) => Number(b?.damage) - Number(a?.damage))
       .slice(0, 5);
     for (const row of top) {
-      const flag = flagEmoji(String(row?.code || '').toUpperCase());
-      const name = String(row?.name || row?.code || 'Unknown');
-      damageTodayRows.push(`${flag ? `${flag} ` : ''}${name}: ${nl(Number(row?.damage) || 0)}`);
+      const flag = flagEmoji(String(row?.code || "").toUpperCase());
+      const name = String(row?.name || row?.code || "Unknown");
+      damageTodayRows.push(
+        `${flag ? `${flag} ` : ""}${name}: ${nl(Number(row?.damage) || 0)}`,
+      );
     }
     const hidden = (damageToday.against?.length ?? 0) - top.length;
     if (hidden > 0) damageTodayRows.push(`_…${hidden} negara lain_`);
@@ -442,45 +532,45 @@ function buildEmbed(
 
   const fields: any[] = [
     {
-      name: '🪖 Profile',
+      name: "🪖 Profile",
       value: [
-        `Level: ${nl(p.leveling?.level)}${Number(p.leveling?.prestigeLevel) > 0 ? ` (P${p.leveling?.prestigeLevel})` : ''}`,
-        `Status: ${p.isActive ? 'Aktif' : 'Tidak aktif'}`,
-      ].join('\n'),
+        `Level: ${nl(p.leveling?.level)}${Number(p.leveling?.prestigeLevel) > 0 ? ` (P${p.leveling?.prestigeLevel})` : ""}`,
+        `Status: ${p.isActive ? "Aktif" : "Tidak aktif"}`,
+      ].join("\n"),
       inline: false,
     },
     {
-      name: '⚔ Combat',
+      name: "⚔ Combat",
       value: [
         `Damage: ${nl(liveDamage)}${dmgDelta}`,
         `Rank damage: ${rankDamage}`,
         `Damage mingguan: ${weeklyHead}${weeklyDelta}`,
-      ].join('\n'),
+      ].join("\n"),
       inline: false,
     },
     {
-      name: '💰 Ekonomi',
+      name: "💰 Ekonomi",
       value: [
         `Wealth: ${money(liveWealth)}${wealthDelta}`,
         `Rank wealth: ${rankWealth}`,
-      ].join('\n'),
+      ].join("\n"),
       inline: false,
     },
     {
-      name: '🏳 Afiliasi',
+      name: "🏳 Afiliasi",
       value: [
         `Negara: ${countryName}`,
         `MU: ⚔ ${muName}`,
         `Partai: 🏛 ${partyName}`,
-      ].join('\n'),
+      ].join("\n"),
       inline: false,
     },
   ];
 
   if (damageTodayRows.length > 0) {
     fields.splice(2, 0, {
-      name: '🎯 Damage hari ini',
-      value: damageTodayRows.join('\n'),
+      name: "🎯 Damage hari ini",
+      value: damageTodayRows.join("\n"),
       inline: false,
     });
   }
@@ -491,12 +581,18 @@ function buildEmbed(
     url: `https://app.warera.io/user/${p._id}`,
     thumbnail: p.avatarUrl ? { url: p.avatarUrl } : undefined,
     image: cardUrl ? { url: cardUrl } : undefined,
-    footer: { text: `ID: ${p._id}${baselineDate ? ` · baseline ${baselineDate}` : ''}` },
+    footer: {
+      text: `ID: ${p._id}${baselineDate ? ` · baseline ${baselineDate}` : ""}`,
+    },
     fields,
   };
 
   if (SHOW_IDS) {
-    embed.fields.push({ name: 'Debug', value: `country:${p.country || '-'} mu:${p.mu || '-'} party:${p.party || '-'}`, inline: false });
+    embed.fields.push({
+      name: "Debug",
+      value: `country:${p.country || "-"} mu:${p.mu || "-"} party:${p.party || "-"}`,
+      inline: false,
+    });
   }
 
   return embed;
@@ -505,7 +601,7 @@ function buildEmbed(
 function getOption(interaction: any, name: string): string | null {
   const options: any[] = interaction?.data?.options ?? [];
   const found = options.find((o) => o.name === name);
-  return typeof found?.value === 'string' ? found.value : null;
+  return typeof found?.value === "string" ? found.value : null;
 }
 
 function getNumberOption(interaction: any, name: string): number | null {
@@ -545,11 +641,19 @@ interface MarketRow {
   topAsk: number | null;
 }
 
-async function fetchWithTimeout(url: string, ms = 8000, init: RequestInit = {}): Promise<Response> {
+async function fetchWithTimeout(
+  url: string,
+  ms = 8000,
+  init: RequestInit = {},
+): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
   try {
-    return await fetch(url, { ...init, signal: controller.signal, headers: { Accept: 'application/json', ...(init.headers ?? {}) } });
+    return await fetch(url, {
+      ...init,
+      signal: controller.signal,
+      headers: { Accept: "application/json", ...(init.headers ?? {}) },
+    });
   } finally {
     clearTimeout(timer);
   }
@@ -567,10 +671,15 @@ async function fetchImageBytes(url: string): Promise<Uint8Array | null> {
   }
 }
 
-async function fetchDamageToday(userId: string): Promise<DamageTodayLite | null> {
+async function fetchDamageToday(
+  userId: string,
+): Promise<DamageTodayLite | null> {
   try {
     const qs = new URLSearchParams({ userId }).toString();
-    const res = await fetchWithTimeout(`${COMPANION_BASE}/api/tracker/player-damage?${qs}`, 8000);
+    const res = await fetchWithTimeout(
+      `${COMPANION_BASE}/api/tracker/player-damage?${qs}`,
+      8000,
+    );
     if (!res.ok) return null;
     const json: any = await res.json();
     return json?.success ? (json.data as DamageTodayLite) : null;
@@ -582,12 +691,16 @@ async function fetchDamageToday(userId: string): Promise<DamageTodayLite | null>
 
 async function fetchMarketItems(): Promise<MarketItem[]> {
   try {
-    const res = await fetchWithTimeout(`${COMPANION_BASE}/api/tracker/market-overview`);
+    const res = await fetchWithTimeout(
+      `${COMPANION_BASE}/api/tracker/market-overview`,
+    );
     if (!res.ok) return [];
     const json: any = await res.json();
     const items = json?.data?.items;
     return Array.isArray(items)
-      ? (items as MarketItem[]).filter((it) => !REMOVED_ITEM_CODES.has(String(it?.itemCode)))
+      ? (items as MarketItem[]).filter(
+          (it) => !REMOVED_ITEM_CODES.has(String(it?.itemCode)),
+        )
       : [];
   } catch (e) {
     console.log(`[DISCORD] fetchMarketItems error: ${e}`);
@@ -599,14 +712,26 @@ function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
 }
 
-function liquidityScore(turnover24h: number, depthValue: number, spreadPct: number | null): number {
-  const volScore = clamp01((Math.log10(turnover24h + 1) - 3) / (Math.log10(5_000_000) - 3));
-  const depthScore = clamp01((Math.log10(depthValue + 1) - 4) / (Math.log10(500_000) - 4));
+function liquidityScore(
+  turnover24h: number,
+  depthValue: number,
+  spreadPct: number | null,
+): number {
+  const volScore = clamp01(
+    (Math.log10(turnover24h + 1) - 3) / (Math.log10(5_000_000) - 3),
+  );
+  const depthScore = clamp01(
+    (Math.log10(depthValue + 1) - 4) / (Math.log10(500_000) - 4),
+  );
   const spreadScore = spreadPct === null ? 0.3 : clamp01(1 - spreadPct / 2);
-  return Math.round(100 * (0.5 * volScore + 0.3 * depthScore + 0.2 * spreadScore));
+  return Math.round(
+    100 * (0.5 * volScore + 0.3 * depthScore + 0.2 * spreadScore),
+  );
 }
 
-function sumBook(levels: { price?: number; quantity?: number }[] | undefined): number {
+function sumBook(
+  levels: { price?: number; quantity?: number }[] | undefined,
+): number {
   let value = 0;
   for (const l of levels ?? []) {
     const price = Number(l?.price);
@@ -626,17 +751,22 @@ function buildMarketRows(items: MarketItem[]): MarketRow[] {
       const topAsk = ask > 0 ? ask : null;
       const mid = topBid && topAsk ? (topBid + topAsk) / 2 : 0;
       const spreadAbs = topBid && topAsk ? topAsk - topBid : null;
-      const spreadPct = topBid && topAsk && mid > 0 ? ((topAsk - topBid) / mid) * 100 : null;
+      const spreadPct =
+        topBid && topAsk && mid > 0 ? ((topAsk - topBid) / mid) * 100 : null;
       const depthValue = sumBook(it.bookBuy) + sumBook(it.bookSell);
       // volume24h dari candle = omzet (money), jangan dikali price lagi.
       const turnover = Number(it.volume24h) || 0;
       return {
-        code: String(it.itemCode || ''),
-        name: itemName(String(it.itemCode || '')),
+        code: String(it.itemCode || ""),
+        name: itemName(String(it.itemCode || "")),
         price,
         liquidity: liquidityScore(turnover, depthValue, spreadPct),
-        change24h: Number.isFinite(Number(it.change24h)) ? Number(it.change24h) : null,
-        change7d: Number.isFinite(Number(it.change7d)) ? Number(it.change7d) : null,
+        change24h: Number.isFinite(Number(it.change24h))
+          ? Number(it.change24h)
+          : null,
+        change7d: Number.isFinite(Number(it.change7d))
+          ? Number(it.change7d)
+          : null,
         spreadPct,
         spreadAbs,
         volume24h: Number(it.volume24h) || 0,
@@ -654,17 +784,21 @@ function fmtPrice(n: number | null): string {
 }
 
 function fmtPct(n: number | null): string {
-  if (n === null || !Number.isFinite(n)) return '—';
-  return `${n >= 0 ? '+' : ''}${n.toFixed(2)}%`;
+  if (n === null || !Number.isFinite(n)) return "—";
+  return `${n >= 0 ? "+" : ""}${n.toFixed(2)}%`;
 }
 
 /** Versi mobile: satu item = 2 baris pendek, tanpa tabel monospace. */
 function marketMobile(rows: MarketRow[]): string {
-  if (rows.length === 0) return '_Data market kosong_';
-  return rows.map((r) => [
-    `**${r.name}** · ${fmtPrice(r.price)} G`,
-    `24h ${fmtPct(r.change24h)} · 7d ${fmtPct(r.change7d)} · Lik ${r.liquidity}%`,
-  ].join('\n')).join('\n');
+  if (rows.length === 0) return "_Data market kosong_";
+  return rows
+    .map((r) =>
+      [
+        `**${r.name}** · ${fmtPrice(r.price)} G`,
+        `24h ${fmtPct(r.change24h)} · 7d ${fmtPct(r.change7d)} · Lik ${r.liquidity}%`,
+      ].join("\n"),
+    )
+    .join("\n");
 }
 
 async function handleMarket(interaction: any, env: Env): Promise<void> {
@@ -672,24 +806,30 @@ async function handleMarket(interaction: any, env: Env): Promise<void> {
   const token = interaction.token;
 
   try {
-    const raw = (getOption(interaction, 'item') || '').trim();
-    await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik sedang menyiapkan ${raw ? ` **${raw}**` : ''}...` });
+    const raw = (getOption(interaction, "item") || "").trim();
+    await editFollowup(appId, token, {
+      content: `⏳ Sabar Ya Anak Baik sedang menyiapkan ${raw ? ` **${raw}**` : ""}...`,
+    });
     const items = await fetchMarketItems();
     if (items.length === 0) {
-      await editFollowup(appId, token, { content: 'Data market tidak tersedia.' });
+      await editFollowup(appId, token, {
+        content: "Data market tidak tersedia.",
+      });
       return;
     }
 
     const rows = buildMarketRows(items);
 
     if (raw) {
-      const q = raw.toLowerCase().replace(/\s+/g, '');
+      const q = raw.toLowerCase().replace(/\s+/g, "");
       const row = rows.find(
-        (r) => r.code.toLowerCase() === q || r.name.toLowerCase().replace(/\s+/g, '') === q,
+        (r) =>
+          r.code.toLowerCase() === q ||
+          r.name.toLowerCase().replace(/\s+/g, "") === q,
       );
       if (!row) {
         await editFollowup(appId, token, {
-          content: `Item \`${raw}\` tidak ada. Pilihan: ${rows.map((r) => r.code).join(', ')}`,
+          content: `Item \`${raw}\` tidak ada. Pilihan: ${rows.map((r) => r.code).join(", ")}`,
         });
         return;
       }
@@ -699,45 +839,98 @@ async function handleMarket(interaction: any, env: Env): Promise<void> {
         title: `${row.name} (${row.code})`,
         url: `${COMPANION_BASE}/bursa/item/${row.code}`,
         fields: [
-          { name: 'Price', value: `${fmtPrice(row.price)} G`, inline: true },
-          { name: 'Likuiditas', value: `${row.liquidity}%`, inline: true },
-          { name: 'Spread', value: row.spreadAbs === null ? '—' : `${fmtPrice(row.spreadAbs)} G`, inline: true },
-          { name: '24h', value: fmtPct(row.change24h), inline: true },
-          { name: '7d', value: fmtPct(row.change7d), inline: true },
-          { name: 'Volume 24h', value: money(row.volume24h), inline: true },
-          { name: 'Top Bid', value: row.topBid ? `${fmtPrice(row.topBid)} G` : '—', inline: true },
-          { name: 'Top Ask', value: row.topAsk ? `${fmtPrice(row.topAsk)} G` : '—', inline: true },
-          { name: 'Kedalaman Book', value: `${fmtPrice(row.depthValue)} G`, inline: true },
+          { name: "Price", value: `${fmtPrice(row.price)} G`, inline: true },
+          { name: "Likuiditas", value: `${row.liquidity}%`, inline: true },
+          {
+            name: "Spread",
+            value:
+              row.spreadAbs === null ? "—" : `${fmtPrice(row.spreadAbs)} G`,
+            inline: true,
+          },
+          { name: "24h", value: fmtPct(row.change24h), inline: true },
+          { name: "7d", value: fmtPct(row.change7d), inline: true },
+          { name: "Volume 24h", value: money(row.volume24h), inline: true },
+          {
+            name: "Top Bid",
+            value: row.topBid ? `${fmtPrice(row.topBid)} G` : "—",
+            inline: true,
+          },
+          {
+            name: "Top Ask",
+            value: row.topAsk ? `${fmtPrice(row.topAsk)} G` : "—",
+            inline: true,
+          },
+          {
+            name: "Kedalaman Book",
+            value: `${fmtPrice(row.depthValue)} G`,
+            inline: true,
+          },
         ],
-        footer: { text: 'Sumber: Trust Me bruh · diurutkan volume 24h' },
+        footer: { text: "Sumber: Trust Me bruh · diurutkan volume 24h" },
       };
       try {
         const bytes = await renderMarketItemCard(row, COMPANION_BASE);
-        await attachCard(appId, token, { embeds: [{ color: 0x38bdf8, title: embed.title, url: embed.url, footer: embed.footer }], content: '' }, bytes);
+        await attachCard(
+          appId,
+          token,
+          {
+            embeds: [
+              {
+                color: 0x38bdf8,
+                title: embed.title,
+                url: embed.url,
+                footer: embed.footer,
+              },
+            ],
+            content: "",
+          },
+          bytes,
+        );
       } catch (cardErr) {
-        console.log(`[DISCORD] market card error: ${(cardErr as any)?.message || cardErr}`);
-        await editFollowup(appId, token, { embeds: [embed], content: '' });
+        console.log(
+          `[DISCORD] market card error: ${(cardErr as any)?.message || cardErr}`,
+        );
+        await editFollowup(appId, token, { embeds: [embed], content: "" });
       }
       return;
     }
 
     const embed = {
       color: 0x38bdf8,
-      title: 'Market Overview',
+      title: "Market Overview",
       url: `${COMPANION_BASE}/bursa/item`,
       description: clip(marketMobile(rows), 4096),
-      footer: { text: `${rows.length} item · Lik = likuiditas % · Sprd = spread ask-bid (G)` },
+      footer: {
+        text: `${rows.length} item · Lik = likuiditas % · Sprd = spread ask-bid (G)`,
+      },
     };
     try {
       const bytes = await renderMarketOverviewCard(rows, COMPANION_BASE);
-      await attachCard(appId, token, { embeds: [{ color: 0x38bdf8, title: embed.title, url: embed.url, footer: embed.footer }], content: '' }, bytes);
+      await attachCard(
+        appId,
+        token,
+        {
+          embeds: [
+            {
+              color: 0x38bdf8,
+              title: embed.title,
+              url: embed.url,
+              footer: embed.footer,
+            },
+          ],
+          content: "",
+        },
+        bytes,
+      );
     } catch (cardErr) {
-      console.log(`[DISCORD] market overview card error: ${(cardErr as any)?.message || cardErr}`);
-      await editFollowup(appId, token, { embeds: [embed], content: '' });
+      console.log(
+        `[DISCORD] market overview card error: ${(cardErr as any)?.message || cardErr}`,
+      );
+      await editFollowup(appId, token, { embeds: [embed], content: "" });
     }
   } catch (e: any) {
     console.log(`[DISCORD] handleMarket error: ${e?.message || e}`);
-    await editFollowup(appId, token, { content: 'Gagal ambil data market.' });
+    await editFollowup(appId, token, { content: "Gagal ambil data market." });
   }
 }
 
@@ -749,7 +942,7 @@ interface ActivityUser {
   avatarUrl: string;
   country?: string;
   mu?: string;
-  source?: 'mu' | 'country' | 'personal';
+  source?: "mu" | "country" | "personal";
   money: number;
   quantity: number;
   txCount: number;
@@ -757,7 +950,7 @@ interface ActivityUser {
 }
 
 interface ActivityData {
-  range: '24h' | '7d';
+  range: "24h" | "7d";
   lastUpdated: string | null;
   totals: {
     money: number;
@@ -770,7 +963,10 @@ interface ActivityData {
   topSellers: ActivityUser[];
 }
 
-async function fetchMarketActivity(range: '24h' | '7d', env: Env): Promise<ActivityData | null> {
+async function fetchMarketActivity(
+  range: "24h" | "7d",
+  env: Env,
+): Promise<ActivityData | null> {
   try {
     const data = await getMarketActivityData(env, range);
     return data ? (data as unknown as ActivityData) : null;
@@ -804,22 +1000,30 @@ interface TurnoverData {
   topBuyers: TurnoverUser[];
   topSellers: TurnoverUser[];
   partial: boolean;
-  partialReason: 'page-cap' | 'api-failed' | 'db-gap' | null;
+  partialReason: "page-cap" | "api-failed" | "db-gap" | null;
   scanned: number;
   pages: number;
-  source?: 'db' | 'live';
+  source?: "db" | "live";
   asOf?: string | null;
   buckets?: number;
 }
 
-async function fetchItemTurnover(itemCode: string, mode: 'read' | 'compute' = 'compute'): Promise<TurnoverData | null> {
+async function fetchItemTurnover(
+  itemCode: string,
+  mode: "read" | "compute" = "compute",
+): Promise<TurnoverData | null> {
   try {
-    const qs = new URLSearchParams({ itemCode, hours: '24', pages: '12', mode }).toString();
+    const qs = new URLSearchParams({
+      itemCode,
+      hours: "24",
+      pages: "12",
+      mode,
+    }).toString();
     // read (DB-only) harusnya <beberapa detik; compute live bisa puluhan
     // detik saat cold — beri 45s, followup token Discord berlaku 15 menit.
     const res = await fetchWithTimeout(
       `${COMPANION_BASE}/api/tracker/item-turnover?${qs}`,
-      mode === 'read' ? 8000 : 45000,
+      mode === "read" ? 8000 : 45000,
     );
     if (!res.ok) return null;
     const json: any = await res.json();
@@ -846,9 +1050,9 @@ async function fetchItemFlow(itemCode: string): Promise<FlowSummary | null> {
   try {
     const qs = new URLSearchParams({
       itemCode,
-      hours: '6',
-      rolling: '1',
-      pages: '12',
+      hours: "6",
+      rolling: "1",
+      pages: "12",
     }).toString();
     const res = await fetchWithTimeout(
       `${COMPANION_BASE}/api/tracker/item-turnover?${qs}`,
@@ -874,52 +1078,59 @@ function formatFlowBlock(flow: FlowSummary, candles: Candle[]): string {
   const cs = candles.slice(-6);
   const open = Number(cs[0]?.open ?? 0);
   const close = Number(cs[cs.length - 1]?.close ?? open);
-  let directionLine = '➡️ — · ⚪ NETRAL (arah harga tak tersedia)';
+  let directionLine = "➡️ — · ⚪ NETRAL (arah harga tak tersedia)";
   if (open > 0 && cs.length > 0) {
     const pct = ((close - open) / open) * 100;
-    const icon = pct > 0 ? '📈' : pct < 0 ? '📉' : '➡️';
-    const sign = pct > 0 ? '+' : '-';
-    const pressure = pct > 0 ? '🟢 BUY' : pct < 0 ? '🔴 JUAL' : '⚪ NETRAL';
+    const icon = pct > 0 ? "📈" : pct < 0 ? "📉" : "➡️";
+    const sign = pct > 0 ? "+" : "-";
+    const pressure = pct > 0 ? "🟢 BUY" : pct < 0 ? "🔴 JUAL" : "⚪ NETRAL";
     directionLine = `${icon} ${sign}${Math.abs(pct).toFixed(1)}% · ${pressure} (${fmtPriceUnit(open)}→${fmtPriceUnit(close)} G)`;
   }
-  const header = `Breakdown 6 jam terakhir${flow.partial ? ' · parsial' : ''}`;
+  const header = `Breakdown 6 jam terakhir${flow.partial ? " · parsial" : ""}`;
   return [
     header,
     `🛒 ${fmtCompact(t.quantity)} unit @${fmtPriceUnit(t.avgPrice)} G`,
     `👥 ${fmtCompact(t.uniqueBuyers)} beli / ${fmtCompact(t.uniqueSellers)} jual`,
     directionLine,
-  ].join('\n');
+  ].join("\n");
 }
 
-const MEDALS = ['🥇', '🥈', '🥉'];
+const MEDALS = ["🥇", "🥈", "🥉"];
 
-const safe = (s: string) => (s.length > 1024 ? s.slice(0, 1020) + '…' : s);
+const safe = (s: string) => (s.length > 1024 ? s.slice(0, 1020) + "…" : s);
 
 function activityLines(users: ActivityUser[]): string {
-  if (users.length === 0) return '_Belum ada data_';
+  if (users.length === 0) return "_Belum ada data_";
   return safe(
-    users.slice(0, 10).map((u, i) => {
-      const name = String(u.username || u.userId.slice(0, 8)).replace(/[\r\n`*_]/g, '').slice(0, 20);
-      const rank = MEDALS[i] ?? `\`${String(i + 1).padStart(2, ' ')}\``;
-      const sourceLabel = u.source === 'mu'
-        ? '(mu)'
-        : u.source === 'country'
-          ? (String(u.country || '').replace(/[\r\n`*_]/g, '') || '(country)')
-          : 'Pribadi';
-      return `${rank} **${name}** · ${sourceLabel} · ${compactId(u.money)} G\n┗ ${compactId(u.quantity)} item · ${compactId(u.txCount)} tx`;
-    }).join('\n')
+    users
+      .slice(0, 10)
+      .map((u, i) => {
+        const name = String(u.username || u.userId.slice(0, 8))
+          .replace(/[\r\n`*_]/g, "")
+          .slice(0, 20);
+        const rank = MEDALS[i] ?? `\`${String(i + 1).padStart(2, " ")}\``;
+        const sourceLabel =
+          u.source === "mu"
+            ? "(mu)"
+            : u.source === "country"
+              ? String(u.country || "").replace(/[\r\n`*_]/g, "") || "(country)"
+              : "Pribadi";
+        return `${rank} **${name}** · ${sourceLabel} · ${compactId(u.money)} G\n┗ ${compactId(u.quantity)} item · ${compactId(u.txCount)} tx`;
+      })
+      .join("\n"),
   );
 }
 
 function activityFooter(lastUpdated: string | null): string {
   const ms = lastUpdated ? Date.parse(lastUpdated) : NaN;
-  if (!Number.isFinite(ms)) return 'Agregat item_turnover_users · update tiap 5 menit';
-  const waktu = new Date(ms).toLocaleString('id-ID', {
-    timeZone: 'Asia/Jakarta',
-    day: '2-digit',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
+  if (!Number.isFinite(ms))
+    return "Agregat item_turnover_users · update tiap 5 menit";
+  const waktu = new Date(ms).toLocaleString("id-ID", {
+    timeZone: "Asia/Jakarta",
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
   });
   return `Update server: ${waktu} WIB`;
 }
@@ -929,20 +1140,26 @@ async function handleActivity(interaction: any, env: Env): Promise<void> {
   const token = interaction.token;
 
   try {
-    const raw = getOption(interaction, 'range');
-    const range: '24h' | '7d' = raw === '7d' ? '7d' : '24h';
-    await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik , pilihan**${range}**...` });
+    const raw = getOption(interaction, "range");
+    const range: "24h" | "7d" = raw === "7d" ? "7d" : "24h";
+    await editFollowup(appId, token, {
+      content: `⏳ Sabar Ya Anak Baik , pilihan**${range}**...`,
+    });
     const data = await fetchMarketActivity(range, env);
     if (!data) {
-      await editFollowup(appId, token, { content: 'Gagal ambil data aktivitas pasar. Coba lagi sebentar.' });
+      await editFollowup(appId, token, {
+        content: "Gagal ambil data aktivitas pasar. Coba lagi sebentar.",
+      });
       return;
     }
     if (data.topBuyers.length === 0 && data.topSellers.length === 0) {
-      await editFollowup(appId, token, { content: 'Belum ada data aktivitas pasar untuk rentang ini.' });
+      await editFollowup(appId, token, {
+        content: "Belum ada data aktivitas pasar untuk rentang ini.",
+      });
       return;
     }
 
-    const label = range === '24h' ? '24 jam' : '7 hari';
+    const label = range === "24h" ? "24 jam" : "7 hari";
     const ms = data.lastUpdated ? Date.parse(data.lastUpdated) : NaN;
     const validTs = Number.isFinite(ms);
 
@@ -951,56 +1168,103 @@ async function handleActivity(interaction: any, env: Env): Promise<void> {
       title: `Aktivitas Pasar · ${label}`,
       url: `${COMPANION_BASE}/bursa/activity`,
       fields: [
-        { name: '🔁 Transaksi', value: `**${nl(data.totals.txCount)}**`, inline: true },
-        { name: '💰 Volume', value: `**${compactId(data.totals.money)} G**\n${compactId(data.totals.quantity)} item`, inline: true },
-        { name: '👥 Pelaku', value: `${nl(data.totals.uniqueBuyers)} buyer\n${nl(data.totals.uniqueSellers)} seller`, inline: true },
-        { name: '🟢 Top Buyer', value: activityLines(data.topBuyers), inline: false },
-        { name: '🔴 Top Seller', value: activityLines(data.topSellers), inline: false },
+        {
+          name: "🔁 Transaksi",
+          value: `**${nl(data.totals.txCount)}**`,
+          inline: true,
+        },
+        {
+          name: "💰 Volume",
+          value: `**${compactId(data.totals.money)} G**\n${compactId(data.totals.quantity)} item`,
+          inline: true,
+        },
+        {
+          name: "👥 Pelaku",
+          value: `${nl(data.totals.uniqueBuyers)} buyer\n${nl(data.totals.uniqueSellers)} seller`,
+          inline: true,
+        },
+        {
+          name: "🟢 Top Buyer",
+          value: activityLines(data.topBuyers),
+          inline: false,
+        },
+        {
+          name: "🔴 Top Seller",
+          value: activityLines(data.topSellers),
+          inline: false,
+        },
       ],
-      footer: { text: validTs ? `Data ${label} terakhir` : activityFooter(data.lastUpdated) },
+      footer: {
+        text: validTs
+          ? `Data ${label} terakhir`
+          : activityFooter(data.lastUpdated),
+      },
     };
     if (validTs) fullEmbed.timestamp = new Date(ms).toISOString();
 
     try {
-      const bytes = await renderTurnoverCard({
-        itemName: 'Market',
-        itemCode: `ACTIVITY ${range.toUpperCase()}`,
-        windowHours: range === '24h' ? 24 : 168,
-        title: `AKTIVITAS PASAR · ${range.toUpperCase()}`,
-        subtitle: `${label} · ${nl(data.totals.txCount)} transaksi · ${data.totals.uniqueBuyers} buyer / ${data.totals.uniqueSellers} seller`,
-        totals: {
-          money: data.totals.money || 0,
-          quantity: data.totals.quantity || 0,
-          txCount: data.totals.txCount || 0,
-          avgPrice: data.totals.quantity > 0 ? data.totals.money / data.totals.quantity : 0,
-          uniqueBuyers: data.totals.uniqueBuyers || 0,
-          uniqueSellers: data.totals.uniqueSellers || 0,
+      const bytes = await renderTurnoverCard(
+        {
+          itemName: "Market",
+          itemCode: `ACTIVITY ${range.toUpperCase()}`,
+          windowHours: range === "24h" ? 24 : 168,
+          title: `AKTIVITAS PASAR · ${range.toUpperCase()}`,
+          subtitle: `${label} · ${nl(data.totals.txCount)} transaksi · ${data.totals.uniqueBuyers} buyer / ${data.totals.uniqueSellers} seller`,
+          totals: {
+            money: data.totals.money || 0,
+            quantity: data.totals.quantity || 0,
+            txCount: data.totals.txCount || 0,
+            avgPrice:
+              data.totals.quantity > 0
+                ? data.totals.money / data.totals.quantity
+                : 0,
+            uniqueBuyers: data.totals.uniqueBuyers || 0,
+            uniqueSellers: data.totals.uniqueSellers || 0,
+          },
+          topBuyers: (data.topBuyers || []).slice(0, 10) as any,
+          topSellers: (data.topSellers || []).slice(0, 10) as any,
+          partial: false,
         },
-        topBuyers: (data.topBuyers || []).slice(0, 10) as any,
-        topSellers: (data.topSellers || []).slice(0, 10) as any,
-        partial: false,
-      }, COMPANION_BASE);
+        COMPANION_BASE,
+      );
       const minimalEmbed: any = {
         color: 0x38bdf8,
         title: `Aktivitas Pasar · ${label}`,
         url: `${COMPANION_BASE}/bursa/activity`,
-        footer: { text: `${range.toUpperCase()} · gambar · sumber: trustme bro :)` },
+        footer: {
+          text: `${range.toUpperCase()} · gambar · sumber: trustme bro :)`,
+        },
       };
       if (validTs) minimalEmbed.timestamp = new Date(ms).toISOString();
-      await attachCard(appId, token, { embeds: [minimalEmbed], content: '' }, bytes);
+      await attachCard(
+        appId,
+        token,
+        { embeds: [minimalEmbed], content: "" },
+        bytes,
+      );
     } catch (cardErr) {
-      console.log(`[DISCORD] activity card error: ${(cardErr as any)?.message || cardErr}`);
-      await editFollowup(appId, token, { embeds: [fullEmbed], content: '' });
+      console.log(
+        `[DISCORD] activity card error: ${(cardErr as any)?.message || cardErr}`,
+      );
+      await editFollowup(appId, token, { embeds: [fullEmbed], content: "" });
     }
   } catch (e: any) {
     console.log(`[DISCORD] handleActivity error: ${e?.message || e}`);
-    await editFollowup(appId, token, { content: 'Gagal ambil data aktivitas pasar.' });
+    await editFollowup(appId, token, {
+      content: "Gagal ambil data aktivitas pasar.",
+    });
   }
 }
-async function fetchTopDamage(group: 'user' | 'mu' | 'country', env: Env): Promise<any | null> {
+async function fetchTopDamage(
+  group: "user" | "mu" | "country",
+  env: Env,
+): Promise<any | null> {
   try {
-    const qs = new URLSearchParams({ group, limit: '10' }).toString();
-    const res = await fetchWithTimeout(`${COMPANION_BASE}/api/tracker/top-damage?${qs}`, 30000);
+    const qs = new URLSearchParams({ group, limit: "10" }).toString();
+    const res = await fetchWithTimeout(
+      `${COMPANION_BASE}/api/tracker/top-damage?${qs}`,
+      30000,
+    );
     if (!res.ok) return null;
     const json: any = await res.json();
     return json?.success && json?.data ? json.data : null;
@@ -1015,50 +1279,72 @@ async function handleTop(interaction: any, env: Env): Promise<void> {
   const token = interaction.token;
 
   try {
-    const raw = String(getOption(interaction, 'kategori') || 'user').toLowerCase();
-    const group: 'user' | 'mu' | 'country' = raw === 'mu' || raw === 'country' ? raw : 'user';
-    await editFollowup(appId, token, { content: '⏳ Sabar Ya Anak Baik...' });
+    const raw = String(
+      getOption(interaction, "kategori") || "user",
+    ).toLowerCase();
+    const group: "user" | "mu" | "country" =
+      raw === "mu" || raw === "country" ? raw : "user";
+    await editFollowup(appId, token, { content: "⏳ Sabar Ya Anak Baik..." });
     const data = await fetchTopDamage(group, env);
     const rows: any[] = Array.isArray(data?.rows) ? data.rows : [];
     if (!data || rows.length === 0) {
-      await editFollowup(appId, token, { content: 'Belum ada data top damage hari ini. Coba lagi setelah ingest battle berjalan.' });
+      await editFollowup(appId, token, {
+        content:
+          "Belum ada data top damage hari ini. Coba lagi setelah ingest battle berjalan.",
+      });
       return;
     }
 
-    const clean = (v: any) => String(v || '').replace(/[\r\n`*_]/g, '').slice(0, 32);
+    const clean = (v: any) =>
+      String(v || "")
+        .replace(/[\r\n`*_]/g, "")
+        .slice(0, 32);
     // Satu baris per peringkat: "# nama · damage" — sengaja ringkas.
-    const lines = rows.slice(0, 10).map((r: any, i: number) => {
-      const rank = MEDALS[i] ?? `\`${String(i + 1).padStart(2, ' ')}\``;
-      const dmg = nl(Number(r.totalDamage) || 0);
-      const name = group === 'country'
-        ? clean(r.countryName || r.countryCode || r.countryId)
-        : group === 'mu'
-          ? clean(r.muName || r.muId)
-          : clean(r.username || r.userId);
-      return `${rank} **${name}** · ${dmg}`;
-    }).join('\n');
+    const lines = rows
+      .slice(0, 10)
+      .map((r: any, i: number) => {
+        const rank = MEDALS[i] ?? `\`${String(i + 1).padStart(2, " ")}\``;
+        const dmg = nl(Number(r.totalDamage) || 0);
+        const name =
+          group === "country"
+            ? clean(r.countryName || r.countryCode || r.countryId)
+            : group === "mu"
+              ? clean(r.muName || r.muId)
+              : clean(r.username || r.userId);
+        return `${rank} **${name}** · ${dmg}`;
+      })
+      .join("\n");
 
-    const groupLabel = group === 'user' ? 'User' : group === 'mu' ? 'MU' : 'Country';
+    const groupLabel =
+      group === "user" ? "User" : group === "mu" ? "MU" : "Country";
     await editFollowup(appId, token, {
-      embeds: [{
-        color: 0xf43f5e,
-        title: `⚔️ Top Damage · Today — ${groupLabel}`,
-        url: `${COMPANION_BASE}/`,
-        description: safe(lines),
-        footer: { text: `${data.date || ''} · filter: /top kategori:user · mu · country`.trim() },
-      }],
-      content: '',
+      embeds: [
+        {
+          color: 0xf43f5e,
+          title: `⚔️ Top Damage · Today — ${groupLabel}`,
+          url: `${COMPANION_BASE}/`,
+          description: safe(lines),
+          footer: {
+            text: `${data.date || ""} · filter: /top kategori:user · mu · country`.trim(),
+          },
+        },
+      ],
+      content: "",
     });
   } catch (e: any) {
     console.log(`[DISCORD] handleTop error: ${e?.message || e}`);
-    await editFollowup(appId, token, { content: 'Gagal ambil data top damage.' });
+    await editFollowup(appId, token, {
+      content: "Gagal ambil data top damage.",
+    });
   }
 }
 
 // ─── Auto Optimizer (Pabrik & Perusahaan) ─────────────────────────────────────
 
 function cleanName(value: string | undefined, max = 20): string {
-  return String(value || 'Tanpa nama').replace(/[\r\n`*_]/g, '').slice(0, max);
+  return String(value || "Tanpa nama")
+    .replace(/[\r\n`*_]/g, "")
+    .slice(0, max);
 }
 
 function clampField(value: string, max = 1000): string {
@@ -1067,29 +1353,41 @@ function clampField(value: string, max = 1000): string {
 
 function stepGainLabel(step: PlanStep): string {
   const gain = step.goldDelta ?? 0;
-  if (gain === 0) return '0 G/hari [setup]';
-  return `${gain > 0 ? '+' : ''}${compactId(gain)} G/hari`;
+  if (gain === 0) return "0 G/hari [setup]";
+  return `${gain > 0 ? "+" : ""}${compactId(gain)} G/hari`;
 }
 
 function formatStepLine(s: PlanStep): string {
   const gain = stepGainLabel(s);
-  if (s.kind === 'swap') {
+  if (s.kind === "swap") {
     const who = `${cleanName(s.name, 14)} ⇄ ${cleanName(s.otherName, 14)}`;
-    const route = s.from && s.to ? ` · ${cleanName(s.from, 14)} ⇄ ${cleanName(s.to, 14)}` : '';
+    const route =
+      s.from && s.to
+        ? ` · ${cleanName(s.from, 14)} ⇄ ${cleanName(s.to, 14)}`
+        : "";
     return `\`${s.order}\` ${who}${route} · ${gain}`;
   }
-  if (s.kind === 'tool') {
-    const action = s.toolAction === 'takeOff' ? 'Lepas' : 'Berikan';
+  if (s.kind === "tool") {
+    const action = s.toolAction === "takeOff" ? "Lepas" : "Berikan";
     const tool = cleanName(s.tool?.label || s.tool?.code, 12);
     const who = `${cleanName(s.giverName, 14)} → ${cleanName(s.name, 14)}`;
-    const route = s.from && s.to ? ` · ${cleanName(s.from, 14)} → ${cleanName(s.to, 14)}` : '';
+    const route =
+      s.from && s.to
+        ? ` · ${cleanName(s.from, 14)} → ${cleanName(s.to, 14)}`
+        : "";
     return `\`${s.order}\` ${action} ${tool} · ${who}${route} · ${gain}`;
   }
-  const route = s.from && s.to ? ` · ${cleanName(s.from, 14)} → ${cleanName(s.to, 14)}` : '';
+  const route =
+    s.from && s.to
+      ? ` · ${cleanName(s.from, 14)} → ${cleanName(s.to, 14)}`
+      : "";
   return `\`${s.order}\` ${cleanName(s.name, 18)}${route} · ${gain}`;
 }
 
-function formatSwapSuggestion(pair: { paused: PlanEmployee; active: PlanEmployee }): string {
+function formatSwapSuggestion(pair: {
+  paused: PlanEmployee;
+  active: PlanEmployee;
+}): string {
   return `• ${cleanName(pair.paused.name, 14)} (${pair.paused.potentialProductionPerDay.toFixed(1)} pp) ⇄ ${cleanName(pair.active.name, 14)} (net ${pair.active.netProfitPerDay.toFixed(2)} G/hari) · ${cleanName(pair.active.company, 14)}`;
 }
 
@@ -1097,16 +1395,18 @@ function optimizeMainSteps(report: OptimizeReport): string | null {
   const steps = report.steps.filter((s) => (s.goldDelta ?? 0) > 0);
   if (steps.length === 0) return null;
   const lines = steps.slice(0, 8).map(formatStepLine);
-  if (steps.length > 8) lines.push(`_…${steps.length - 8} langkah lain di web_`);
-  return clampField(lines.join('\n'));
+  if (steps.length > 8)
+    lines.push(`_…${steps.length - 8} langkah lain di web_`);
+  return clampField(lines.join("\n"));
 }
 
 function optimizeSetupSteps(report: OptimizeReport): string | null {
   const steps = report.steps.filter((s) => (s.goldDelta ?? 0) === 0);
   if (steps.length === 0) return null;
   const lines = steps.slice(0, 8).map(formatStepLine);
-  if (steps.length > 8) lines.push(`_…${steps.length - 8} langkah setup lain di web_`);
-  return clampField(lines.join('\n'));
+  if (steps.length > 8)
+    lines.push(`_…${steps.length - 8} langkah setup lain di web_`);
+  return clampField(lines.join("\n"));
 }
 
 function optimizeSwapSuggestions(report: OptimizeReport): string | null {
@@ -1116,28 +1416,38 @@ function optimizeSwapSuggestions(report: OptimizeReport): string | null {
   const lines: string[] = [];
   if (pairs.length > 0) {
     lines.push(...pairs.map(formatSwapSuggestion));
-    lines.push('Swap langsung di game; tidak perlu menunggu kursi kosong.');
+    lines.push("Swap langsung di game; tidak perlu menunggu kursi kosong.");
   } else if (d.pausedCompanies > 0) {
-    lines.push(`Paused: ${d.pausedCompanies} pabrik · ${d.pausedEmployees} karyawan · potensi ${compactId(d.pausedPPPerDay)} PP`);
-    lines.push('Belum ada pasangan swap aman yang terdeteksi.');
+    lines.push(
+      `Paused: ${d.pausedCompanies} pabrik · ${d.pausedEmployees} karyawan · potensi ${compactId(d.pausedPPPerDay)} PP`,
+    );
+    lines.push("Belum ada pasangan swap aman yang terdeteksi.");
   }
-  return lines.length ? clampField(lines.join('\n')) : null;
+  return lines.length ? clampField(lines.join("\n")) : null;
 }
 
 function optimizeComponents(userId: string, stepCount: number) {
   if (stepCount <= 8) return [];
-  return [{
-    type: 1,
-    components: [{
-      type: 2,
-      style: 2,
-      label: `Lihat semua langkah (${stepCount})`,
-      custom_id: `opt_all_${userId}`,
-    }],
-  }];
+  return [
+    {
+      type: 1,
+      components: [
+        {
+          type: 2,
+          style: 2,
+          label: `Lihat semua langkah (${stepCount})`,
+          custom_id: `opt_all_${userId}`,
+        },
+      ],
+    },
+  ];
 }
 
-function chunkMutationText(header: string, lines: string[], max = 1900): string[] {
+function chunkMutationText(
+  header: string,
+  lines: string[],
+  max = 1900,
+): string[] {
   const chunks: string[] = [];
   let current = header;
   for (const line of lines) {
@@ -1163,17 +1473,29 @@ function buildOptimizeEmbed(report: OptimizeReport) {
   const suggestions = optimizeSwapSuggestions(report);
 
   const fields: Array<{ name: string; value: string; inline: boolean }> = [];
-  if (main) fields.push({ name: 'Langkah Utama', value: main, inline: false });
-  if (setup) fields.push({ name: 'Langkah Setup (+0 G/hari)', value: setup, inline: false });
-  if (suggestions) fields.push({ name: 'Saran Swap Paused -> Aktif', value: suggestions, inline: false });
+  if (main) fields.push({ name: "Langkah Utama", value: main, inline: false });
+  if (setup)
+    fields.push({
+      name: "Langkah Setup (+0 G/hari)",
+      value: setup,
+      inline: false,
+    });
+  if (suggestions)
+    fields.push({
+      name: "Saran Swap Paused -> Aktif",
+      value: suggestions,
+      inline: false,
+    });
   if (fields.length === 0) {
     fields.push({
-      name: 'Status',
-      value: clampField([
-        'Sudah optimal. Tidak ada langkah dengan gain >= 3 BTC / 30 hari.',
-        `Karyawan ${d.employees} · company ${d.companies} (${d.fullCompanies} penuh) · ${d.countries} negara`,
-        `Kandidat: ${d.candidateMoves} move · ${d.candidateSwaps} swap · ${d.pricedItems} harga item`,
-      ].join('\n')),
+      name: "Status",
+      value: clampField(
+        [
+          "Sudah optimal. Tidak ada langkah dengan gain >= 3 BTC / 30 hari.",
+          `Karyawan ${d.employees} · company ${d.companies} (${d.fullCompanies} penuh) · ${d.countries} negara`,
+          `Kandidat: ${d.candidateMoves} move · ${d.candidateSwaps} swap · ${d.pricedItems} harga item`,
+        ].join("\n"),
+      ),
       inline: false,
     });
   }
@@ -1189,9 +1511,9 @@ function buildOptimizeEmbed(report: OptimizeReport) {
       `Gain: **+${compactId(gain)} G/hari**`,
       `Langsung: +${compactId(report.immediateGainPerDay)} G/hari`,
       `${OPTIMIZE_DAYS} hari: +${compactId(gain * OPTIMIZE_DAYS)} G`,
-      `PP: ${compactId(report.baselinePP)} → ${compactId(report.finalPP)}`
-      + ` (${report.finalPP - report.baselinePP >= 0 ? '+' : ''}${compactId(report.finalPP - report.baselinePP)})`,
-    ].join('\n'),
+      `PP: ${compactId(report.baselinePP)} → ${compactId(report.finalPP)}` +
+        ` (${report.finalPP - report.baselinePP >= 0 ? "+" : ""}${compactId(report.finalPP - report.baselinePP)})`,
+    ].join("\n"),
     fields,
     footer: {
       text: `Auto-optimasi · aktif/total · detail: /tools/pabrik · ${report.userId.slice(0, 8)}`,
@@ -1204,15 +1526,20 @@ async function handleOptimize(interaction: any, env: Env): Promise<void> {
   const token = interaction.token;
 
   try {
-    const raw = getOption(interaction, 'username') ?? getOption(interaction, 'user');
+    const raw =
+      getOption(interaction, "username") ?? getOption(interaction, "user");
     if (!raw || !raw.trim()) {
-      await editFollowup(appId, token, { content: 'Isi username, ID, atau link WarEra.' });
+      await editFollowup(appId, token, {
+        content: "Isi username, ID, atau link WarEra.",
+      });
       return;
     }
 
     const userId = await resolveUserId(raw);
     if (!userId) {
-      await editFollowup(appId, token, { content: `User \`${raw.trim()}\` tidak ditemukan.` });
+      await editFollowup(appId, token, {
+        content: `User \`${raw.trim()}\` tidak ditemukan.`,
+      });
       return;
     }
 
@@ -1223,41 +1550,70 @@ async function handleOptimize(interaction: any, env: Env): Promise<void> {
     const report = await buildOptimization(COMPANION_BASE, userId);
     if (!report || report.employees === 0) {
       await editFollowup(appId, token, {
-        content: 'username tidak ditemukan.',
+        content: "username tidak ditemukan.",
       });
       return;
     }
 
     const stepCount = report.steps.length;
-    const setupCount = report.steps.filter((s) => (s.goldDelta ?? 0) === 0).length;
+    const setupCount = report.steps.filter(
+      (s) => (s.goldDelta ?? 0) === 0,
+    ).length;
     const embed = buildOptimizeEmbed(report);
     const components = optimizeComponents(userId, stepCount);
     const d = report.diagnostics;
     try {
-      const bytes = await renderOptimizeCard({
-        username: report.username,
-        companies: report.companies,
-        activeCompanies: d.companies - d.pausedCompanies,
-        employees: report.employees,
-        activeEmployees: d.employees - d.pausedEmployees,
-        baselineProfit: report.baselineProfit,
-        finalProfit: report.finalProfit,
-        gainPerDay: report.gainPerDay,
-        immediateGainPerDay: report.immediateGainPerDay,
-        baselinePP: report.baselinePP,
-        finalPP: report.finalPP,
-        stepCount,
-        setupCount,
-        steps: report.steps.map(formatStepLine),
-      }, COMPANION_BASE);
-      await attachCard(appId, token, { content: '', embeds: [{ color: embed.color, title: embed.title, url: embed.url, footer: embed.footer }], components }, bytes);
+      const bytes = await renderOptimizeCard(
+        {
+          username: report.username,
+          companies: report.companies,
+          activeCompanies: d.companies - d.pausedCompanies,
+          employees: report.employees,
+          activeEmployees: d.employees - d.pausedEmployees,
+          baselineProfit: report.baselineProfit,
+          finalProfit: report.finalProfit,
+          gainPerDay: report.gainPerDay,
+          immediateGainPerDay: report.immediateGainPerDay,
+          baselinePP: report.baselinePP,
+          finalPP: report.finalPP,
+          stepCount,
+          setupCount,
+          steps: report.steps.map(formatStepLine),
+        },
+        COMPANION_BASE,
+      );
+      await attachCard(
+        appId,
+        token,
+        {
+          content: "",
+          embeds: [
+            {
+              color: embed.color,
+              title: embed.title,
+              url: embed.url,
+              footer: embed.footer,
+            },
+          ],
+          components,
+        },
+        bytes,
+      );
     } catch (cardErr) {
-      console.log(`[DISCORD] optimize card error: ${(cardErr as any)?.message || cardErr}`);
-      await editFollowup(appId, token, { content: '', embeds: [embed], components });
+      console.log(
+        `[DISCORD] optimize card error: ${(cardErr as any)?.message || cardErr}`,
+      );
+      await editFollowup(appId, token, {
+        content: "",
+        embeds: [embed],
+        components,
+      });
     }
   } catch (e: any) {
     console.log(`[DISCORD] handleOptimize error: ${e?.message || e}`);
-    await editFollowup(appId, token, { content: 'Gagal menjalankan optimizer perusahaan.' });
+    await editFollowup(appId, token, {
+      content: "Gagal menjalankan optimizer perusahaan.",
+    });
   }
 }
 
@@ -1265,12 +1621,14 @@ async function handleOptimize(interaction: any, env: Env): Promise<void> {
 
 /** Versi mobile: ranking jadi daftar, bukan tabel monospace lebar. */
 function profitListMobile(report: ProfitReport, showPrice = false): string {
-  if (report.rows.length === 0) return '_Tidak ada item_';
-  return report.rows.map((row, i) => {
-    const mode = row.mode === 'internal' ? 'INT' : 'BUY';
-    const price = showPrice ? ` · ${fmtPriceUnit(row.price)} G` : '';
-    return `${i + 1}. **${row.name}** — ${row.profitPerDay.toFixed(2)} G/hari\n↳ ${mode}${price}`;
-  }).join('\n');
+  if (report.rows.length === 0) return "_Tidak ada item_";
+  return report.rows
+    .map((row, i) => {
+      const mode = row.mode === "internal" ? "INT" : "BUY";
+      const price = showPrice ? ` · ${fmtPriceUnit(row.price)} G` : "";
+      return `${i + 1}. **${row.name}** — ${row.profitPerDay.toFixed(2)} G/hari\n↳ ${mode}${price}`;
+    })
+    .join("\n");
 }
 
 async function handleProfit(interaction: any, env: Env): Promise<void> {
@@ -1278,14 +1636,18 @@ async function handleProfit(interaction: any, env: Env): Promise<void> {
   const token = interaction.token;
 
   try {
-    const rawUser = (getOption(interaction, 'user') || '').trim();
+    const rawUser = (getOption(interaction, "user") || "").trim();
     if (!rawUser) {
-      await editFollowup(appId, token, { content: 'User wajib diisi.' });
+      await editFollowup(appId, token, { content: "User wajib diisi." });
       return;
     }
 
-    const rawMode = String(getOption(interaction, 'mode') || 'auto').toLowerCase();
-    const mode = (['auto', 'buy', 'internal'].includes(rawMode) ? rawMode : 'auto') as 'auto' | 'buy' | 'internal';
+    const rawMode = String(
+      getOption(interaction, "mode") || "auto",
+    ).toLowerCase();
+    const mode = (
+      ["auto", "buy", "internal"].includes(rawMode) ? rawMode : "auto"
+    ) as "auto" | "buy" | "internal";
 
     await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik` });
     const report = await buildProfitRanking(COMPANION_BASE, rawUser, mode);
@@ -1297,54 +1659,86 @@ async function handleProfit(interaction: any, env: Env): Promise<void> {
     }
 
     const lines: string[] = [];
-    lines.push(`Company: **${report.selectedCompanies}/${report.totalCompanies}**${report.companyLimit > 0 ? ` (limit skill ${report.companyLimit})` : ''}`);
-    lines.push(`Mode: **${report.mode}** · PP ${Math.round(report.ppPerDay)}/hari`);
+    lines.push(
+      `Company: **${report.selectedCompanies}/${report.totalCompanies}**${report.companyLimit > 0 ? ` (limit skill ${report.companyLimit})` : ""}`,
+    );
+    lines.push(
+      `Mode: **${report.mode}** · PP ${Math.round(report.ppPerDay)}/hari`,
+    );
     lines.push(`Upah: ${report.wagesPerDay.toFixed(2)} G/hari`);
-    lines.push('');
+    lines.push("");
     lines.push(`Top profit jika ${report.selectedCompanies} company diganti:`);
     lines.push(profitListMobile(report));
 
     const best = report.rows[0];
-    if (best?.mode === 'internal' && best.internalSplit) {
+    if (best?.mode === "internal" && best.internalSplit) {
       const s = best.internalSplit;
-      lines.push(`Internal supply terbaik: **${best.name}** — ${s.targetCompanies.toFixed(0)}% PP ${profitItemName(s.targetCode)}, ${s.inputCompanies.toFixed(0)}% PP ${profitItemName(s.inputCode)}`);
+      lines.push(
+        `Internal supply terbaik: **${best.name}** — ${s.targetCompanies.toFixed(0)}% PP ${profitItemName(s.targetCode)}, ${s.inputCompanies.toFixed(0)}% PP ${profitItemName(s.inputCode)}`,
+      );
     }
 
     if (report.suggestions.length > 0) {
-      lines.push('');
+      lines.push("");
       lines.push(`Saran pabrik (${report.selectedCompanies} slot):`);
       for (const s of report.suggestions) {
-        const status = s.disabled && s.fromName.startsWith('disable ') ? 'Swap' : s.disabled ? 'Enable' : 'Ganti';
+        const status =
+          s.disabled && s.fromName.startsWith("disable ")
+            ? "Swap"
+            : s.disabled
+              ? "Enable"
+              : "Ganti";
         lines.push(`• ${status}: ${s.fromName} → ${s.toName}`);
         lines.push(`  ↳ +${s.deltaPerDay.toFixed(2)} G/hari`);
       }
     }
 
-    lines.push('');
+    lines.push("");
     if (report.switchCount > 0) {
       lines.push(`Ganti prod: ${report.switchCount} pabrik × 5 concrete`);
-      lines.push(`Biaya: ${report.switchCostConcrete} concrete (~${report.switchCostGold.toFixed(2)} G)`);
-      lines.push(`Payback: ${report.paybackDays !== null ? `${report.paybackDays.toFixed(2)} hari` : '—'}`);
+      lines.push(
+        `Biaya: ${report.switchCostConcrete} concrete (~${report.switchCostGold.toFixed(2)} G)`,
+      );
+      lines.push(
+        `Payback: ${report.paybackDays !== null ? `${report.paybackDays.toFixed(2)} hari` : "—"}`,
+      );
     } else {
-      lines.push('Ganti prod: tidak ada saran (sudah optimal/limit).');
+      lines.push("Ganti prod: tidak ada saran (sudah optimal/limit).");
     }
 
     const embed = {
       color: 0x22c55e,
       title: clip(`Profit/Hari — ${report.username}`, 256),
-      description: clip(lines.join('\n'), 4096),
+      description: clip(lines.join("\n"), 4096),
       footer: { text: clip(profitFooter(report), 2048) },
     };
     try {
       const bytes = await renderProfitCard(report, COMPANION_BASE);
-      await attachCard(appId, token, { content: '', embeds: [{ color: embed.color, title: embed.title, url: `${COMPANION_BASE}/tools/pabrik`, footer: embed.footer }] }, bytes);
+      await attachCard(
+        appId,
+        token,
+        {
+          content: "",
+          embeds: [
+            {
+              color: embed.color,
+              title: embed.title,
+              url: `${COMPANION_BASE}/tools/pabrik`,
+              footer: embed.footer,
+            },
+          ],
+        },
+        bytes,
+      );
     } catch (cardErr) {
-      console.log(`[DISCORD] profit card error: ${(cardErr as any)?.message || cardErr}`);
-      await editFollowup(appId, token, { content: '', embeds: [embed] });
+      console.log(
+        `[DISCORD] profit card error: ${(cardErr as any)?.message || cardErr}`,
+      );
+      await editFollowup(appId, token, { content: "", embeds: [embed] });
     }
   } catch (e: any) {
     console.log(`[DISCORD] handleProfit error: ${e?.message || e}`);
-    await editFollowup(appId, token, { content: 'Gagal menghitung profit.' });
+    await editFollowup(appId, token, { content: "Gagal menghitung profit." });
   }
 }
 
@@ -1357,68 +1751,93 @@ async function handleAe(interaction: any, env: Env): Promise<void> {
   try {
     // getOption() hanya menerima value string; opsi INTEGER Discord bertipe number.
     const rawLevel = (interaction?.data?.options ?? []).find(
-      (o: any) => o.name === 'level',
+      (o: any) => o.name === "level",
     )?.value;
     const level = Number(rawLevel);
     if (!Number.isInteger(level) || level < 1 || level > 7) {
-      await editFollowup(appId, token, { content: 'AE cuma 1–7 KOCAK' });
+      await editFollowup(appId, token, { content: "AE cuma 1–7 KOCAK" });
       return;
     }
 
     const report = await buildEngineRanking(COMPANION_BASE, level);
     if (!report) {
-      await editFollowup(appId, token, { content: 'Data market tidak tersedia.' });
+      await editFollowup(appId, token, {
+        content: "Data market tidak tersedia.",
+      });
       return;
     }
 
     const embed = {
       color: 0x38bdf8,
       title: clip(`AE ${level} · ${report.username}`, 256),
-      description: clip([
-        `PP ${Math.round(report.ppPerDay)}/hari`,
-        '',
-        profitListMobile(report, true),
-      ].join('\n'), 4096),
+      description: clip(
+        [
+          `PP ${Math.round(report.ppPerDay)}/hari`,
+          "",
+          profitListMobile(report, true),
+        ].join("\n"),
+        4096,
+      ),
       footer: { text: clip(profitFooter(report), 2048) },
     };
     await editFollowup(appId, token, { embeds: [embed] });
   } catch (e: any) {
     console.log(`[DISCORD] handleAe error: ${e?.message || e}`);
-    await editFollowup(appId, token, { content: 'Gagal menghitung ranking AE.' });
+    await editFollowup(appId, token, {
+      content: "Gagal menghitung ranking AE.",
+    });
   }
 }
 
-async function editFollowup(appId: string, token: string, payload: unknown): Promise<boolean> {
+async function editFollowup(
+  appId: string,
+  token: string,
+  payload: unknown,
+): Promise<boolean> {
   const url = `https://discord.com/api/v10/webhooks/${appId}/${token}/messages/@original`;
   const res = await fetch(url, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
-    console.log(`[DISCORD] editFollowup HTTP ${res.status}: ${await res.text()}`);
+    console.log(
+      `[DISCORD] editFollowup HTTP ${res.status}: ${await res.text()}`,
+    );
     return false;
   }
   return true;
 }
 
-async function createFollowup(appId: string, token: string, payload: unknown): Promise<void> {
+async function createFollowup(
+  appId: string,
+  token: string,
+  payload: unknown,
+): Promise<void> {
   const url = `https://discord.com/api/v10/webhooks/${appId}/${token}`;
   const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
-    console.log(`[DISCORD] createFollowup HTTP ${res.status}: ${await res.text()}`);
+    console.log(
+      `[DISCORD] createFollowup HTTP ${res.status}: ${await res.text()}`,
+    );
   }
 }
 
-async function handleOptimizeAll(appId: string, token: string, userId: string): Promise<void> {
+async function handleOptimizeAll(
+  appId: string,
+  token: string,
+  userId: string,
+): Promise<void> {
   try {
     const report = await buildOptimization(COMPANION_BASE, userId);
     if (!report || report.employees === 0) {
-      await editFollowup(appId, token, { content: 'Data optimizer tidak tersedia.' });
+      await editFollowup(appId, token, {
+        content: "Data optimizer tidak tersedia.",
+      });
       return;
     }
     const steps = report.steps;
@@ -1427,26 +1846,51 @@ async function handleOptimizeAll(appId: string, token: string, userId: string): 
     const components = optimizeComponents(userId, steps.length);
     const d = report.diagnostics;
     try {
-      const bytes = await renderOptimizeCard({
-        username: report.username,
-        companies: report.companies,
-        activeCompanies: d.companies - d.pausedCompanies,
-        employees: report.employees,
-        activeEmployees: d.employees - d.pausedEmployees,
-        baselineProfit: report.baselineProfit,
-        finalProfit: report.finalProfit,
-        gainPerDay: report.gainPerDay,
-        immediateGainPerDay: report.immediateGainPerDay,
-        baselinePP: report.baselinePP,
-        finalPP: report.finalPP,
-        stepCount: steps.length,
-        setupCount,
-        steps: steps.map(formatStepLine),
-      }, COMPANION_BASE);
-      await attachCard(appId, token, { content: '', embeds: [{ color: embed.color, title: embed.title, url: embed.url, footer: embed.footer }], components }, bytes);
+      const bytes = await renderOptimizeCard(
+        {
+          username: report.username,
+          companies: report.companies,
+          activeCompanies: d.companies - d.pausedCompanies,
+          employees: report.employees,
+          activeEmployees: d.employees - d.pausedEmployees,
+          baselineProfit: report.baselineProfit,
+          finalProfit: report.finalProfit,
+          gainPerDay: report.gainPerDay,
+          immediateGainPerDay: report.immediateGainPerDay,
+          baselinePP: report.baselinePP,
+          finalPP: report.finalPP,
+          stepCount: steps.length,
+          setupCount,
+          steps: steps.map(formatStepLine),
+        },
+        COMPANION_BASE,
+      );
+      await attachCard(
+        appId,
+        token,
+        {
+          content: "",
+          embeds: [
+            {
+              color: embed.color,
+              title: embed.title,
+              url: embed.url,
+              footer: embed.footer,
+            },
+          ],
+          components,
+        },
+        bytes,
+      );
     } catch (cardErr) {
-      console.log(`[DISCORD] optimizeAll card error: ${(cardErr as any)?.message || cardErr}`);
-      await editFollowup(appId, token, { content: '', embeds: [embed], components });
+      console.log(
+        `[DISCORD] optimizeAll card error: ${(cardErr as any)?.message || cardErr}`,
+      );
+      await editFollowup(appId, token, {
+        content: "",
+        embeds: [embed],
+        components,
+      });
     }
     const header = `**Semua langkah optimizer · ${cleanName(report.username, 40)}** · ${steps.length} langkah (${setupCount} setup)`;
     for (const chunk of chunkMutationText(header, steps.map(formatStepLine))) {
@@ -1455,7 +1899,7 @@ async function handleOptimizeAll(appId: string, token: string, userId: string): 
   } catch (e: any) {
     console.log(`[DISCORD] handleOptimizeAll error: ${e?.message || e}`);
     await editFollowup(appId, token, {
-      content: 'Gagal menampilkan semua langkah.',
+      content: "Gagal menampilkan semua langkah.",
       components: optimizeComponents(userId, 9),
     });
   }
@@ -1464,7 +1908,7 @@ async function handleOptimizeAll(appId: string, token: string, userId: string): 
 const COMBAT_RATE_SCALE = 1000;
 
 function combatGold(n: number): string {
-  return (Number(n) || 0).toLocaleString('id-ID', {
+  return (Number(n) || 0).toLocaleString("id-ID", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
@@ -1476,20 +1920,28 @@ function combatPct(n: number): string {
 
 function combatRate(n: number): string {
   const v = Number(n) || 0;
-  if (v === 0) return '0';
-  if (v < 0.01) return v.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
+  if (v === 0) return "0";
+  if (v < 0.01) return v.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
   return String(parseFloat(v.toFixed(4)));
 }
 
 function combatDateLabel(iso: string | null): string {
   return iso
-    ? `${new Date(iso).toLocaleString('id-ID', {
-        timeZone: 'UTC', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false,
+    ? `${new Date(iso).toLocaleString("id-ID", {
+        timeZone: "UTC",
+        day: "2-digit",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
       })} UTC`
-    : '—';
+    : "—";
 }
 
-function combatSkillChangeLines(build: CombatBuildView, kind: 'combat' | 'economic'): string[] {
+function combatSkillChangeLines(
+  build: CombatBuildView,
+  kind: "combat" | "economic",
+): string[] {
   return build.skillChanges
     .filter((change) => change.kind === kind)
     .slice(0, 12)
@@ -1506,39 +1958,44 @@ function combatPointLines(data: CombatPageData): string[] {
 
 function combatBarValue(n: number): string {
   const v = Number(n) || 0;
-  return Number.isInteger(v) ? String(v) : v.toFixed(1).replace('.', ',');
+  return Number.isInteger(v) ? String(v) : v.toFixed(1).replace(".", ",");
 }
 
 function combatDelta(value: number, base: number): string {
   const diff = value - base;
-  if (!Number.isFinite(diff) || Math.abs(diff) < 0.5) return '';
-  return ` (${diff >= 0 ? '+' : '−'}${compactId(Math.abs(diff))})`;
+  if (!Number.isFinite(diff) || Math.abs(diff) < 0.5) return "";
+  return ` (${diff >= 0 ? "+" : "−"}${compactId(Math.abs(diff))})`;
 }
 
 const COMBAT_PERCENT_STATS = new Set<GearStatKey>([
-  'criticalChance', 'criticalDamages', 'precision', 'dodge', 'percentAttack', 'healthRegenPercent',
+  "criticalChance",
+  "criticalDamages",
+  "precision",
+  "dodge",
+  "percentAttack",
+  "healthRegenPercent",
 ]);
 
 const COMBAT_SHORT_STAT: Record<GearStatKey, string> = {
-  attack: 'Atk',
-  criticalChance: 'Crit',
-  criticalDamages: 'CritDmg',
-  armor: 'Armor',
-  dodge: 'Dodge',
-  precision: 'Prec',
-  percentAttack: 'Atk',
-  healthRegenPercent: 'Heal',
+  attack: "Atk",
+  criticalChance: "Crit",
+  criticalDamages: "CritDmg",
+  armor: "Armor",
+  dodge: "Dodge",
+  precision: "Prec",
+  percentAttack: "Atk",
+  healthRegenPercent: "Heal",
 };
 
 const COMBAT_SHORT_SLOT: Record<GearSlot, string> = {
-  weapon: 'Senjata',
-  helmet: 'Helm',
-  chest: 'Rompi',
-  pants: 'Celana',
-  boots: 'Sepatu',
-  gloves: 'Gloves',
-  ammo: 'Ammo',
-  food: 'Food',
+  weapon: "Senjata",
+  helmet: "Helm",
+  chest: "Rompi",
+  pants: "Celana",
+  boots: "Sepatu",
+  gloves: "Gloves",
+  ammo: "Ammo",
+  food: "Food",
 };
 
 function combatGearStatText(piece: GearPiece): string {
@@ -1548,17 +2005,30 @@ function combatGearStatText(piece: GearPiece): string {
       const stat = key as GearStatKey;
       const pct = COMBAT_PERCENT_STATS.has(stat);
       const label = COMBAT_SHORT_STAT[stat] ?? stat;
-      const sign = pct && (stat === 'percentAttack' || stat === 'healthRegenPercent') ? '+' : '';
-      return `${label} ${sign}${value}${pct ? '%' : ''}`;
+      const sign =
+        pct && (stat === "percentAttack" || stat === "healthRegenPercent")
+          ? "+"
+          : "";
+      return `${label} ${sign}${value}${pct ? "%" : ""}`;
     })
-    .join(' · ');
+    .join(" · ");
 }
 
 const COMBAT_GEAR_ORDER: GearSlot[] = [
-  'weapon', 'helmet', 'chest', 'pants', 'boots', 'gloves', 'ammo', 'food',
+  "weapon",
+  "helmet",
+  "chest",
+  "pants",
+  "boots",
+  "gloves",
+  "ammo",
+  "food",
 ];
 
-function combatGearLines(data: CombatPageData, build: CombatBuildView): string[] {
+function combatGearLines(
+  data: CombatPageData,
+  build: CombatBuildView,
+): string[] {
   const lines: string[] = [];
   for (const slot of COMBAT_GEAR_ORDER) {
     const piece = build.gear[slot];
@@ -1567,7 +2037,7 @@ function combatGearLines(data: CombatPageData, build: CombatBuildView): string[]
       lines.push(`• ${label} · kosong`);
       continue;
     }
-    const same = data.currentCodes[slot] === piece.code ? ' · tetap' : '';
+    const same = data.currentCodes[slot] === piece.code ? " · tetap" : "";
     const stats = combatGearStatText(piece);
     lines.push(`• ${label} · ${piece.name}${same}`);
     if (stats) lines.push(`  ↳ ${stats}`);
@@ -1586,7 +2056,10 @@ function combatCostLines(build: CombatBuildView): string[] {
   ];
 }
 
-function combatDamageLines(data: CombatPageData, build: CombatBuildView): string[] {
+function combatDamageLines(
+  data: CombatPageData,
+  build: CombatBuildView,
+): string[] {
   const current = data.currentDamage;
   return [
     `• burst ${compactId(build.burstDamage)}${combatDelta(build.burstDamage, current.burst)}`,
@@ -1594,86 +2067,96 @@ function combatDamageLines(data: CombatPageData, build: CombatBuildView): string
     `• session ${compactId(build.sessionDamage)}${combatDelta(build.sessionDamage, current.session)}`,
     `  ↳ ${combatGold(build.sessionHits)} hit · 8 jam`,
     `• live ${compactId(build.liveDamage)}${combatDelta(build.liveDamage, current.live)}`,
-    `  ↳ HP ${combatBarValue(data.bars.hpNow)}/${combatBarValue(data.bars.hpMax)}`
-    + ` · Hunger ${combatBarValue(data.bars.hungerNow)}/${combatBarValue(data.bars.hungerMax)}`,
+    `  ↳ HP ${combatBarValue(data.bars.hpNow)}/${combatBarValue(data.bars.hpMax)}` +
+      ` · Hunger ${combatBarValue(data.bars.hungerNow)}/${combatBarValue(data.bars.hungerMax)}`,
   ];
 }
 
 function buildCombatPageEmbed(data: CombatPageData, index: number): any {
   const build = data.builds[index];
   const total = data.builds.length;
-  const scope = data.scope ?? 'both';
+  const scope = data.scope ?? "both";
   const name = cleanName(data.username, 20);
-  const page = data.selection.mode === 'all' ? ` ${index + 1}/${total}` : '';
-  const gold = build.gold ? ' · GOLD' : '';
-  const titleBase = scope === 'gear'
-    ? `GEAR · ${name}`
-    : scope === 'skills'
-      ? `SKILLS · ${name}`
-      : `COMBAT · ${name}`;
+  const page = data.selection.mode === "all" ? ` ${index + 1}/${total}` : "";
+  const gold = build.gold ? " · GOLD" : "";
+  const titleBase =
+    scope === "gear"
+      ? `GEAR · ${name}`
+      : scope === "skills"
+        ? `SKILLS · ${name}`
+        : `COMBAT · ${name}`;
   const title = `${titleBase}${page}${gold}`;
-  const variantLine = build.variant === 'smallest'
-    ? 'Varian: DPD terkecil'
-    : build.variant === 'largest'
-      ? 'Varian: DPD terbesar'
-      : build.variant === 'transition'
-        ? 'Varian: transisi +/−'
-        : '';
-  const detail = scope === 'skills'
-    ? 'Gear profil dipakai.'
-    : scope === 'gear'
-      ? `Gear optimizer${data.preset && data.preset !== 'auto' ? ` · ${data.preset}` : ''}`
-      : 'Skill + gear optimizer';
-  const selectionLine = data.selection.mode === 'all'
-    ? `${total}/${data.totalCandidates} kandidat`
-    : `1/${data.totalCandidates} kandidat`;
+  const variantLine =
+    build.variant === "smallest"
+      ? "Varian: DPD terkecil"
+      : build.variant === "largest"
+        ? "Varian: DPD terbesar"
+        : build.variant === "transition"
+          ? "Varian: transisi +/−"
+          : "";
+  const detail =
+    scope === "skills"
+      ? "Gear profil dipakai."
+      : scope === "gear"
+        ? `Gear optimizer${data.preset && data.preset !== "auto" ? ` · ${data.preset}` : ""}`
+        : "Skill + gear optimizer";
+  const selectionLine =
+    data.selection.mode === "all"
+      ? `${total}/${data.totalCandidates} kandidat`
+      : `1/${data.totalCandidates} kandidat`;
 
   const fields: any[] = [];
-  if (scope !== 'gear') {
+  if (scope !== "gear") {
     fields.push({
-      name: 'Damage',
-      value: clampField(combatDamageLines(data, build).join('\n')),
+      name: "Damage",
+      value: clampField(combatDamageLines(data, build).join("\n")),
       inline: false,
     });
   }
-  if (scope !== 'skills') {
+  if (scope !== "skills") {
     fields.push({
-      name: scope === 'gear' ? 'Gear rekomendasi' : 'Gear',
-      value: clampField(combatGearLines(data, build).join('\n')),
+      name: scope === "gear" ? "Gear rekomendasi" : "Gear",
+      value: clampField(combatGearLines(data, build).join("\n")),
       inline: false,
     });
   }
-  if (scope === 'gear') {
+  if (scope === "gear") {
     fields.push({
-      name: 'Damage',
-      value: clampField(combatDamageLines(data, build).join('\n')),
+      name: "Damage",
+      value: clampField(combatDamageLines(data, build).join("\n")),
       inline: false,
     });
   } else {
-    const combatLines = combatSkillChangeLines(build, 'combat');
-    const economicLines = combatSkillChangeLines(build, 'economic');
+    const combatLines = combatSkillChangeLines(build, "combat");
+    const economicLines = combatSkillChangeLines(build, "economic");
     fields.push({
-      name: 'Skill combat',
-      value: clampField(combatLines.length ? combatLines.join('\n') : 'Sudah optimal.'),
+      name: "Skill combat",
+      value: clampField(
+        combatLines.length ? combatLines.join("\n") : "Sudah optimal.",
+      ),
       inline: false,
     });
     if (economicLines.length) {
       fields.push({
-        name: 'Skill ekonomi',
-        value: clampField(economicLines.join('\n')),
+        name: "Skill ekonomi",
+        value: clampField(economicLines.join("\n")),
         inline: false,
       });
     }
     fields.push({
-      name: 'Poin',
-      value: clampField(combatPointLines(data).join('\n')),
+      name: "Poin",
+      value: clampField(combatPointLines(data).join("\n")),
       inline: false,
     });
   }
-  if (scope === 'gear') {
-    fields.push({ name: 'Skill', value: 'Tidak diubah.', inline: false });
+  if (scope === "gear") {
+    fields.push({ name: "Skill", value: "Tidak diubah.", inline: false });
   }
-  fields.push({ name: 'Cost', value: clampField(combatCostLines(build).join('\n')), inline: false });
+  fields.push({
+    name: "Cost",
+    value: clampField(combatCostLines(build).join("\n")),
+    inline: false,
+  });
 
   return {
     color: 0xa78bfa,
@@ -1685,10 +2168,12 @@ function buildCombatPageEmbed(data: CombatPageData, index: number): any {
       detail,
       ...(variantLine ? [variantLine] : []),
       selectionLine,
-      ...(data.warnings.length ? [`Catatan: ${data.warnings.join(' · ')}`] : []),
-    ].join('\n'),
+      ...(data.warnings.length
+        ? [`Catatan: ${data.warnings.join(" · ")}`]
+        : []),
+    ].join("\n"),
     fields,
-    footer: { text: 'Soldier · harga live' },
+    footer: { text: "Soldier · harga live" },
   };
 }
 
@@ -1703,25 +2188,27 @@ function combatPageComponents(
 ): any[] {
   const customId = (nextIndex: number) =>
     `cob_${userId}_${rateX1000}_${nextIndex}_${scope}_${preset}_${battleBonusPercent}`;
-  return [{
-    type: 1,
-    components: [
-      {
-        type: 2,
-        style: 2,
-        label: 'Prev',
-        custom_id: customId(index - 1),
-        disabled: index <= 0,
-      },
-      {
-        type: 2,
-        style: 2,
-        label: 'Next',
-        custom_id: customId(index + 1),
-        disabled: index >= total - 1,
-      },
-    ],
-  }];
+  return [
+    {
+      type: 1,
+      components: [
+        {
+          type: 2,
+          style: 2,
+          label: "Prev",
+          custom_id: customId(index - 1),
+          disabled: index <= 0,
+        },
+        {
+          type: 2,
+          style: 2,
+          label: "Next",
+          custom_id: customId(index + 1),
+          disabled: index >= total - 1,
+        },
+      ],
+    },
+  ];
 }
 
 async function editCombatPage(
@@ -1731,79 +2218,106 @@ async function editCombatPage(
   index: number,
   rateX1000: number,
 ): Promise<void> {
-  const pageLine = data.selection.mode === 'all'
-    ? `Halaman ${index + 1}/${data.builds.length} · gunakan Prev/Next`
-    : `Build terpilih · rate ${combatRate(data.rate)}/1k`;
+  const pageLine =
+    data.selection.mode === "all"
+      ? `Halaman ${index + 1}/${data.builds.length} · gunakan Prev/Next`
+      : `Build terpilih · rate ${combatRate(data.rate)}/1k`;
   await editFollowup(appId, token, {
     content: pageLine,
     embeds: [buildCombatPageEmbed(data, index)],
-    components: data.selection.mode === 'all'
-      ? combatPageComponents(
-        data.userId,
-        rateX1000,
-        index,
-        data.builds.length,
-        data.scope ?? 'both',
-        data.preset ?? 'auto',
-        data.battleBonusPercent,
-      )
-      : [],
+    components:
+      data.selection.mode === "all"
+        ? combatPageComponents(
+            data.userId,
+            rateX1000,
+            index,
+            data.builds.length,
+            data.scope ?? "both",
+            data.preset ?? "auto",
+            data.battleBonusPercent,
+          )
+        : [],
   });
 }
 
 async function handleCombatCommand(
   interaction: any,
   env: Env,
-  scope: 'both' | 'skills' | 'gear',
+  scope: "both" | "skills" | "gear",
 ): Promise<void> {
   const appId = env.DISCORD_APPLICATION_ID;
   const token = interaction.token;
 
   try {
-    const raw = getOption(interaction, 'user') ?? getOption(interaction, 'username');
+    const raw =
+      getOption(interaction, "user") ?? getOption(interaction, "username");
     if (!raw || !raw.trim()) {
-      await editFollowup(appId, token, { content: 'Isi username, ID, atau link WarEra.' });
-      return;
-    }
-    const rate = getNumberOption(interaction, 'rate') ?? 0;
-    if (!Number.isFinite(rate) || rate < 0 || rate > 2) {
       await editFollowup(appId, token, {
-        content: 'Rate harus angka 0–2 G per 1k damage. `0` = auto dari profil.',
+        content: "Isi username, ID, atau link WarEra.",
       });
       return;
     }
-    const rawPreset = String(getOption(interaction, 'preset') || 'auto').toLowerCase();
-    const preset = (['auto', 'current', 'rare', 'epic', 'legendary', 'mythic'].includes(rawPreset)
-      ? rawPreset
-      : 'auto') as 'auto' | 'current' | 'rare' | 'epic' | 'legendary' | 'mythic';
-    const bonusRaw = getNumberOption(interaction, 'bonus');
+    const rate = getNumberOption(interaction, "rate") ?? 0;
+    if (!Number.isFinite(rate) || rate < 0 || rate > 2) {
+      await editFollowup(appId, token, {
+        content:
+          "Rate harus angka 0–2 G per 1k damage. `0` = auto dari profil.",
+      });
+      return;
+    }
+    const rawPreset = String(
+      getOption(interaction, "preset") || "auto",
+    ).toLowerCase();
+    const preset = (
+      ["auto", "current", "rare", "epic", "legendary", "mythic"].includes(
+        rawPreset,
+      )
+        ? rawPreset
+        : "auto"
+    ) as "auto" | "current" | "rare" | "epic" | "legendary" | "mythic";
+    const bonusRaw = getNumberOption(interaction, "bonus");
     const bonus = bonusRaw === null ? 75 : bonusRaw;
     if (!Number.isFinite(bonus) || bonus < 0 || bonus > 95) {
-      await editFollowup(appId, token, { content: 'Battle bonus harus angka 0–95.' });
+      await editFollowup(appId, token, {
+        content: "Battle bonus harus angka 0–95.",
+      });
       return;
     }
     const userId = await resolveUserId(raw);
     if (!userId) {
-      await editFollowup(appId, token, { content: `User \`${raw.trim()}\` tidak ditemukan.` });
+      await editFollowup(appId, token, {
+        content: `User \`${raw.trim()}\` tidak ditemukan.`,
+      });
       return;
     }
 
-    const scopeLabel = scope === 'skills' ? 'skill' : scope === 'gear' ? 'gear' : 'skill + gear';
+    const scopeLabel =
+      scope === "skills" ? "skill" : scope === "gear" ? "gear" : "skill + gear";
     const rateX1000 = Math.round(rate * COMBAT_RATE_SCALE);
     const rateAuto = rate <= 0;
     await editFollowup(appId, token, {
-      content: `Menghitung build ${scopeLabel} **${raw.trim()}** (${rateAuto ? 'rate auto' : `rate ${rate}`}, battle +${bonus}%)…`,
+      content: `Menghitung build ${scopeLabel} **${raw.trim()}** (${rateAuto ? "rate auto" : `rate ${rate}`}, battle +${bonus}%)…`,
     });
 
     const data = await buildCombatCandidateList(
-      COMPANION_BASE, userId, rate, rateAuto, scope, preset, bonus,
+      COMPANION_BASE,
+      userId,
+      rate,
+      rateAuto,
+      scope,
+      preset,
+      bonus,
     );
     if (!data) {
-      await editFollowup(appId, token, { content: 'Profil combat tidak ditemukan.' });
+      await editFollowup(appId, token, {
+        content: "Profil combat tidak ditemukan.",
+      });
       return;
     }
     if (data.builds.length === 0) {
-      await editFollowup(appId, token, { content: 'Tidak ada build combat yang bisa dihitung.' });
+      await editFollowup(appId, token, {
+        content: "Tidak ada build combat yang bisa dihitung.",
+      });
       return;
     }
 
@@ -1814,14 +2328,16 @@ async function handleCombatCommand(
       return;
     }
     console.log(`[DISCORD] handleCombat error: ${e?.message || e}`);
-    await editFollowup(appId, token, { content: 'Gagal menghitung build combat.' });
+    await editFollowup(appId, token, {
+      content: "Gagal menghitung build combat.",
+    });
   }
 }
 
 // ─── /run — ringkasan damage skill + gear ────────────────────────────────────
 
 function runCompact(n: number): string {
-  if (!Number.isFinite(n)) return '—';
+  if (!Number.isFinite(n)) return "—";
   const v = Math.max(0, n);
   if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
   if (v >= 100_000) return `${Math.round(v / 1000)}K`;
@@ -1832,12 +2348,12 @@ function runCompact(n: number): string {
 function runUnicodeBar(now: number, max: number, filled: string): string {
   const ratio = max > 0 ? Math.max(0, Math.min(1, now / max)) : 0;
   const segments = Math.round(ratio * 10);
-  return filled.repeat(segments) + '⬛'.repeat(10 - segments);
+  return filled.repeat(segments) + "⬛".repeat(10 - segments);
 }
 
 function buildRunEmbed(report: RunDamageReport) {
-  const hpBar = runUnicodeBar(report.hpNow, report.hpMax, '🟩');
-  const hungerBar = runUnicodeBar(report.hungerNow, report.hungerMax, '🟥');
+  const hpBar = runUnicodeBar(report.hpNow, report.hpMax, "🟩");
+  const hungerBar = runUnicodeBar(report.hungerNow, report.hungerMax, "🟥");
   return {
     color: 0x20a15c,
     title: `Damage ${report.username}`,
@@ -1846,19 +2362,19 @@ function buildRunEmbed(report: RunDamageReport) {
       `**8 jam** ${runCompact(report.eightHourDamage)} · ${runCompact(report.eightHourHits)} hit`,
       `**Per hit** ${runCompact(report.burst)}`,
       `Battle +${report.battleBonusPercent.toFixed(2)}% · pill ON`,
-    ].join('\n'),
+    ].join("\n"),
     fields: [
       {
-        name: 'Bar',
+        name: "Bar",
         value: [
           `HP     ${hpBar} ${Math.round(report.hpNow)}/${Math.round(report.hpMax)}`,
           `Hunger ${hungerBar} ${Math.round(report.hungerNow)}/${Math.round(report.hungerMax)}`,
-        ].join('\n'),
+        ].join("\n"),
         inline: false,
       },
       {
-        name: 'Gear',
-        value: report.gearMobile.join('\n'),
+        name: "Gear",
+        value: report.gearMobile.join("\n"),
         inline: false,
       },
     ],
@@ -1870,25 +2386,34 @@ async function handleRun(interaction: any, env: Env): Promise<void> {
   const token = interaction.token;
 
   try {
-    const raw = getOption(interaction, 'username') ?? getOption(interaction, 'user');
+    const raw =
+      getOption(interaction, "username") ?? getOption(interaction, "user");
     if (!raw || !raw.trim()) {
-      await editFollowup(appId, token, { content: 'Isi username, ID, atau link WarEra.' });
+      await editFollowup(appId, token, {
+        content: "Isi username, ID, atau link WarEra.",
+      });
       return;
     }
-    const bonus = getNumberOption(interaction, 'bonus');
+    const bonus = getNumberOption(interaction, "bonus");
     if (bonus === null || bonus < 0 || bonus > 95) {
-      await editFollowup(appId, token, { content: 'Battle bonus harus angka 0–95.' });
+      await editFollowup(appId, token, {
+        content: "Battle bonus harus angka 0–95.",
+      });
       return;
     }
-    const food = getOption(interaction, 'food');
+    const food = getOption(interaction, "food");
     if (!food || !food.trim()) {
-      await editFollowup(appId, token, { content: 'Pilih food: bread, steak, atau cookedFish.' });
+      await editFollowup(appId, token, {
+        content: "Pilih food: bread, steak, atau cookedFish.",
+      });
       return;
     }
 
     const userId = await resolveUserId(raw);
     if (!userId) {
-      await editFollowup(appId, token, { content: `User \`${raw.trim()}\` tidak ditemukan.` });
+      await editFollowup(appId, token, {
+        content: `User \`${raw.trim()}\` tidak ditemukan.`,
+      });
       return;
     }
 
@@ -1896,35 +2421,59 @@ async function handleRun(interaction: any, env: Env): Promise<void> {
       content: `Menghitung damage **${raw.trim()}** (battle ${bonus}%, food ${food.trim()})…`,
     });
 
-    const report = await buildRunDamageReport(COMPANION_BASE, userId, bonus, food);
+    const report = await buildRunDamageReport(
+      COMPANION_BASE,
+      userId,
+      bonus,
+      food,
+    );
     if (!report) {
       await editFollowup(appId, token, {
-        content: 'Profil combat atau harga food tidak tersedia.',
+        content: "Profil combat atau harga food tidak tersedia.",
       });
       return;
     }
 
     try {
-      const bytes = await renderRunCard({
-        username: report.username,
-        liveDamage: report.liveDamage,
-        eightHourDamage: report.eightHourDamage,
-        hpNow: report.hpNow,
-        hpMax: report.hpMax,
-        hungerNow: report.hungerNow,
-        hungerMax: report.hungerMax,
-        gearLines: report.gearLines,
-        battleBonusPercent: report.battleBonusPercent,
-        foodCode: food.trim(),
-      }, COMPANION_BASE);
-      await attachCard(appId, token, { content: '', embeds: [{ color: 0x20a15c, title: `Damage ${report.username}`, footer: { text: 'sumber : trustme bro :) · WarEra Companion' } }] }, bytes);
+      const bytes = await renderRunCard(
+        {
+          username: report.username,
+          liveDamage: report.liveDamage,
+          eightHourDamage: report.eightHourDamage,
+          hpNow: report.hpNow,
+          hpMax: report.hpMax,
+          hungerNow: report.hungerNow,
+          hungerMax: report.hungerMax,
+          gearLines: report.gearLines,
+          battleBonusPercent: report.battleBonusPercent,
+          foodCode: food.trim(),
+        },
+        COMPANION_BASE,
+      );
+      await attachCard(
+        appId,
+        token,
+        {
+          content: "",
+          embeds: [
+            {
+              color: 0x20a15c,
+              title: `Damage ${report.username}`,
+              footer: { text: "sumber : trustme bro :) · WarEra Companion" },
+            },
+          ],
+        },
+        bytes,
+      );
     } catch (cardErr) {
-      console.log(`[DISCORD] run card error: ${(cardErr as any)?.message || cardErr}`);
+      console.log(
+        `[DISCORD] run card error: ${(cardErr as any)?.message || cardErr}`,
+      );
       await editFollowup(appId, token, { embeds: [buildRunEmbed(report)] });
     }
   } catch (e: any) {
     console.log(`[DISCORD] handleRun error: ${e?.message || e}`);
-    await editFollowup(appId, token, { content: 'Gagal menghitung damage.' });
+    await editFollowup(appId, token, { content: "Gagal menghitung damage." });
   }
 }
 
@@ -1939,7 +2488,9 @@ interface Candle {
 async function fetchCandles(itemCode: string, tf: string): Promise<Candle[]> {
   try {
     const qs = new URLSearchParams({ itemCode, tf }).toString();
-    const res = await fetchWithTimeout(`${COMPANION_BASE}/api/tracker/candles?${qs}`);
+    const res = await fetchWithTimeout(
+      `${COMPANION_BASE}/api/tracker/candles?${qs}`,
+    );
     if (!res.ok) return [];
     const json: any = await res.json();
     const list = json?.data?.candles;
@@ -1968,14 +2519,14 @@ function quickChartLongUrl(config: unknown): string {
 async function quickChartUrl(config: unknown): Promise<string> {
   try {
     const res = await fetchWithTimeout(
-      'https://quickchart.io/chart/create',
+      "https://quickchart.io/chart/create",
       10000,
       {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          version: '4',
-          backgroundColor: '#0C0D13',
+          version: "4",
+          backgroundColor: "#0C0D13",
           width: 900,
           height: 360,
           chart: config,
@@ -1984,7 +2535,8 @@ async function quickChartUrl(config: unknown): Promise<string> {
     );
     if (res.ok) {
       const json: any = await res.json();
-      if (typeof json?.url === 'string' && json.url.length <= 2000) return json.url;
+      if (typeof json?.url === "string" && json.url.length <= 2000)
+        return json.url;
     }
     console.log(`[DISCORD] quickchart create HTTP ${res.status}`);
   } catch (e) {
@@ -2005,13 +2557,13 @@ async function priceChartUrl(code: string, candles: Candle[]): Promise<string> {
   }));
 
   return quickChartUrl({
-    type: 'candlestick',
+    type: "candlestick",
     data: {
       datasets: [
         {
           label: code,
           data,
-          color: { up: '#22c55e', down: '#ef4444', unchanged: '#94a3b8' },
+          color: { up: "#22c55e", down: "#ef4444", unchanged: "#94a3b8" },
         },
       ],
     },
@@ -2019,27 +2571,34 @@ async function priceChartUrl(code: string, candles: Candle[]): Promise<string> {
       plugins: { legend: { display: false } },
       scales: {
         x: {
-          type: 'timeseries',
-          time: { unit: 'hour' },
-          ticks: { color: '#94a3b8', maxTicksLimit: 7, font: { size: 9 } },
-          grid: { color: 'rgba(148,163,184,0.12)' },
+          type: "timeseries",
+          time: { unit: "hour" },
+          ticks: { color: "#94a3b8", maxTicksLimit: 7, font: { size: 9 } },
+          grid: { color: "rgba(148,163,184,0.12)" },
         },
         y: {
-          ticks: { color: '#94a3b8', font: { size: 9 } },
-          grid: { color: 'rgba(148,163,184,0.12)' },
+          ticks: { color: "#94a3b8", font: { size: 9 } },
+          grid: { color: "rgba(148,163,184,0.12)" },
         },
       },
     },
   });
 }
 
-async function depthChartUrl(code: string, bid: SideStats, ask: SideStats): Promise<string | null> {
+async function depthChartUrl(
+  code: string,
+  bid: SideStats,
+  ask: SideStats,
+): Promise<string | null> {
   const bidLevels = bid.levels.slice(0, 20).reverse();
   const askLevels = ask.levels.slice(0, 20);
   if (bidLevels.length === 0 && askLevels.length === 0) return null;
 
   const prices = Array.from(
-    new Set([...bidLevels.map((l) => l.price), ...askLevels.map((l) => l.price)]),
+    new Set([
+      ...bidLevels.map((l) => l.price),
+      ...askLevels.map((l) => l.price),
+    ]),
   ).sort((a, b) => a - b);
   const labels = prices.map((p) => fmtPrice(p));
 
@@ -2049,47 +2608,47 @@ async function depthChartUrl(code: string, bid: SideStats, ask: SideStats): Prom
   const askCum = new Map(askLevels.map((l) => [l.price, l.depth]));
 
   return quickChartUrl({
-    type: 'bar',
+    type: "bar",
     data: {
       labels,
       datasets: [
         {
-          label: 'Bid size',
+          label: "Bid size",
           data: prices.map((p) => bidQty.get(p) ?? null),
-          backgroundColor: 'rgba(34,197,94,0.85)',
+          backgroundColor: "rgba(34,197,94,0.85)",
           barPercentage: 1,
           categoryPercentage: 0.9,
-          yAxisID: 'y',
+          yAxisID: "y",
         },
         {
-          label: 'Ask size',
+          label: "Ask size",
           data: prices.map((p) => askQty.get(p) ?? null),
-          backgroundColor: 'rgba(239,68,68,0.85)',
+          backgroundColor: "rgba(239,68,68,0.85)",
           barPercentage: 1,
           categoryPercentage: 0.9,
-          yAxisID: 'y',
+          yAxisID: "y",
         },
         {
-          label: 'Bid depth',
+          label: "Bid depth",
           data: prices.map((p) => bidCum.get(p) ?? null),
-          type: 'line',
-          borderColor: '#22c55e',
-          backgroundColor: 'transparent',
+          type: "line",
+          borderColor: "#22c55e",
+          backgroundColor: "transparent",
           borderWidth: 2,
           pointRadius: 0,
           spanGaps: true,
-          yAxisID: 'y1',
+          yAxisID: "y1",
         },
         {
-          label: 'Ask depth',
+          label: "Ask depth",
           data: prices.map((p) => askCum.get(p) ?? null),
-          type: 'line',
-          borderColor: '#ef4444',
-          backgroundColor: 'transparent',
+          type: "line",
+          borderColor: "#ef4444",
+          backgroundColor: "transparent",
           borderWidth: 2,
           pointRadius: 0,
           spanGaps: true,
-          yAxisID: 'y1',
+          yAxisID: "y1",
         },
       ],
     },
@@ -2098,26 +2657,38 @@ async function depthChartUrl(code: string, bid: SideStats, ask: SideStats): Prom
         title: {
           display: true,
           text: `${code} · depth (bar = size/level, garis = kumulatif)`,
-          color: '#e2e8f0',
+          color: "#e2e8f0",
           font: { size: 11 },
         },
-        legend: { labels: { color: '#e2e8f0', font: { size: 9 }, boxWidth: 10 } },
+        legend: {
+          labels: { color: "#e2e8f0", font: { size: 9 }, boxWidth: 10 },
+        },
       },
       scales: {
         x: {
-          ticks: { color: '#94a3b8', maxTicksLimit: 14, font: { size: 8 } },
+          ticks: { color: "#94a3b8", maxTicksLimit: 14, font: { size: 8 } },
           grid: { display: false },
         },
         y: {
-          position: 'left',
-          title: { display: true, text: 'size', color: '#64748b', font: { size: 9 } },
-          ticks: { color: '#94a3b8', font: { size: 8 } },
-          grid: { color: 'rgba(148,163,184,0.10)' },
+          position: "left",
+          title: {
+            display: true,
+            text: "size",
+            color: "#64748b",
+            font: { size: 9 },
+          },
+          ticks: { color: "#94a3b8", font: { size: 8 } },
+          grid: { color: "rgba(148,163,184,0.10)" },
         },
         y1: {
-          position: 'right',
-          title: { display: true, text: 'depth', color: '#64748b', font: { size: 9 } },
-          ticks: { color: '#94a3b8', font: { size: 8 } },
+          position: "right",
+          title: {
+            display: true,
+            text: "depth",
+            color: "#64748b",
+            font: { size: 9 },
+          },
+          ticks: { color: "#94a3b8", font: { size: 8 } },
           grid: { drawOnChartArea: false },
         },
       },
@@ -2165,8 +2736,13 @@ async function fetchOrders(
   limit = 100,
 ): Promise<{ buy: MarketOrder[]; sell: MarketOrder[] }> {
   try {
-    const qs = new URLSearchParams({ itemCode, limit: String(limit) }).toString();
-    const res = await fetchWithTimeout(`${COMPANION_BASE}/api/warera/orders?${qs}`);
+    const qs = new URLSearchParams({
+      itemCode,
+      limit: String(limit),
+    }).toString();
+    const res = await fetchWithTimeout(
+      `${COMPANION_BASE}/api/warera/orders?${qs}`,
+    );
     if (!res.ok) return { buy: [], sell: [] };
     const json: any = await res.json();
     const d = json?.result?.data;
@@ -2203,8 +2779,8 @@ function buildSideStats(orders: MarketOrder[], desc: boolean): SideStats {
     totalQty += qty;
     totalValue += price * qty;
 
-    const mu = String(o?.mu || '').trim();
-    const country = String(o?.country || '').trim();
+    const mu = String(o?.mu || "").trim();
+    const country = String(o?.country || "").trim();
     if (mu) {
       mus.add(mu);
       muQty += qty;
@@ -2212,7 +2788,7 @@ function buildSideStats(orders: MarketOrder[], desc: boolean): SideStats {
       countries.add(country);
       countryQty += qty;
     } else {
-      personal.add(String(o?.user || o?._id || ''));
+      personal.add(String(o?.user || o?._id || ""));
       personalQty += qty;
     }
   }
@@ -2221,7 +2797,7 @@ function buildSideStats(orders: MarketOrder[], desc: boolean): SideStats {
     .map(([price, e]) => ({ price, qty: e.qty, orders: e.n, depth: 0 }))
     .sort((a, b) => (desc ? b.price - a.price : a.price - b.price));
   let cum = 0;
-  for (const l of levels) l.depth = (cum += l.qty);
+  for (const l of levels) l.depth = cum += l.qty;
 
   return {
     levels,
@@ -2243,16 +2819,18 @@ function fmtQtyK(v: number): string {
 
 function formatDepthTable(side: SideStats, isBid: boolean): string {
   const levels = side.levels.slice(0, 10);
-  if (levels.length === 0) return 'Tidak ada order.';
+  if (levels.length === 0) return "Tidak ada order.";
 
-  return levels.map((l) => {
-    const total = fmtQtyK(l.price * l.qty);
-    const head = `• ${l.price.toFixed(3)} G · ${fmtQtyK(l.qty)} qty · ${l.orders} ord`;
-    const tail = isBid
-      ? `↳ depth ${fmtQtyK(l.depth)} · total ${total} G`
-      : `↳ total ${total} G · depth ${fmtQtyK(l.depth)}`;
-    return `${head}\n  ${tail}`;
-  }).join('\n');
+  return levels
+    .map((l) => {
+      const total = fmtQtyK(l.price * l.qty);
+      const head = `• ${l.price.toFixed(3)} G · ${fmtQtyK(l.qty)} qty · ${l.orders} ord`;
+      const tail = isBid
+        ? `↳ depth ${fmtQtyK(l.depth)} · total ${total} G`
+        : `↳ total ${total} G · depth ${fmtQtyK(l.depth)}`;
+      return `${head}\n  ${tail}`;
+    })
+    .join("\n");
 }
 
 async function handleItem(interaction: any, env: Env): Promise<void> {
@@ -2260,28 +2838,30 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
   const token = interaction.token;
 
   try {
-    const raw = (getOption(interaction, 'item') || '').trim();
+    const raw = (getOption(interaction, "item") || "").trim();
     console.log(`[DISCORD] /item raw="${raw}"`);
     if (!raw) {
-      await editFollowup(appId, token, { content: 'Pilih item dulu.' });
+      await editFollowup(appId, token, { content: "Pilih item dulu." });
       return;
     }
 
-    const q = raw.toLowerCase().replace(/\s+/g, '');
+    const q = raw.toLowerCase().replace(/\s+/g, "");
     const match = ITEM_CHOICES.find(
-      (it) => it.code.toLowerCase() === q || it.name.toLowerCase().replace(/\s+/g, '') === q,
+      (it) =>
+        it.code.toLowerCase() === q ||
+        it.name.toLowerCase().replace(/\s+/g, "") === q,
     );
     if (!match) {
       console.log(`[DISCORD] /item no match for "${raw}"`);
       await editFollowup(appId, token, {
-        content: `Item \`${raw}\` tidak ada. Pilihan: ${ITEM_CHOICES.map((i) => i.code).join(', ')}`,
+        content: `Item \`${raw}\` tidak ada. Pilihan: ${ITEM_CHOICES.map((i) => i.code).join(", ")}`,
       });
       return;
     }
 
     const [items, candles, orders, flow] = await Promise.all([
       fetchMarketItems(),
-      fetchCandles(match.code, 'week'),
+      fetchCandles(match.code, "week"),
       fetchOrders(match.code, 100),
       fetchItemFlow(match.code),
     ]);
@@ -2296,7 +2876,10 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
     const row = rows[0] ?? null;
 
     const chartCandles = candles.slice(-48); // 48 candle 1H = 48 jam
-    const priceUrl = chartCandles.length > 0 ? await priceChartUrl(match.code, chartCandles) : null;
+    const priceUrl =
+      chartCandles.length > 0
+        ? await priceChartUrl(match.code, chartCandles)
+        : null;
     const priceBytes = priceUrl ? await fetchImageBytes(priceUrl) : null;
 
     let depthBytes: Uint8Array | null = null;
@@ -2343,10 +2926,11 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
         color: 0x38bdf8,
         title: `${match.name} · Price Chart (48h)`,
         url: `${COMPANION_BASE}/bursa/item/${match.code}`,
-        image: { url: priceBytes ? 'attachment://price-chart.png' : priceUrl },
+        image: { url: priceBytes ? "attachment://price-chart.png" : priceUrl },
         footer: { text: `${chartCandles.length} candle · tf 1h` },
       });
-      if (priceBytes) files.push({ bytes: priceBytes, name: 'price-chart.png' });
+      if (priceBytes)
+        files.push({ bytes: priceBytes, name: "price-chart.png" });
     }
 
     if (row) {
@@ -2355,15 +2939,32 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
         title: `${match.name} (${match.code})`,
         url: `${COMPANION_BASE}/bursa/item/${match.code}`,
         fields: [
-          { name: 'Price', value: `${fmtPrice(row.price)} G`, inline: true },
-          { name: 'Likuiditas', value: `${row.liquidity}%`, inline: true },
-          { name: 'Spread', value: row.spreadAbs === null ? '—' : `${fmtPrice(row.spreadAbs)} G`, inline: true },
-          { name: '24h', value: fmtPct(row.change24h), inline: true },
-          { name: '7d', value: fmtPct(row.change7d), inline: true },
-          { name: 'Volume 24h', value: money(row.volume24h), inline: true },
-          { name: 'Top Bid', value: row.topBid ? `${fmtPrice(row.topBid)} G` : '—', inline: true },
-          { name: 'Top Ask', value: row.topAsk ? `${fmtPrice(row.topAsk)} G` : '—', inline: true },
-          { name: 'Kedalaman Book', value: `${fmtPrice(row.depthValue)} G`, inline: true },
+          { name: "Price", value: `${fmtPrice(row.price)} G`, inline: true },
+          { name: "Likuiditas", value: `${row.liquidity}%`, inline: true },
+          {
+            name: "Spread",
+            value:
+              row.spreadAbs === null ? "—" : `${fmtPrice(row.spreadAbs)} G`,
+            inline: true,
+          },
+          { name: "24h", value: fmtPct(row.change24h), inline: true },
+          { name: "7d", value: fmtPct(row.change7d), inline: true },
+          { name: "Volume 24h", value: money(row.volume24h), inline: true },
+          {
+            name: "Top Bid",
+            value: row.topBid ? `${fmtPrice(row.topBid)} G` : "—",
+            inline: true,
+          },
+          {
+            name: "Top Ask",
+            value: row.topAsk ? `${fmtPrice(row.topAsk)} G` : "—",
+            inline: true,
+          },
+          {
+            name: "Kedalaman Book",
+            value: `${fmtPrice(row.depthValue)} G`,
+            inline: true,
+          },
         ],
       });
     }
@@ -2375,34 +2976,53 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
         url: `${COMPANION_BASE}/bursa/item/${match.code}`,
         description: depthBytes
           ? [
-              `Bid: ${bidSide.best ? `${fmtPrice(bidSide.best)} G` : '—'} · ${fmtCompact(bidSide.totalQty)} unit`,
-              `Ask: ${askSide.best ? `${fmtPrice(askSide.best)} G` : '—'} · ${fmtCompact(askSide.totalQty)} unit`,
-            ].join('\n')
-          : clip(`${formatDepthTable(bidSide, true)}\n${formatDepthTable(askSide, false)}`, 4096),
-        ...(depthBytes ? { image: { url: 'attachment://depth-card.png' } } : {}),
-        footer: { text: 'sumber : trustme bro :) · WarEra Companion' },
+              `Bid: ${bidSide.best ? `${fmtPrice(bidSide.best)} G` : "—"} · ${fmtCompact(bidSide.totalQty)} unit`,
+              `Ask: ${askSide.best ? `${fmtPrice(askSide.best)} G` : "—"} · ${fmtCompact(askSide.totalQty)} unit`,
+            ].join("\n")
+          : clip(
+              `${formatDepthTable(bidSide, true)}\n${formatDepthTable(askSide, false)}`,
+              4096,
+            ),
+        ...(depthBytes
+          ? { image: { url: "attachment://depth-card.png" } }
+          : {}),
+        footer: { text: "sumber : trustme bro :) · WarEra Companion" },
       });
-      if (depthBytes) files.push({ bytes: depthBytes, name: 'depth-card.png' });
+      if (depthBytes) files.push({ bytes: depthBytes, name: "depth-card.png" });
     }
 
-    let flowContent = '';
+    let flowContent = "";
     if (flow) {
       flowContent = clip(formatFlowBlock(flow, candles), 1990);
     }
-    const payload = { ...(flowContent ? { content: flowContent } : {}), embeds };
+    const payload = {
+      ...(flowContent ? { content: flowContent } : {}),
+      embeds,
+    };
 
     if (embeds.length === 0 && !flowContent) {
-      await editFollowup(appId, token, { content: 'Data item tidak tersedia.' });
+      await editFollowup(appId, token, {
+        content: "Data item tidak tersedia.",
+      });
       return;
     }
 
     if (files.length > 0) {
-      const result = await editFollowupWithAttachments(appId, token, payload, files);
-      if (result !== 'OK') {
+      const result = await editFollowupWithAttachments(
+        appId,
+        token,
+        payload,
+        files,
+      );
+      if (result !== "OK") {
         const fallbackEmbeds = embeds.map((e: any) => {
           const copy = { ...e };
-          if (String(copy.image?.url || '').startsWith('attachment://')) {
-            if (String(copy.image.url).includes('price-chart') && priceUrl && priceUrl.length <= 2000) {
+          if (String(copy.image?.url || "").startsWith("attachment://")) {
+            if (
+              String(copy.image.url).includes("price-chart") &&
+              priceUrl &&
+              priceUrl.length <= 2000
+            ) {
               copy.image = { url: priceUrl };
             } else {
               delete copy.image;
@@ -2410,14 +3030,17 @@ async function handleItem(interaction: any, env: Env): Promise<void> {
           }
           return copy;
         });
-        await editFollowup(appId, token, { ...payload, embeds: fallbackEmbeds });
+        await editFollowup(appId, token, {
+          ...payload,
+          embeds: fallbackEmbeds,
+        });
       }
     } else {
       await editFollowup(appId, token, payload);
     }
   } catch (e: any) {
     console.log(`[DISCORD] handleItem error: ${e?.message || e}`);
-    await editFollowup(appId, token, { content: 'Gagal ambil detail item.' });
+    await editFollowup(appId, token, { content: "Gagal ambil detail item." });
   }
 }
 
@@ -2428,71 +3051,96 @@ async function handleTurnover(interaction: any, env: Env): Promise<void> {
   const token = interaction.token;
 
   try {
-    const raw = (getOption(interaction, 'item') || '').trim();
+    const raw = (getOption(interaction, "item") || "").trim();
     if (!raw) {
-      await editFollowup(appId, token, { content: 'Pilih item dulu.' });
+      await editFollowup(appId, token, { content: "Pilih item dulu." });
       return;
     }
 
-    const q = raw.toLowerCase().replace(/\s+/g, '');
+    const q = raw.toLowerCase().replace(/\s+/g, "");
     const match = ITEM_CHOICES.find(
-      (it) => it.code.toLowerCase() === q || it.name.toLowerCase().replace(/\s+/g, '') === q,
+      (it) =>
+        it.code.toLowerCase() === q ||
+        it.name.toLowerCase().replace(/\s+/g, "") === q,
     );
     if (!match) {
       await editFollowup(appId, token, {
-        content: `Item \`${raw}\` tidak ada. Pilihan: ${ITEM_CHOICES.map((i) => i.code).join(', ')}`,
+        content: `Item \`${raw}\` tidak ada. Pilihan: ${ITEM_CHOICES.map((i) => i.code).join(", ")}`,
       });
       return;
     }
 
-    await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik **${match.name}** · 24h · otw` });
+    await editFollowup(appId, token, {
+      content: `⏳ Sabar Ya Anak Baik **${match.name}** · 24h · otw`,
+    });
 
     // Jalan tengah: coba DB-only dulu (cepat, tanpa egress api2). Pakai
     // hasilnya bila segar (bucket DB <=3 jam) dan ada top list; selain itu
     // fallback compute live dengan timeout panjang di fetchItemTurnover.
-    const dbData = await fetchItemTurnover(match.code, 'read');
+    const dbData = await fetchItemTurnover(match.code, "read");
     const dbAsOfMs = dbData?.asOf ? Date.parse(dbData.asOf) : NaN;
-    const dbUsable = !!dbData
-      && (dbData.totals?.txCount ?? 0) > 0
-      && (dbData.topBuyers?.length ?? 0) + (dbData.topSellers?.length ?? 0) > 0
-      && Number.isFinite(dbAsOfMs)
-      && Date.now() - dbAsOfMs <= 3 * 3600 * 1000;
-    const data = dbUsable ? dbData : await fetchItemTurnover(match.code, 'compute');
+    const dbUsable =
+      !!dbData &&
+      (dbData.totals?.txCount ?? 0) > 0 &&
+      (dbData.topBuyers?.length ?? 0) + (dbData.topSellers?.length ?? 0) > 0 &&
+      Number.isFinite(dbAsOfMs) &&
+      Date.now() - dbAsOfMs <= 3 * 3600 * 1000;
+    const data = dbUsable
+      ? dbData
+      : await fetchItemTurnover(match.code, "compute");
     if (!data) {
-      await editFollowup(appId, token, { content: `Data turnover **${match.name}** timeout/kosong. Coba lagi sebentar.` });
+      await editFollowup(appId, token, {
+        content: `Data turnover **${match.name}** timeout/kosong. Coba lagi sebentar.`,
+      });
       return;
     }
 
-    const totals = data.totals ?? ({} as TurnoverData['totals']);
-    const isDbSource = data.source === 'db';
+    const totals = data.totals ?? ({} as TurnoverData["totals"]);
+    const isDbSource = data.source === "db";
     const asOfMs = data.asOf ? Date.parse(data.asOf) : NaN;
     const asOfLabel = Number.isFinite(asOfMs)
-      ? new Date(asOfMs).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+      ? new Date(asOfMs).toLocaleString("id-ID", {
+          timeZone: "Asia/Jakarta",
+          day: "2-digit",
+          month: "short",
+          hour: "2-digit",
+          minute: "2-digit",
+        })
       : null;
     const sourceLabel = isDbSource
-      ? `DB per ${asOfLabel ?? '—'}${data.partial ? '' : ' (jam berjalan belum masuk)'}`
-      : 'live';
+      ? `DB per ${asOfLabel ?? "—"}${data.partial ? "" : " (jam berjalan belum masuk)"}`
+      : "live";
     const fullEmbed = {
       color: 0x22c55e,
       title: `${match.name} · Turnover 24 jam`,
       url: `${COMPANION_BASE}/bursa/item/${match.code}`,
       fields: [
-        { name: 'Volume', value: money(totals.money), inline: true },
-        { name: 'Quantity', value: compactId(totals.quantity), inline: true },
-        { name: 'Transaksi', value: nl(totals.txCount), inline: true },
-        { name: 'Avg Price', value: money(totals.avgPrice), inline: true },
+        { name: "Volume", value: money(totals.money), inline: true },
+        { name: "Quantity", value: compactId(totals.quantity), inline: true },
+        { name: "Transaksi", value: nl(totals.txCount), inline: true },
+        { name: "Avg Price", value: money(totals.avgPrice), inline: true },
         {
-          name: 'Buyer / Seller',
+          name: "Buyer / Seller",
           value: `${compactId(totals.uniqueBuyers)} / ${compactId(totals.uniqueSellers)}`,
           inline: true,
         },
         {
-          name: 'Milik',
-          value: data.partial ? `Parsial (${data.partialReason ?? 'page-cap'})` : 'Lengkap',
+          name: "Milik",
+          value: data.partial
+            ? `Parsial (${data.partialReason ?? "page-cap"})`
+            : "Lengkap",
           inline: true,
         },
-        { name: 'Top Buyer', value: activityLines(data.topBuyers), inline: false },
-        { name: 'Top Seller', value: activityLines(data.topSellers), inline: false },
+        {
+          name: "Top Buyer",
+          value: activityLines(data.topBuyers),
+          inline: false,
+        },
+        {
+          name: "Top Seller",
+          value: activityLines(data.topSellers),
+          inline: false,
+        },
       ],
       footer: {
         text: `item=${match.code} · window=${data.windowHours ?? 24}h · scan=${nl(data.scanned ?? 0)} tx · pages=${data.pages ?? 0} · sumber=${sourceLabel}`,
@@ -2500,36 +3148,48 @@ async function handleTurnover(interaction: any, env: Env): Promise<void> {
     };
 
     try {
-      const turnoverBytes = await renderTurnoverCard({
-        itemName: match.name,
-        itemCode: match.code,
-        windowHours: data.windowHours ?? 24,
-        totals: {
-          money: totals.money || 0,
-          quantity: totals.quantity || 0,
-          txCount: totals.txCount || 0,
-          avgPrice: totals.avgPrice || 0,
-          uniqueBuyers: totals.uniqueBuyers || 0,
-          uniqueSellers: totals.uniqueSellers || 0,
+      const turnoverBytes = await renderTurnoverCard(
+        {
+          itemName: match.name,
+          itemCode: match.code,
+          windowHours: data.windowHours ?? 24,
+          totals: {
+            money: totals.money || 0,
+            quantity: totals.quantity || 0,
+            txCount: totals.txCount || 0,
+            avgPrice: totals.avgPrice || 0,
+            uniqueBuyers: totals.uniqueBuyers || 0,
+            uniqueSellers: totals.uniqueSellers || 0,
+          },
+          topBuyers: (data.topBuyers || []).slice(0, 10),
+          topSellers: (data.topSellers || []).slice(0, 10),
+          partial: !!data.partial,
         },
-        topBuyers: (data.topBuyers || []).slice(0, 10),
-        topSellers: (data.topSellers || []).slice(0, 10),
-        partial: !!data.partial,
-      }, COMPANION_BASE);
+        COMPANION_BASE,
+      );
       const minimalEmbed = {
         color: 0x22c55e,
         title: `${match.name} · Turnover ${data.windowHours ?? 24} jam`,
         url: `${COMPANION_BASE}/bursa/item/${match.code}`,
-        footer: { text: `${match.code} · ${data.partial ? 'parsial' : 'lengkap'} · ${sourceLabel} · trustme bro :)` },
+        footer: {
+          text: `${match.code} · ${data.partial ? "parsial" : "lengkap"} · ${sourceLabel} · trustme bro :)`,
+        },
       };
-      await attachCard(appId, token, { embeds: [minimalEmbed], content: '' }, turnoverBytes);
+      await attachCard(
+        appId,
+        token,
+        { embeds: [minimalEmbed], content: "" },
+        turnoverBytes,
+      );
     } catch (cardErr) {
-      console.log(`[DISCORD] turnover card error: ${(cardErr as any)?.message || cardErr}`);
-      await editFollowup(appId, token, { embeds: [fullEmbed], content: '' });
+      console.log(
+        `[DISCORD] turnover card error: ${(cardErr as any)?.message || cardErr}`,
+      );
+      await editFollowup(appId, token, { embeds: [fullEmbed], content: "" });
     }
   } catch (e: any) {
     console.log(`[DISCORD] handleTurnover error: ${e?.message || e}`);
-    await editFollowup(appId, token, { content: 'Gagal ambil turnover item.' });
+    await editFollowup(appId, token, { content: "Gagal ambil turnover item." });
   }
 }
 
@@ -2539,42 +3199,58 @@ async function handleUsage(interaction: any, env: Env): Promise<void> {
   const appId = env.DISCORD_APPLICATION_ID;
   const token = interaction.token;
   try {
-    const item = (getOption(interaction, 'item') || '').trim();
-    await editFollowup(appId, token, { content: `⏳ Mengambil usage ${item ? `**${item}**` : 'semua'}...` });
+    const item = (getOption(interaction, "item") || "").trim();
+    await editFollowup(appId, token, {
+      content: `⏳ Mengambil usage ${item ? `**${item}**` : "semua"}...`,
+    });
 
-    const qs = new URLSearchParams({ ...(item ? { item } : {}), limit: item ? '7' : '20' }).toString();
-    const res = await fetchWithTimeout(`${COMPANION_BASE}/api/tracker/usage?${qs}`, 8000);
+    const qs = new URLSearchParams({
+      ...(item ? { item } : {}),
+      limit: item ? "7" : "20",
+    }).toString();
+    const res = await fetchWithTimeout(
+      `${COMPANION_BASE}/api/tracker/usage?${qs}`,
+      8000,
+    );
     if (!res.ok) {
-      await editFollowup(appId, token, { content: 'Gagal ambil data.' });
+      await editFollowup(appId, token, { content: "Gagal ambil data." });
       return;
     }
     const json: any = await res.json();
     const rows: any[] = Array.isArray(json?.data) ? json.data : [];
     if (rows.length === 0) {
-      await editFollowup(appId, token, { content: 'Data kosong.' });
+      await editFollowup(appId, token, { content: "Data kosong." });
       return;
     }
 
     let lines: string[] = [];
     if (item) {
-      lines = rows.map((r) => `• ${String(r.date_utc).slice(5)}: ${nl(Number(r.hits))} unit`);
+      lines = rows.map(
+        (r) => `• ${String(r.date_utc).slice(5)}: ${nl(Number(r.hits))} unit`,
+      );
     } else {
       const latest = rows.filter((r) => r.date_utc === rows[0].date_utc);
       lines = latest.map((r) => `• ${r.ammo}: ${nl(Number(r.hits))} unit`);
     }
 
     await editFollowup(appId, token, {
-      embeds: [{
-        color: 0xf59e0b,
-        title: `Pemakaian ${item ? `· ${item}` : '· Hari Ini'}`,
-        description: clip(lines.join('\n'), 4096),
-        footer: { text: item ? '7 hari terakhir' : `${String(rows[0].date_utc).slice(0, 10)} UTC` },
-      }],
-      content: '',
+      embeds: [
+        {
+          color: 0xf59e0b,
+          title: `Pemakaian ${item ? `· ${item}` : "· Hari Ini"}`,
+          description: clip(lines.join("\n"), 4096),
+          footer: {
+            text: item
+              ? "7 hari terakhir"
+              : `${String(rows[0].date_utc).slice(0, 10)} UTC`,
+          },
+        },
+      ],
+      content: "",
     });
   } catch (e: any) {
     console.log(`[DISCORD] handleUsage error: ${e?.message || e}`);
-    await editFollowup(appId, token, { content: 'Gagal ambil statistik.' });
+    await editFollowup(appId, token, { content: "Gagal ambil statistik." });
   }
 }
 
@@ -2582,40 +3258,79 @@ async function handleSignal(interaction: any, env: Env): Promise<void> {
   const appId = env.DISCORD_APPLICATION_ID;
   const token = interaction.token;
   try {
-    const item = (getOption(interaction, 'item') || '').trim();
-    await editFollowup(appId, token, { content: `📊 Mengambil signal ${item ? `**${item}**` : 'food+ammo'}...` });
+    const item = (getOption(interaction, "item") || "").trim();
+    await editFollowup(appId, token, {
+      content: `📊 Mengambil signal ${item ? `**${item}**` : "food+ammo"}...`,
+    });
 
-    const qs = new URLSearchParams({ ...(item ? { item } : {}), limit: item ? '1' : '20' }).toString();
-    const res = await fetchWithTimeout(`${COMPANION_BASE}/api/tracker/market-signal?${qs}`, 8000);
+    const qs = new URLSearchParams({
+      ...(item ? { item } : {}),
+      limit: item ? "1" : "20",
+    }).toString();
+    const res = await fetchWithTimeout(
+      `${COMPANION_BASE}/api/tracker/market-signal?${qs}`,
+      8000,
+    );
     if (!res.ok) {
-      await editFollowup(appId, token, { content: 'Gagal ambil data signal.' });
+      await editFollowup(appId, token, { content: "Gagal ambil data signal." });
       return;
     }
     const json: any = await res.json();
     const rows: any[] = Array.isArray(json?.data) ? json.data : [];
     if (rows.length === 0) {
-      await editFollowup(appId, token, { content: 'Data signal kosong.' });
+      await editFollowup(appId, token, { content: "Data signal kosong." });
       return;
     }
 
+    const labels: [RegExp, string][] = [
+      [/^vol24h\s+/i, "VOL 24H"],
+      [/^war hits\s+/i, "WAR HITS"],
+      [/^spread\s+/i, "SPREAD"],
+      [/^avg\s+/i, "AVG"],
+    ];
+
     const lines = rows.map((r) => {
-      const sig = String(r.signal || 'BALANCED');
-      const icon = sig.includes('STRONG_BUY') ? '🟢🟢' : sig.includes('BUY') ? '🟢' : sig.includes('STRONG_SELL') ? '🔴🔴' : sig.includes('SELL') ? '🔴' : '⚪';
-      return `${icon} **${r.item_code}**: ${sig} (${Number(r.score || 0).toFixed(1)})\n• ${String(r.reason || '-').slice(0, 180)}`;
+      const sig = String(r.signal || "BALANCED");
+      const icon = sig.includes("STRONG_BUY")
+        ? "🟢🟢"
+        : sig.includes("BUY")
+          ? "🟢"
+          : sig.includes("STRONG_SELL")
+            ? "🔴🔴"
+            : sig.includes("SELL")
+              ? "🔴"
+              : "⚪";
+
+      const detail = String(r.reason || "-")
+        .split(";")
+        .map((part) => {
+          const text = part.trim();
+          const found = labels.find(([re]) => re.test(text));
+          const label = found ? found[1] : "ALASAN";
+          const value = found ? text.replace(found[0], "") : text;
+          return `${label.padEnd(9)}: ${value}`;
+        })
+        .join("\n");
+
+      return `${icon} **${r.item_code} · ${sig.replace("_", " ")} (${Number(r.score || 0).toFixed(1)})**\n\`\`\`\n${detail}\n\`\`\``;
     });
 
     await editFollowup(appId, token, {
-      embeds: [{
-        color: 0x22c55e,
-        title: item ? `Market Signal • ${item}` : 'Market Signal • Food+Ammo',
-        description: clip(lines.join('\n\n'), 4096),
-        footer: { text: `${String(rows[0].date_utc || '').slice(0, 10)} UTC • updated ${String(rows[0].updated_at || '').slice(11, 19)}Z` },
-      }],
-      content: '',
+      embeds: [
+        {
+          color: 0x22c55e,
+          title: item ? `Market Signal • ${item}` : "Market Signal • Food+Ammo",
+          description: clip(lines.join("\n\n"), 4096),
+          footer: {
+            text: `${String(rows[0].date_utc || "").slice(0, 10)} UTC • updated ${String(rows[0].updated_at || "").slice(11, 19)}Z`,
+          },
+        },
+      ],
+      content: "",
     });
   } catch (e: any) {
     console.log(`[DISCORD] handleSignal error: ${e?.message || e}`);
-    await editFollowup(appId, token, { content: 'Gagal ambil market signal.' });
+    await editFollowup(appId, token, { content: "Gagal ambil market signal." });
   }
 }
 
@@ -2626,65 +3341,66 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
   try {
     const embed = {
       color: 0x8b5cf6,
-      title: 'Panduan Bot WarEra Companion',
+      title: "Panduan Bot WarEra Companion",
       url: COMPANION_BASE,
-      description: 'Semua command tersedia lewat slash command di server ini.',
+      description: "Semua command tersedia lewat slash command di server ini.",
       fields: [
         {
-          name: 'Umum',
-          value: '`/profil <user>` — profil dari username, ID, atau link WarEra.\n`/help` — tampilkan panduan ini.',
+          name: "Umum",
+          value:
+            "`/profil <user>` — profil dari username, ID, atau link WarEra.\n`/help` — tampilkan panduan ini.",
           inline: false,
         },
         {
-          name: 'Market',
+          name: "Market",
           value: [
-            '`/market +optional[item]` — harga, likuiditas, tren 24h/7d, spread. Kosong = semua item.',
-            '`/turnover <item>` — volume 24 jam + top buyer/seller per item.',
-            '`/activity [24h|7d]` — top buyer/seller global.',
-            '`/top [user|mu|country]` — top damage hari ini (default user).',
-            '`/usage [item]` - pemakaian ammo harian (default heavyAmmo).\n`/signal [item]` - sinyal market food/ammo terbaru (BUY/SELL/BALANCED).',
-            '`/item <item>` — grafik candle 48 jam + breakdown transaksi 6 jam + kedalaman market.',
-            '`/search <nama> <item>` — pembelian item 30 hari (default personal). Pakai `mu:`, `country:`, `party:` untuk target lain. Contoh: `/search zxz steel`, `/search country:Indonesia steel`.',
-            '`/order <user> [item]` — order terbuka + posisi antrian.',
-          ].join('\n'),
+            "`/market +optional[item]` — harga, likuiditas, tren 24h/7d, spread. Kosong = semua item.",
+            "`/turnover <item>` — volume 24 jam + top buyer/seller per item.",
+            "`/activity [24h|7d]` — top buyer/seller global.",
+            "`/top [user|mu|country]` — top damage hari ini (default user).",
+            "`/usage [item]` - pemakaian ammo harian (default heavyAmmo).\n`/signal [item]` - sinyal market food/ammo terbaru (BUY/SELL/BALANCED).",
+            "`/item <item>` — grafik candle 48 jam + breakdown transaksi 6 jam + kedalaman market.",
+            "`/search <nama> <item>` — pembelian item 30 hari (default personal). Pakai `mu:`, `country:`, `party:` untuk target lain. Contoh: `/search zxz steel`, `/search country:Indonesia steel`.",
+            "`/order <user> [item]` — order terbuka + posisi antrian.",
+          ].join("\n"),
           inline: false,
         },
         {
-          name: 'Akun',
+          name: "Akun",
           value: [
-            '`/tx <user> [durasi]` — FIFO 1–30 hari (default 1, `max` = 30), mulai Personal; tombol untuk MU/negara/partai.',
-            '`/profit <user> [mode]` — top profit semua item, sadar limit company skill. mode: auto/buy/internal.',
-          ].join('\n'),
+            "`/tx <user> [durasi]` — FIFO 1–30 hari (default 1, `max` = 30), mulai Personal; tombol untuk MU/negara/partai.",
+            "`/profit <user> [mode]` — top profit semua item, sadar limit company skill. mode: auto/buy/internal.",
+          ].join("\n"),
           inline: false,
         },
         {
-          name: 'Strategi',
+          name: "Strategi",
           value: [
-            '`/optimize <user>` — optimasi pabrik & rencana mutasi karyawan.',
-            '`/ae level:6` — ranking 20 item dari engine AE level 1–7.',
-            '`/combat user…` — optimasi skill + gear.',
-            '`/skills user…` — optimasi skill saja, gear tetap.',
-            '`/gear user…` — rekomendasi gear saja, skill tetap.',
-            '`/run user bonus food` — damage live + total 8 jam.',
-          ].join('\n'),
+            "`/optimize <user>` — optimasi pabrik & rencana mutasi karyawan.",
+            "`/ae level:6` — ranking 20 item dari engine AE level 1–7.",
+            "`/combat user…` — optimasi skill + gear.",
+            "`/skills user…` — optimasi skill saja, gear tetap.",
+            "`/gear user…` — rekomendasi gear saja, skill tetap.",
+            "`/run user bonus food` — damage live + total 8 jam.",
+          ].join("\n"),
           inline: false,
         },
         {
-          name: 'Tips',
+          name: "Tips",
           value: [
-            'Item bisa ditulis pakai kode atau nama. Autocomplete tersedia.',
-            'Contoh: `/turnover ammo`, `/market steel`, `/activity 7d`.',
-          ].join('\n'),
+            "Item bisa ditulis pakai kode atau nama. Autocomplete tersedia.",
+            "Contoh: `/turnover ammo`, `/market steel`, `/activity 7d`.",
+          ].join("\n"),
           inline: false,
         },
       ],
-      footer: { text: 'Sumber data: Trusme Bruh 😊' },
+      footer: { text: "Sumber data: Trusme Bruh 😊" },
     };
 
     await editFollowup(appId, token, { embeds: [embed] });
   } catch (e: any) {
     console.log(`[DISCORD] handleHelp error: ${e?.message || e}`);
-    await editFollowup(appId, token, { content: 'Gagal menampilkan panduan.' });
+    await editFollowup(appId, token, { content: "Gagal menampilkan panduan." });
   }
 }
 
@@ -2695,17 +3411,17 @@ async function handleAdminCommand(interaction: any, env: Env): Promise<void> {
   const token = interaction.token;
 
   try {
-    const name = String(interaction.data?.name || '');
+    const name = String(interaction.data?.name || "");
     const options: any[] = interaction.data?.options ?? [];
     const get = (key: string) => options.find((o) => o.name === key)?.value;
 
     let content: string;
-    if (name === 'log') {
+    if (name === "log") {
       content = await buildLogReport(
-        String(get('unit') || 'era-web'),
-        Number(get('lines') || 20),
+        String(get("unit") || "era-web"),
+        Number(get("lines") || 20),
       );
-    } else if (name === 'error') {
+    } else if (name === "error") {
       content = await buildErrorReport();
     } else {
       content = await buildStatusReport(env as Record<string, any>);
@@ -2722,15 +3438,20 @@ async function handleAdminCommand(interaction: any, env: Env): Promise<void> {
 
 // ─── Order (posisi antrian user) ─────────────────────────────────────────────
 
-function rankSide(orders: MarketOrder[], desc: boolean): Map<string, { pos: number; order: MarketOrder }> {
+function rankSide(
+  orders: MarketOrder[],
+  desc: boolean,
+): Map<string, { pos: number; order: MarketOrder }> {
   const ranked = [...orders].sort(
     (a, b) =>
-      (desc ? Number(b?.price) - Number(a?.price) : Number(a?.price) - Number(b?.price)) ||
+      (desc
+        ? Number(b?.price) - Number(a?.price)
+        : Number(a?.price) - Number(b?.price)) ||
       new Date(a?.offerAt || 0).getTime() - new Date(b?.offerAt || 0).getTime(),
   );
   const out = new Map<string, { pos: number; order: MarketOrder }>();
   ranked.forEach((o, i) => {
-    const id = String(o?._id || '');
+    const id = String(o?._id || "");
     if (id) out.set(id, { pos: i + 1, order: o });
   });
   return out;
@@ -2739,43 +3460,51 @@ function rankSide(orders: MarketOrder[], desc: boolean): Map<string, { pos: numb
 function formatOrderLine(posLabel: string, o: MarketOrder): string {
   const qty = fmtQtyK(Number(o?.quantity) || 0);
   const price = fmtPrice(Number(o?.price) || 0);
-  const mu = String(o?.mu || '').trim();
-  const country = String(o?.country || '').trim();
-  const tag = mu ? '🛡 MU' : country ? '🏳 Country' : '';
-  return `${posLabel} @${price} · ${qty}${tag ? ` · ${tag}` : ''}`;
+  const mu = String(o?.mu || "").trim();
+  const country = String(o?.country || "").trim();
+  const tag = mu ? "🛡 MU" : country ? "🏳 Country" : "";
+  return `${posLabel} @${price} · ${qty}${tag ? ` · ${tag}` : ""}`;
 }
 
 const TX_MODES: { key: LedgerEntityMode; label: string }[] = [
-  { key: 'personal', label: 'Personal' },
-  { key: 'mu', label: 'MU' },
-  { key: 'country', label: 'Country' },
-  { key: 'party', label: 'Party' },
+  { key: "personal", label: "Personal" },
+  { key: "mu", label: "MU" },
+  { key: "country", label: "Country" },
+  { key: "party", label: "Party" },
 ];
 
 function parseTxDuration(raw: unknown): number | null {
-  const value = String(raw ?? '').trim().toLowerCase();
+  const value = String(raw ?? "")
+    .trim()
+    .toLowerCase();
   if (!value) return 1;
-  if (value === 'max') return 30;
+  if (value === "max") return 30;
   if (!/^\d+$/.test(value)) return null;
   const days = Number(value);
   return Number.isInteger(days) && days >= 1 && days <= 30 ? days : null;
 }
 
-function txComponents(userId: string, active: LedgerEntityMode | null, days: number) {
-  return [{
-    type: 1,
-    components: TX_MODES.map((m) => ({
-      type: 2,
-      style: active === m.key ? 3 : 2,
-      label: m.label,
-      custom_id: `tx_${m.key}_${userId}_${days}`,
-    })),
-  }];
+function txComponents(
+  userId: string,
+  active: LedgerEntityMode | null,
+  days: number,
+) {
+  return [
+    {
+      type: 1,
+      components: TX_MODES.map((m) => ({
+        type: 2,
+        style: active === m.key ? 3 : 2,
+        label: m.label,
+        custom_id: `tx_${m.key}_${userId}_${days}`,
+      })),
+    },
+  ];
 }
 
 const fmtGold = (n: number): string => {
   const v = fmtCompact(n);
-  return v === '—' ? '0' : v;
+  return v === "—" ? "0" : v;
 };
 
 // Histori lebih panjang dari window tampilan: dipakai untuk cost basis FIFO.
@@ -2786,7 +3515,7 @@ async function fetchWareraTxs(userId: string): Promise<any[]> {
   let cursor: string | null = null;
   const seen = new Set<string>();
   for (let page = 0; page < 12; page++) {
-    const params: Record<string, string> = { userId, limit: '100' };
+    const params: Record<string, string> = { userId, limit: "100" };
     if (cursor) params.cursor = cursor;
     const qs = new URLSearchParams(params).toString();
     const res = await fetchWithTimeout(
@@ -2796,12 +3525,16 @@ async function fetchWareraTxs(userId: string): Promise<any[]> {
     if (!res.ok) break;
     const json: any = await res.json();
     const d = json?.result?.data;
-    const items: any[] = Array.isArray(d) ? d : Array.isArray(d?.items) ? d.items : [];
+    const items: any[] = Array.isArray(d)
+      ? d
+      : Array.isArray(d?.items)
+        ? d.items
+        : [];
     if (items.length === 0) break;
 
     let added = 0;
     for (const it of items) {
-      const id = String(it?._id || it?.id || '');
+      const id = String(it?._id || it?.id || "");
       if (id && seen.has(id)) continue;
       if (id) seen.add(id);
       all.push(it);
@@ -2814,23 +3547,34 @@ async function fetchWareraTxs(userId: string): Promise<any[]> {
 
     // Cukup histori untuk cost basis FIFO — hentikan bila sudah > lookback.
     const oldest = items[items.length - 1]?.createdAt;
-    if (oldest && Date.now() - new Date(oldest).getTime() > TX_LOOKBACK_DAYS * 86400000) break;
+    if (
+      oldest &&
+      Date.now() - new Date(oldest).getTime() > TX_LOOKBACK_DAYS * 86400000
+    )
+      break;
   }
   return all;
 }
 
 async function fetchAccountTxs(userId: string): Promise<any[]> {
   try {
-    const from = new Date(Date.now() - TX_LOOKBACK_DAYS * 86400000).toISOString().slice(0, 10);
-    const qs = new URLSearchParams({ userId, from, limit: '20000' }).toString();
-    const res = await fetchWithTimeout(`${COMPANION_BASE}/api/tracker/account-txs?${qs}`, 15000);
+    const from = new Date(Date.now() - TX_LOOKBACK_DAYS * 86400000)
+      .toISOString()
+      .slice(0, 10);
+    const qs = new URLSearchParams({ userId, from, limit: "20000" }).toString();
+    const res = await fetchWithTimeout(
+      `${COMPANION_BASE}/api/tracker/account-txs?${qs}`,
+      15000,
+    );
     if (res.ok) {
       const json: any = await res.json();
       const txs = Array.isArray(json?.data?.txs) ? json.data.txs : [];
       if (txs.length > 0) return txs;
     }
   } catch (e) {
-    console.log(`[DISCORD] fetchAccountTxs (db) error: ${(e as any)?.message || e}`);
+    console.log(
+      `[DISCORD] fetchAccountTxs (db) error: ${(e as any)?.message || e}`,
+    );
   }
   // Fallback: Database kosong → ambil langsung dari WarEra (paginated).
   try {
@@ -2838,7 +3582,9 @@ async function fetchAccountTxs(userId: string): Promise<any[]> {
     console.log(`[DISCORD] fetchAccountTxs fallback warera=${txs.length}`);
     return txs;
   } catch (e) {
-    console.log(`[DISCORD] fetchAccountTxs (warera) error: ${(e as any)?.message || e}`);
+    console.log(
+      `[DISCORD] fetchAccountTxs (warera) error: ${(e as any)?.message || e}`,
+    );
     return [];
   }
 }
@@ -2850,104 +3596,145 @@ async function sendTxResult(
   mode: LedgerEntityMode,
   days: number,
 ): Promise<void> {
-  await editFollowup(appId, token, { content: `⏳ Sabar ya anak Baik **${mode}** · ${days} hari...` });
+  await editFollowup(appId, token, {
+    content: `⏳ Sabar ya anak Baik **${mode}** · ${days} hari...`,
+  });
   const txs = await fetchAccountTxs(userId);
   const cutoff = Date.now() - days * 86400000;
-  const ledger = calculateLedger(txs, userId, mode, cutoff, ['trading']);
+  const ledger = calculateLedger(txs, userId, mode, cutoff, ["trading"]);
 
-  const topProfit = ledger.items
-    .filter((i) => i.profit > 0)
-    .sort((a, b) => b.profit - a.profit)[0] || null;
-  const topLosing = ledger.items
-    .filter((i) => i.profit < 0)
-    .sort((a, b) => a.profit - b.profit)[0] || null;
+  const topProfit =
+    ledger.items
+      .filter((i) => i.profit > 0)
+      .sort((a, b) => b.profit - a.profit)[0] || null;
+  const topLosing =
+    ledger.items
+      .filter((i) => i.profit < 0)
+      .sort((a, b) => a.profit - b.profit)[0] || null;
 
   const inventoryLine = (i: InventoryItem): string =>
-    `• ${itemName(i.itemCode)} — ${fmtGold(i.totalCost)} G\n`
-    + `  ↳ ${fmtGold(i.qty)} qty × ${fmtGold(i.avgCost)} G`;
+    `• ${itemName(i.itemCode)} — ${fmtGold(i.totalCost)} G\n` +
+    `  ↳ ${fmtGold(i.qty)} qty × ${fmtGold(i.avgCost)} G`;
 
-  const inventoryValue = ledger.inventoryItems.length === 0
-    ? 'Tidak ada sisa stok\nTotal: 0 G'
-    : [
-        ...ledger.inventoryItems.slice(0, 8).map(inventoryLine),
-        ledger.inventoryItems.length > 8 ? `+${ledger.inventoryItems.length - 8} item lain` : '',
-        `Total: ${fmtGold(ledger.totalInvested)} G`,
-      ].filter(Boolean).join('\n');
+  const inventoryValue =
+    ledger.inventoryItems.length === 0
+      ? "Tidak ada sisa stok\nTotal: 0 G"
+      : [
+          ...ledger.inventoryItems.slice(0, 8).map(inventoryLine),
+          ledger.inventoryItems.length > 8
+            ? `+${ledger.inventoryItems.length - 8} item lain`
+            : "",
+          `Total: ${fmtGold(ledger.totalInvested)} G`,
+        ]
+          .filter(Boolean)
+          .join("\n");
 
-  const dateRange = ledger.firstAt && ledger.lastAt
-    ? `${new Date(ledger.firstAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })} → ${new Date(ledger.lastAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })}`
-    : '—';
+  const dateRange =
+    ledger.firstAt && ledger.lastAt
+      ? `${new Date(ledger.firstAt).toLocaleDateString("id-ID", { day: "2-digit", month: "short" })} → ${new Date(ledger.lastAt).toLocaleDateString("id-ID", { day: "2-digit", month: "short" })}`
+      : "—";
   const modeLabel = TX_MODES.find((m) => m.key === mode)?.label || mode;
   const inPeriodRows = ledger.rows.filter((r: any) => r.inPeriod);
-  const durationLabel = days === 1 ? '1 hari' : `${days} hari`;
-  const winRate = ledger.closedTrades > 0 ? (ledger.winTrades / ledger.closedTrades) * 100 : 0;
+  const durationLabel = days === 1 ? "1 hari" : `${days} hari`;
+  const winRate =
+    ledger.closedTrades > 0
+      ? (ledger.winTrades / ledger.closedTrades) * 100
+      : 0;
   const netProfit = ledger.totalRealizedProfit;
-  const netProfitText = `${netProfit >= 0 ? '+' : '−'}${fmtGold(Math.abs(netProfit))} G`;
+  const netProfitText = `${netProfit >= 0 ? "+" : "−"}${fmtGold(Math.abs(netProfit))} G`;
 
   const topProfitText = topProfit
     ? `${itemName(topProfit.itemCode)} · +${fmtGold(topProfit.profit)} G`
-    : '—';
+    : "—";
   const topLosingText = topLosing
-    ? `${itemName(topLosing.itemCode)} · ${topLosing.profit >= 0 ? '+' : '−'}${fmtGold(Math.abs(topLosing.profit))} G`
-    : '—';
+    ? `${itemName(topLosing.itemCode)} · ${topLosing.profit >= 0 ? "+" : "−"}${fmtGold(Math.abs(topLosing.profit))} G`
+    : "—";
 
   const description = [
     `Periode: ${durationLabel}`,
     `transaksi pertama ${dateRange}`,
-    '',
+    "",
     `Win rate: ${winRate.toFixed(0)}% (${ledger.winTrades}/${ledger.closedTrades})`,
     `Net profit: ${netProfitText}`,
     `Closed trade: ${ledger.closedTrades}`,
-    '',
+    "",
     `Top profit: ${topProfitText}`,
     `Top losing: ${topLosingText}`,
-    '',
-    'Sisa inventaris',
+    "",
+    "Sisa inventaris",
     inventoryValue,
-  ].join('\n');
+  ].join("\n");
 
   const embed = {
-    color: mode === 'country' ? 0x38bdf8 : mode === 'mu' ? 0xa78bfa : mode === 'party' ? 0xf59e0b : 0x22c55e,
+    color:
+      mode === "country"
+        ? 0x38bdf8
+        : mode === "mu"
+          ? 0xa78bfa
+          : mode === "party"
+            ? 0xf59e0b
+            : 0x22c55e,
     title: `Transaksi ${modeLabel}`,
     url: `${COMPANION_BASE}/saya/transaksi`,
-    description: inPeriodRows.length === 0 && ledger.closedTrades === 0 && ledger.inventoryItems.length === 0
-      ? `Periode: ${durationLabel}\ntransaksi pertama ${dateRange}\n\nTidak ada transaksi trading dalam periode ini.`
-      : description,
+    description:
+      inPeriodRows.length === 0 &&
+      ledger.closedTrades === 0 &&
+      ledger.inventoryItems.length === 0
+        ? `Periode: ${durationLabel}\ntransaksi pertama ${dateRange}\n\nTidak ada transaksi trading dalam periode ini.`
+        : description,
     footer: { text: `User ${userId} · FIFO lot · trading saja` },
   };
 
   const components = txComponents(userId, mode, days);
   try {
-    const bytes = await renderTxCard({
-      modeLabel,
-      durationLabel,
-      dateRange,
-      closedTrades: ledger.closedTrades,
-      winTrades: ledger.winTrades,
-      lossTrades: ledger.lossTrades,
-      breakevenTrades: ledger.breakevenTrades,
-      winRate,
-      totalRealizedProfit: ledger.totalRealizedProfit,
-      totalInvested: ledger.totalInvested,
-      topProfit: topProfit ? { name: itemName(topProfit.itemCode), profit: topProfit.profit } : null,
-      topLosing: topLosing ? { name: itemName(topLosing.itemCode), profit: topLosing.profit } : null,
-      inventory: ledger.inventoryItems.map((i) => ({
-        name: itemName(i.itemCode),
-        qty: i.qty,
-        avgCost: i.avgCost,
-        totalCost: i.totalCost,
-      })),
-    }, COMPANION_BASE);
+    const bytes = await renderTxCard(
+      {
+        modeLabel,
+        durationLabel,
+        dateRange,
+        closedTrades: ledger.closedTrades,
+        winTrades: ledger.winTrades,
+        lossTrades: ledger.lossTrades,
+        breakevenTrades: ledger.breakevenTrades,
+        winRate,
+        totalRealizedProfit: ledger.totalRealizedProfit,
+        totalInvested: ledger.totalInvested,
+        topProfit: topProfit
+          ? { name: itemName(topProfit.itemCode), profit: topProfit.profit }
+          : null,
+        topLosing: topLosing
+          ? { name: itemName(topLosing.itemCode), profit: topLosing.profit }
+          : null,
+        inventory: ledger.inventoryItems.map((i) => ({
+          name: itemName(i.itemCode),
+          qty: i.qty,
+          avgCost: i.avgCost,
+          totalCost: i.totalCost,
+        })),
+      },
+      COMPANION_BASE,
+    );
     const minimalEmbed = {
       color: embed.color,
       title: embed.title,
       url: embed.url,
       footer: embed.footer,
     };
-    await attachCard(appId, token, { content: '', embeds: [minimalEmbed], components }, bytes);
+    await attachCard(
+      appId,
+      token,
+      { content: "", embeds: [minimalEmbed], components },
+      bytes,
+    );
   } catch (cardErr) {
-    console.log(`[DISCORD] tx card error: ${(cardErr as any)?.message || cardErr}`);
-    await editFollowup(appId, token, { content: '', embeds: [embed], components });
+    console.log(
+      `[DISCORD] tx card error: ${(cardErr as any)?.message || cardErr}`,
+    );
+    await editFollowup(appId, token, {
+      content: "",
+      embeds: [embed],
+      components,
+    });
   }
 }
 
@@ -2956,29 +3743,41 @@ async function handleTx(interaction: any, env: Env): Promise<void> {
   const token = interaction.token;
 
   try {
-    const rawUser = (getOption(interaction, 'user') || '').trim();
+    const rawUser = (getOption(interaction, "user") || "").trim();
     if (!rawUser) {
-      await editFollowup(appId, token, { content: 'Isi username, ID, atau link WarEra.' });
+      await editFollowup(appId, token, {
+        content: "Isi username, ID, atau link WarEra.",
+      });
       return;
     }
     // Discord kadang mengirim value opsi sebagai number walaupun tipenya STRING.
-    const rawDuration = (interaction?.data?.options ?? []).find((o: any) => o?.name === 'durasi')?.value;
+    const rawDuration = (interaction?.data?.options ?? []).find(
+      (o: any) => o?.name === "durasi",
+    )?.value;
     const days = parseTxDuration(rawDuration);
-    console.log(`[DISCORD] tx duration raw=${JSON.stringify(rawDuration)} parsed=${days}`);
+    console.log(
+      `[DISCORD] tx duration raw=${JSON.stringify(rawDuration)} parsed=${days}`,
+    );
     if (days === null) {
-      await editFollowup(appId, token, { content: "Durasi harus 1–30 hari atau 'max'." });
+      await editFollowup(appId, token, {
+        content: "Durasi harus 1–30 hari atau 'max'.",
+      });
       return;
     }
     const userId = await resolveUserId(rawUser);
     if (!userId) {
-      await editFollowup(appId, token, { content: `User \`${rawUser}\` tidak ditemukan.` });
+      await editFollowup(appId, token, {
+        content: `User \`${rawUser}\` tidak ditemukan.`,
+      });
       return;
     }
 
-    await sendTxResult(appId, token, userId, 'personal', days);
+    await sendTxResult(appId, token, userId, "personal", days);
   } catch (e: any) {
     console.log(`[DISCORD] handleTx error: ${e?.message || e}`);
-    await editFollowup(appId, token, { content: 'Gagal hitung FIFO transaksi.' });
+    await editFollowup(appId, token, {
+      content: "Gagal hitung FIFO transaksi.",
+    });
   }
 }
 
@@ -2986,34 +3785,62 @@ async function handleTx(interaction: any, env: Env): Promise<void> {
 async function handleComponent(interaction: any, env: Env): Promise<void> {
   const appId = env.DISCORD_APPLICATION_ID;
   const token = interaction.token;
-  const customId = String(interaction.data?.custom_id || '');
-  const parts = customId.split('_');
-  if (parts[0] === 'opt' && parts[1] === 'all' && parts.length === 3 && /^[a-f0-9]{24}$/i.test(parts[2])) {
+  const customId = String(interaction.data?.custom_id || "");
+  const parts = customId.split("_");
+  if (
+    parts[0] === "opt" &&
+    parts[1] === "all" &&
+    parts.length === 3 &&
+    /^[a-f0-9]{24}$/i.test(parts[2])
+  ) {
     await handleOptimizeAll(appId, token, parts[2]);
     return;
   }
-  if (parts[0] === 'cob' && parts.length >= 4 && /^[a-f0-9]{24}$/i.test(parts[1])) {
+  if (
+    parts[0] === "cob" &&
+    parts.length >= 4 &&
+    /^[a-f0-9]{24}$/i.test(parts[1])
+  ) {
     const rateX1000 = Number(parts[2]);
     const requestedIndex = Number(parts[3]);
     if (!Number.isFinite(rateX1000) || !Number.isFinite(requestedIndex)) return;
-    const scope = (['both', 'skills', 'gear'].includes(parts[4]) ? parts[4] : 'both') as 'both' | 'skills' | 'gear';
-    const rawPreset = parts[5] || 'auto';
-    const preset = (['auto', 'current', 'rare', 'epic', 'legendary', 'mythic'].includes(rawPreset)
-      ? rawPreset
-      : 'auto') as 'auto' | 'current' | 'rare' | 'epic' | 'legendary' | 'mythic';
+    const scope = (
+      ["both", "skills", "gear"].includes(parts[4]) ? parts[4] : "both"
+    ) as "both" | "skills" | "gear";
+    const rawPreset = parts[5] || "auto";
+    const preset = (
+      ["auto", "current", "rare", "epic", "legendary", "mythic"].includes(
+        rawPreset,
+      )
+        ? rawPreset
+        : "auto"
+    ) as "auto" | "current" | "rare" | "epic" | "legendary" | "mythic";
     const parsedBonus = Number(parts[6]);
-    const bonus = Number.isFinite(parsedBonus) ? Math.min(95, Math.max(0, parsedBonus)) : 75;
+    const bonus = Number.isFinite(parsedBonus)
+      ? Math.min(95, Math.max(0, parsedBonus))
+      : 75;
     try {
       const userId = parts[1].toLowerCase();
       const rate = rateX1000 / COMBAT_RATE_SCALE;
       const data = await buildCombatCandidateList(
-        COMPANION_BASE, userId, rate, rateX1000 === 0, scope, preset, bonus,
+        COMPANION_BASE,
+        userId,
+        rate,
+        rateX1000 === 0,
+        scope,
+        preset,
+        bonus,
       );
-      if (!data || data.builds.length === 0 || data.selection.mode !== 'all') {
-        await editFollowup(appId, token, { content: 'Data build combat sudah tidak tersedia.' });
+      if (!data || data.builds.length === 0 || data.selection.mode !== "all") {
+        await editFollowup(appId, token, {
+          content: "Data build combat sudah tidak tersedia.",
+        });
         return;
       }
-      const index = Math.max(0, Math.min(data.builds.length - 1, Math.round(requestedIndex)));
+      const index = Math.max(
+        0,
+        Math.min(data.builds.length - 1, Math.round(requestedIndex)),
+      );
       await editCombatPage(appId, token, data, index, rateX1000);
     } catch (e: any) {
       if (e instanceof CombatBlockedError) {
@@ -3021,18 +3848,25 @@ async function handleComponent(interaction: any, env: Env): Promise<void> {
         return;
       }
       console.log(`[DISCORD] handleComponent combat error: ${e?.message || e}`);
-      await editFollowup(appId, token, { content: 'Gagal memuat halaman build combat.' });
+      await editFollowup(appId, token, {
+        content: "Gagal memuat halaman build combat.",
+      });
     }
     return;
   }
-  if (parts[0] === 'search' && parts.length === 5 && /^[a-f0-9]{24}$/i.test(parts[2])) {
+  if (
+    parts[0] === "search" &&
+    parts.length === 5 &&
+    /^[a-f0-9]{24}$/i.test(parts[2])
+  ) {
     const type = parts[1] as PurchaseEntityType;
-    if (!['user', 'mu', 'country', 'party'].includes(type)) return;
+    if (!["user", "mu", "country", "party"].includes(type)) return;
     const id = parts[2].toLowerCase();
     try {
       const resolved = await resolveSearchTargets(id).catch(() => []);
-      const label = resolved.find((t) => t.type === type && t.id === id)?.label
-        ?? `\`${id.slice(0, 8)}…\``;
+      const label =
+        resolved.find((t) => t.type === type && t.id === id)?.label ??
+        `\`${id.slice(0, 8)}…\``;
       await sendSearchResult(
         appId,
         token,
@@ -3044,11 +3878,13 @@ async function handleComponent(interaction: any, env: Env): Promise<void> {
       );
     } catch (e: any) {
       console.log(`[DISCORD] handleComponent search error: ${e?.message || e}`);
-      await editFollowup(appId, token, { content: 'Gagal lanjut halaman transaksi.' });
+      await editFollowup(appId, token, {
+        content: "Gagal lanjut halaman transaksi.",
+      });
     }
     return;
   }
-  if (parts[0] !== 'tx' || parts.length < 3) return;
+  if (parts[0] !== "tx" || parts.length < 3) return;
 
   const mode = parts[1] as LedgerEntityMode;
   const userId = parts[2];
@@ -3059,7 +3895,7 @@ async function handleComponent(interaction: any, env: Env): Promise<void> {
   } catch (e: any) {
     console.log(`[DISCORD] handleComponent error: ${e?.message || e}`);
     await editFollowup(appId, token, {
-      content: 'Gagal hitung FIFO transaksi.',
+      content: "Gagal hitung FIFO transaksi.",
       components: txComponents(userId, mode, days),
     });
   }
@@ -3083,12 +3919,16 @@ interface BookRanks {
 }
 
 async function fetchBookRanks(itemCode: string): Promise<BookRanks> {
-  const data = await callProcedure<any>('tradingOrder.getTopOrders', {
+  const data = await callProcedure<any>("tradingOrder.getTopOrders", {
     itemCode,
     limit: String(ORDER_BOOK_DEPTH),
   });
-  const buy = Array.isArray(data?.buyOrders) ? (data.buyOrders as MarketOrder[]) : [];
-  const sell = Array.isArray(data?.sellOrders) ? (data.sellOrders as MarketOrder[]) : [];
+  const buy = Array.isArray(data?.buyOrders)
+    ? (data.buyOrders as MarketOrder[])
+    : [];
+  const sell = Array.isArray(data?.sellOrders)
+    ? (data.sellOrders as MarketOrder[])
+    : [];
   return {
     buy: rankSide(buy, true),
     sell: rankSide(sell, false),
@@ -3109,41 +3949,45 @@ function clipField(value: string, max = 950): string {
 function ownerOrderLines(
   orders: MarketOrder[],
   book: BookRanks | undefined,
-  side: 'buy' | 'sell',
+  side: "buy" | "sell",
 ): string[] {
-  const ranks = side === 'buy' ? book?.buy : book?.sell;
-  const depth = side === 'buy' ? (book?.buyCount ?? 0) : (book?.sellCount ?? 0);
+  const ranks = side === "buy" ? book?.buy : book?.sell;
+  const depth = side === "buy" ? (book?.buyCount ?? 0) : (book?.sellCount ?? 0);
   return orders.map((o) => {
-    const hit = ranks?.get(String(o?._id || ''));
+    const hit = ranks?.get(String(o?._id || ""));
     if (hit) return formatOrderLine(`#${hit.pos}/${ORDER_BOOK_DEPTH}`, o);
-    const label = !book || !book.available || depth < ORDER_BOOK_DEPTH ? '#?' : '#>100';
+    const label =
+      !book || !book.available || depth < ORDER_BOOK_DEPTH ? "#?" : "#>100";
     return formatOrderLine(label, o);
   });
 }
 
-function buildOwnerOrderField(group: OwnerOrderGroup, book: BookRanks | undefined): string {
+function buildOwnerOrderField(
+  group: OwnerOrderGroup,
+  book: BookRanks | undefined,
+): string {
   const parts: string[] = [];
-  const buys = ownerOrderLines(group.buys, book, 'buy');
-  const sells = ownerOrderLines(group.sells, book, 'sell');
+  const buys = ownerOrderLines(group.buys, book, "buy");
+  const sells = ownerOrderLines(group.sells, book, "sell");
 
   if (buys.length > 0) {
     const extra = buys.length - MAX_ORDER_LINES_PER_SIDE;
     parts.push(
       `**Beli** · ${buys.length} order · ${fmtQtyK(sumOrderQty(group.buys))}\n` +
-        buys.slice(0, MAX_ORDER_LINES_PER_SIDE).join('\n') +
-        (extra > 0 ? `\n_…${extra} bid lagi_` : ''),
+        buys.slice(0, MAX_ORDER_LINES_PER_SIDE).join("\n") +
+        (extra > 0 ? `\n_…${extra} bid lagi_` : ""),
     );
   }
   if (sells.length > 0) {
     const extra = sells.length - MAX_ORDER_LINES_PER_SIDE;
     parts.push(
       `**Jual** · ${sells.length} order · ${fmtQtyK(sumOrderQty(group.sells))}\n` +
-        sells.slice(0, MAX_ORDER_LINES_PER_SIDE).join('\n') +
-        (extra > 0 ? `\n_…${extra} ask lagi_` : ''),
+        sells.slice(0, MAX_ORDER_LINES_PER_SIDE).join("\n") +
+        (extra > 0 ? `\n_…${extra} ask lagi_` : ""),
     );
   }
 
-  return clipField(parts.join('\n\n') || '—');
+  return clipField(parts.join("\n\n") || "—");
 }
 
 async function handleOrder(interaction: any, env: Env): Promise<void> {
@@ -3151,46 +3995,60 @@ async function handleOrder(interaction: any, env: Env): Promise<void> {
   const token = interaction.token;
 
   try {
-    const rawItem = (getOption(interaction, 'item') || '').trim();
-    const rawUser = (getOption(interaction, 'user') || '').trim();
+    const rawItem = (getOption(interaction, "item") || "").trim();
+    const rawUser = (getOption(interaction, "user") || "").trim();
     if (!rawUser) {
-      await editFollowup(appId, token, { content: 'Isi username/ID yang ordermu mau dicari.' });
+      await editFollowup(appId, token, {
+        content: "Isi username/ID yang ordermu mau dicari.",
+      });
       return;
     }
 
-    const q = rawItem.toLowerCase().replace(/\s+/g, '');
+    const q = rawItem.toLowerCase().replace(/\s+/g, "");
     const match = rawItem
       ? ITEM_CHOICES.find(
-          (it) => it.code.toLowerCase() === q || it.name.toLowerCase().replace(/\s+/g, '') === q,
+          (it) =>
+            it.code.toLowerCase() === q ||
+            it.name.toLowerCase().replace(/\s+/g, "") === q,
         )
       : null;
     if (rawItem && !match) {
-      await editFollowup(appId, token, { content: `Item \`${rawItem}\` tidak ada.` });
+      await editFollowup(appId, token, {
+        content: `Item \`${rawItem}\` tidak ada.`,
+      });
       return;
     }
 
     const userId = await resolveUserId(rawUser);
     if (!userId) {
-      await editFollowup(appId, token, { content: `User \`${rawUser}\` tidak ditemukan.` });
+      await editFollowup(appId, token, {
+        content: `User \`${rawUser}\` tidak ditemukan.`,
+      });
       return;
     }
 
-    await editFollowup(appId, token, { content: `⏳ Sabar Ya anak Baik **${rawUser}**sedang disiapkan...` });
+    await editFollowup(appId, token, {
+      content: `⏳ Sabar Ya anak Baik **${rawUser}**sedang disiapkan...`,
+    });
     const [owner, profile] = await Promise.all([
-      callProcedure<any>('tradingOrder.getPublicOrdersByOwner', { userId }),
-      callProcedure<WareraProfile>('user.getUserById', { userId }),
+      callProcedure<any>("tradingOrder.getPublicOrdersByOwner", { userId }),
+      callProcedure<WareraProfile>("user.getUserById", { userId }),
     ]);
     if (!owner) {
-      await editFollowup(appId, token, { content: 'Gagal ambil data order.' });
+      await editFollowup(appId, token, { content: "Gagal ambil data order." });
       return;
     }
 
-    const rawBuys = Array.isArray(owner.buyOrders) ? (owner.buyOrders as MarketOrder[]) : [];
-    const rawSells = Array.isArray(owner.sellOrders) ? (owner.sellOrders as MarketOrder[]) : [];
+    const rawBuys = Array.isArray(owner.buyOrders)
+      ? (owner.buyOrders as MarketOrder[])
+      : [];
+    const rawSells = Array.isArray(owner.sellOrders)
+      ? (owner.sellOrders as MarketOrder[])
+      : [];
 
     const byItem = new Map<string, OwnerOrderGroup>();
-    const addOrder = (o: MarketOrder, side: 'buys' | 'sells') => {
-      const code = String(o?.itemCode || '').trim();
+    const addOrder = (o: MarketOrder, side: "buys" | "sells") => {
+      const code = String(o?.itemCode || "").trim();
       if (!code || (match && code !== match.code)) return;
       let group = byItem.get(code);
       if (!group) {
@@ -3199,8 +4057,8 @@ async function handleOrder(interaction: any, env: Env): Promise<void> {
       }
       group[side].push(o);
     };
-    rawBuys.forEach((o) => addOrder(o, 'buys'));
-    rawSells.forEach((o) => addOrder(o, 'sells'));
+    rawBuys.forEach((o) => addOrder(o, "buys"));
+    rawSells.forEach((o) => addOrder(o, "sells"));
 
     const allItems = [...byItem.entries()]
       .map(([code, group]) => ({
@@ -3223,24 +4081,30 @@ async function handleOrder(interaction: any, env: Env): Promise<void> {
     const totalSells = allItems.reduce((s, it) => s + it.sells.length, 0);
 
     const affiliation: string[] = [];
-    if (profile?.mu) affiliation.push('⚔ MU');
-    if (profile?.party) affiliation.push('🏛 Partai');
-    if (profile?.country) affiliation.push(`🏳 ${profile.country.slice(0, 6)}…`);
+    if (profile?.mu) affiliation.push("⚔ MU");
+    if (profile?.party) affiliation.push("🏛 Partai");
+    if (profile?.country)
+      affiliation.push(`🏳 ${profile.country.slice(0, 6)}…`);
 
-    const fields: { name: string; value: string; inline: boolean }[] = items.map((it) => ({
-      name: `${itemName(it.code)} · ${it.code}`,
-      value: buildOwnerOrderField(it, books.get(it.code)),
-      inline: false,
-    }));
+    const fields: { name: string; value: string; inline: boolean }[] =
+      items.map((it) => ({
+        name: `${itemName(it.code)} · ${it.code}`,
+        value: buildOwnerOrderField(it, books.get(it.code)),
+        inline: false,
+      }));
     if (hiddenItems > 0) {
       fields.push({
-        name: 'Lainnya',
+        name: "Lainnya",
         value: `_${hiddenItems} item tidak ditampilkan (maks ${MAX_ORDER_ITEMS})._`,
         inline: false,
       });
     }
     if (affiliation.length > 0) {
-      fields.push({ name: 'Afiliasi', value: affiliation.join(' · '), inline: false });
+      fields.push({
+        name: "Afiliasi",
+        value: affiliation.join(" · "),
+        inline: false,
+      });
     }
 
     const oneBook = match ? books.get(match.code) : undefined;
@@ -3250,13 +4114,13 @@ async function handleOrder(interaction: any, env: Env): Promise<void> {
 
     const embed = {
       color: 0x38bdf8,
-      title: `${match ? `${match.name} · ` : ''}Order ${profile?.username || rawUser}`,
-      url: `${COMPANION_BASE}/bursa/item${match ? `/${match.code}` : ''}`,
+      title: `${match ? `${match.name} · ` : ""}Order ${profile?.username || rawUser}`,
+      url: `${COMPANION_BASE}/bursa/item${match ? `/${match.code}` : ""}`,
       description:
         totalBuys + totalSells === 0
           ? match
             ? `Tidak ada order ${match.name}.`
-            : 'Tidak ada order terbuka.'
+            : "Tidak ada order terbuka."
           : `${totalBuys + totalSells} order aktif · ${totalBuys} bid / ${totalSells} ask · ${allItems.length} item`,
       fields,
       footer: { text: footer },
@@ -3268,28 +4132,50 @@ async function handleOrder(interaction: any, env: Env): Promise<void> {
         return {
           code: it.code,
           name: itemName(it.code),
-          buys: ownerOrderLines(it.buys, book, 'buy'),
-          sells: ownerOrderLines(it.sells, book, 'sell'),
+          buys: ownerOrderLines(it.buys, book, "buy"),
+          sells: ownerOrderLines(it.sells, book, "sell"),
           buyCount: it.buys.length,
           sellCount: it.sells.length,
         };
       });
-      const bytes = await renderOrderCard({
-        username: String(profile?.username || rawUser),
-        subtitle: match ? `${match.code} · ${match.name} · ${totalBuys + totalSells} order aktif` : `${allItems.length} item · ${totalBuys} bid / ${totalSells} ask`,
-        totalBuys,
-        totalSells,
-        itemCount: allItems.length,
-        items: orderItems,
-      }, COMPANION_BASE);
-      await attachCard(appId, token, { content: '', embeds: [{ color: embed.color, title: embed.title, url: embed.url, footer: embed.footer }] }, bytes);
+      const bytes = await renderOrderCard(
+        {
+          username: String(profile?.username || rawUser),
+          subtitle: match
+            ? `${match.code} · ${match.name} · ${totalBuys + totalSells} order aktif`
+            : `${allItems.length} item · ${totalBuys} bid / ${totalSells} ask`,
+          totalBuys,
+          totalSells,
+          itemCount: allItems.length,
+          items: orderItems,
+        },
+        COMPANION_BASE,
+      );
+      await attachCard(
+        appId,
+        token,
+        {
+          content: "",
+          embeds: [
+            {
+              color: embed.color,
+              title: embed.title,
+              url: embed.url,
+              footer: embed.footer,
+            },
+          ],
+        },
+        bytes,
+      );
     } catch (cardErr) {
-      console.log(`[DISCORD] order card error: ${(cardErr as any)?.message || cardErr}`);
-      await editFollowup(appId, token, { content: '', embeds: [embed] });
+      console.log(
+        `[DISCORD] order card error: ${(cardErr as any)?.message || cardErr}`,
+      );
+      await editFollowup(appId, token, { content: "", embeds: [embed] });
     }
   } catch (e: any) {
     console.log(`[DISCORD] handleOrder error: ${e?.message || e}`);
-    await editFollowup(appId, token, { content: 'Gagal ambil data order.' });
+    await editFollowup(appId, token, { content: "Gagal ambil data order." });
   }
 }
 
@@ -3298,9 +4184,12 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
   const token = interaction.token;
 
   try {
-    const raw = getOption(interaction, 'username') ?? getOption(interaction, 'user');
+    const raw =
+      getOption(interaction, "username") ?? getOption(interaction, "user");
     if (!raw || !raw.trim()) {
-      await editFollowup(appId, token, { content: 'Isi username, ID, atau link WarEra.' });
+      await editFollowup(appId, token, {
+        content: "Isi username, ID, atau link WarEra.",
+      });
       return;
     }
 
@@ -3312,26 +4201,46 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik **${raw.trim()}**sedang disiapkan...` });
+    await editFollowup(appId, token, {
+      content: `⏳ Sabar Ya Anak Baik **${raw.trim()}**sedang disiapkan...`,
+    });
 
-    const profile = await callProcedure<WareraProfile>('user.getUserById', { userId });
+    const profile = await callProcedure<WareraProfile>("user.getUserById", {
+      userId,
+    });
     if (!profile || !profile._id) {
-      await editFollowup(appId, token, { content: 'Profil tidak ditemukan.' });
+      await editFollowup(appId, token, { content: "Profil tidak ditemukan." });
       return;
     }
 
     const [country, mu, party, damageToday] = await Promise.all([
-      profile.country ? callProcedure<CountryInfo>('country.getCountryById', { countryId: profile.country }) : Promise.resolve(null),
-      profile.mu ? callProcedure<MuInfo>('mu.getById', { muId: profile.mu }) : Promise.resolve(null),
-      profile.party ? callProcedure<PartyInfo>('party.getById', { partyId: profile.party }) : Promise.resolve(null),
+      profile.country
+        ? callProcedure<CountryInfo>("country.getCountryById", {
+            countryId: profile.country,
+          })
+        : Promise.resolve(null),
+      profile.mu
+        ? callProcedure<MuInfo>("mu.getById", { muId: profile.mu })
+        : Promise.resolve(null),
+      profile.party
+        ? callProcedure<PartyInfo>("party.getById", { partyId: profile.party })
+        : Promise.resolve(null),
       fetchDamageToday(profile._id),
     ]);
 
     // Delta pakai angka "hidup": stats.damagesCount & stats.wealth.total.
     // Ranking tetap dipakai untuk posisi global (update-nya harian).
     const current = {
-      damages: Number(profile.stats?.damagesCount ?? profile.rankings?.userDamages?.value ?? 0),
-      wealth: Number(profile.stats?.wealth?.total ?? profile.rankings?.userWealth?.value ?? 0),
+      damages: Number(
+        profile.stats?.damagesCount ??
+          profile.rankings?.userDamages?.value ??
+          0,
+      ),
+      wealth: Number(
+        profile.stats?.wealth?.total ??
+          profile.rankings?.userWealth?.value ??
+          0,
+      ),
       weeklyDamages: Number(profile.rankings?.weeklyUserDamages?.value ?? 0),
       rankDamages: Number(profile.rankings?.userDamages?.rank ?? 0),
       rankWealth: Number(profile.rankings?.userWealth?.rank ?? 0),
@@ -3344,11 +4253,16 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
     await upsertToday(env, profile._id, today, current);
 
     const rankInfo = getMilitaryRankByLevel(Number(profile.militaryRank) || 0);
-    const [rankDamageTrend, rankWealthTrend, rankWeeklyTrend] = await Promise.all([
-      rankTrend(profile._id, 'userDamages', Number(current.rankDamages) || 0),
-      rankTrend(profile._id, 'userWealth', Number(current.rankWealth) || 0),
-      rankTrend(profile._id, 'weeklyUserDamages', Number(current.rankWeeklyDamages) || 0),
-    ]);
+    const [rankDamageTrend, rankWealthTrend, rankWeeklyTrend] =
+      await Promise.all([
+        rankTrend(profile._id, "userDamages", Number(current.rankDamages) || 0),
+        rankTrend(profile._id, "userWealth", Number(current.rankWealth) || 0),
+        rankTrend(
+          profile._id,
+          "weeklyUserDamages",
+          Number(current.rankWeeklyDamages) || 0,
+        ),
+      ]);
     const rankArrows = {
       damages: rankDamageTrend,
       wealth: rankWealthTrend,
@@ -3383,26 +4297,44 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
           title: fullEmbed.title,
           url: fullEmbed.url,
           footer: fullEmbed.footer,
-          image: { url: 'attachment://profile-card.png' },
+          image: { url: "attachment://profile-card.png" },
         };
-        await editFollowupWithAttachment(appId, token, { content: '', embeds: [minimalEmbed] }, result.bytes);
+        await editFollowupWithAttachment(
+          appId,
+          token,
+          { content: "", embeds: [minimalEmbed] },
+          result.bytes,
+        );
       } else {
-        console.log(`[DISCORD] card skip: ${result.error || 'gambar kosong'}`);
-        await editFollowup(appId, token, { content: '', embeds: [fullEmbed] });
+        console.log(`[DISCORD] card skip: ${result.error || "gambar kosong"}`);
+        await editFollowup(appId, token, { content: "", embeds: [fullEmbed] });
       }
     } catch (cardErr) {
       console.log(`[DISCORD] background card gen error: ${cardErr}`);
-      await editFollowup(appId, token, { content: '', embeds: [fullEmbed] });
+      await editFollowup(appId, token, { content: "", embeds: [fullEmbed] });
     }
   } catch (e: any) {
     console.log(`[DISCORD] handleProfil error: ${e?.message || e}`);
-    await editFollowup(appId, token, { content: 'Gagal ambil data profil.' });
+    await editFollowup(appId, token, { content: "Gagal ambil data profil." });
   }
 }
 
 // ─── Search pembelian 30 hari ────────────────────────────────────────────────
 
-const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const MONTH_SHORT = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "Mei",
+  "Jun",
+  "Jul",
+  "Agu",
+  "Sep",
+  "Okt",
+  "Nov",
+  "Des",
+];
 const MAX_SEARCH_TARGETS = 5;
 const MAX_SEARCH_ROWS = 5;
 
@@ -3423,12 +4355,19 @@ function groupPurchasesByPrice(txs: Purchase[]): PurchasePriceGroup[] {
     const qty = Number(tx.quantity) || 0;
     const money = Number(tx.money) || 0;
     const unitPrice = Number(tx.unitPrice) || (qty > 0 ? money / qty : 0);
-    const key = Number.isFinite(unitPrice) ? fmtPriceUnit(unitPrice) : '0.000';
+    const key = Number.isFinite(unitPrice) ? fmtPriceUnit(unitPrice) : "0.000";
     const at = Number(tx.at) || 0;
 
     let group = groups.get(key);
     if (!group) {
-      group = { price: Number(key), qty: 0, money: 0, firstAt: at, lastAt: at, count: 0 };
+      group = {
+        price: Number(key),
+        qty: 0,
+        money: 0,
+        firstAt: at,
+        lastAt: at,
+        count: 0,
+      };
       groups.set(key, group);
     }
     group.qty += qty;
@@ -3438,43 +4377,66 @@ function groupPurchasesByPrice(txs: Purchase[]): PurchasePriceGroup[] {
     if (at > group.lastAt) group.lastAt = at;
   }
 
-  return [...groups.values()].sort((a, b) => b.lastAt - a.lastAt || b.price - a.price);
+  return [...groups.values()].sort(
+    (a, b) => b.lastAt - a.lastAt || b.price - a.price,
+  );
 }
 
 function normalizeSearchText(value: string): string {
-  return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return String(value || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
 }
 
 function resolveItemCode(raw: string): string | null {
   const needle = normalizeSearchText(raw);
   if (!needle) return null;
   const exact = ITEM_CHOICES.find(
-    (it) => normalizeSearchText(it.code) === needle || normalizeSearchText(it.name) === needle,
+    (it) =>
+      normalizeSearchText(it.code) === needle ||
+      normalizeSearchText(it.name) === needle,
   );
   if (exact) return exact.code;
   // "case" → "case1": ambil kandidat pertama sesuai urutan ITEM_CHOICES.
   const prefix = ITEM_CHOICES.find(
-    (it) => normalizeSearchText(it.code).startsWith(needle) || normalizeSearchText(it.name).startsWith(needle),
+    (it) =>
+      normalizeSearchText(it.code).startsWith(needle) ||
+      normalizeSearchText(it.name).startsWith(needle),
   );
   return prefix?.code ?? null;
 }
 
-type SearchTargetType = 'user' | 'mu' | 'country' | 'party';
+type SearchTargetType = "user" | "mu" | "country" | "party";
 
-function parseSearchQuery(raw: string): { name: string; itemCode: string; itemLabel: string; targetType: SearchTargetType } | null {
+function parseSearchQuery(
+  raw: string,
+): {
+  name: string;
+  itemCode: string;
+  itemLabel: string;
+  targetType: SearchTargetType;
+} | null {
   const parts = raw.trim().split(/\s+/).filter(Boolean);
   if (parts.length < 2) return null;
   // Coba suffix terpanjang dulu supaya "cooked fish" tidak kebaca "fish".
   for (let take = Math.min(2, parts.length - 1); take >= 1; take--) {
-    const itemRaw = parts.slice(parts.length - take).join(' ');
+    const itemRaw = parts.slice(parts.length - take).join(" ");
     const itemCode = resolveItemCode(itemRaw);
     if (!itemCode) continue;
-    let name = parts.slice(0, parts.length - take).join(' ').trim();
-    let targetType: SearchTargetType = 'user';
+    let name = parts
+      .slice(0, parts.length - take)
+      .join(" ")
+      .trim();
+    let targetType: SearchTargetType = "user";
     const m = name.match(/^(mu|country|negara|party|partai)\s*:\s*(.+)$/i);
     if (m) {
       const prefix = m[1].toLowerCase();
-      targetType = prefix === 'mu' ? 'mu' : prefix === 'country' || prefix === 'negara' ? 'country' : 'party';
+      targetType =
+        prefix === "mu"
+          ? "mu"
+          : prefix === "country" || prefix === "negara"
+            ? "country"
+            : "party";
       name = m[2].trim();
     }
     if (!name) return null;
@@ -3488,47 +4450,73 @@ function parseSearchQuery(raw: string): { name: string; itemCode: string; itemLa
   return null;
 }
 
-async function resolveSearchTargets(rawName: string, targetType: SearchTargetType = 'user'): Promise<PurchaseSearchTarget[]> {
+async function resolveSearchTargets(
+  rawName: string,
+  targetType: SearchTargetType = "user",
+): Promise<PurchaseSearchTarget[]> {
   const name = rawName.trim();
   const isId = /^[a-f0-9]{24}$/i.test(name);
   const needle = normalizeSearchText(name);
 
-  const wantUser = targetType === 'user';
-  const wantMu = targetType === 'mu';
-  const wantCountry = targetType === 'country';
-  const wantParty = targetType === 'party';
+  const wantUser = targetType === "user";
+  const wantMu = targetType === "mu";
+  const wantCountry = targetType === "country";
+  const wantParty = targetType === "party";
 
   const [search, countries] = await Promise.all([
     wantUser || wantMu
-      ? callProcedure<{ userIds?: string[]; muIds?: string[] }>('search.searchAnything', {
-          searchText: name,
-        }).catch(() => null)
+      ? callProcedure<{ userIds?: string[]; muIds?: string[] }>(
+          "search.searchAnything",
+          {
+            searchText: name,
+          },
+        ).catch(() => null)
       : Promise.resolve(null),
     wantCountry
-      ? callProcedure<CountryInfo[]>('country.getAllCountries', {}).catch(() => null)
+      ? callProcedure<CountryInfo[]>("country.getAllCountries", {}).catch(
+          () => null,
+        )
       : Promise.resolve(null),
   ]);
 
-  const userIds = wantUser ? (isId ? [name] : (search?.userIds ?? []).map(String)) : [];
-  const muIds = wantMu ? (isId ? [name] : (search?.muIds ?? []).map(String)) : [];
+  const userIds = wantUser
+    ? isId
+      ? [name]
+      : (search?.userIds ?? []).map(String)
+    : [];
+  const muIds = wantMu
+    ? isId
+      ? [name]
+      : (search?.muIds ?? []).map(String)
+    : [];
 
   const [userInfos, muInfos, partyInfo] = await Promise.all([
     wantUser
       ? Promise.all(
-          userIds.slice(0, 5).map((id) =>
-            callProcedure<WareraProfile>('user.getUserLite', { userId: id }).catch(() => null),
-          ),
+          userIds
+            .slice(0, 5)
+            .map((id) =>
+              callProcedure<WareraProfile>("user.getUserLite", {
+                userId: id,
+              }).catch(() => null),
+            ),
         )
       : Promise.resolve([]),
     wantMu
       ? Promise.all(
-          muIds.slice(0, 3).map((id) =>
-            callProcedure<MuInfo>('mu.getById', { muId: id }).catch(() => null),
-          ),
+          muIds
+            .slice(0, 3)
+            .map((id) =>
+              callProcedure<MuInfo>("mu.getById", { muId: id }).catch(
+                () => null,
+              ),
+            ),
         )
       : Promise.resolve([]),
     wantParty && isId
-      ? callProcedure<PartyInfo>('party.getById', { partyId: name }).catch(() => null)
+      ? callProcedure<PartyInfo>("party.getById", { partyId: name }).catch(
+          () => null,
+        )
       : Promise.resolve(null),
   ]);
 
@@ -3539,7 +4527,7 @@ async function resolveSearchTargets(rawName: string, targetType: SearchTargetTyp
     const info = userInfos[i];
     if (!id || !info?._id) continue;
     targets.push({
-      type: 'user',
+      type: "user",
       id,
       label: info.username ? info.username : `\`${id.slice(0, 8)}…\``,
     });
@@ -3549,29 +4537,37 @@ async function resolveSearchTargets(rawName: string, targetType: SearchTargetTyp
     const id = muIds[i].toLowerCase();
     const info = muInfos[i];
     if (!id || !info?._id) continue;
-    if (!isId && !normalizeSearchText(info.name || '').includes(needle)) continue;
-    targets.push({ type: 'mu', id, label: info.name || `\`${id.slice(0, 8)}…\`` });
+    if (!isId && !normalizeSearchText(info.name || "").includes(needle))
+      continue;
+    targets.push({
+      type: "mu",
+      id,
+      label: info.name || `\`${id.slice(0, 8)}…\``,
+    });
   }
 
   for (const c of Array.isArray(countries) ? countries : []) {
-    const id = String(c?._id || '').toLowerCase();
+    const id = String(c?._id || "").toLowerCase();
     if (!id) continue;
-    const code = String(c?.code || '');
-    const countryName = String(c?.name || '');
+    const code = String(c?.code || "");
+    const countryName = String(c?.name || "");
     const hit = isId
       ? id === name.toLowerCase()
-      : normalizeSearchText(countryName).includes(needle) || normalizeSearchText(code).includes(needle);
+      : normalizeSearchText(countryName).includes(needle) ||
+        normalizeSearchText(code).includes(needle);
     if (!hit) continue;
     targets.push({
-      type: 'country',
+      type: "country",
       id,
-      label: code ? `${flagEmoji(code)} ${countryName || code}`.trim() : countryName || `\`${id.slice(0, 8)}…\``,
+      label: code
+        ? `${flagEmoji(code)} ${countryName || code}`.trim()
+        : countryName || `\`${id.slice(0, 8)}…\``,
     });
   }
 
   if (partyInfo?._id) {
     targets.push({
-      type: 'party',
+      type: "party",
       id: String(partyInfo._id).toLowerCase(),
       label: partyInfo.name || `\`${String(partyInfo._id).slice(0, 8)}…\``,
     });
@@ -3582,9 +4578,9 @@ async function resolveSearchTargets(rawName: string, targetType: SearchTargetTyp
 
 function fmtShortWIB(ms: number): string {
   const d = new Date(ms + 7 * 3600000);
-  const hh = String(d.getUTCHours()).padStart(2, '0');
-  const mm = String(d.getUTCMinutes()).padStart(2, '0');
-  return `${String(d.getUTCDate()).padStart(2, '0')} ${MONTH_SHORT[d.getUTCMonth()]} ${hh}:${mm}`;
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${String(d.getUTCDate()).padStart(2, "0")} ${MONTH_SHORT[d.getUTCMonth()]} ${hh}:${mm}`;
 }
 
 function buildPurchaseEmbed(
@@ -3603,13 +4599,14 @@ function buildPurchaseEmbed(
     return !min || group.firstAt < min ? group.firstAt : min;
   }, 0);
   const maxAt = groups.reduce((max, group) => Math.max(max, group.lastAt), 0);
-  const range = groups.length > 0 && minAt > 0
-    ? `${fmtShortWIB(minAt)} → ${fmtShortWIB(maxAt)} WIB`
-    : '30 hari terakhir';
+  const range =
+    groups.length > 0 && minAt > 0
+      ? `${fmtShortWIB(minAt)} → ${fmtShortWIB(maxAt)} WIB`
+      : "30 hari terakhir";
 
   const rows = groups.slice(offset, offset + MAX_SEARCH_ROWS);
   const lines = rows.flatMap((group) => {
-    const count = group.count > 1 ? ` · ${group.count}x` : '';
+    const count = group.count > 1 ? ` · ${group.count}x` : "";
     return [
       `• ${fmtPriceUnit(group.price)} G · ${fmtShortWIB(group.lastAt)}${count}`,
       `  ↳ ${nl(group.qty)} qty · ${money(group.money)}`,
@@ -3618,41 +4615,49 @@ function buildPurchaseEmbed(
   const remaining = groups.length - offset - rows.length;
   if (remaining > 0) lines.push(`_…${remaining} grup harga lain_`);
 
-  const color = target.type === 'user'
-    ? 0x22c55e
-    : target.type === 'mu'
-      ? 0xa78bfa
-      : target.type === 'country'
-        ? 0x38bdf8
-        : 0xf59e0b;
+  const color =
+    target.type === "user"
+      ? 0x22c55e
+      : target.type === "mu"
+        ? 0xa78bfa
+        : target.type === "country"
+          ? 0x38bdf8
+          : 0xf59e0b;
 
   return {
     color,
-    title: `Pembelian ${itemLabel.replace(/\s*\([^)]*\)$/, '')} · 30 hari`,
+    title: `Pembelian ${itemLabel.replace(/\s*\([^)]*\)$/, "")} · 30 hari`,
     description: [
       `Target: **${target.label}**`,
       `Periode: ${range}`,
-      truncated ? '_Hasil mungkin terpotong (batas halaman)._ ' : '',
-    ].filter(Boolean).join('\n'),
+      truncated ? "_Hasil mungkin terpotong (batas halaman)._ " : "",
+    ]
+      .filter(Boolean)
+      .join("\n"),
     fields: [
       {
-        name: 'Ringkasan',
+        name: "Ringkasan",
         value: [
           `Transaksi: ${txCount}`,
           `Grup harga: ${groups.length}`,
           `Total qty: ${nl(totalQty)}`,
           `Total beli: ${money(totalMoney)}`,
           `Harga rata-rata: ${money(avgPrice)}/qty`,
-        ].join('\n'),
+        ].join("\n"),
         inline: false,
       },
       {
-        name: offset > 0 ? `Harga (${offset + 1}–${offset + rows.length})` : 'Harga terakhir',
-        value: lines.length ? lines.join('\n') : '_Tidak ada transaksi pembelian dalam 30 hari._',
+        name:
+          offset > 0
+            ? `Harga (${offset + 1}–${offset + rows.length})`
+            : "Harga terakhir",
+        value: lines.length
+          ? lines.join("\n")
+          : "_Tidak ada transaksi pembelian dalam 30 hari._",
         inline: false,
       },
     ],
-    footer: { text: 'sumber : trustme bro :)' },
+    footer: { text: "sumber : trustme bro :)" },
   };
 }
 
@@ -3668,7 +4673,7 @@ function searchComponents(
         {
           type: 2,
           style: 2,
-          label: 'Next',
+          label: "Next",
           custom_id: `search_${target.type}_${target.id}_${itemCode}_${nextOffset}`,
         },
       ],
@@ -3686,12 +4691,14 @@ async function sendSearchResult(
   withButton: boolean,
   prefetched?: PurchaseSearchResult,
 ): Promise<void> {
-  const purchases = prefetched ?? await fetchPurchases({
-    target,
-    itemCode,
-    days: 30,
-    ownerToken: getOwnerToken(env),
-  });
+  const purchases =
+    prefetched ??
+    (await fetchPurchases({
+      target,
+      itemCode,
+      days: 30,
+      ownerToken: getOwnerToken(env),
+    }));
   const { txs, truncated } = purchases;
   const groups = groupPurchasesByPrice(txs);
   const hasMore = offset + MAX_SEARCH_ROWS < groups.length;
@@ -3703,36 +4710,62 @@ async function sendSearchResult(
     offset,
   );
 
-  const components = withButton && hasMore
-    ? searchComponents(target, itemCode, offset + MAX_SEARCH_ROWS)
-    : [];
+  const components =
+    withButton && hasMore
+      ? searchComponents(target, itemCode, offset + MAX_SEARCH_ROWS)
+      : [];
   const totalQty = groups.reduce((sum, group) => sum + group.qty, 0);
   const totalMoney = groups.reduce((sum, group) => sum + group.money, 0);
   const avgPrice = totalQty > 0 ? totalMoney / totalQty : 0;
   const pageRows = groups.slice(offset, offset + MAX_SEARCH_ROWS);
   try {
-    const bytes = await renderSearchCard({
-      targetLabel: target.label,
-      targetType: target.type,
-      itemLabel: itemName(itemCode),
-      totalQty,
-      totalMoney,
-      avgPrice,
-      txCount: txs.length,
-      offset,
-      hasMore,
-      rows: pageRows.map((group) => ({
-        when: fmtShortWIB(group.lastAt),
-        qty: group.qty,
-        price: group.price,
-        total: group.money,
-        count: group.count,
-      })),
-    }, COMPANION_BASE);
-    await attachCard(appId, token, { content: '', embeds: [{ color: 0x38bdf8, title: (embed as any).title, url: (embed as any).url, footer: (embed as any).footer }], components }, bytes);
+    const bytes = await renderSearchCard(
+      {
+        targetLabel: target.label,
+        targetType: target.type,
+        itemLabel: itemName(itemCode),
+        totalQty,
+        totalMoney,
+        avgPrice,
+        txCount: txs.length,
+        offset,
+        hasMore,
+        rows: pageRows.map((group) => ({
+          when: fmtShortWIB(group.lastAt),
+          qty: group.qty,
+          price: group.price,
+          total: group.money,
+          count: group.count,
+        })),
+      },
+      COMPANION_BASE,
+    );
+    await attachCard(
+      appId,
+      token,
+      {
+        content: "",
+        embeds: [
+          {
+            color: 0x38bdf8,
+            title: (embed as any).title,
+            url: (embed as any).url,
+            footer: (embed as any).footer,
+          },
+        ],
+        components,
+      },
+      bytes,
+    );
   } catch (cardErr) {
-    console.log(`[DISCORD] search card error: ${(cardErr as any)?.message || cardErr}`);
-    await editFollowup(appId, token, { content: '', embeds: [embed], components });
+    console.log(
+      `[DISCORD] search card error: ${(cardErr as any)?.message || cardErr}`,
+    );
+    await editFollowup(appId, token, {
+      content: "",
+      embeds: [embed],
+      components,
+    });
   }
 }
 
@@ -3741,28 +4774,49 @@ async function handleSearch(interaction: any, env: Env): Promise<void> {
   const token = interaction.token;
 
   try {
-    const raw = (getOption(interaction, 'query') || '').trim();
+    const raw = (getOption(interaction, "query") || "").trim();
     const parsed = raw ? parseSearchQuery(raw) : null;
     if (!parsed) {
       await editFollowup(appId, token, {
-        content: 'Format: `/search <nama> <item>`. Contoh: `/search zxz steel`, `/search country:Indonesia steel`.',
+        content:
+          "Format: `/search <nama> <item>`. Contoh: `/search zxz steel`, `/search country:Indonesia steel`.",
       });
       return;
     }
 
-    await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik **${parsed.name}** · ${parsed.itemLabel}...` });
+    await editFollowup(appId, token, {
+      content: `⏳ Sabar Ya Anak Baik **${parsed.name}** · ${parsed.itemLabel}...`,
+    });
     const targets = await resolveSearchTargets(parsed.name, parsed.targetType);
     if (targets.length === 0) {
-      const typeLabel = parsed.targetType === 'mu' ? 'MU' : parsed.targetType === 'country' ? 'country' : parsed.targetType === 'party' ? 'party' : 'user';
-      await editFollowup(appId, token, { content: `${typeLabel} \`${parsed.name}\` tidak ditemukan.` });
+      const typeLabel =
+        parsed.targetType === "mu"
+          ? "MU"
+          : parsed.targetType === "country"
+            ? "country"
+            : parsed.targetType === "party"
+              ? "party"
+              : "user";
+      await editFollowup(appId, token, {
+        content: `${typeLabel} \`${parsed.name}\` tidak ditemukan.`,
+      });
       return;
     }
 
     const ownerToken = getOwnerToken(env);
     const results = await Promise.all(
       targets.map(async (target) => {
-        const purchases = await fetchPurchases({ target, itemCode: parsed.itemCode, days: 30, ownerToken });
-        return { target, ...purchases, groups: groupPurchasesByPrice(purchases.txs) };
+        const purchases = await fetchPurchases({
+          target,
+          itemCode: parsed.itemCode,
+          days: 30,
+          ownerToken,
+        });
+        return {
+          target,
+          ...purchases,
+          groups: groupPurchasesByPrice(purchases.txs),
+        };
       }),
     );
     const withTx = results.filter((r) => r.groups.length > 0);
@@ -3792,49 +4846,82 @@ async function handleSearch(interaction: any, env: Env): Promise<void> {
     const firstQty = firstGroups.reduce((sum, group) => sum + group.qty, 0);
     const firstMoney = firstGroups.reduce((sum, group) => sum + group.money, 0);
     try {
-      const bytes = await renderSearchCard({
-        targetLabel: first.target.label,
-        targetType: `${first.target.type} · +${Math.max(0, shown.length - 1)} target`,
-        itemLabel: itemName(parsed.itemCode),
-        totalQty: firstQty,
-        totalMoney: firstMoney,
-        avgPrice: firstQty > 0 ? firstMoney / firstQty : 0,
-        txCount: first.txs.length,
-        offset: 0,
-        hasMore: false,
-        rows: firstGroups.slice(0, MAX_SEARCH_ROWS).map((group) => ({
-          when: fmtShortWIB(group.lastAt),
-          qty: group.qty,
-          price: group.price,
-          total: group.money,
-          count: group.count,
-        })),
-      }, COMPANION_BASE);
-      await attachCard(appId, token, { content: '', embeds: [{ color: 0x38bdf8, title: (embeds[0] as any)?.title || 'Search', url: (embeds[0] as any)?.url, footer: { text: 'sumber : trustme bro :)' } }] }, bytes);
+      const bytes = await renderSearchCard(
+        {
+          targetLabel: first.target.label,
+          targetType: `${first.target.type} · +${Math.max(0, shown.length - 1)} target`,
+          itemLabel: itemName(parsed.itemCode),
+          totalQty: firstQty,
+          totalMoney: firstMoney,
+          avgPrice: firstQty > 0 ? firstMoney / firstQty : 0,
+          txCount: first.txs.length,
+          offset: 0,
+          hasMore: false,
+          rows: firstGroups.slice(0, MAX_SEARCH_ROWS).map((group) => ({
+            when: fmtShortWIB(group.lastAt),
+            qty: group.qty,
+            price: group.price,
+            total: group.money,
+            count: group.count,
+          })),
+        },
+        COMPANION_BASE,
+      );
+      await attachCard(
+        appId,
+        token,
+        {
+          content: "",
+          embeds: [
+            {
+              color: 0x38bdf8,
+              title: (embeds[0] as any)?.title || "Search",
+              url: (embeds[0] as any)?.url,
+              footer: { text: "sumber : trustme bro :)" },
+            },
+          ],
+        },
+        bytes,
+      );
     } catch (cardErr) {
-      console.log(`[DISCORD] search multi card error: ${(cardErr as any)?.message || cardErr}`);
-      await editFollowup(appId, token, { content: '', embeds });
+      console.log(
+        `[DISCORD] search multi card error: ${(cardErr as any)?.message || cardErr}`,
+      );
+      await editFollowup(appId, token, { content: "", embeds });
     }
   } catch (e: any) {
     console.log(`[DISCORD] handleSearch error: ${e?.message || e}`);
-    await editFollowup(appId, token, { content: 'Gagal cari transaksi pembelian.' });
+    await editFollowup(appId, token, {
+      content: "Gagal cari transaksi pembelian.",
+    });
   }
 }
 
 export const onRequest: PagesFunction<Env> = async (context) => {
   const { request, env } = context;
-  if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });
+  if (request.method !== "POST")
+    return new Response("Method Not Allowed", { status: 405 });
 
-  COMPANION_BASE = (env.COMPANION_BASE || DEFAULT_COMPANION_BASE).replace(/\/$/, '');
+  COMPANION_BASE = (env.COMPANION_BASE || DEFAULT_COMPANION_BASE).replace(
+    /\/$/,
+    "",
+  );
 
-  const signature = request.headers.get('x-signature-ed25519') || '';
-  const timestamp = request.headers.get('x-signature-timestamp') || '';
+  const signature = request.headers.get("x-signature-ed25519") || "";
+  const timestamp = request.headers.get("x-signature-timestamp") || "";
   const rawBody = await request.text();
 
-  if (!env.DISCORD_PUBLIC_KEY) return new Response('Server Config Error', { status: 500 });
+  if (!env.DISCORD_PUBLIC_KEY)
+    return new Response("Server Config Error", { status: 500 });
 
-  const isValid = await verifyKey(rawBody, signature, timestamp, env.DISCORD_PUBLIC_KEY);
-  if (!isValid) return new Response('Invalid request signature', { status: 401 });
+  const isValid = await verifyKey(
+    rawBody,
+    signature,
+    timestamp,
+    env.DISCORD_PUBLIC_KEY,
+  );
+  if (!isValid)
+    return new Response("Invalid request signature", { status: 401 });
 
   const interaction = JSON.parse(rawBody);
 
@@ -3843,20 +4930,24 @@ export const onRequest: PagesFunction<Env> = async (context) => {
   }
 
   if (interaction.type === InteractionType.APPLICATION_COMMAND_AUTOCOMPLETE) {
-    const focused = (interaction.data?.options ?? []).find((o: any) => o.focused);
-    if (focused?.name && focused.name !== 'item') {
+    const focused = (interaction.data?.options ?? []).find(
+      (o: any) => o.focused,
+    );
+    if (focused?.name && focused.name !== "item") {
       return Response.json({
         type: InteractionResponseType.APPLICATION_COMMAND_AUTOCOMPLETE_RESULT,
         data: { choices: [] },
       });
     }
-    const text = String(focused?.value ?? '').toLowerCase().replace(/\s+/g, '');
-    const choices = ITEM_CHOICES
-      .filter((it) =>
+    const text = String(focused?.value ?? "")
+      .toLowerCase()
+      .replace(/\s+/g, "");
+    const choices = ITEM_CHOICES.filter(
+      (it) =>
         !text ||
         it.code.toLowerCase().includes(text) ||
-        it.name.toLowerCase().replace(/\s+/g, '').includes(text),
-      )
+        it.name.toLowerCase().replace(/\s+/g, "").includes(text),
+    )
       .slice(0, 25)
       .map((it) => ({ name: `${it.name} (${it.code})`, value: it.code }));
 
@@ -3868,103 +4959,143 @@ export const onRequest: PagesFunction<Env> = async (context) => {
 
   if (interaction.type === InteractionType.MESSAGE_COMPONENT) {
     context.waitUntil(handleComponent(interaction, env));
-    return Response.json({ type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE });
+    return Response.json({
+      type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE,
+    });
   }
 
   if (interaction.type === InteractionType.APPLICATION_COMMAND) {
-    if (ADMIN_COMMANDS.has(String(interaction.data?.name || ''))) {
+    if (ADMIN_COMMANDS.has(String(interaction.data?.name || ""))) {
       if (!isAdminInteraction(interaction, env)) {
         return Response.json({
           type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
-          data: { content: 'Command ini khusus admin.', flags: 64 },
+          data: { content: "Command ini khusus admin.", flags: 64 },
         });
       }
       context.waitUntil(handleAdminCommand(interaction, env));
-      const isStatus = interaction.data?.name === 'status';
+      const isStatus = interaction.data?.name === "status";
       return Response.json({
         type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
         // /status tampil publik agar member lain bisa lihat; /log & /error tetap ephemeral.
         data: isStatus ? {} : { flags: 64 },
       });
     }
-    if (interaction.data?.name === 'help') {
+    if (interaction.data?.name === "help") {
       context.waitUntil(handleHelp(interaction, env));
-      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+      return Response.json({
+        type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      });
     }
-    if (interaction.data?.name === 'profil') {
+    if (interaction.data?.name === "profil") {
       context.waitUntil(handleProfil(interaction, env));
-      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+      return Response.json({
+        type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      });
     }
-    if (interaction.data?.name === 'tx') {
+    if (interaction.data?.name === "tx") {
       context.waitUntil(handleTx(interaction, env));
-      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+      return Response.json({
+        type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      });
     }
-    if (interaction.data?.name === 'search') {
+    if (interaction.data?.name === "search") {
       context.waitUntil(handleSearch(interaction, env));
-      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+      return Response.json({
+        type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      });
     }
-    if (interaction.data?.name === 'market') {
+    if (interaction.data?.name === "market") {
       context.waitUntil(handleMarket(interaction, env));
-      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+      return Response.json({
+        type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      });
     }
-    if (interaction.data?.name === 'activity') {
+    if (interaction.data?.name === "activity") {
       context.waitUntil(handleActivity(interaction, env));
-      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+      return Response.json({
+        type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      });
     }
-    if (interaction.data?.name === 'top') {
+    if (interaction.data?.name === "top") {
       context.waitUntil(handleTop(interaction, env));
-      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+      return Response.json({
+        type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      });
     }
-    if (interaction.data?.name === 'turnover') {
+    if (interaction.data?.name === "turnover") {
       context.waitUntil(handleTurnover(interaction, env));
-      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+      return Response.json({
+        type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      });
     }
-    if (interaction.data?.name === 'optimize') {
+    if (interaction.data?.name === "optimize") {
       context.waitUntil(handleOptimize(interaction, env));
-      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+      return Response.json({
+        type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      });
     }
-    if (interaction.data?.name === 'profit') {
+    if (interaction.data?.name === "profit") {
       context.waitUntil(handleProfit(interaction, env));
-      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+      return Response.json({
+        type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      });
     }
-    if (interaction.data?.name === 'ae') {
+    if (interaction.data?.name === "ae") {
       context.waitUntil(handleAe(interaction, env));
-      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+      return Response.json({
+        type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      });
     }
-    if (interaction.data?.name === 'combat') {
-      context.waitUntil(handleCombatCommand(interaction, env, 'both'));
-      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+    if (interaction.data?.name === "combat") {
+      context.waitUntil(handleCombatCommand(interaction, env, "both"));
+      return Response.json({
+        type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      });
     }
-    if (interaction.data?.name === 'skills') {
-      context.waitUntil(handleCombatCommand(interaction, env, 'skills'));
-      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+    if (interaction.data?.name === "skills") {
+      context.waitUntil(handleCombatCommand(interaction, env, "skills"));
+      return Response.json({
+        type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      });
     }
-    if (interaction.data?.name === 'gear') {
-      context.waitUntil(handleCombatCommand(interaction, env, 'gear'));
-      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+    if (interaction.data?.name === "gear") {
+      context.waitUntil(handleCombatCommand(interaction, env, "gear"));
+      return Response.json({
+        type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      });
     }
-    if (interaction.data?.name === 'run') {
+    if (interaction.data?.name === "run") {
       context.waitUntil(handleRun(interaction, env));
-      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+      return Response.json({
+        type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      });
     }
-    if (interaction.data?.name === 'item') {
+    if (interaction.data?.name === "item") {
       context.waitUntil(handleItem(interaction, env));
-      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+      return Response.json({
+        type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      });
     }
-    if (interaction.data?.name === 'usage') {
+    if (interaction.data?.name === "usage") {
       context.waitUntil(handleUsage(interaction, env));
-      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+      return Response.json({
+        type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      });
     }
 
-    if (interaction.data?.name === 'signal') {
+    if (interaction.data?.name === "signal") {
       context.waitUntil(handleSignal(interaction, env));
-      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+      return Response.json({
+        type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      });
     }
-    if (interaction.data?.name === 'order') {
+    if (interaction.data?.name === "order") {
       context.waitUntil(handleOrder(interaction, env));
-      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+      return Response.json({
+        type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      });
     }
   }
 
-  return new Response('Not implemented', { status: 501 });
+  return new Response("Not implemented", { status: 501 });
 };
