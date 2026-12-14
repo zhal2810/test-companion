@@ -4229,6 +4229,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
   // 19. Active battles (shared cache untuk Discord /battle)
   app.get('/api/tracker/active-battles', async (req: any, res: any) => {
     const limit = Math.min(Math.max(Number(req.query?.limit) || 10, 1), 20);
+    const offset = Math.max(Number(req.query?.offset) || 0, 0);
     try {
       const sbUrl = DB_CORE_URL;
       const sbKey = DB_CORE_KEY;
@@ -4303,7 +4304,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
         return c?.code || (typeof v === 'object' && v && (v as any)?.code ? String((v as any).code) : '');
       };
 
-      const items = ((Array.isArray(cacheRows) ? cacheRows : []) as any[])
+      const allItems = ((Array.isArray(cacheRows) ? cacheRows : []) as any[])
         .map((r) => {
           const b = (r?.battle_data && typeof r.battle_data === 'object') ? r.battle_data : {};
           const id = String(r?.battle_id || b?._id || b?.id || '').trim();
@@ -4351,12 +4352,18 @@ app.get('/api/tracker/state-costs', async (req, res) => {
           };
         })
         .filter((x): x is NonNullable<typeof x> => !!x && x.isActive)
-        .sort((a, b) => (b.totalDamage - a.totalDamage) || ((new Date(b.updatedAt).getTime() || 0) - (new Date(a.updatedAt).getTime() || 0)))
-        .slice(0, limit);
+        .sort((a, b) => (b.totalDamage - a.totalDamage) || ((new Date(b.updatedAt).getTime() || 0) - (new Date(a.updatedAt).getTime() || 0)));
+
+      const total = allItems.length;
+      const items = allItems.slice(offset, offset + limit);
 
       return res.json({
         success: true,
         count: items.length,
+        total,
+        limit,
+        offset,
+        hasMore: offset + limit < total,
         updatedAt: new Date().toISOString(),
         data: items,
       });

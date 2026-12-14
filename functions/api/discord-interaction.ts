@@ -3352,7 +3352,7 @@ function battleMatchText(aWon: number, dWon: number, need: number, aCode: string
   return `${aCode || "A"} butuh ${aNeed} · ${dCode || "D"} butuh ${dNeed}`;
 }
 
-function formatBattleLine(r: any, index: number): string {
+function formatBattleLine(r: any, index: number, startAt = 0): string {
   const a = r?.attacker || {};
   const d = r?.defender || {};
   const aCode = String(a.code || "").toUpperCase();
@@ -3369,7 +3369,7 @@ function formatBattleLine(r: any, index: number): string {
   const k = (v: unknown) => fmtCompact(Number(v) || 0);
 
   const parts = [
-    `**${index + 1}. ${aName}** vs **${dName}** \`${aWon}-${dWon}\``,
+    `**${startAt + index + 1}. ${aName}** vs **${dName}** \`${aWon}-${dWon}\``,
     [`Ronde ${roundNo}`, battleMatchText(aWon, dWon, need, aCode, dCode), String(r?.region || "").trim().slice(0, 20)]
       .filter(Boolean)
       .join(" · "),
@@ -3381,6 +3381,73 @@ function formatBattleLine(r: any, index: number): string {
   return parts.join("\n");
 }
 
+function battleComponents(offset: number, limit: number, total: number): any[] {
+  const buttons: any[] = [];
+  if (offset > 0) {
+    buttons.push({
+      type: 2,
+      style: 2,
+      label: "◀ Prev",
+      custom_id: `btl_${Math.max(0, offset - limit)}_${limit}`,
+    });
+  }
+  if (offset + limit < total) {
+    buttons.push({
+      type: 2,
+      style: 2,
+      label: "Next ▶",
+      custom_id: `btl_${offset + limit}_${limit}`,
+    });
+  }
+  return buttons.length ? [{ type: 1, components: buttons }] : [];
+}
+
+async function sendBattlePage(
+  appId: string,
+  token: string,
+  limit: number,
+  offset: number,
+): Promise<void> {
+  const qs = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+  }).toString();
+  const res = await fetchWithTimeout(
+    `${COMPANION_BASE}/api/tracker/active-battles?${qs}`,
+    8000,
+  );
+  if (!res.ok) {
+    await editFollowup(appId, token, { content: "Gagal ambil data battle aktif." });
+    return;
+  }
+
+  const json: any = await res.json();
+  const rows: any[] = Array.isArray(json?.data) ? json.data : [];
+  if (rows.length === 0) {
+    await editFollowup(appId, token, {
+      content: "Tidak ada battle aktif. Cek `era-battle-sync` / cache battle.",
+    });
+    return;
+  }
+
+  const lines = rows.map((r, i) => formatBattleLine(r, i, offset));
+  const total = Number(json?.total) || rows.length;
+  const page = Math.floor(offset / limit) + 1;
+  const pages = Math.max(1, Math.ceil(total / limit));
+  const updated = String(json?.updatedAt || "").slice(11, 16);
+
+  await editFollowup(appId, token, {
+    embeds: [{
+      color: 0xf59e0b,
+      title: "⚔️ War Aktif",
+      description: clip(lines.join("\n\n"), 4000),
+      footer: { text: `Halaman ${page}/${pages} · ${total} battle · diperbarui ${updated} UTC` },
+    }],
+    components: battleComponents(offset, limit, total),
+    content: "",
+  });
+}
+
 async function handleBattle(interaction: any, env: Env): Promise<void> {
   const appId = env.DISCORD_APPLICATION_ID;
   const token = interaction.token;
@@ -3388,41 +3455,7 @@ async function handleBattle(interaction: any, env: Env): Promise<void> {
     const requested = getNumberOption(interaction, "limit") ?? 10;
     const limit = Math.min(Math.max(requested, 5), 20);
     await editFollowup(appId, token, { content: `⚔️ Mengambil ${limit} battle aktif...` });
-
-    const res = await fetchWithTimeout(
-      `${COMPANION_BASE}/api/tracker/active-battles?limit=${limit}`,
-      8000,
-    );
-    if (!res.ok) {
-      await editFollowup(appId, token, { content: "Gagal ambil data battle aktif." });
-      return;
-    }
-    const json: any = await res.json();
-    const rows: any[] = Array.isArray(json?.data) ? json.data : [];
-    if (rows.length === 0) {
-      await editFollowup(appId, token, {
-        content: "Tidak ada battle aktif. Cek `era-battle-sync` / cache battle.",
-      });
-      return;
-    }
-
-    const lines = rows.map(formatBattleLine);
-    const shown: string[] = [];
-    for (const line of lines) {
-      if ([...shown, line].join("\n\n").length > 4000) break;
-      shown.push(line);
-    }
-    const sisa = lines.length - shown.length;
-
-    await editFollowup(appId, token, {
-      embeds: [{
-        color: 0xf59e0b,
-        title: "⚔️ War Aktif",
-        description: shown.join("\n\n") + (sisa ? `\n\n+${sisa} battle lagi` : ""),
-        footer: { text: `Diperbarui ${String(json?.updatedAt || "").slice(11, 16)} UTC` },
-      }],
-      content: "",
-    });
+    await sendBattlePage(appId, token, limit, 0);
   } catch (e: any) {
     console.log(`[DISCORD] handleBattle error: ${e?.message || e}`);
     await editFollowup(appId, token, { content: "Gagal ambil data battle aktif." });
@@ -3455,7 +3488,7 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
             "`/top [user|mu|country]` — top damage hari ini (default user).",
             "`/usage [item]` — pemakaian ammo harian (default heavyAmmo).",
             "`/signal [item]` — sinyal market food/ammo terbaru (BUY/SELL/BALANCED).",
-            "`/battle [limit]` — battle aktif + damage ronde ini (limit 5-20).",
+            "`/battle [limit]` — battle aktif + damage ronde ini, ada tombol Next/Prev (limit 5-20).",
             "`/item <item>` — grafik candle 48 jam + breakdown transaksi 6 jam + kedalaman market.",
             "`/search <nama> <item>` — pembelian item 30 hari (default personal). Pakai `mu:`, `country:`, `party:` untuk target lain. Contoh: `/search zxz steel`, `/search country:Indonesia steel`.",
             "`/order <user> [item]` — order terbuka + posisi antrian.",
@@ -3977,6 +4010,19 @@ async function handleComponent(interaction: any, env: Env): Promise<void> {
       console.log(`[DISCORD] handleComponent search error: ${e?.message || e}`);
       await editFollowup(appId, token, {
         content: "Gagal lanjut halaman transaksi.",
+      });
+    }
+    return;
+  }
+  if (parts[0] === "btl" && parts.length === 3) {
+    const offset = Math.max(0, Number(parts[1]) || 0);
+    const limit = Math.min(Math.max(Number(parts[2]) || 10, 5), 20);
+    try {
+      await sendBattlePage(appId, token, limit, offset);
+    } catch (e: any) {
+      console.log(`[DISCORD] handleComponent battle error: ${e?.message || e}`);
+      await editFollowup(appId, token, {
+        content: "Gagal memuat halaman battle aktif.",
       });
     }
     return;

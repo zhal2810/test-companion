@@ -98,9 +98,12 @@ def trpc_batch(calls: list[tuple[str, dict]], api_key: str = "", attempt: int = 
             break
         except urllib.error.HTTPError as err:
             note_rate_headers(err.headers)
-            if err.code != 429 or attempt >= 4:
+            transient = err.code == 429 or err.code in (500, 502, 503, 504, 520, 521, 522, 524)
+            if not transient or attempt >= 4:
                 raise
-            delay = max(0.6 * (attempt + 1), RATE_RESET_AT - time.time() if RATE_RESET_AT else 0.0)
+            delay = 0.6 * (attempt + 1)
+            if err.code == 429 and RATE_RESET_AT:
+                delay = max(delay, RATE_RESET_AT - time.time())
             time.sleep(min(max(delay, 0) + 0.5, 90))
             attempt += 1
             continue

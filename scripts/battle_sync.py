@@ -101,9 +101,12 @@ def trpc_batch(calls: list[tuple[str, dict]], api_key: str = "", attempt: int = 
             break
         except urllib.error.HTTPError as err:
             note_rate_headers(err.headers)
-            if err.code != 429 or attempt >= 4:
+            transient = err.code == 429 or err.code in (500, 502, 503, 504, 520, 521, 522, 524)
+            if not transient or attempt >= 4:
                 raise
-            delay = max(0.6 * (attempt + 1), RATE_RESET_AT - time.time() if RATE_RESET_AT else 0.0)
+            delay = 0.6 * (attempt + 1)
+            if err.code == 429 and RATE_RESET_AT:
+                delay = max(delay, RATE_RESET_AT - time.time())
             time.sleep(min(max(delay, 0) + 0.5, 90))
             attempt += 1
             continue
@@ -115,6 +118,41 @@ def trpc_batch(calls: list[tuple[str, dict]], api_key: str = "", attempt: int = 
         data = result.get("data") if isinstance(result, dict) else None
         out.append(data if isinstance(data, dict) else {})
     return out
+
+
+def trpc_post_raw(procedure: str, payload: dict, api_key: str = "", attempt: int = 0) -> object:
+    """POST tanpa ?batch=1 — dipakai prosedur yang tidak merespons di mode batch."""
+    url = f"{API2}/{procedure}"
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "Mozilla/5.0 (compatible; WarEraCompanion/1.0)",
+    }
+    if api_key:
+        headers["X-API-Key"] = api_key
+    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+
+    while True:
+        wait_for_rate_limit()
+        try:
+            with urllib.request.urlopen(req, timeout=45) as res:
+                note_rate_headers(res.headers)
+                raw = json.loads(res.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as err:
+            note_rate_headers(err.headers)
+            transient = err.code == 429 or err.code in (500, 502, 503, 504, 520, 521, 522, 524)
+            if transient and attempt < 4:
+                delay = 0.6 * (attempt + 1)
+                if err.code == 429 and RATE_RESET_AT:
+                    delay = max(delay, RATE_RESET_AT - time.time())
+                time.sleep(min(max(delay, 0) + 0.5, 90))
+                attempt += 1
+                continue
+            raise
+
+    result = raw.get("result", {}) if isinstance(raw, dict) else {}
+    return result.get("data") if isinstance(result, dict) else None
 
 
 def to_num(v: object) -> float:
@@ -207,14 +245,18 @@ def main() -> int:
     try:
         existing = sb_request(sb_base, sb_key, "GET", "regions?select=region_id&limit=1")
         if not existing:
-            data = trpc_post("region.getAll", {}, api_key)
+            data = trpc_post_raw("region.getAll", {}, api_key)
             entries: list[dict] = []
-            if isinstance(data, dict):
+            if isinstance(data, dict) and isinstance(data.get("regions"), list):
+                entries = [r for r in data["regions"] if isinstance(r, dict)]
+            elif isinstance(data, dict):
                 for key, rg in data.items():
                     if isinstance(rg, dict):
                         item = dict(rg)
                         item.setdefault("_id", key)
                         entries.append(item)
+                    elif isinstance(rg, str):
+                        entries.append({"_id": key, "name": rg})
             elif isinstance(data, list):
                 entries = [r for r in data if isinstance(r, dict)]
 
@@ -235,6 +277,11 @@ def main() -> int:
             for i in range(0, len(region_rows), chunk_size):
                 sb_request(sb_base, sb_key, "POST", "regions", payload=region_rows[i:i + chunk_size], prefer="resolution=merge-duplicates,return=minimal")
             log(f"synced regions count={len(region_rows)}")
+            if not region_rows:
+                shape = f"dict keys={list(data.keys())[:5]}" if isinstance(data, dict) else (
+                    f"list len={len(data)}" if isinstance(data, list) else type(data).__name__
+                )
+                log(f"warn: region.getAll kosong/format tak dikenali: {shape}")
     except Exception as err:
         log(f"warn: region sync gagal: {err}")
 
