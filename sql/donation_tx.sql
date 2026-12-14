@@ -1,4 +1,4 @@
--- supabase/donation_tx.sql
+-- sql/donation_tx.sql
 -- Ingest donasi per negara agar tidak perlu scan API berulang kali.
 
 create table if not exists donation_tx (

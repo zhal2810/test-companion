@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Scan one user's battle damage for today and optionally save it to Supabase.
+"""Scan one user's battle damage for today and optionally save it to the local DB.
 
 Dry-run:
     python scripts/scan-player-damage.py [userId] --battle-id <battleId>
 
-Write selected battle results to Supabase BIGDATA:
+Write selected battle results to DB BIGDATA:
     python scripts/scan-player-damage.py [userId] --battle-id <battleId> --upload
 
 Full battle-list scan is available explicitly:
     python scripts/scan-player-damage.py [userId] --all-battles --upload
 
 Selected battle IDs bypass battle-list pagination and merge with the existing daily
-Supabase payload. Optional page limits are useful for a trial run; a limited scan
+DB payload. Optional page limits are useful for a trial run; a limited scan
 is never uploaded.
 """
 
@@ -395,7 +395,7 @@ def merge_manual_scan(existing: dict[str, Any], incoming: dict[str, Any]) -> dic
     }
 
 
-def supabase_request(url: str, key: str, method: str, body: bytes | None = None) -> bytes:
+def db_request(url: str, key: str, method: str, body: bytes | None = None) -> bytes:
     request = urllib.request.Request(
         url,
         data=body,
@@ -410,14 +410,14 @@ def supabase_request(url: str, key: str, method: str, body: bytes | None = None)
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             if response.status not in (200, 201, 204):
-                raise RuntimeError(f"Unexpected Supabase status: {response.status}")
+                raise RuntimeError(f"Unexpected DB status: {response.status}")
             return response.read()
     except urllib.error.HTTPError as error:
         detail = error.read().decode("utf-8", errors="replace")[:300]
-        raise RuntimeError(f"Supabase request failed ({error.code}): {detail}") from error
+        raise RuntimeError(f"DB request failed ({error.code}): {detail}") from error
 
 
-def upload_to_supabase(data: dict[str, Any], merge_existing: bool = False) -> None:
+def upload_to_db(data: dict[str, Any], merge_existing: bool = False) -> None:
     url = os.environ.get("SUPABASE_BIGDATA_URL", "").rstrip("/")
     key = os.environ.get("SUPABASE_BIGDATA_SERVICE_KEY", "")
     if not url or not key:
@@ -435,12 +435,12 @@ def upload_to_supabase(data: dict[str, Any], merge_existing: bool = False) -> No
             }
         )
         existing_rows = json.loads(
-            supabase_request(f"{url}/rest/v1/{TABLE}?{query}", key, "GET") or b"[]"
+            db_request(f"{url}/rest/v1/{TABLE}?{query}", key, "GET") or b"[]"
         )
         if existing_rows:
             existing = existing_rows[0].get("payload")
             if not isinstance(existing, dict):
-                raise RuntimeError("Existing Supabase damage payload is not a JSON object")
+                raise RuntimeError("Existing DB damage payload is not a JSON object")
             data = merge_manual_scan(existing, data)
 
     query = urllib.parse.urlencode({"on_conflict": "user_id,damage_date"})
@@ -453,7 +453,7 @@ def upload_to_supabase(data: dict[str, Any], merge_existing: bool = False) -> No
         "payload": data,
         "updated_at": data["scannedAt"],
     }
-    supabase_request(endpoint, key, "POST", json.dumps([row]).encode("utf-8"))
+    db_request(endpoint, key, "POST", json.dumps([row]).encode("utf-8"))
 
 
 def main() -> int:
@@ -471,7 +471,7 @@ def main() -> int:
         action="store_true",
         help="scan the full active/ended battle lists instead of selected IDs",
     )
-    parser.add_argument("--upload", action="store_true", help="upsert results to Supabase BIGDATA")
+    parser.add_argument("--upload", action="store_true", help="upsert results to DB BIGDATA")
     parser.add_argument(
         "--max-battle-pages",
         type=int,
@@ -505,8 +505,8 @@ def main() -> int:
         print(f"\nTotal damage: {result['totalDamage']:,.0f}")
         print(f"Battles with damage: {len(result['battles'])}/{result['candidateCount']}")
         if args.upload:
-            upload_to_supabase(result, merge_existing=bool(args.battle_ids))
-            print("Results merged into Supabase BIGDATA." if args.battle_ids else "Full scan uploaded to Supabase BIGDATA.")
+            upload_to_db(result, merge_existing=bool(args.battle_ids))
+            print("Results merged into DB BIGDATA." if args.battle_ids else "Full scan uploaded to DB BIGDATA.")
         else:
             print("Dry run only; pass --upload to write the result.")
         return 0

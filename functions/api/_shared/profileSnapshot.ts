@@ -6,7 +6,7 @@
 // Aman kalau kredensial DB tidak tersedia: semua fungsi mengembalikan null dan
 // pemanggil tetap bisa merender profil tanpa delta.
 
-import { getTableCreds, sbSelect, sbUpsert } from './supabase';
+import { getTableCreds, dbSelect, dbUpsert } from './db';
 
 export interface ProfileSnap {
   user_id: string;
@@ -52,7 +52,7 @@ export async function getLatestBaseline(
   try {
     const creds = getTableCreds(env, 'profile_snapshots');
     if (!creds) return null;
-    const rows = await sbSelect(
+    const rows = await dbSelect(
       creds,
       'profile_snapshots',
       `select=user_id,snapshot_date,damages,wealth,weekly_damages,rank_damages,rank_wealth` +
@@ -77,7 +77,7 @@ export async function upsertToday(
   try {
     const creds = getTableCreds(env, 'profile_snapshots');
     if (!creds) return;
-    await sbUpsert(
+    await dbUpsert(
       creds,
       'profile_snapshots',
       [{

@@ -10,13 +10,13 @@
 // Worker utama: /api/tracker/contract-baseline-ingest. Endpoint POST dipakai
 // frontend sebagai fallback lokal supaya mode dev tetap jalan sebelum worker aktif.
 import {
-  getSupabaseCreds,
+  getDbCreds,
   getTableCreds,
-  sbDelete,
-  sbSelect,
-  sbUpsert,
-  type SbCreds,
-} from '../_shared/supabase';
+  dbDelete,
+  dbSelect,
+  dbUpsert,
+  type DbCreds,
+} from '../_shared/db';
 import { batchApi2, getOwnerToken } from '../_shared/api2';
 import {
   CONTRACT_BASELINE_TABLE,
@@ -42,12 +42,12 @@ function cors(request: Request): Record<string, string> {
   };
 }
 
-function storeFrom(env: Record<string, any>, fallback: SbCreds): ContractStore {
+function storeFrom(env: Record<string, any>, fallback: DbCreds): ContractStore {
   const credsFor = (table: string) => getTableCreds(env, table) || fallback;
   return {
-    select: (table, query) => sbSelect(credsFor(table), table, query),
-    upsert: (table, rows, onConflict) => sbUpsert(credsFor(table), table, rows, onConflict),
-    remove: (table, query) => sbDelete(credsFor(table), table, query),
+    select: (table, query) => dbSelect(credsFor(table), table, query),
+    upsert: (table, rows, onConflict) => dbUpsert(credsFor(table), table, rows, onConflict),
+    remove: (table, query) => dbDelete(credsFor(table), table, query),
   };
 }
 
@@ -58,9 +58,9 @@ export const onRequestGet: PagesFunction = async (context) => {
   const { request } = context;
   const headers = cors(request);
   const env = (context as any)?.env || {};
-  const fallback = getSupabaseCreds(env);
+  const fallback = getDbCreds(env);
   if (!fallback) {
-    return Response.json({ success: false, error: 'Supabase belum dikonfigurasi' }, { status: 500, headers });
+    return Response.json({ success: false, error: 'Database belum dikonfigurasi' }, { status: 500, headers });
   }
   const url = new URL(request.url);
   const battleId = String(url.searchParams.get('battleId') || '').trim();
@@ -113,9 +113,9 @@ export const onRequestPost: PagesFunction = async (context) => {
   const { request } = context;
   const headers = cors(request);
   const env = (context as any)?.env || {};
-  const fallback = getSupabaseCreds(env);
+  const fallback = getDbCreds(env);
   if (!fallback) {
-    return Response.json({ success: false, error: 'Supabase belum dikonfigurasi' }, { status: 500, headers });
+    return Response.json({ success: false, error: 'Database belum dikonfigurasi' }, { status: 500, headers });
   }
   const store = storeFrom(env, fallback);
   try {

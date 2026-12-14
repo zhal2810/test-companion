@@ -10,7 +10,7 @@
 // dilewati chunk ini (ketemu lagi di run berikut via mapping yang tumbuh).
 import { callCommunity } from '../_shared/community';
 import { callApi2OrCommunity } from '../_shared/api2';
-import { getSupabaseCreds, sbSelect, sbUpsert, sbUpsertNew } from '../_shared/supabase';
+import { getDbCreds, dbSelect, dbUpsert, dbUpsertNew } from '../_shared/db';
 
 const ALLOWED_ORIGINS = [
   'https://www.warera-companion.web.id',
@@ -62,11 +62,11 @@ export const onRequestGet: PagesFunction = async (context) => {
   let cursor: string | null = url.searchParams.get('cursor') || null;
   const forceFull = url.searchParams.has('_');
 
-  const creds = getSupabaseCreds((context as any)?.env || {});
+  const creds = getDbCreds((context as any)?.env || {});
   const PAGE_ENV = (context as any)?.env || {}; // owner token (transaksi ber-key)
   if (!creds) {
     return Response.json(
-      { success: false, error: 'Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
+      { success: false, error: 'Database belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
       { status: 500, headers },
     );
   }
@@ -79,7 +79,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     let stopMs = fromMs;
     if (!forceFull) {
       try {
-        const latest: any[] = await sbSelect(
+        const latest: any[] = await dbSelect(
           creds,
           'trading_tx',
           `country_id=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`,
@@ -92,7 +92,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     }
 
     // Peta seller milik sendiri (tumbuh bersama tax ingest — dipakai ulang).
-    const mapRows: any[] = await sbSelect(
+    const mapRows: any[] = await dbSelect(
       creds,
       'seller_country',
       `select=seller_id,country_id,username`,
@@ -179,7 +179,7 @@ export const onRequestGet: PagesFunction = async (context) => {
         if (entry && entry.country) {
           sellerCountry.set(sid, entry.country);
           if (entry.country === countryId) sellerNames.set(sid, entry.username);
-          await sbUpsert(
+          await dbUpsert(
             creds,
             'seller_country',
             [{
@@ -228,7 +228,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       });
     }
 
-    const inserted = await sbUpsertNew(creds, 'trading_tx', rows, 'tx_id').catch(() => []);
+    const inserted = await dbUpsertNew(creds, 'trading_tx', rows, 'tx_id').catch(() => []);
 
     return Response.json(
       {

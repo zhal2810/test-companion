@@ -7,7 +7,7 @@
 // -> wage_tx + weekly_country_flow (kind=wage_out/wage_in).
 // -> wage_tax (foreign citizen work).
 import { callApi2OrCommunity } from '../_shared/api2';
-import { getSupabaseCreds, sbSelect, sbUpsert, sbUpsertNew } from '../_shared/supabase';
+import { getDbCreds, dbSelect, dbUpsert, dbUpsertNew } from '../_shared/db';
 import { batchGetUsers } from '../_shared/batchUsers';
 import { addWeeklyFlow, mondayOf } from '../_shared/flow';
 
@@ -49,10 +49,10 @@ export const onRequestGet: PagesFunction = async (context) => {
   const forceFull = url.searchParams.has('_');
   const env = (context as any)?.env || {};
 
-  const creds = getSupabaseCreds(env);
+  const creds = getDbCreds(env);
   if (!creds) {
     return Response.json(
-      { success: false, error: 'Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
+      { success: false, error: 'Database belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
       { status: 500, headers },
     );
   }
@@ -62,7 +62,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     let stopMs = 0;
     if (!forceFull) {
       try {
-        const latest: any[] = await sbSelect(
+        const latest: any[] = await dbSelect(
           creds,
           'wage_tx',
           `country_id=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`,
@@ -126,7 +126,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     }
 
     // Peta negara
-    const mapRows: any[] = await sbSelect(creds, 'seller_country', 'select=seller_id,country_id,username').catch(() => []);
+    const mapRows: any[] = await dbSelect(creds, 'seller_country', 'select=seller_id,country_id,username').catch(() => []);
     const countryOf = new Map<string, string>();
     for (const r of mapRows) countryOf.set(String(r.seller_id), String(r.country_id));
     const unknown = [...seenIds].filter((id) => !countryOf.has(id));
@@ -142,12 +142,12 @@ export const onRequestGet: PagesFunction = async (context) => {
             source: 'api', verified_at: nowIso, updated_at: nowIso,
           });
         }
-        if (ups.length > 0) await sbUpsert(creds, 'seller_country', ups, 'seller_id').catch(() => null);
+        if (ups.length > 0) await dbUpsert(creds, 'seller_country', ups, 'seller_id').catch(() => null);
       } catch { /* lewati */ }
     }
 
     // Mapping pabrik untuk resolve country_id pabrik
-    const { data: factories } = await sbSelect(creds, 'factories', 'select=factory_id,country_id,owner_id,item_code').catch(() => ({ data: [] })) as any;
+    const { data: factories } = await dbSelect(creds, 'factories', 'select=factory_id,country_id,owner_id,item_code').catch(() => ({ data: [] })) as any;
     const factoryMapById = new Map<string, any>();
     const factoryMapByOwner = new Map<string, any>();
     if (factories) {
@@ -213,9 +213,9 @@ export const onRequestGet: PagesFunction = async (context) => {
       }
     }
 
-    const inserted = await sbUpsertNew(creds, 'wage_tx', rows, 'tx_id').catch(() => []);
+    const inserted = await dbUpsertNew(creds, 'wage_tx', rows, 'tx_id').catch(() => []);
     if (taxRows.length > 0) {
-      await sbUpsert(creds, 'wage_tax', taxRows, 'tx_id').catch(() => null);
+      await dbUpsert(creds, 'wage_tax', taxRows, 'tx_id').catch(() => null);
     }
 
     const fresh = Array.isArray(inserted) ? inserted : [];

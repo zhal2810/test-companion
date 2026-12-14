@@ -9,11 +9,11 @@
 // - hasil terakhir tetap tampil walau scan kena rate limit,
 // - damage harian tersimpan permanen per tanggal (UTC).
 //
-// Penyimpanan: Supabase BIGDATA (tabel player_damage_daily).
-// Fallback: D1 (kalau env Supabase belum di-set).
+// Penyimpanan: DB BIGDATA (tabel player_damage_daily).
+// Fallback: D1 (kalau env Database belum di-set).
 
 import { getPlayerDamageToday, type PlayerDamageToday } from '../_shared/playerDamage';
-import { getTableCreds, sbSelect, sbUpsert } from '../_shared/supabase';
+import { getTableCreds, dbSelect, dbUpsert } from '../_shared/db';
 
 const ALLOWED_ORIGINS = [
   'https://www.warera-companion.web.id',
@@ -55,13 +55,13 @@ async function readCached(
   if (creds) {
     try {
       const query = `select=payload,updated_at&user_id=eq.${encodeURIComponent(userId)}&damage_date=eq.${date}&limit=1`;
-      const rows = await sbSelect(creds, TABLE, query);
+      const rows = await dbSelect(creds, TABLE, query);
       const row = rows?.[0];
       if (row?.payload) {
         return { data: row.payload as PlayerDamageToday, ageMs: ageFrom(row.updated_at) };
       }
     } catch (e: any) {
-      console.log(`[PLAYER DAMAGE] supabase read error: ${e?.message || e}`);
+      console.log(`[PLAYER DAMAGE] db read error: ${e?.message || e}`);
     }
   }
 
@@ -85,7 +85,7 @@ async function writeCached(env: Env, userId: string, date: string, data: PlayerD
   const creds = getTableCreds(env, TABLE);
   if (creds) {
     try {
-      await sbUpsert(
+      await dbUpsert(
         creds,
         TABLE,
         [
@@ -102,7 +102,7 @@ async function writeCached(env: Env, userId: string, date: string, data: PlayerD
       );
       return;
     } catch (e: any) {
-      console.log(`[PLAYER DAMAGE] supabase write error: ${e?.message || e}`);
+      console.log(`[PLAYER DAMAGE] db write error: ${e?.message || e}`);
     }
   }
 

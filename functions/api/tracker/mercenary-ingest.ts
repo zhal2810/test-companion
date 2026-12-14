@@ -3,7 +3,7 @@
 // GET /api/tracker/mercenary-ingest?countryId=&pages=10&cursor=
 // -> mercenary_contracts + weekly_country_flow (kind=mercenary).
 import { callApi2OrCommunity } from '../_shared/api2';
-import { getSupabaseCreds, sbUpsertNew } from '../_shared/supabase';
+import { getDbCreds, dbUpsertNew } from '../_shared/db';
 import { addWeeklyFlow, mondayOf } from '../_shared/flow';
 
 const ALLOWED_ORIGINS = [
@@ -43,10 +43,10 @@ export const onRequestGet: PagesFunction = async (context) => {
   let cursor: string | null = url.searchParams.get('cursor') || null;
   const env = (context as any)?.env || {};
 
-  const creds = getSupabaseCreds(env);
+  const creds = getDbCreds(env);
   if (!creds) {
     return Response.json(
-      { success: false, error: 'Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
+      { success: false, error: 'Database belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
       { status: 500, headers },
     );
   }
@@ -99,7 +99,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       }
     }
 
-    const inserted = await sbUpsertNew(creds, 'mercenary_contracts', rows, 'auction_id').catch(() => []);
+    const inserted = await dbUpsertNew(creds, 'mercenary_contracts', rows, 'auction_id').catch(() => []);
     const fresh = Array.isArray(inserted) ? inserted : [];
     await addWeeklyFlow(
       creds,

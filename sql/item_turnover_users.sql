@@ -1,4 +1,4 @@
--- supabase/item_turnover_users.sql
+-- sql/item_turnover_users.sql
 -- Agregat pembeli/penjual per item per jam, dipakai untuk panel
 -- "Aktivitas Pasar" (top buyer & top seller global) di halaman Bursa.
 -- Jalankan sekali di SQL Editor project BIGDATA (sama dengan item_turnover).

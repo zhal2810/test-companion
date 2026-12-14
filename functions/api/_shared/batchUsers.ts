@@ -5,7 +5,7 @@
 // tampilan pertama bisa fallback ID dan tampilan berikutnya sudah benar.
 // Creds boleh tidak dioper pemanggil; fungsi mengambilnya dari env sendiri.
 
-import { SbCreds, sbSelect } from './supabase.js';
+import { DbCreds, dbSelect } from './db.js';
 
 export interface BatchUser {
   username: string;
@@ -16,7 +16,7 @@ export interface BatchUser {
 export async function batchGetUsers(
   userIds: string[],
   timeoutMs = 10000,
-  creds?: SbCreds | null,
+  creds?: DbCreds | null,
 ): Promise<Map<string, BatchUser>> {
   const out = new Map<string, BatchUser>();
   const uniq = [...new Set((userIds || []).filter(Boolean))];
@@ -31,7 +31,7 @@ export async function batchGetUsers(
     for (let i = 0; i < uniq.length; i += 200) {
       const chunk = uniq.slice(i, i + 200);
       try {
-        const rows: any[] = await sbSelect(
+        const rows: any[] = await dbSelect(
           effectiveCreds,
           'user_profiles',
           `user_id=in.(${chunk.join(',')})&select=user_id,username,avatar_url,country_id`,
@@ -58,11 +58,11 @@ export async function batchGetUsers(
   // already marked done before that typed fill existed get reprocessed from
   // the warm cache instead of being ignored forever.
   if (missing.length > 0 && typeof process !== 'undefined') {
-    const { sbUpsert } = await import('./supabase');
+    const { dbUpsert } = await import('./db');
     const sb = getPostgrest();
     if (sb) {
       try {
-        await sbUpsert(
+        await dbUpsert(
           sb,
           'ingest_watchlist',
           missing.map((id) => ({ entity_type: 'user', entity_id: id, status: 'pending' })),
@@ -75,7 +75,7 @@ export async function batchGetUsers(
   }
   return out;
 
-function getPostgrest(): SbCreds | null {
+function getPostgrest(): DbCreds | null {
   // Fallback chain sama seperti server.ts (CORE/BIGDATA env names).
   const e: Record<string, any> = (typeof process !== 'undefined' ? (process as any).env ?? {} : {}) as any;
   const url = e.SUPABASE_URL || e.SUPABASE_CORE_URL || e.SUPABASE_BIGDATA_URL || '';

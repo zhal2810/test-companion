@@ -3,11 +3,11 @@ import { Err, Ok, Result } from '../src/core/result';
 import { logger } from '../src/core/logger';
 import { validateHex24, validateIntegerInRange } from '../src/core/validators';
 import {
-  readSupabaseConfig,
-  requestSupabase,
+  readDbConfig,
+  requestDb,
   selectRows,
-  type SupabaseConfig,
-} from './_shared/supabase';
+  type DbConfig,
+} from './_shared/db';
 import { runScript } from './_shared/run';
 
 const TAG = 'SNAPSHOT_COUNTRIES' as const;
@@ -92,16 +92,16 @@ function buildSnapshotRows(rawRows: unknown[], capturedAt: string): Result<Snaps
   return Ok(rows);
 }
 
-async function readCountries(config: SupabaseConfig): Promise<Result<unknown[]>> {
+async function readCountries(config: DbConfig): Promise<Result<unknown[]>> {
   return selectRows<unknown>(config, 'countries', COUNTRIES_QUERY, 'read countries');
 }
 
 async function deleteTodaySnapshots(
-  config: SupabaseConfig,
+  config: DbConfig,
   todayStart: string
 ): Promise<Result<null>> {
   const path = `country_snapshots?captured_at=gte.${encodeURIComponent(todayStart)}`;
-  const response = await requestSupabase(
+  const response = await requestDb(
     config,
     path,
     { method: 'DELETE', headers: { Prefer: 'return=minimal' } },
@@ -114,10 +114,10 @@ async function deleteTodaySnapshots(
 }
 
 async function insertSnapshotBatch(
-  config: SupabaseConfig,
+  config: DbConfig,
   rows: SnapshotRow[]
 ): Promise<Result<number>> {
-  const response = await requestSupabase(
+  const response = await requestDb(
     config,
     'country_snapshots',
     {
@@ -133,7 +133,7 @@ async function insertSnapshotBatch(
 }
 
 async function insertSnapshots(
-  config: SupabaseConfig,
+  config: DbConfig,
   rows: SnapshotRow[]
 ): Promise<Result<number>> {
   let inserted = 0;
@@ -151,12 +151,12 @@ async function insertSnapshots(
 }
 
 async function pruneOldSnapshots(
-  config: SupabaseConfig,
+  config: DbConfig,
   retentionDays: number
 ): Promise<Result<null>> {
   const cutoff = new Date(Date.now() - retentionDays * 86400000).toISOString();
   const path = `country_snapshots?captured_at=lt.${encodeURIComponent(cutoff)}`;
-  const response = await requestSupabase(
+  const response = await requestDb(
     config,
     path,
     { method: 'DELETE', headers: { Prefer: 'return=minimal' } },
@@ -169,7 +169,7 @@ async function pruneOldSnapshots(
 }
 
 async function runSnapshotJob(): Promise<Result<SnapshotSummary>> {
-  const config = readSupabaseConfig(process.env, 'countries');
+  const config = readDbConfig(process.env, 'countries');
   if (!config.success) return Err(config.error, config.code, config.details);
 
   const nowIso = new Date().toISOString();

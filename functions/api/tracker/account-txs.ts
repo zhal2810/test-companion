@@ -1,11 +1,11 @@
 // functions/api/tracker/account-txs.ts
-// Cloudflare Pages Function: baca riwayat transaksi akun dari Supabase
+// Cloudflare Pages Function: baca riwayat transaksi akun dari Database
 // (tabel account_tx) — dikembalikan dalam bentuk mentah seperti API
 // (createdAt, buyerId, sellerId, ...) agar categorize()/ownership()/FIFO
 // di AkunPanel jalan tanpa perubahan.
 //
 // GET /api/tracker/account-txs?userId=&from=2026-10-01&limit=5000
-import { getSupabaseCreds, sbSelect } from '../_shared/supabase';
+import { getDbCreds, dbSelect } from '../_shared/db';
 
 const ALLOWED_ORIGINS = [
   'https://www.warera-companion.web.id',
@@ -42,10 +42,10 @@ export const onRequestGet: PagesFunction = async (context) => {
     return Response.json({ success: false, error: 'userId wajib diisi' }, { status: 400, headers });
   }
 
-  const creds = getSupabaseCreds((context as any)?.env || {});
+  const creds = getDbCreds((context as any)?.env || {});
   if (!creds) {
     return Response.json(
-      { success: false, error: 'Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
+      { success: false, error: 'Database belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
       { status: 500, headers },
     );
   }
@@ -53,7 +53,7 @@ export const onRequestGet: PagesFunction = async (context) => {
   try {
     const txs: any[] = [];
     for (let off = 0; off < limit; off += 1000) {
-      const page: any[] = await sbSelect(
+      const page: any[] = await dbSelect(
         creds,
         'account_tx',
         `user_id=eq.${encodeURIComponent(userId)}&created_at=gte.${from}T00:00:00.000Z&select=tx_id,transaction_type,item_code,money,quantity,unit_price,buyer_id,seller_id,buyer_country_id,seller_country_id,buyer_mu_id,seller_mu_id,buyer_party_id,seller_party_id,created_at&order=created_at.desc&limit=1000&offset=${off}`,

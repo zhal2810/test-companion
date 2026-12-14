@@ -3,7 +3,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { Err, Ok, Result } from '../src/core/result';
 import { logger } from '../src/core/logger';
 import { validateHex24, validateIntegerInRange } from '../src/core/validators';
-import { readSupabaseConfig, upsertRows, type SupabaseConfig } from './_shared/supabase';
+import { readDbConfig, upsertRows, type DbConfig } from './_shared/db';
 import { runScript } from './_shared/run';
 
 const TAG = 'IMPORT_USER_PROFILES' as const;
@@ -119,7 +119,7 @@ function parseProfileRows(
 }
 
 async function upsertBatches(
-  config: SupabaseConfig,
+  config: DbConfig,
   rows: Record<string, unknown>[],
   batchSize: number
 ): Promise<Result<number>> {
@@ -140,7 +140,7 @@ async function upsertBatches(
 }
 
 async function runImport(): Promise<Result<ImportSummary>> {
-  const config = readSupabaseConfig(process.env, 'user_profiles');
+  const config = readDbConfig(process.env, 'user_profiles');
   if (!config.success) return Err(config.error, config.code, config.details);
 
   const csvPath = process.argv[2] || DEFAULT_CSV_PATH;

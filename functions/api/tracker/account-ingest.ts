@@ -9,7 +9,7 @@
 // prosedur transaction.getPaginatedTransactions {userId} butuh auth user.
 import { callCommunity } from '../_shared/community';
 import { callApi2OrCommunity } from '../_shared/api2';
-import { getSupabaseCreds, sbSelect, sbUpsertNew } from '../_shared/supabase';
+import { getDbCreds, dbSelect, dbUpsertNew } from '../_shared/db';
 
 const ALLOWED_ORIGINS = [
   'https://www.warera-companion.web.id',
@@ -54,11 +54,11 @@ export const onRequestGet: PagesFunction = async (context) => {
     return Response.json({ success: false, error: 'userId wajib diisi' }, { status: 400, headers });
   }
 
-  const creds = getSupabaseCreds((context as any)?.env || {});
+  const creds = getDbCreds((context as any)?.env || {});
   const PAGE_ENV = (context as any)?.env || {}; // owner token (transaksi ber-key)
   if (!creds) {
     return Response.json(
-      { success: false, error: 'Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
+      { success: false, error: 'Database belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
       { status: 500, headers },
     );
   }
@@ -70,7 +70,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     let stopMs = 0;
     if (!forceFull) {
       try {
-        const latest: any[] = await sbSelect(
+        const latest: any[] = await dbSelect(
           creds,
           'account_tx',
           `user_id=eq.${encodeURIComponent(userId)}&select=created_at&order=created_at.desc&limit=1`,
@@ -163,7 +163,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       });
     }
 
-    const inserted = await sbUpsertNew(creds, 'account_tx', rows, 'tx_id').catch(() => []);
+    const inserted = await dbUpsertNew(creds, 'account_tx', rows, 'tx_id').catch(() => []);
 
     return Response.json(
       {

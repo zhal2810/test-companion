@@ -1,6 +1,6 @@
 import { batchApi2 } from './api2';
 import { batchGetUsers } from './batchUsers';
-import { SbCreds, sbSelect, sbUpsert } from './supabase';
+import { DbCreds, dbSelect, dbUpsert } from './db';
 
 export interface TurnoverUser {
   userId: string;
@@ -85,9 +85,9 @@ interface TurnoverOptions {
   key?: string | null;
   timeoutMs?: number;
   /** Bila diisi, agregat per jam ditulis ke tabel item_turnover (retensi 3 hari). */
-  creds?: SbCreds | null;
+  creds?: DbCreds | null;
   /** Creds tabel countries (core) untuk resolve country ID -> nama/kode. */
-  countryCreds?: SbCreds | null;
+  countryCreds?: DbCreds | null;
   /** Paksa fetch semua slice window untuk backfill item_turnover_users. */
   backfillUsers?: boolean;
   /** Rolling 60m: pakai live tx saja, jangan agregat bucket Jam UTC dari DB. */
@@ -192,7 +192,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   let dbRows: any[] = [];
   if (!rolling && options.creds) {
     try {
-      dbRows = await sbSelect(
+      dbRows = await dbSelect(
         options.creds,
         'item_turnover',
         `item_code=eq.${itemCode}&bucket_start=gte.${from}&select=bucket_start,money,quantity,tx_count,buyer_count,seller_count`,
@@ -581,7 +581,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
 
     if (userRows.length > 0) {
       try {
-        await sbUpsert(options.creds, 'item_turnover_users', userRows, 'item_code,bucket_start,user_id');
+        await dbUpsert(options.creds, 'item_turnover_users', userRows, 'item_code,bucket_start,user_id');
       } catch (err) {
         console.error('[item_turnover_users] gagal simpan:', err);
       }
@@ -606,7 +606,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
       }));
     if (rows.length > 0) {
       try {
-        await sbUpsert(options.creds, 'item_turnover', rows, 'item_code,bucket_start');
+        await dbUpsert(options.creds, 'item_turnover', rows, 'item_code,bucket_start');
       } catch (err) {
         console.error('[item_turnover] gagal simpan agregat:', err);
       }
@@ -626,7 +626,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
     try {
       const userRows: any[] = [];
       for (let offset = 0; offset < 20000; offset += 1000) {
-        const chunk = await sbSelect(
+        const chunk = await dbSelect(
           options.creds,
           'item_turnover_users',
           `item_code=eq.${encodeURIComponent(itemCode)}&bucket_start=gte.${encodeURIComponent(from)}&select=user_id,buy_money,buy_quantity,buy_tx_count,buy_mu_money,buy_country_money,buy_country_id,sell_money,sell_quantity,sell_tx_count,sell_mu_money,sell_country_money,sell_country_id,bucket_start&order=bucket_start.asc,user_id.asc&limit=1000&offset=${offset}`,
@@ -727,7 +727,7 @@ export async function fetchItemTurnover(options: TurnoverOptions): Promise<ItemT
   if (options.countryCreds && countryIds.size > 0) {
     try {
       const ids = [...countryIds].map((id) => encodeURIComponent(id)).join(',');
-      const rows = await sbSelect(options.countryCreds, 'countries', `country_id=in.(${ids})&select=country_id,name,code`);
+      const rows = await dbSelect(options.countryCreds, 'countries', `country_id=in.(${ids})&select=country_id,name,code`);
       for (const row of rows || []) {
         const id = String(row?.country_id || '');
         if (!id) continue;

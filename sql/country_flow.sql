@@ -1,4 +1,4 @@
--- supabase/country_flow.sql
+-- sql/country_flow.sql
 -- Arus kas negara (cermin layar Income/Spendings game): wage, transfer,
 -- bounty, mercenary. Run sekali di SQL Editor.
 -- Donasi/pajak/trading yang sudah ada ikut diagregat ke weekly_country_flow.

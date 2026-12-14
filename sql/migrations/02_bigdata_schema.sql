@@ -1,6 +1,6 @@
 -- ==============================================================================
 -- SUPABASE AKUN 2: BIG DATA & RIWAYAT TRADING DENGAN AUTO-DELETE 30 HARI
--- Jalankan di SQL Editor Supabase Project 2
+-- Jalankan di database BIGDATA lokal
 -- ==============================================================================
 
 -- 1. Database Pabrik Seluruh Dunia (~115.000 baris)

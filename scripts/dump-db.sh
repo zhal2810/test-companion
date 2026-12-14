@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# dump-supabase.sh — ambil data-only dump dari Supabase CORE + BIGDATA.
+# dump-db.sh — ambil data-only dump dari DB CORE + BIGDATA.
 #
 # Pakai di VPS (sebagai user zxz, TIDAK perlu sudo):
 #   cd /opt/era
-#   bash scripts/dump-supabase.sh
+#   bash scripts/dump-db.sh
 #
 # Alternatif tanpa prompt (mis. paste bermasalah): buat dulu file
 #   /opt/era/.dump.env  (chmod 600) berisi:
 #     CORE_DB_URL='postgresql://postgres.<ref>:<pass>@<host>:5432/postgres'
 #     BIGDATA_DB_URL='postgresql://postgres.<ref>:<pass>@<host>:5432/postgres'
-#   lalu jalankan: bash scripts/dump-supabase.sh
+#   lalu jalankan: bash scripts/dump-db.sh
 #
-# Gunakan "Session pooler" Supabase, port 5432, user postgres.<project-ref>.
+# Gunakan "Session pooler" Database, port 5432, user postgres.<project-ref>.
 #
 set -euo pipefail
 

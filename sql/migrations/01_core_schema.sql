@@ -1,6 +1,6 @@
 -- ==============================================================================
 -- SUPABASE AKUN 1: CORE DATABASE & KAS NEGARA
--- Jalankan di SQL Editor Supabase Project 1
+-- Jalankan di database CORE lokal
 -- ==============================================================================
 
 -- 1. Tabel Profil Negara & Metrik Kas

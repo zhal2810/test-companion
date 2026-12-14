@@ -1,4 +1,4 @@
-import { getTableCreds } from '../_shared/supabase';
+import { getTableCreds } from '../_shared/db';
 
 const ALLOWED_ORIGINS = [
   'https://www.warera-companion.web.id',

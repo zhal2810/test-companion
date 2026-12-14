@@ -1,7 +1,7 @@
 // functions/api/tracker/user-search.ts
 // Cloudflare Pages Function: cari user dari tabel BIGDATA user_profiles.
 // GET /api/tracker/user-search?q=dark&limit=8
-import { getTableCreds, sbSelect } from '../_shared/supabase';
+import { getTableCreds, dbSelect } from '../_shared/db';
 
 const ALLOWED_ORIGINS = [
   'https://www.warera-companion.web.id',
@@ -41,13 +41,13 @@ export const onRequestGet: PagesFunction = async (context) => {
   const creds = getTableCreds((context as any)?.env || {}, 'user_profiles');
   if (!creds) {
     return Response.json(
-      { success: false, error: 'Supabase BIGDATA belum dikonfigurasi' },
+      { success: false, error: 'Database BIGDATA belum dikonfigurasi' },
       { status: 500, headers },
     );
   }
 
   try {
-    const rows = await sbSelect(
+    const rows = await dbSelect(
       creds,
       'user_profiles',
       `select=user_id,username,avatar_url,country_id,level,prestige_level&or=(username.ilike.*${enc}*,user_id.ilike.${enc}*)&order=username.asc&limit=${limit}`,

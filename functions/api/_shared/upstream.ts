@@ -1,6 +1,6 @@
 // functions/api/_shared/upstream.ts
 // Single chokepoint for WarEra api2: cache in DB, egress only when allowed.
-import { sbDelete, sbSelect, sbUpsert } from './supabase.js';
+import { dbDelete, dbSelect, dbUpsert } from './db.js';
 import crypto from 'node:crypto';
 
 export interface UpstreamOptions {
@@ -58,10 +58,10 @@ const API2 = 'https://api2.warera.io';
 export const GAME_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
-type SbCreds = { url: string; key: string; env?: Record<string, any> };
+type DbCreds = { url: string; key: string; env?: Record<string, any> };
 
-export function getPostgrestCreds(env?: Record<string, any> | null): SbCreds | null {
-  // Same fallback chain as server.ts (SB_CORE_URL/SB_CORE_KEY): production
+export function getPostgrestCreds(env?: Record<string, any> | null): DbCreds | null {
+  // Same fallback chain as server.ts (DB_CORE_URL/DB_CORE_KEY): production
   // .env may only set the SUPABASE_CORE_*/SUPABASE_BIGDATA_* names, and a
   // missing key here silently disables all cache reads/writes.
   const procEnv: Record<string, any> =
@@ -85,11 +85,11 @@ export function getPostgrestCreds(env?: Record<string, any> | null): SbCreds | n
 }
 
 async function readCache(
-  creds: SbCreds,
+  creds: DbCreds,
   key: string,
 ): Promise<{ body: any; status: number | null; expiresAt: number | null } | null> {
   try {
-    const rows = await sbSelect(creds, 'upstream_cache', `cache_key=eq.${encodeURIComponent(key)}&select=body,status,expires_at&limit=1`);
+    const rows = await dbSelect(creds, 'upstream_cache', `cache_key=eq.${encodeURIComponent(key)}&select=body,status,expires_at&limit=1`);
     if (!Array.isArray(rows) || rows.length === 0) return null;
     const row: any = rows[0];
     return {
@@ -107,7 +107,7 @@ function isFresh(cached: { expiresAt: number | null } | null): boolean {
 }
 
 async function writeCache(
-  creds: SbCreds,
+  creds: DbCreds,
   key: string,
   proc: string,
   params: unknown,
@@ -119,7 +119,7 @@ async function writeCache(
   const now = new Date();
   const expires = new Date(now.getTime() + ttlSec * 1000);
   try {
-    await sbUpsert(
+    await dbUpsert(
       creds,
       'upstream_cache',
       [

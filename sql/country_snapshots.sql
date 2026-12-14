@@ -1,4 +1,4 @@
--- supabase/country_snapshots.sql
+-- sql/country_snapshots.sql
 -- Snapshot harian tabel countries untuk delta di tab Negara.
 -- Run sekali di SQL Editor. Isi via: npx tsx scripts/snapshot-countries.ts
 -- (jadwalkan harian — delta baru muncul setelah ada 2 hari berbeda).

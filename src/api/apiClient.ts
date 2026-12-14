@@ -608,7 +608,7 @@ export interface Candle {
   close: number;
 }
 
-// Data candle OHLC — buatan sendiri dari transaksi Bursa (Supabase) via
+// Data candle OHLC — buatan sendiri dari transaksi Bursa (Database) via
 // /api/tracker/candles. tf: 'week' | 'month'.
 async function fetchPulseJson<T>(primaryUrl: string): Promise<T | null> {
   // Coba proxy server lokal /api/pulse/
@@ -678,7 +678,7 @@ export const getCandleHistory = async (
   tf: string = 'week'
 ): Promise<{ success: boolean; error: string | null; data: Candle[]; source: 'own' | 'pulse' | 'series' | null }> => {
   try {
-    // Candle buatan sendiri (Supabase, dari transaksi Bursa) — primer.
+    // Candle buatan sendiri (Database, dari transaksi Bursa) — primer.
     // Respons identik format Pulse ({ candles }) sehingga chart jalan sama.
     const ownUrl = `/api/tracker/candles?itemCode=${encodeURIComponent(itemCode)}&tf=${tf}`;
     const ownData = await fetchPulseJson<any>(ownUrl);

@@ -1,13 +1,13 @@
 // functions/api/tracker/ingest-wage-tax.ts
-// Ingest wage tax stats (income, manager, employee) ke Supabase.
-import { getSupabaseCreds, sbUpsertNew } from '../_shared/supabase';
+// Ingest wage tax stats (income, manager, employee) ke Database.
+import { getDbCreds, dbUpsertNew } from '../_shared/db';
 import { callApi2OrCommunity } from '../_shared/api2';
 import { mondayOf } from '../_shared/flow';
 
 export const onRequestGet: PagesFunction = async (context) => {
   const env = (context as any)?.env || {};
   const countryId = '6813b6d546e731854c7ac829'; // Default Indonesia
-  const creds = getSupabaseCreds(env);
+  const creds = getDbCreds(env);
   if (!creds) return Response.json({ success: false, error: 'Database error' }, { status: 500 });
 
   try {
@@ -26,9 +26,9 @@ export const onRequestGet: PagesFunction = async (context) => {
     const managerEstimate = wageBase * 0.2 * mgrTax;
     const employeeEstimate = wageBase * 0.1 * empTax; // Bot/Employee
 
-    // 3. Simpan ke Supabase
+    // 3. Simpan ke Database
     const nowIso = new Date().toISOString();
-    await sbUpsertNew(creds, 'wage_tax', [{
+    await dbUpsertNew(creds, 'wage_tax', [{
       country_id: countryId,
       week_start: mondayOf(new Date()),
       tax: incomeTaxEstimate,

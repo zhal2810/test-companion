@@ -5,7 +5,7 @@
 // sellerCountryId/buyerCountryId.
 // -> money_transfers + weekly_country_flow (kind=transfer_in/transfer_out).
 import { callApi2OrCommunity } from '../_shared/api2';
-import { getSupabaseCreds, sbSelect, sbUpsertNew } from '../_shared/supabase';
+import { getDbCreds, dbSelect, dbUpsertNew } from '../_shared/db';
 import { addWeeklyFlow, mondayOf } from '../_shared/flow';
 
 const ALLOWED_ORIGINS = [
@@ -46,10 +46,10 @@ export const onRequestGet: PagesFunction = async (context) => {
   const forceFull = url.searchParams.has('_');
   const env = (context as any)?.env || {};
 
-  const creds = getSupabaseCreds(env);
+  const creds = getDbCreds(env);
   if (!creds) {
     return Response.json(
-      { success: false, error: 'Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
+      { success: false, error: 'Database belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
       { status: 500, headers },
     );
   }
@@ -60,8 +60,8 @@ export const onRequestGet: PagesFunction = async (context) => {
     if (!forceFull) {
       try {
         const [a, b]: any[][] = await Promise.all([
-          sbSelect(creds, 'money_transfers', `from_country=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`).catch(() => []),
-          sbSelect(creds, 'money_transfers', `to_country=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`).catch(() => []),
+          dbSelect(creds, 'money_transfers', `from_country=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`).catch(() => []),
+          dbSelect(creds, 'money_transfers', `to_country=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`).catch(() => []),
         ]);
         const lt = Math.max(
           a[0]?.created_at ? new Date(a[0].created_at).getTime() : 0,
@@ -128,7 +128,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       }
     }
 
-    const inserted = await sbUpsertNew(creds, 'money_transfers', rows, 'tx_id').catch(() => []);
+    const inserted = await dbUpsertNew(creds, 'money_transfers', rows, 'tx_id').catch(() => []);
     const fresh = Array.isArray(inserted) ? inserted : [];
     const deltas: { country_id: string; week_start: string; kind: string; total: number; tx_count: number }[] = [];
     for (const r of fresh) {

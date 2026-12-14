@@ -15,5 +15,5 @@
     }
   },
   "include": ["**/*.ts", "**/*.tsx"],
-  "exclude": ["node_modules", "dist", "supabase"]
+  "exclude": ["node_modules", "dist", "sql"]
 }

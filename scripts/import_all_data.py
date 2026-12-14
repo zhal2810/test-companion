@@ -2,7 +2,7 @@
 """
 scripts/import_all_data.py
 Tahap 1: Clean ETL Script memenuhi 5 Standar Arsitektur.
-Migrasi & validasi data dari D:\ZXZ\data ke Supabase Akun 1 & Akun 2.
+Migrasi & validasi data dari D:\ZXZ\data ke Postgres Core & Akun 2.
 """
 
 import os
@@ -58,7 +58,7 @@ def sanitize_number(val: Any, default: float = 0.0) -> float:
         return default
 
 # ─── MODUL 3: HTTP SUPABASE CLIENT ────────────────────────────────────────────
-def execute_supabase_upsert(url: str, key: str, table: str, rows: List[Dict[str, Any]], on_conflict: str = "") -> Dict[str, Any]:
+def execute_db_upsert(url: str, key: str, table: str, rows: List[Dict[str, Any]], on_conflict: str = "") -> Dict[str, Any]:
     if not rows:
         return {"success": True, "count": 0}
 
@@ -87,11 +87,11 @@ def execute_supabase_upsert(url: str, key: str, table: str, rows: List[Dict[str,
 
 # ─── MODUL 4: SEEDERS (SINGLE RESPONSIBILITY) ─────────────────────────────────
 def seed_countries() -> int:
-    log_info("ETL_START", "Mengimpor Data Negara ke Supabase Akun 1...")
+    log_info("ETL_START", "Mengimpor Data Negara ke Postgres Core...")
     url = ENV.get("SUPABASE_CORE_URL") or ENV.get("VITE_SUPABASE_CORE_URL", "")
     key = ENV.get("SUPABASE_CORE_SERVICE_KEY") or ENV.get("VITE_SUPABASE_CORE_ANON_KEY", "")
     if not url or not key:
-        log_warn("AUTH_REFUSED", "Kredensial Supabase 1 belum di-set di .env")
+        log_warn("AUTH_REFUSED", "Kredensial DB Core belum di-set di .env")
         return 0
 
     csv_path = os.path.join(DATA_DIR, "country_profile_lengkap.csv")
@@ -124,17 +124,17 @@ def seed_countries() -> int:
                 "allies_count": int(sanitize_number(r.get("alliesCount")))
             })
 
-    res = execute_supabase_upsert(url, key, "countries", rows, on_conflict="country_id")
+    res = execute_db_upsert(url, key, "countries", rows, on_conflict="country_id")
     if res["success"]:
-        log_info("DB_SUPABASE_1", f"Berhasil upsert {res['count']} negara.")
+        log_info("DB_CORE", f"Berhasil upsert {res['count']} negara.")
     return res["count"]
 
 def seed_factories_batch(batch_size: int = 1000) -> int:
-    log_info("ETL_START", "Mengimpor Data Pabrik ke Supabase Akun 2...")
+    log_info("ETL_START", "Mengimpor Data Pabrik ke Postgres BigData...")
     url = ENV.get("SUPABASE_BIGDATA_URL") or ENV.get("VITE_SUPABASE_BIGDATA_URL", "")
     key = ENV.get("SUPABASE_BIGDATA_SERVICE_KEY") or ENV.get("VITE_SUPABASE_BIGDATA_ANON_KEY", "")
     if not url or not key:
-        log_warn("AUTH_REFUSED", "Kredensial Supabase 2 belum di-set di .env")
+        log_warn("AUTH_REFUSED", "Kredensial DB BigData belum di-set di .env")
         return 0
 
     csv_path = os.path.join(DATA_DIR, "country - Daftar_Pabrik.csv")
@@ -165,18 +165,18 @@ def seed_factories_batch(batch_size: int = 1000) -> int:
             })
 
             if len(batch) >= batch_size:
-                res = execute_supabase_upsert(url, key, "factories", batch, on_conflict="factory_id")
+                res = execute_db_upsert(url, key, "factories", batch, on_conflict="factory_id")
                 if res["success"]:
                     total_inserted += res["count"]
-                    log_info("DB_SUPABASE_2", f"Progres Pabrik: {total_inserted} baris tersimpan...")
+                    log_info("DB_BIGDATA", f"Progres Pabrik: {total_inserted} baris tersimpan...")
                 batch = []
 
     if batch:
-        res = execute_supabase_upsert(url, key, "factories", batch, on_conflict="factory_id")
+        res = execute_db_upsert(url, key, "factories", batch, on_conflict="factory_id")
         if res["success"]:
             total_inserted += res["count"]
 
-    log_info("DB_SUPABASE_2", f"Selesai! Total {total_inserted} pabrik di-upsert.")
+    log_info("DB_BIGDATA", f"Selesai! Total {total_inserted} pabrik di-upsert.")
     return total_inserted
 
 # ─── MAIN ORCHESTRATOR ────────────────────────────────────────────────────────

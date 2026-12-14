@@ -1,6 +1,6 @@
-// src/services/db/supabaseBigdata.ts
+// src/services/db/dbBigdata.ts
 /**
- * Tahap 2: Klien Supabase Akun 2 (Big Data: Pabrik, Roster, Sensus, Trading Cache)
+ * Tahap 2: Klien DB BigData (Big Data: Pabrik, Roster, Sensus, Trading Cache)
  * Memenuhi 5 Aturan Arsitektur & Clean Code.
  */
 
@@ -18,17 +18,17 @@ const BIGDATA_ANON_KEY =
 
 let bigdataClient: SupabaseClient | null = null;
 
-export function getSupabaseBigdata(): Result<SupabaseClient> {
+export function getDbBigdata(): Result<SupabaseClient> {
   if (bigdataClient) return Ok(bigdataClient);
   if (!BIGDATA_URL || !BIGDATA_ANON_KEY) {
-    logger.warn('AUTH_REFUSED', 'Supabase BigData credentials not configured in environment');
-    return Err('Supabase BigData credentials missing', 503);
+    logger.warn('AUTH_REFUSED', 'DB BigData credentials not configured in environment');
+    return Err('DB BigData credentials missing', 503);
   }
   bigdataClient = createClient(BIGDATA_URL, BIGDATA_ANON_KEY);
   return Ok(bigdataClient);
 }
 
-export function isSupabaseBigdataConfigured(): boolean {
+export function isDbBigdataConfigured(): boolean {
   return Boolean(BIGDATA_URL && BIGDATA_ANON_KEY);
 }
 
@@ -40,11 +40,11 @@ export async function searchTradingHistory(searchKey: string): Promise<Result<an
     return Err('Search key cannot be empty', 400);
   }
 
-  const clientRes = getSupabaseBigdata();
+  const clientRes = getDbBigdata();
   if (!clientRes.success) return clientRes;
 
   const keyClean = searchKey.trim().toLowerCase();
-  logger.info('DB_SUPABASE_2', `Querying trading cache for key: ${keyClean}`);
+  logger.info('DB_BIGDATA', `Querying trading cache for key: ${keyClean}`);
 
   const { data, error, status } = await clientRes.data
     .from('trading_search_cache')
@@ -53,7 +53,7 @@ export async function searchTradingHistory(searchKey: string): Promise<Result<an
     .order('tx_date', { ascending: false });
 
   if (error) {
-    logger.error('DB_SUPABASE_2', `Failed to query trading cache for ${keyClean}`, error);
+    logger.error('DB_BIGDATA', `Failed to query trading cache for ${keyClean}`, error);
     return Err(error.message, status || 500, error);
   }
 
@@ -68,16 +68,16 @@ export async function cacheTradingHistory(rows: Record<string, any>[]): Promise<
     return Ok(0);
   }
 
-  const clientRes = getSupabaseBigdata();
+  const clientRes = getDbBigdata();
   if (!clientRes.success) return clientRes;
 
-  logger.info('DB_SUPABASE_2', `Inserting ${rows.length} trading records to cache`);
+  logger.info('DB_BIGDATA', `Inserting ${rows.length} trading records to cache`);
   const { error, status } = await clientRes.data
     .from('trading_search_cache')
     .insert(rows);
 
   if (error) {
-    logger.error('DB_SUPABASE_2', `Failed to insert trading batch`, error);
+    logger.error('DB_BIGDATA', `Failed to insert trading batch`, error);
     return Err(error.message, status || 500, error);
   }
 

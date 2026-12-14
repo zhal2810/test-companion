@@ -1,14 +1,14 @@
 import { callApi2OrCommunity } from '../_shared/api2';
-import { getSupabaseCreds, sbSelect, sbUpsert } from '../_shared/supabase';
+import { getDbCreds, dbSelect, dbUpsert } from '../_shared/db';
 
 export async function onRequest(context: any): Promise<Response> {
-  const creds = getSupabaseCreds(context.env);
+  const creds = getDbCreds(context.env);
   if (!creds) {
     return new Response(JSON.stringify({ error: 'Database context tidak tersedia' }), { status: 500 });
   }
 
   // 1. Ambil daftar owner unik dari pabrik yang sudah terpetakan
-  const allFactories = await sbSelect(creds, 'factories', 'select=owner_id,country_id&limit=5000').catch(() => []);
+  const allFactories = await dbSelect(creds, 'factories', 'select=owner_id,country_id&limit=5000').catch(() => []);
   const factories = (allFactories || []).filter((f: any) => f && f.country_id);
   if (!factories || factories.length === 0) {
     return new Response(
@@ -36,7 +36,7 @@ export async function onRequest(context: any): Promise<Response> {
 
       if (!isOwnerActive) continue;
 
-      const userFactories = await sbSelect(creds, 'factories', `owner_id=eq.${ownerId}&select=factory_id`).catch(() => []);
+      const userFactories = await dbSelect(creds, 'factories', `owner_id=eq.${ownerId}&select=factory_id`).catch(() => []);
       if (!userFactories) continue;
 
       for (const f of userFactories) {
@@ -64,7 +64,7 @@ export async function onRequest(context: any): Promise<Response> {
         }
 
         if (rowsToInsert.length > 0) {
-          await sbUpsert(creds, 'work_daily', rowsToInsert, 'company_id,daily_date');
+          await dbUpsert(creds, 'work_daily', rowsToInsert, 'company_id,daily_date');
           insertedDailyStats += rowsToInsert.length;
         }
 

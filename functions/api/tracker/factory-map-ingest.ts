@@ -1,11 +1,11 @@
 import { callApi2OrCommunity } from '../_shared/api2';
-import { getSupabaseCreds, sbSelect, sbUpdateReturn } from '../_shared/supabase';
+import { getDbCreds, dbSelect, dbUpdateReturn } from '../_shared/db';
 
 const CONCURRENCY = 4;
 const DELAY_MS = 120;
 
 export async function onRequest(context: any): Promise<Response> {
-  const creds = getSupabaseCreds(context.env);
+  const creds = getDbCreds(context.env);
   if (!creds) {
     return new Response(JSON.stringify({ error: 'Database context tidak tersedia' }), { status: 500 });
   }
@@ -14,14 +14,14 @@ export async function onRequest(context: any): Promise<Response> {
   const limit = Math.max(10, Math.min(400, Number(url.searchParams.get('limit')) || 200));
 
   // Ambil N pabrik yang region_id nya masih kosong (acak supaya batch paralel tidak tumpang tindih)
-  const factories = await sbSelect(
+  const factories = await dbSelect(
     creds,
     'factories',
     `region_id=eq.&select=factory_id&order=factory_id.desc&limit=${limit}`
   ).catch(() => []);
 
   if (!factories || factories.length === 0) {
-    const total = await sbSelect(creds, 'factories', 'select=factory_id&limit=1').catch(() => []);
+    const total = await dbSelect(creds, 'factories', 'select=factory_id&limit=1').catch(() => []);
     return new Response(
       JSON.stringify({ message: 'Semua pabrik sudah terpetakan', processed: 0, mapped: 0, failed: 0 }),
       { status: 200 }
@@ -29,7 +29,7 @@ export async function onRequest(context: any): Promise<Response> {
   }
 
   // Cache region_id -> country_id
-  const regionData = await sbSelect(creds, 'regions', 'select=region_id,country_id').catch(() => []);
+  const regionData = await dbSelect(creds, 'regions', 'select=region_id,country_id').catch(() => []);
   const regionToCountry = new Map<string, string>();
   for (const r of regionData) {
     regionToCountry.set(String(r.region_id), String(r.country_id));
@@ -56,7 +56,7 @@ export async function onRequest(context: any): Promise<Response> {
           const regionId = String(comp.region);
           const countryId = regionToCountry.get(regionId) || '';
 
-          await sbUpdateReturn(
+          await dbUpdateReturn(
             creds,
             'factories',
           {

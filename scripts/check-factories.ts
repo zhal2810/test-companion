@@ -3,10 +3,10 @@ import { Err, Ok, Result } from '../src/core/result';
 import { logger } from '../src/core/logger';
 import {
   readResponseJson,
-  readSupabaseConfig,
-  requestSupabase,
-  type SupabaseConfig,
-} from './_shared/supabase';
+  readDbConfig,
+  requestDb,
+  type DbConfig,
+} from './_shared/db';
 import { runScript } from './_shared/run';
 
 const TAG = 'CHECK_FACTORIES' as const;
@@ -28,8 +28,8 @@ function readMode(value: string | undefined): Result<CheckMode> {
   return Ok(mode);
 }
 
-async function truncateFactories(config: SupabaseConfig): Promise<Result<null>> {
-  const response = await requestSupabase(
+async function truncateFactories(config: DbConfig): Promise<Result<null>> {
+  const response = await requestDb(
     config,
     'factories?owner_id=neq.',
     { method: 'DELETE', headers: { Prefer: 'return=representation' } },
@@ -41,8 +41,8 @@ async function truncateFactories(config: SupabaseConfig): Promise<Result<null>> 
   return Ok(null);
 }
 
-async function readFactorySample(config: SupabaseConfig): Promise<Result<unknown>> {
-  const response = await requestSupabase(
+async function readFactorySample(config: DbConfig): Promise<Result<unknown>> {
+  const response = await requestDb(
     config,
     'factories?select=owner_id,factory_id&limit=3',
     {},
@@ -53,7 +53,7 @@ async function readFactorySample(config: SupabaseConfig): Promise<Result<unknown
 }
 
 async function runCheck(): Promise<Result<CheckSummary>> {
-  const config = readSupabaseConfig(process.env, 'factories');
+  const config = readDbConfig(process.env, 'factories');
   if (!config.success) return Err(config.error, config.code, config.details);
 
   const mode = readMode(process.argv[2]);
@@ -64,7 +64,7 @@ async function runCheck(): Promise<Result<CheckSummary>> {
     if (!truncated.success) return Err(truncated.error, truncated.code, truncated.details);
   }
 
-  const countResponse = await requestSupabase(
+  const countResponse = await requestDb(
     config.data,
     'factories?select=owner_id',
     { headers: { Prefer: 'count=exact' } },

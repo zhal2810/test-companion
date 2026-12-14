@@ -1,6 +1,6 @@
 // functions/api/_shared/contractBaseline.ts
 // Logika bersama untuk baseline kontrak mercenary:
-// - worker menulis baseline ke Supabase untuk SEMUA battle aktif
+// - worker menulis baseline ke Database untuk SEMUA battle aktif
 // - frontend tinggal membaca baseline tersebut
 // Aturan utama: damage sebelum kontrak `won` tidak boleh dipakai sebagai progres.
 
@@ -360,7 +360,7 @@ export async function runContractBaselineWorker(
     c.w.ranks[c.side] = rankValues(dataOf(rankRes[k]));
   });
 
-  // 5. State lama dari Supabase.
+  // 5. State lama dari Database.
   const withRound = Array.from(work.values()).filter((w) => w.roundId);
   const ids = Array.from(new Set(withRound.map((w) => w.battleId)));
   const baselineRows = ids.length

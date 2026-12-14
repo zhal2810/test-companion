@@ -8,14 +8,14 @@
 // seller_country milik sendiri (resolve user.getUserLite), BUKAN daftar
 // pihak ketiga.
 //
-// Model baca-utama-Supabase: tabel ingest_state mencatat cakupan per minggu.
+// Model baca-utama-Database: tabel ingest_state mencatat cakupan per minggu.
 // - Minggu lalu yang done=true -> TIDAK PERNAH narik API lagi (instan).
 // - Minggu berjalan + state segar (<15 mnt) -> langsung tampil (instan).
 // - Basi/baru -> ingest DELTA saja (dari terbaru sampai newest_seen_at),
 //   atau BACKFILL penuh bila belum done. Frontend poll nextCursor sampai done.
 import { callCommunity } from '../_shared/community';
 import { callApi2OrCommunity } from '../_shared/api2';
-import { getSupabaseCreds, sbSelect, sbUpsert, sbUpsertNew, sbUpdateReturn } from '../_shared/supabase';
+import { getDbCreds, dbSelect, dbUpsert, dbUpsertNew, dbUpdateReturn } from '../_shared/db';
 import { currentMonday, weekRangeUTC, isValidWeekStart } from '../_shared/week';
 
 const ALLOWED_ORIGINS = [
@@ -119,10 +119,10 @@ export const onRequestGet: PagesFunction = async (context) => {
     Math.min(MAX_PAGES, Number(url.searchParams.get('pages')) || DEFAULT_PAGES),
   );
 
-  const creds = getSupabaseCreds(env);
+  const creds = getDbCreds(env);
   if (!creds) {
     return Response.json(
-      { success: false, error: 'Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
+      { success: false, error: 'Database belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
       { status: 500, headers },
     );
   }
@@ -136,7 +136,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     // 0) Status ingest minggu ini.
     let istate: any = null;
     try {
-      const rows: any[] = await sbSelect(
+      const rows: any[] = await dbSelect(
         creds,
         'ingest_state',
         `country_id=eq.${countryId}&week_start=eq.${weekStart}&select=newest_seen_at,oldest_covered_at,done,updated_at`,
@@ -150,7 +150,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     const skipIngest = !!istate?.done && (isPastWeek || stateFresh) && !forceRefresh;
 
     // 1) Peta seller milik sendiri (seller_country). Tanpa spywarera.
-    const mapRows: any[] = await sbSelect(
+    const mapRows: any[] = await dbSelect(
       creds,
       'seller_country',
       `country_id=eq.${countryId}&select=seller_id,username`,
@@ -265,14 +265,14 @@ export const onRequestGet: PagesFunction = async (context) => {
       }
 
       // 4) Simpan yang benar-benar baru + agregat inkremental + state.
-      const inserted = await sbUpsertNew(creds, 'market_tx', [...matched, ...unattributed], 'tx_id').catch(() => []);
+      const inserted = await dbUpsertNew(creds, 'market_tx', [...matched, ...unattributed], 'tx_id').catch(() => []);
       const freshOwn = (inserted || []).filter((r: any) => String(r.country_id) === countryId);
       newRowsTotal = freshOwn.length;
 
       // Rekonsiliasi unattributed lama yang seller-nya kini dikenal.
       const extra: any[] = [];
       try {
-        const pend: any[] = await sbSelect(
+        const pend: any[] = await dbSelect(
           creds,
           'market_tx',
           `country_id=eq._pending&select=tx_id,seller_id,money&limit=${RECONCILE_LIMIT}`,
@@ -282,7 +282,7 @@ export const onRequestGet: PagesFunction = async (context) => {
           const pSellers = [...new Set(pendRows.map((p: any) => String(p.seller_id)))];
           const pmap = new Map<string, string>();
           for (let i = 0; i < pSellers.length; i += 100) {
-            const erows: any[] = await sbSelect(
+            const erows: any[] = await dbSelect(
               creds,
               'seller_country',
               `seller_id=in.(${pSellers.slice(i, i + 100).join(',')})&select=seller_id,country_id`,
@@ -301,7 +301,7 @@ export const onRequestGet: PagesFunction = async (context) => {
             for (let i = 0; i < ids.length; i += 100) {
               const chunk = ids.slice(i, i + 100);
               if (cc === countryId) {
-                const moved: any[] = await sbUpdateReturn(
+                const moved: any[] = await dbUpdateReturn(
                   creds,
                   'market_tx',
                   { country_id: countryId },
@@ -311,7 +311,7 @@ export const onRequestGet: PagesFunction = async (context) => {
                   extra.push({ ...m, seller_name: citizenNames.get(String(m.seller_id)) || '' });
                 }
               } else {
-                await sbUpsert(creds, 'market_tx', chunk.map((id) => ({ tx_id: id, country_id: cc })), 'tx_id').catch(() => null);
+                await dbUpsert(creds, 'market_tx', chunk.map((id) => ({ tx_id: id, country_id: cc })), 'tx_id').catch(() => null);
               }
             }
           }
@@ -323,7 +323,7 @@ export const onRequestGet: PagesFunction = async (context) => {
 
       // Rotasi verifikasi ulang seller negara ini yang paling lama diverifikasi.
       try {
-        const rot: any[] = await sbSelect(
+        const rot: any[] = await dbSelect(
           creds,
           'seller_country',
           `country_id=eq.${countryId}&select=seller_id&order=verified_at.asc&limit=${ROTATE_N}`,
@@ -343,7 +343,7 @@ export const onRequestGet: PagesFunction = async (context) => {
             });
             if (info.country === countryId && info.username) citizenNames.set(sid, info.username);
           }
-          if (ups.length > 0) await sbUpsert(creds, 'seller_country', ups, 'seller_id').catch(() => null);
+          if (ups.length > 0) await dbUpsert(creds, 'seller_country', ups, 'seller_id').catch(() => null);
         }
       } catch {
         // rotasi opsional
@@ -363,18 +363,18 @@ export const onRequestGet: PagesFunction = async (context) => {
       }
       for (const [w, b] of byWeek) {
         try {
-          const existing: any[] = await sbSelect(
+          const existing: any[] = await dbSelect(
             creds,
             'weekly_tax',
             `country_id=eq.${countryId}&week_start=eq.${w}&select=total_tax,total_volume,tx_count,seller_count`,
           );
           const cur = existing[0] || { total_tax: 0, total_volume: 0, tx_count: 0, seller_count: 0 };
-          const sellerRows: any[] = await sbSelect(
+          const sellerRows: any[] = await dbSelect(
             creds,
             'market_tx',
             `country_id=eq.${countryId}&week_start=eq.${w}&select=seller_id&limit=5000`,
           ).catch(() => []);
-          await sbUpsert(
+          await dbUpsert(
             creds,
             'weekly_tax',
             [
@@ -401,7 +401,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       const knownForeign = new Set<string>();
       if (unknownIds.length > 0) {
         for (let i = 0; i < unknownIds.length; i += 100) {
-          const rows: any[] = await sbSelect(
+          const rows: any[] = await dbSelect(
             creds,
             'seller_country',
             `seller_id=in.(${unknownIds.slice(i, i + 100).join(',')})&select=seller_id,country_id,username`,
@@ -432,7 +432,7 @@ export const onRequestGet: PagesFunction = async (context) => {
             if (info.country === countryId) citizenNames.set(sid, info.username);
             else knownForeign.add(sid);
           }
-          if (ups.length > 0) await sbUpsert(creds, 'seller_country', ups, 'seller_id').catch(() => null);
+          if (ups.length > 0) await dbUpsert(creds, 'seller_country', ups, 'seller_id').catch(() => null);
         }
       }
       const stillUnknown = new Set(
@@ -472,7 +472,7 @@ export const onRequestGet: PagesFunction = async (context) => {
         if (backfill) {
           const prevOldest = istate?.oldest_covered_at ? new Date(istate.oldest_covered_at).getTime() : 0;
           const nextOldest = runMinT && (!prevOldest || runMinT < prevOldest) ? runMinT : prevOldest;
-          await sbUpsert(
+          await dbUpsert(
             creds,
             'ingest_state',
             [
@@ -488,7 +488,7 @@ export const onRequestGet: PagesFunction = async (context) => {
             'country_id,week_start',
           ).catch(() => null);
         } else if (runMaxT > 0) {
-          await sbUpsert(
+          await dbUpsert(
             creds,
             'ingest_state',
             [
@@ -503,7 +503,7 @@ export const onRequestGet: PagesFunction = async (context) => {
           ).catch(() => null);
         } else {
           // Tidak ada data baru — segarkan updated_at agar tidak di-scan ulang sia-sia.
-          await sbUpsert(
+          await dbUpsert(
             creds,
             'ingest_state',
             [{ country_id: countryId, week_start: weekStart, updated_at: nowIso }],
@@ -516,7 +516,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     }
 
     // 5) Baca agregat + top seller + terbaru untuk minggu yang diminta.
-    const aggRows: any[] = await sbSelect(
+    const aggRows: any[] = await dbSelect(
       creds,
       'weekly_tax',
       `country_id=eq.${countryId}&week_start=eq.${weekStart}&select=total_tax,total_volume,tx_count,seller_count,rate,updated_at`,
@@ -530,7 +530,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       updated_at: null,
     };
     // weekRows: seluruh minggu untuk top seller (minggu sibuk >300 tx).
-    const weekRows: any[] = await sbSelect(
+    const weekRows: any[] = await dbSelect(
       creds,
       'market_tx',
       `country_id=eq.${countryId}&week_start=eq.${weekStart}&select=tx_id,item_code,money,tax,seller_id,seller_name,sold_at&order=sold_at.desc&limit=5000`,
@@ -602,7 +602,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       .sort((a, b) => b.tax - a.tax)
       .slice(0, 15);
 
-    const weeks: any[] = await sbSelect(
+    const weeks: any[] = await dbSelect(
       creds,
       'weekly_tax',
       `country_id=eq.${countryId}&select=week_start,total_tax,tx_count&order=week_start.desc&limit=26`,

@@ -22,13 +22,13 @@ import {
   type ContractStore,
 } from './functions/api/_shared/contractBaseline';
 
-// ─── Supabase dual-project (migrasi 2 Supabase) ────────────────────
+// ─── Database dual-project (migrasi 2 database) ────────────────────
 // Core: negara, kas, pajak, perang, snapshot. Bigdata: pabrik, roster,
 // sensus pemain, account_tx, cache bursa, work_daily.
-const SB_CORE_URL = (process.env.SUPABASE_CORE_URL || process.env.SUPABASE_URL || '').replace(/\/$/, '');
-const SB_CORE_KEY = process.env.SUPABASE_CORE_SERVICE_KEY || process.env.SUPABASE_SERVICE_KEY || '';
-const SB_BIGDATA_URL = (process.env.SUPABASE_BIGDATA_URL || SB_CORE_URL).replace(/\/$/, '');
-const SB_BIGDATA_KEY = process.env.SUPABASE_BIGDATA_SERVICE_KEY || SB_CORE_KEY;
+const DB_CORE_URL = (process.env.SUPABASE_CORE_URL || process.env.SUPABASE_URL || '').replace(/\/$/, '');
+const DB_CORE_KEY = process.env.SUPABASE_CORE_SERVICE_KEY || process.env.SUPABASE_SERVICE_KEY || '';
+const DB_BIGDATA_URL = (process.env.SUPABASE_BIGDATA_URL || DB_CORE_URL).replace(/\/$/, '');
+const DB_BIGDATA_KEY = process.env.SUPABASE_BIGDATA_SERVICE_KEY || DB_CORE_KEY;
 const SB_BIGDATA_TABLES = new Set([
   'factories',
   'active_roster',
@@ -58,8 +58,8 @@ const SB_BIGDATA_TABLES = new Set([
 /** Pilih kredensial sesuai nama tabel pada path PostgREST (mis. 'account_tx?...'). */
 function sbResolve(pathOrTable: string, sbUrl: string, sbKey: string): { url: string; key: string } {
   const table = String(pathOrTable).split('?')[0].replace(/^\/+/, '').split('/')[0];
-  if (SB_BIGDATA_TABLES.has(table)) return { url: SB_BIGDATA_URL, key: SB_BIGDATA_KEY };
-  return { url: sbUrl || SB_CORE_URL, key: sbKey || SB_CORE_KEY };
+  if (SB_BIGDATA_TABLES.has(table)) return { url: DB_BIGDATA_URL, key: DB_BIGDATA_KEY };
+  return { url: sbUrl || DB_CORE_URL, key: sbKey || DB_CORE_KEY };
 }
 
 // ─── Simple File Cache ─────────────────────────────────────────────
@@ -478,13 +478,13 @@ async function startServer() {
     }
   });
 
-  // ─── Helper tracker mingguan (Senin 00:00 UTC) + Supabase REST (dev) ──
+  // ─── Helper tracker mingguan (Senin 00:00 UTC) + Database REST (dev) ──
   function mondayDev(input: string | Date): string {
     const d = new Date(input);
     const diff = (d.getUTCDay() + 6) % 7;
     return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - diff)).toISOString().slice(0, 10);
   }
-  // ─── In-Memory Storage for Supabase-backed tables (fallback when SUPABASE_URL not configured) ──
+  // ─── In-Memory Storage for DB-backed tables (fallback when SUPABASE_URL not configured) ──
   const inMemoryStore = new Map<string, any[]>();
 
   // Snapshot CSV test_data hanya untuk dev lokal. Production selalu memakai
@@ -666,7 +666,7 @@ async function startServer() {
         headers: { apikey: creds.key, Authorization: `Bearer ${creds.key}` },
         signal: AbortSignal.timeout(5000),
       });
-      if (!r.ok) throw new Error(`Supabase ${r.status}`);
+      if (!r.ok) throw new Error(`DB ${r.status}`);
       const t = await r.text();
       return t ? JSON.parse(t) : [];
     } catch (e: any) {
@@ -679,8 +679,8 @@ async function startServer() {
 
   // Harga acuan dari tabel market_prices di PostgreSQL/PostgREST lokal.
   async function readMarketPricesFallback(): Promise<Record<string, number>> {
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
     const rows = await sbDev(sbUrl, sbKey, 'market_prices?select=item_code,price&limit=500').catch(() => []);
     const prices: Record<string, number> = {};
     for (const row of Array.isArray(rows) ? rows : []) {
@@ -701,8 +701,8 @@ async function startServer() {
   }
 
   async function readMarketHistoryOverview(): Promise<Map<string, HistoryOverview>> {
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
     const rows = await sbDev(
       sbUrl,
       sbKey,
@@ -755,7 +755,7 @@ async function startServer() {
         headers: { apikey: creds.key, Authorization: `Bearer ${creds.key}`, 'Content-Type': 'application/json', Prefer: `${merge ? 'resolution=merge-duplicates' : 'resolution=ignore-duplicates'},return=representation` },
         body: JSON.stringify(rows),
       });
-      if (!r.ok) throw new Error(`Supabase upsert ${r.status}`);
+      if (!r.ok) throw new Error(`DB upsert ${r.status}`);
       const t = await r.text();
       return t ? JSON.parse(t) : [];
     } catch {
@@ -774,7 +774,7 @@ async function startServer() {
         headers: { apikey: creds.key, Authorization: `Bearer ${creds.key}`, 'Content-Type': 'application/json', Prefer: 'return=representation' },
         body: JSON.stringify(patch),
       });
-      if (!r.ok) throw new Error(`Supabase update ${r.status}`);
+      if (!r.ok) throw new Error(`DB update ${r.status}`);
       const t = await r.text();
       return t ? JSON.parse(t) : [];
     } catch {
@@ -789,7 +789,7 @@ async function startServer() {
         method: 'DELETE',
         headers: { apikey: creds.key, Authorization: `Bearer ${creds.key}`, 'Content-Type': 'application/json' },
       });
-      if (!r.ok) throw new Error(`Supabase delete ${r.status}`);
+      if (!r.ok) throw new Error(`DB delete ${r.status}`);
       const t = await r.text();
       return t ? JSON.parse(t) : [];
     } catch {
@@ -798,9 +798,9 @@ async function startServer() {
   }
 
   const devContractStore = (): ContractStore => ({
-    select: (table, query) => sbDev(SB_CORE_URL, SB_CORE_KEY, `${table}?${query}`),
-    upsert: (table, rows, onConflict) => sbDevUpsert(SB_CORE_URL, SB_CORE_KEY, table, rows, onConflict, true),
-    remove: (table, query) => sbDevDelete(SB_CORE_URL, SB_CORE_KEY, table, query),
+    select: (table, query) => sbDev(DB_CORE_URL, DB_CORE_KEY, `${table}?${query}`),
+    upsert: (table, rows, onConflict) => sbDevUpsert(DB_CORE_URL, DB_CORE_KEY, table, rows, onConflict, true),
+    remove: (table, query) => sbDevDelete(DB_CORE_URL, DB_CORE_KEY, table, query),
   });
 
   async function resolveSellersDev(sellerIds: string[], budget: number): Promise<Map<string, { country: string; username: string }>> {
@@ -813,7 +813,7 @@ async function startServer() {
     return resolved;
   }
 
-  // 2.4.2 Tracker Donations — reads from Supabase, background ingests new donations.
+  // 2.4.2 Tracker Donations — reads from Database, background ingests new donations.
   const donationsCache = new Map<string, { ts: number; payload: any }>();
   const DONATIONS_TTL_MS = 4 * 60 * 1000;
   app.get('/api/tracker/donations', async (req, res) => {
@@ -824,8 +824,8 @@ async function startServer() {
     if (hit && Date.now() - hit.ts < DONATIONS_TTL_MS) {
       return res.json(hit.payload);
     }
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
     try {
       const ws = new Date(`${weekStart}T00:00:00.000Z`).getTime();
       const we = ws + 7 * 86400000;
@@ -960,8 +960,8 @@ async function startServer() {
     let cursor: string | null = (req.query.cursor as string) || null;
     const pages = Math.max(1, Math.min(40, Number(req.query.pages) || 25));
     const forceRefresh = ('_' in (req.query as any));
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
     try {
       const nowIso = new Date().toISOString();
       const weekStartMs = new Date(`${weekStart}T00:00:00.000Z`).getTime();
@@ -1193,9 +1193,9 @@ async function startServer() {
 
   // 2.4.4 Bursa Ingest + Candles (dev mirror of tracker/bursa-ingest.ts & candles.ts)
   app.get('/api/tracker/bursa-ingest', async (req, res) => {
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
-    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
+    // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     const itemCode = String(req.query.itemCode || '').trim();
     const pages = Math.max(1, Math.min(30, Number(req.query.pages) || 10));
     try {
@@ -1301,9 +1301,9 @@ async function startServer() {
   });
 
   app.get('/api/tracker/candles', async (req, res) => {
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
-    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
+    // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     const itemCode = String(req.query.itemCode || '').trim();
     const range = String(req.query.tf || 'week').toLowerCase() === 'month' ? 'month' : 'week';
     const { tf, days } = tfSpec(range);
@@ -1324,9 +1324,9 @@ async function startServer() {
   // 2.4.4b Market Overview (dev mirror of tracker/market-overview.ts)
   // 1 request untuk list Market: harga + change + volume + spark semua item.
   app.get('/api/tracker/market-overview', async (req, res) => {
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
-    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
+    // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       // [prices] via batch 1-call, lalu topOrders PARALEL per item
       // (batch serial 31-call terbukti lambat >30 dtk di production).
@@ -1501,9 +1501,9 @@ async function startServer() {
   // 1 request untuk seluruh isi PriceChartModal: candles + topOrders +
   // orderbook + trades + price + volume24h.
   app.get('/api/tracker/item-detail', async (req, res) => {
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
-    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
+    // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     const itemCode = String(req.query.itemCode || '').trim();
     if (!isValidItemCode(itemCode)) return res.status(400).json({ success: false, error: 'itemCode tidak valid' });
     const tfMonth = String(req.query.tf || 'week').toLowerCase() === 'month';
@@ -1618,8 +1618,8 @@ async function startServer() {
     const enc = encodeURIComponent(safe);
     try {
       const rows = await sbDev(
-        SB_BIGDATA_URL,
-        SB_BIGDATA_KEY,
+        DB_BIGDATA_URL,
+        DB_BIGDATA_KEY,
         `user_profiles?select=user_id,username,avatar_url,country_id,level,prestige_level&or=(username.ilike.*${enc}*,user_id.ilike.${enc}*)&order=username.asc&limit=${limit}`,
       );
       const data = (Array.isArray(rows) ? rows : []).map((row: any) => ({
@@ -1653,8 +1653,8 @@ async function startServer() {
         backfillUsers,
         readOnly,
         key: getOwnerToken(null),
-        creds: sbResolve('item_turnover', SB_BIGDATA_URL, SB_BIGDATA_KEY),
-        countryCreds: sbResolve('countries', SB_CORE_URL, SB_CORE_KEY),
+        creds: sbResolve('item_turnover', DB_BIGDATA_URL, DB_BIGDATA_KEY),
+        countryCreds: sbResolve('countries', DB_CORE_URL, DB_CORE_KEY),
       });
       res.set('Cache-Control', 'public, max-age=30');
       res.json({ success: true, data });
@@ -1669,8 +1669,8 @@ async function startServer() {
   app.get('/api/tracker/market-activity', async (req, res) => {
     const range = String(req.query.range || '') === '7d' ? '7d' : '24h';
     const hours = range === '7d' ? 168 : 24;
-    const sbUrl = SB_BIGDATA_URL;
-    const sbKey = SB_BIGDATA_KEY;
+    const sbUrl = DB_BIGDATA_URL;
+    const sbKey = DB_BIGDATA_KEY;
     try {
       const fromIso = new Date(Date.now() - hours * 3600 * 1000).toISOString();
       const rows: any[] = await sbDev(
@@ -1781,9 +1781,9 @@ async function startServer() {
     const pages = Math.max(1, Math.min(40, Number(req.query.pages) || 25));
     let cursor: string | null = (req.query.cursor as string) || null;
     const forceFull = ('_' in (req.query as any));
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
-    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
+    // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const nowIso = new Date().toISOString();
       let stopMs = fromMs;
@@ -1863,9 +1863,9 @@ async function startServer() {
     const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
     const fromParam = String(req.query.from || '2026-10-01');
     const from = /^\d{4}-\d{2}-\d{2}$/.test(fromParam) ? fromParam : '2026-10-01';
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
-    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
+    // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const rows: any[] = [];
       for (let off = 0; off < 50000; off += 1000) {
@@ -1935,9 +1935,9 @@ async function startServer() {
     let cursor: string | null = (req.query.cursor as string) || null;
     const forceFull = ('_' in (req.query as any));
     const stopAtParam = Number(req.query.stopAt) || 0;
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
-    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
+    // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const nowIso = new Date().toISOString();
       let stopMs = 0;
@@ -2019,9 +2019,9 @@ async function startServer() {
     const fromParam = String(req.query.from || '2026-10-01');
     const from = /^\d{4}-\d{2}-\d{2}$/.test(fromParam) ? fromParam : '2026-10-01';
     const limit = Math.max(1, Math.min(20000, Number(req.query.limit) || 5000));
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
-    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
+    // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const txs: any[] = [];
       for (let off = 0; off < limit; off += 1000) {
@@ -2055,9 +2055,9 @@ async function startServer() {
     const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
     const pages = Math.max(1, Math.min(40, Number(req.query.pages) || 10));
     let cursor: string | null = (req.query.cursor as string) || null;
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
-    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
+    // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
       const monday = (iso: string): string => {
@@ -2139,9 +2139,9 @@ async function startServer() {
   app.get('/api/tracker/bounty-ingest', async (req, res) => {
     const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
     const pages = Math.max(1, Math.min(10, Number(req.query.pages) || 4));
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
-    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
+    // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
       const monday = (iso: string): string => {
@@ -2234,9 +2234,9 @@ async function startServer() {
     const pages = Math.max(1, Math.min(40, Number(req.query.pages) || 25));
     let cursor: string | null = (req.query.cursor as string) || null;
     const forceFull = ('_' in (req.query as any));
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
-    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
+    // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
       const monday = (iso: string): string => {
@@ -2385,9 +2385,9 @@ async function startServer() {
     const pages = Math.max(1, Math.min(40, Number(req.query.pages) || 25));
     let cursor: string | null = (req.query.cursor as string) || null;
     const forceFull = ('_' in (req.query as any));
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
-    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
+    // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
       const monday = (iso: string): string => {
@@ -2567,8 +2567,8 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     const fromMs = /^\d{4}-\d{2}-\d{2}$/.test(fromParam) ? new Date(`${fromParam}T00:00:00.000Z`).getTime() : new Date('2026-10-01T00:00:00.000Z').getTime();
     const pages = Math.max(1, Math.min(30, Number(req.query.pages) || 15));
     let cursor: string | null = (req.query.cursor as string) || null;
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
     const OIL_PCT: Record<number, number> = { 1: 0.04, 2: 0.08, 3: 0.16, 4: 0.32, 5: 0.64 };
     const OIL_MIN: Record<number, number> = { 1: 1, 2: 2, 3: 5, 4: 10, 5: 25 };
     const OIL_TYPES = ['bunker', 'base', 'pacificationCenter'];
@@ -2898,9 +2898,9 @@ app.get('/api/tracker/state-costs', async (req, res) => {
   // 2.4.8 Battle Orders ingest (dev mirror of tracker/battle-orders.ts)
   app.get('/api/tracker/battle-orders', async (req, res) => {
     const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
-    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
+    // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     const baseFromPriority = (p: string): number => {
       const v = parseFloat(String(p || ''));
       if (v >= 15) return 20;
@@ -3007,9 +3007,9 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
     const fromParam = String(req.query.from || '2026-10-01');
     const from = /^\d{4}-\d{2}-\d{2}$/.test(fromParam) ? fromParam : '2026-10-01';
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
-    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
+    // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const txs: any[] = [];
       for (let off = 0; off < 50000; off += 1000) {
@@ -3427,12 +3427,12 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     }
   });
 
-  // 6b. Tracker Countries — nav Negara dari tabel Supabase (countries + alliances).
+  // 6b. Tracker Countries — nav Negara dari tabel Database (countries + alliances).
   // Delta vs snapshot sebelumnya bila tabel country_snapshots ada isinya.
   app.get('/api/tracker/countries', async (req, res) => {
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
-    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
+    // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const [countries, alliances, allianceMembers] = await Promise.all([
         sbDev(sbUrl, sbKey, 'countries?select=country_id,name,code,money,tax_income,tax_market,tax_selfwork,orgs,production_bonus,specialized_item,enemy,core_development,average_development,current_development,current_population,active_population,defensive_pacts,alliance_id,ruling_party,country_wealth,country_wealth_rank,captured_at&order=name.asc&limit=250').catch(() => []),
@@ -3589,8 +3589,8 @@ app.get('/api/tracker/state-costs', async (req, res) => {
 
   // 6c. Tracker Country Regions — regions milik 1 negara (untuk drawer nav Negara).
   app.get('/api/tracker/country-regions', async (req, res) => {
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
     const countryId = String(req.query.countryId || '').trim();
     if (!countryId) return res.status(400).json({ success: false, error: 'countryId wajib diisi' });
     const W2 = 'https://api2.warera.io/trpc';
@@ -3777,8 +3777,8 @@ app.get('/api/tracker/state-costs', async (req, res) => {
 
   // 6c-2. Tracker Country Refresh — tarik live lalu simpan ke tabel countries (CORE).
   app.get('/api/tracker/country-refresh', async (req, res) => {
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
     const countryId = String(req.query.countryId || '').trim();
     if (!countryId) return res.status(400).json({ success: false, error: 'countryId wajib diisi' });
     try {
@@ -3835,9 +3835,9 @@ app.get('/api/tracker/state-costs', async (req, res) => {
 
   // 6d. Tracker Wealth History — histori wealth akun (untuk badge delta di tab Akun).
   app.get('/api/tracker/wealth-history', async (req, res) => {
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
-    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
+    // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     const userId = String(req.query.userId || '').trim();
     if (!userId) return res.status(400).json({ success: false, error: 'userId wajib diisi' });
     try {
@@ -3852,9 +3852,9 @@ app.get('/api/tracker/state-costs', async (req, res) => {
 
   // 6e. Tracker Wealth Snapshot — simpan 1 row/hari per user (upsert by tanggal UTC).
   app.post('/api/tracker/wealth-snapshot', async (req, res) => {
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
-    // Supabase fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
+    // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     const userId = String(req.body?.userId || '').trim();
     const w = req.body?.wealth || {};
     if (!userId) return res.status(400).json({ success: false, error: 'userId wajib diisi' });
@@ -4091,8 +4091,8 @@ app.get('/api/tracker/state-costs', async (req, res) => {
   });
 
   app.get('/api/tracker/income-taxes', async (req, res) => {
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
     try {
       const data = await sbDev(sbUrl, sbKey, 'wage_tax?select=*');
       res.json({ success: true, data });
@@ -4104,8 +4104,8 @@ app.get('/api/tracker/state-costs', async (req, res) => {
   // 2.4.11 State Wage Tax
   app.get('/api/tracker/state-wage-tax', async (req, res) => {
     const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
-    const sbUrl = SB_CORE_URL;
-    const sbKey = SB_CORE_KEY;
+    const sbUrl = DB_CORE_URL;
+    const sbKey = DB_CORE_KEY;
 
     let taxIncome = 0;
     let taxManager = 0;

@@ -1,5 +1,5 @@
 -- ==============================================================================
--- supabase/cron.sql — jadwal ingest + RETENSI (auto-hapus)
+-- sql/cron.sql — jadwal ingest + RETENSI (auto-hapus)
 -- PENTING: file ini dipisah 2 bagian karena tabel tinggal di 2 project:
 --   BAGIAN 1 -> jalankan di SQL Editor project CORE
 --   BAGIAN 2 -> jalankan di SQL Editor project BIGDATA

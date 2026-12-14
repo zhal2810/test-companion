@@ -1,4 +1,4 @@
--- supabase/account_tx_entity_ids.sql
+-- sql/account_tx_entity_ids.sql
 -- Tambah kolom sumber dana entitas (MU / partai) ke account_tx.
 -- Jalankan sekali di SQL Editor project BIGDATA (tabel account_tx ada di sana).
 -- Negara sudah ada: buyer_country_id / seller_country_id.

@@ -27,7 +27,7 @@ Production runs on a **VPS as user `zxz`**, not on Cloudflare/Supabase:
 
 ## Commands (from `package.json`)
 - Install: `npm install`. Dev client: `npm run dev:client`. Dev full server: `npm run dev` (`tsx server.ts`).
-- Verify: `npm run lint` (`tsc --noEmit`; excludes `supabase/`, `dist/`, `node_modules/`). Run after edits; add `npm run build` if you changed build/server imports.
+- Verify: `npm run lint` (`tsc --noEmit`; excludes `sql/`, `dist/`, `node_modules/`). Run after edits; add `npm run build` if you changed build/server imports.
 - Build: `npm run build` (Vite + esbuild `server.ts` -> `dist/server.cjs`); `npm start` runs that bundle.
 - `npm run clean` uses `rm -rf` -> fails in PowerShell; delete `dist` manually on Windows.
 - Discord: `npm run discord:register` (`scripts/register-discord-command.mjs`).
@@ -36,7 +36,7 @@ Production runs on a **VPS as user `zxz`**, not on Cloudflare/Supabase:
 - Admin slash commands `/log`, `/error`, `/status` live in `functions/api/_shared/adminMonitor.ts`, gated by `isAdminInteraction` (`default_member_permissions: '8'`). `/status` replies publicly; `/log`/`/error` are ephemeral (`flags: 64`). Keep `/status` admin-only to invoke.
 - Week buckets = Monday 00:00 UTC; use `mondayOf`/helpers in `functions/api/_shared/week.ts`; DB time filters use UTC ISO strings.
 - Secrets must never reach the browser. `OWNER_API_TOKEN`, PostgREST/Supabase service keys, Discord secrets live only in `/opt/era/.env` (prod), local `.env` (gitignored; `server.ts` loads it via dotenv), or CI secrets. Never commit them.
-- Table routing: `functions/api/_shared/supabase.ts` uses `TABLE_PROJECT_MAP`/`getTableCreds`; `server.ts` has core-vs-bigdata dual-project env logic. Check routing before assuming a single DB.
+- Table routing: `functions/api/_shared/db.ts` uses `TABLE_PROJECT_MAP`/`getTableCreds`; `server.ts` has core-vs-bigdata dual-project env logic. Check routing before assuming a single DB.
 - `server.ts` serves local `test_data/`/in-memory when `NODE_ENV !== 'production'` or `USE_TEST_DATA=true`; in production it always prefers the local PostgREST. Local dev often needs both `npm run dev` + `npm run dev:client`.
 - `.github/workflows/daily-snapshot.yml` is the OLD GitHub Actions snapshot (targets Supabase). Production snapshot now runs via the `era-daily-snapshot` systemd timer (`scripts/cron/daily-snapshot.sh`, PostgREST local, 17:00 UTC).
 

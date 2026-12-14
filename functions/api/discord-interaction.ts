@@ -2745,9 +2745,9 @@ async function fetchAccountTxs(userId: string): Promise<any[]> {
       if (txs.length > 0) return txs;
     }
   } catch (e) {
-    console.log(`[DISCORD] fetchAccountTxs (supabase) error: ${(e as any)?.message || e}`);
+    console.log(`[DISCORD] fetchAccountTxs (db) error: ${(e as any)?.message || e}`);
   }
-  // Fallback: Supabase kosong → ambil langsung dari WarEra (paginated).
+  // Fallback: Database kosong → ambil langsung dari WarEra (paginated).
   try {
     const txs = await fetchWareraTxs(userId);
     console.log(`[DISCORD] fetchAccountTxs fallback warera=${txs.length}`);

@@ -1,8 +1,8 @@
 -- ==============================================================================
--- PLAYER DAMAGE DAILY (Supabase BIGDATA)
+-- PLAYER DAMAGE DAILY (DB BIGDATA)
 -- Cache + riwayat hasil scan damage harian per user.
 -- Sumber: scan battle.getBattles + battleRanking.getRanking (tanpa pihak ketiga).
--- Jalankan di project BIGDATA (SQL editor Supabase).
+-- Jalankan di database BIGDATA lokal.
 -- ==============================================================================
 
 create table if not exists player_damage_daily (

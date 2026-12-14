@@ -12,12 +12,12 @@
 // C) Kalkulator harga aksi live: battle orders (base x citizens factor),
 //    laws (base gameConfig x avgDev/10).
 // D) Belanja paper aktual dari event (law-spend, sejak `from`, default 1 Okt):
-//    disimpan ke Supabase (dedupe event_id), chunked via cursor seperti biasa.
+//    disimpan ke Database (dedupe event_id), chunked via cursor seperti biasa.
 //
 // GET /api/tracker/state-costs?countryId=&from=2026-10-01&cursor=&pages=15
 import { callCommunity } from '../_shared/community';
 import { batchGetUsers } from '../_shared/batchUsers';
-import { getSupabaseCreds, sbSelect, sbUpsert, sbUpsertNew } from '../_shared/supabase';
+import { getDbCreds, dbSelect, dbUpsert, dbUpsertNew } from '../_shared/db';
 import { mondayOf } from '../_shared/flow';
 
 const ALLOWED_ORIGINS = [
@@ -191,7 +191,7 @@ export const onRequestGet: PagesFunction = async (context) => {
   const pages = Math.max(1, Math.min(MAX_PAGES, Number(url.searchParams.get('pages')) || DEFAULT_PAGES));
   let cursor: string | null = url.searchParams.get('cursor') || null;
 
-  const creds = getSupabaseCreds((context as any)?.env || {});
+  const creds = getDbCreds((context as any)?.env || {});
 
   try {
     const nowIso = new Date().toISOString();
@@ -360,7 +360,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     const forceFull = url.searchParams.has('_');
     if (!forceFull && creds) {
       try {
-        const latest: any[] = await sbSelect(
+        const latest: any[] = await dbSelect(
           creds,
           'law_spend',
           `country_id=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`,
@@ -450,7 +450,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     }
     if (creds && lawEvents.length > 0) {
       // Merge (bukan ignore) supaya paper yang dihitung ulang menimpa baris lama.
-      const inserted: any[] = await sbUpsert(creds, 'law_spend', lawEvents, 'event_id').catch(() => []);
+      const inserted: any[] = await dbUpsert(creds, 'law_spend', lawEvents, 'event_id').catch(() => []);
       newRows = (inserted || []).length;
     } else if (creds && done) {
       // Tandai selesai via baris penjaga? Cukup mengandalkan stopAt berikutnya.
@@ -459,7 +459,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     // Baca agregat belanja aktual dari tabel (sumber kebenaran UI).
     let spendRows: any[] = [];
     if (creds) {
-      spendRows = await sbSelect(
+      spendRows = await dbSelect(
         creds,
         'law_spend',
         `country_id=eq.${countryId}&created_at=gte.${fromParam}T00:00:00.000Z&select=kind,paper,coins,created_at,detail&order=created_at.desc&limit=500`,
@@ -470,7 +470,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     let ordersCount = 0;
     if (creds) {
       try {
-        const orows: any[] = await sbSelect(
+        const orows: any[] = await dbSelect(
           creds,
           'battle_orders',
           `country_id=eq.${countryId}&first_seen_at=gte.${fromParam}T00:00:00.000Z&select=paper&limit=500`,
@@ -503,7 +503,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     if (creds) {
       // a) Bounty
       try {
-        const wrows: any[] = await sbSelect(
+        const wrows: any[] = await dbSelect(
           creds,
           'battle_bounty',
           `country_id=eq.${countryId}&ended_at=gte.${fromParam}T00:00:00.000Z&select=battle_id,bounty,ended_at&order=ended_at.desc&limit=500`,
@@ -519,7 +519,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       }
       // b) Contract
       try {
-        const crows: any[] = await sbSelect(
+        const crows: any[] = await dbSelect(
           creds,
           'mercenary_contracts',
           `for_country=eq.${countryId}&created_at=gte.${fromParam}T00:00:00.000Z&select=battle_id,payout,created_at&limit=1000`,

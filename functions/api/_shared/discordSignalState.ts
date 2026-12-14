@@ -4,7 +4,7 @@
 //
 // Tabel: migration/discord_state.sql (discord_signal_state)
 
-import { getTableCreds, sbSelect, sbUpsert } from './supabase';
+import { getTableCreds, dbSelect, dbUpsert } from './db';
 
 export const MIN_MOVE_PCT = 0.5;
 
@@ -36,7 +36,7 @@ export async function loadSignalStates(
   if (!creds) throw new Error('Kredensial database tidak tersedia');
 
   const list = codes.map((c) => encodeURIComponent(c.toLowerCase())).join(',');
-  const rows = await sbSelect(
+  const rows = await dbSelect(
     creds,
     'discord_signal_state',
     `select=item_code,signal,confidence,last_price,sent_at&item_code=in.(${list})`,
@@ -73,7 +73,7 @@ export async function markSignalSent(
   if (!creds) throw new Error('Kredensial database tidak tersedia');
 
   const sentAt = new Date().toISOString();
-  await sbUpsert(
+  await dbUpsert(
     creds,
     'discord_signal_state',
     rows.map((row) => ({

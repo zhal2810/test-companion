@@ -4,7 +4,7 @@
 //
 // GET /api/tracker/trading-pnl?countryId=&from=2026-10-01
 import { callCommunity } from '../_shared/community';
-import { getSupabaseCreds, sbSelect } from '../_shared/supabase';
+import { getDbCreds, dbSelect } from '../_shared/db';
 import { currentMonday, weekRangeUTC, isValidWeekStart } from '../_shared/week';
 
 const ALLOWED_ORIGINS = [
@@ -53,10 +53,10 @@ export const onRequestGet: PagesFunction = async (context) => {
   const from = weekStartDate.toISOString();
   const to = weekEndDate.toISOString();
 
-  const creds = getSupabaseCreds((context as any)?.env || {});
+  const creds = getDbCreds((context as any)?.env || {});
   if (!creds) {
     return Response.json(
-      { success: false, error: 'Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
+      { success: false, error: 'Database belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
       { status: 500, headers },
     );
   }
@@ -84,7 +84,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     // PostgREST cap 1000 baris/respons -> paginasi offset sampai habis.
     const rows: any[] = [];
     for (let off = 0; off < 50000; off += 1000) {
-      const page: any[] = await sbSelect(
+      const page: any[] = await dbSelect(
         creds,
         'trading_tx',
         `country_id=eq.${countryId}&created_at=gte.${from}&created_at=lt.${to}&select=item_code,money,is_buy,is_sell,created_at&order=created_at.asc&limit=1000&offset=${off}`,
@@ -125,7 +125,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       .map(([itemCode, e]) => ({ itemCode, ...e, net: e.sell - e.buy }))
       .sort((a, b) => b.buy + b.sell - (a.buy + a.sell));
 
-    const recent: any[] = await sbSelect(
+    const recent: any[] = await dbSelect(
       creds,
       'trading_tx',
       `country_id=eq.${countryId}&created_at=gte.${from}&created_at=lt.${to}&select=item_code,money,quantity,unit_price,is_buy,is_sell,buyer_id,seller_id,created_at&order=created_at.desc&limit=30`,

@@ -34,14 +34,14 @@ export default function TransactionLedgerContainer({ userId, token }: Transactio
     if (!activeUserId || loading) return;
     setLoading(true);
     try {
-      // 1. Coba ambil dari Supabase (account_tx) jika reset/awal
+      // 1. Coba ambil dari Database (account_tx) jika reset/awal
       if (reset) {
         const fromDate = new Date(utcStartOfToday() - 30 * 86400000).toISOString().slice(0, 10);
         const result = await getAccountTxs<{ txs?: any[] }>(activeUserId, fromDate, 20000);
         if (result.success && Array.isArray(result.data?.txs) && result.data!.txs!.length > 0) {
           console.log(`[LedgerFetch] source=account_tx count=${result.data!.txs!.length}`);
           setTransactions(result.data!.txs!);
-          setHasMore(false); // Supabase sudah memberikan histori penuh
+          setHasMore(false); // DB sudah memberikan histori penuh
           setLoading(false);
           return;
         }

@@ -1,8 +1,8 @@
 // src/components/DatabaseSettingsPanel.tsx
 import React, { useState, useEffect } from 'react';
 import { useI18n } from '../i18n/I18nContext';
-import { isSupabaseCoreConfigured } from '../services/db/supabaseCore';
-import { isSupabaseBigdataConfigured } from '../services/db/supabaseBigdata';
+import { isDbCoreConfigured } from '../services/db/dbCore';
+import { isDbBigdataConfigured } from '../services/db/dbBigdata';
 import { Database, Server, Key, CheckCircle2, XCircle, RefreshCw, Layers } from 'lucide-react';
 
 interface DatabaseSettingsPanelProps {
@@ -16,8 +16,8 @@ export default function DatabaseSettingsPanel({ onOpenConfig }: DatabaseSettings
   const [bigdataStatus, setBigdataStatus] = useState<boolean>(false);
 
   useEffect(() => {
-    setCoreStatus(isSupabaseCoreConfigured());
-    setBigdataStatus(isSupabaseBigdataConfigured());
+    setCoreStatus(isDbCoreConfigured());
+    setBigdataStatus(isDbBigdataConfigured());
   }, []);
 
   return (
@@ -29,13 +29,13 @@ export default function DatabaseSettingsPanel({ onOpenConfig }: DatabaseSettings
           Status Multi-Database & Konfigurasi API
         </h2>
         <p className="text-xs text-slate-400 mt-1">
-          Ringkasan status konektivitas arsitektur 2 Akun Supabase, 1 Cloudflare D1, dan Official WarEra tRPC API.
+          Ringkasan status konektivitas Postgres lokal (PostgREST) dan Official WarEra tRPC API.
         </p>
       </div>
 
       {/* 3 DATABASE CARDS */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {/* SUPABASE 1 */}
+        {/* DB CORE */}
         <div className="bg-slate-900/40 border border-slate-800/50 rounded-xl p-4 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-2">
@@ -50,7 +50,7 @@ export default function DatabaseSettingsPanel({ onOpenConfig }: DatabaseSettings
                 </span>
               )}
             </div>
-            <h3 className="text-sm font-bold text-white">Supabase Akun 1 (Core)</h3>
+            <h3 className="text-sm font-bold text-white">Postgres Core</h3>
             <p className="text-xs text-slate-400 mt-1">
               Kas Negara, Country Profiles, Snapshot Harian, Gaji & Donasi.
             </p>
@@ -60,7 +60,7 @@ export default function DatabaseSettingsPanel({ onOpenConfig }: DatabaseSettings
           </div>
         </div>
 
-        {/* SUPABASE 2 */}
+        {/* DB BIGDATA */}
         <div className="bg-slate-900/40 border border-slate-800/50 rounded-xl p-4 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-2">
@@ -75,7 +75,7 @@ export default function DatabaseSettingsPanel({ onOpenConfig }: DatabaseSettings
                 </span>
               )}
             </div>
-            <h3 className="text-sm font-bold text-white">Supabase Akun 2 (Big Data)</h3>
+            <h3 className="text-sm font-bold text-white">Postgres BigData</h3>
             <p className="text-xs text-slate-400 mt-1">
               115k Pabrik, 21k Roster Pekerja, Sensus User, & Riwayat Trading On-Demand (Auto-Delete 30 Hari).
             </p>

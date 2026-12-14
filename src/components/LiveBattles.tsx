@@ -1110,7 +1110,7 @@ export default function LiveBattles({ userId = '' }: { userId?: string }) {
     };
   }, [detail, muNames, myOrders, contractSummary]);
 
-  // Reset baseline tiap battle/ronde berubah. Data Supabase akan di-load ulang
+  // Reset baseline tiap battle/ronde berubah. Data Database akan di-load ulang
   // oleh loadContractDamage memakai kunci battle|round yang baru.
   useEffect(() => {
     muDamageSnapshotRef.current = {};

@@ -1,6 +1,6 @@
 import { Err, Ok, Result } from '../../src/core/result';
 import { logger } from '../../src/core/logger';
-import { readResponseJson, readResponseText } from './supabase';
+import { readResponseJson, readResponseText } from './db';
 
 const TAG = 'SCRIPT_API' as const;
 const API_BASES = ['https://api2.warera.io', 'https://api4.warera.io'];

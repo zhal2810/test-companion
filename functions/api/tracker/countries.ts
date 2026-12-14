@@ -1,7 +1,7 @@
 // functions/api/tracker/countries.ts
-// Cloudflare Pages Function: nav Negara dari Supabase (countries + alliances).
+// Cloudflare Pages Function: nav Negara dari Database (countries + alliances).
 // GET /api/tracker/countries -> { countries: [...] } (mirror dev server).
-import { getSupabaseCreds, sbSelect, getTableCreds } from '../_shared/supabase';
+import { getDbCreds, dbSelect, getTableCreds } from '../_shared/db';
 
 const ALLOWED_ORIGINS = [
   'https://www.warera-companion.web.id',
@@ -27,10 +27,10 @@ export const onRequestOptions: PagesFunction = async ({ request }) =>
 export const onRequestGet: PagesFunction = async (context) => {
   const { request } = context;
   const headers = getCorsHeaders(request);
-  const creds = getSupabaseCreds((context as any)?.env || {});
+  const creds = getDbCreds((context as any)?.env || {});
   if (!creds) {
     return Response.json(
-      { success: false, error: 'Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
+      { success: false, error: 'Database belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
       { status: 500, headers },
     );
   }
@@ -38,20 +38,20 @@ export const onRequestGet: PagesFunction = async (context) => {
   try {
     const alCreds = getTableCreds((context as any)?.env || {}, 'alliances');
     const [countries, alliances] = await Promise.all([
-      sbSelect(
+      dbSelect(
         creds,
         'countries',
         'select=country_id,name,code,money,gov_type,tax_income,tax_market,tax_selfwork,income_tax,market_tax,manager_tax,total_income,orgs,production_bonus,specialized_item,enemy,core_development,average_development,current_development,current_population,active_population,active_pop_value,active_pop_rank,damage_value,damage_rank,defensive_pacts,alliance_id,ruling_party,country_wealth,country_wealth_rank,captured_at,updated_at&order=name.asc&limit=250',
       ).catch(() => []),
       alCreds
-        ? sbSelect(alCreds, 'alliances', 'select=alliance_id,name,avatar_url,members&limit=100').catch(() => [])
+        ? dbSelect(alCreds, 'alliances', 'select=alliance_id,name,avatar_url,members&limit=100').catch(() => [])
         : [],
     ]);
 
     let snaps: any[] = [];
     try {
       const since = new Date(Date.now() - 7 * 86400000).toISOString();
-      snaps = await sbSelect(
+      snaps = await dbSelect(
         creds,
         'country_snapshots',
         `captured_at=gte.${encodeURIComponent(since)}&select=country_id,captured_at,wealth,current_population,active_population,average_development&order=captured_at.desc&limit=2000`,

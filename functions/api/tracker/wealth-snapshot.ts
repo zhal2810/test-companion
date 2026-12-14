@@ -1,7 +1,7 @@
 // functions/api/tracker/wealth-snapshot.ts
 // Cloudflare Pages Function: simpan 1 row wealth/hari per user (upsert by tanggal UTC).
 // POST /api/tracker/wealth-snapshot { userId, wealth: {total,money,companies,items,equipments,weapons} }
-import { getSupabaseCreds, sbUpsert } from '../_shared/supabase';
+import { getDbCreds, dbUpsert } from '../_shared/db';
 
 const ALLOWED_ORIGINS = [
   'https://www.warera-companion.web.id',
@@ -25,10 +25,10 @@ export const onRequestOptions: PagesFunction = async ({ request }) =>
 export const onRequestPost: PagesFunction = async (context) => {
   const { request } = context;
   const headers = getCorsHeaders(request);
-  const creds = getSupabaseCreds((context as any)?.env || {});
+  const creds = getDbCreds((context as any)?.env || {});
   if (!creds) {
     return Response.json(
-      { success: false, error: 'Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
+      { success: false, error: 'Database belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
       { status: 500, headers },
     );
   }
@@ -48,7 +48,7 @@ export const onRequestPost: PagesFunction = async (context) => {
       return Response.json({ success: false, error: 'wealth kosong' }, { status: 400, headers });
     }
     const dayStart = new Date().toISOString().slice(0, 10) + 'T00:00:00.000Z';
-    await sbUpsert(creds, 'wealth_snapshots', [{
+    await dbUpsert(creds, 'wealth_snapshots', [{
       user_id: userId,
       captured_at: dayStart,
       total: num(w.total), money: num(w.money), companies: num(w.companies),

@@ -1,7 +1,7 @@
 // functions/api/tracker/country-regions.ts
 // Cloudflare Pages Function: regions milik 1 negara (drawer nav Negara).
 // GET /api/tracker/country-regions?countryId=...
-import { getSupabaseCreds, sbSelect } from '../_shared/supabase';
+import { getDbCreds, dbSelect } from '../_shared/db';
 import { batchGetUsers } from '../_shared/batchUsers';
 
 const WARERA_API2 = 'https://api2.warera.io/trpc';
@@ -252,17 +252,17 @@ export const onRequestGet: PagesFunction = async (context) => {
   if (!countryId) {
     return Response.json({ success: false, error: 'countryId wajib diisi' }, { status: 400, headers });
   }
-  const creds = getSupabaseCreds((context as any)?.env || {});
+  const creds = getDbCreds((context as any)?.env || {});
   if (!creds) {
     return Response.json(
-      { success: false, error: 'Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
+      { success: false, error: 'Database belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
       { status: 500, headers },
     );
   }
 
   try {
     const [dbRegions, liveMap] = await Promise.all([
-      sbSelect(
+      dbSelect(
         creds,
         'regions',
         `country_id=eq.${encodeURIComponent(countryId)}&select=region_id,code,name,development,base_development,deposit_type,deposit_bonus_percent,current_population,lvl_base,lvl_bunker,lvl_pacification_center,has_active_battle&order=development.desc&limit=200`,
@@ -285,7 +285,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     }
     const resources = await fetchStrategicResources(countryId, liveMap);
     // Fetch live alliance & party info jika ada di country
-    const countryInfo = (await sbSelect(creds, 'countries', `country_id=eq.${encodeURIComponent(countryId)}&select=alliance_id,ruling_party`).catch(() => []))[0];
+    const countryInfo = (await dbSelect(creds, 'countries', `country_id=eq.${encodeURIComponent(countryId)}&select=alliance_id,ruling_party`).catch(() => []))[0];
     let allianceData = countryInfo?.alliance_id ? await fetchLiveAlliance(countryInfo.alliance_id) : null;
     if (allianceData) {
       const bonuses = await fetchAllianceBonuses(allianceData.id);

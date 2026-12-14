@@ -8,7 +8,7 @@
 // volume24h = omzet (money) dari candle, BUKAN quantity — jangan dikali price lagi.
 import { callCommunity } from '../_shared/community';
 import { batchApi2, callApi2OrCommunity, getOwnerToken } from '../_shared/api2';
-import { getSupabaseCreds, sbSelect } from '../_shared/supabase';
+import { getDbCreds, dbSelect } from '../_shared/db';
 import { isValidItemCode, REMOVED_ITEM_CODES } from '../_shared/candles';
 
 const ALLOWED_ORIGINS = [
@@ -68,10 +68,10 @@ export const onRequestGet: PagesFunction = async (context) => {
   const waitUntil = (context as any)?.waitUntil;
   const headers = getCorsHeaders(request);
 
-  const creds = getSupabaseCreds((context as any)?.env || {});
+  const creds = getDbCreds((context as any)?.env || {});
   if (!creds) {
     return Response.json(
-      { success: false, error: 'Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
+      { success: false, error: 'Database belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
       { status: 500, headers },
     );
   }
@@ -147,7 +147,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     const since = new Date(Date.now() - 7 * 86400000).toISOString();
     let candleRows: any[] = [];
     try {
-      candleRows = await sbSelect(
+      candleRows = await dbSelect(
         creds,
         'bursa_candles',
         `item_code=in.(${codes.join(',')})&tf=eq.1h&bucket_start=gte.${encodeURIComponent(since)}&select=item_code,bucket_start,close,volume&order=bucket_start.asc&limit=6000`,

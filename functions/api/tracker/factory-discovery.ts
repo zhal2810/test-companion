@@ -1,5 +1,5 @@
 import { callApi2OrCommunity } from '../_shared/api2';
-import { getSupabaseCreds, sbSelect, sbUpsert } from '../_shared/supabase';
+import { getDbCreds, dbSelect, dbUpsert } from '../_shared/db';
 
 const ALLOWED_ORIGINS = [
   'https://www.warera-companion.web.id',
@@ -22,7 +22,7 @@ export const onRequestOptions: PagesFunction = async ({ request }) =>
 
 export async function onRequest(context: any): Promise<Response> {
   const headers = getCorsHeaders(context.request);
-  const creds = getSupabaseCreds(context.env);
+  const creds = getDbCreds(context.env);
   if (!creds) {
     return Response.json({ success: false, error: 'Database context tidak tersedia' }, { status: 500, headers });
   }
@@ -57,7 +57,7 @@ export async function onRequest(context: any): Promise<Response> {
     const newIds: string[] = [];
     for (let i = 0; i < unique.length; i += 200) {
       const chunk = unique.slice(i, i + 200);
-      const existing = await sbSelect(
+      const existing = await dbSelect(
         creds,
         'factories',
         `select=factory_id&factory_id=in.(${chunk.join(',')})`
@@ -74,7 +74,7 @@ export async function onRequest(context: any): Promise<Response> {
       updated_at: nowIso,
     }));
     for (let i = 0; i < rows.length; i += 500) {
-      await sbUpsert(creds, 'factories', rows.slice(i, i + 500), 'factory_id').catch(() => null);
+      await dbUpsert(creds, 'factories', rows.slice(i, i + 500), 'factory_id').catch(() => null);
       inserted += Math.min(500, rows.length - i);
     }
   }

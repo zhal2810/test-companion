@@ -1,4 +1,4 @@
-import { getSupabaseCreds } from '../_shared/supabase';
+import { getDbCreds } from '../_shared/db';
 import { callApi2OrCommunity } from '../_shared/api2';
 
 const ALLOWED_ORIGINS = [
@@ -27,7 +27,7 @@ export const onRequestGet: PagesFunction = async (context) => {
   const countryId = url.searchParams.get('countryId') || '6813b6d546e731854c7ac829';
   const env = (context as any)?.env || {};
 
-  const creds = getSupabaseCreds(env);
+  const creds = getDbCreds(env);
   if (!creds) {
     return Response.json({ success: false, error: 'Database error' }, { status: 500, headers });
   }
@@ -64,7 +64,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       /* fallback ke DB */
     }
 
-    // Fallback ke Supabase jika API gagal
+    // Fallback ke Database jika API gagal
     if (taxIncome === 0) {
       try {
         const cRes = await fetch(
@@ -111,7 +111,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     const managerEstimate = wageBase * 0.2 * taxManager; // Asumsi 20% basis
     const nowIso = new Date().toISOString();
 
-    // TODO: Simpan ke DB lewat sbUpsertNew atau langsung di RPC
+    // TODO: Simpan ke DB lewat dbUpsertNew atau langsung di RPC
     return Response.json(
       {
         success: true,

@@ -2,7 +2,7 @@ import 'dotenv/config';
 import { Err, Ok, Result } from '../src/core/result';
 import { logger } from '../src/core/logger';
 import { validateHex24, validateHttpUrl, validateIntegerInRange } from '../src/core/validators';
-import { readResponseJson, readResponseText } from './_shared/supabase';
+import { readResponseJson, readResponseText } from './_shared/db';
 import { runScript } from './_shared/run';
 
 const TAG = 'WAGE_INGEST' as const;

@@ -1,4 +1,4 @@
--- supabase/account_tx.sql
+-- sql/account_tx.sql
 -- Tabel riwayat transaksi per akun (NAV pribadi) — run sekali di SQL Editor.
 -- Beda dengan trading_tx (per country_id, cuma tipe trading): tabel ini
 -- per user_id dan menyimpan SEMUA tipe (trading, itemMarket, wage,

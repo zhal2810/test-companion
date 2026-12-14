@@ -1,7 +1,7 @@
 import { getOwnerToken } from '../_shared/api2';
 import { isValidItemCode } from '../_shared/candles';
 import { fetchItemTurnover } from '../_shared/itemTurnover';
-import { getTableCreds } from '../_shared/supabase';
+import { getTableCreds } from '../_shared/db';
 
 const ALLOWED_ORIGINS = [
   'https://www.warera-companion.web.id',

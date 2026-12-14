@@ -8,7 +8,7 @@
 //      orderbook:{buy,sell}, trades, fetchedAt }
 import { callCommunity } from '../_shared/community';
 import { batchApi2, callApi2OrCommunity, getOwnerToken } from '../_shared/api2';
-import { getSupabaseCreds, sbSelect } from '../_shared/supabase';
+import { getDbCreds, dbSelect } from '../_shared/db';
 import { isValidItemCode } from '../_shared/candles';
 import { batchGetUsers } from '../_shared/batchUsers';
 
@@ -199,10 +199,10 @@ export const onRequestGet: PagesFunction = async (context) => {
     return Response.json({ success: false, error: 'itemCode tidak valid' }, { status: 400, headers });
   }
 
-  const creds = getSupabaseCreds((context as any)?.env || {});
+  const creds = getDbCreds((context as any)?.env || {});
   if (!creds) {
     return Response.json(
-      { success: false, error: 'Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
+      { success: false, error: 'Database belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
       { status: 500, headers },
     );
   }
@@ -243,7 +243,7 @@ export const onRequestGet: PagesFunction = async (context) => {
         batchKey,
         15000,
       ),
-      sbSelect(
+      dbSelect(
         creds,
         'bursa_candles',
         `item_code=eq.${itemCode}&tf=eq.${candleTf}&bucket_start=gte.${encodeURIComponent(new Date(Date.now() - candleDays * 86400000).toISOString())}&select=bucket_start,open,high,low,close,volume,tx_count&order=bucket_start.asc&limit=1000`,

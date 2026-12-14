@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- SUPABASE PROJECT 1 — CORE (Negara, Kas, Pajak, Perang)
--- Jalankan di SQL Editor Supabase Project 1 (atau: supabase db push --db-url ...)
--- Digabung dari: migrations/01_supabase1_core_schema.sql, income_tax_schema.sql
+-- Jalankan di database CORE lokal (psql "$DB_URL" -f sql/core-schema.sql)
+-- Digabung dari: migrations/01_core_schema.sql, income_tax_schema.sql
 -- (bagian wage_tax), update_wage_tax_schema.sql, donation_tx.sql
 -- ==============================================================================
 

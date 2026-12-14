@@ -1,7 +1,7 @@
 // functions/api/_shared/flow.ts
 // Agregat arus kas mingguan negara (weekly_country_flow) — dipakai semua
 // ingest spend/income (mercenary, bounty, wage, transfer, ...).
-import { sbSelect, sbUpsert, type SbCreds } from './supabase';
+import { dbSelect, dbUpsert, type DbCreds } from './db';
 
 export function mondayOf(input: string | Date): string {
   const d = new Date(input);
@@ -21,7 +21,7 @@ export interface FlowDelta {
 
 // Tambah inkremental (baca existing -> jumlahkan -> upsert). Idempoten bila
 // dipanggil dengan baris yang benar-benar baru (ignore-duplicates di hulu).
-export async function addWeeklyFlow(creds: SbCreds, deltas: FlowDelta[]): Promise<void> {
+export async function addWeeklyFlow(creds: DbCreds, deltas: FlowDelta[]): Promise<void> {
   if (deltas.length === 0) return;
   const byKey = new Map<string, FlowDelta>();
   for (const d of deltas) {
@@ -37,13 +37,13 @@ export async function addWeeklyFlow(creds: SbCreds, deltas: FlowDelta[]): Promis
   const nowIso = new Date().toISOString();
   for (const d of byKey.values()) {
     try {
-      const existing: any[] = await sbSelect(
+      const existing: any[] = await dbSelect(
         creds,
         'weekly_country_flow',
         `country_id=eq.${encodeURIComponent(d.country_id)}&week_start=eq.${d.week_start}&kind=eq.${encodeURIComponent(d.kind)}&select=total,tx_count&limit=1`,
       );
       const cur = existing[0] || { total: 0, tx_count: 0 };
-      await sbUpsert(creds, 'weekly_country_flow', [{
+      await dbUpsert(creds, 'weekly_country_flow', [{
         country_id: d.country_id,
         week_start: d.week_start,
         kind: d.kind,

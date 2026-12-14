@@ -4,7 +4,7 @@
 // window diabaikan); yang belum laku tidak dihitung profit.
 //
 // GET /api/tracker/trading-txs?countryId=&from=2026-10-01
-import { getSupabaseCreds, sbSelect } from '../_shared/supabase';
+import { getDbCreds, dbSelect } from '../_shared/db';
 import { currentMonday, weekRangeUTC, isValidWeekStart } from '../_shared/week';
 
 const ALLOWED_ORIGINS = [
@@ -47,10 +47,10 @@ export const onRequestGet: PagesFunction = async (context) => {
   const from = weekStartDate.toISOString();
   const to = weekEndDate.toISOString();
 
-  const creds = getSupabaseCreds((context as any)?.env || {});
+  const creds = getDbCreds((context as any)?.env || {});
   if (!creds) {
     return Response.json(
-      { success: false, error: 'Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
+      { success: false, error: 'Database belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
       { status: 500, headers },
     );
   }
@@ -77,7 +77,7 @@ export const onRequestGet: PagesFunction = async (context) => {
 
     const txs: any[] = [];
     for (let off = 0; off < 50000; off += 1000) {
-      const page: any[] = await sbSelect(
+      const page: any[] = await dbSelect(
         creds,
         'trading_tx',
         `country_id=eq.${countryId}&created_at=gte.${from}&created_at=lt.${to}&select=item_code,money,quantity,is_buy,is_sell,created_at&order=created_at.asc&limit=1000&offset=${off}`,

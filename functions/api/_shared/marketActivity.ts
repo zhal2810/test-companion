@@ -1,5 +1,5 @@
 // functions/api/_shared/marketActivity.ts
-import { getTableCreds, sbRpc, sbSelect } from './supabase';
+import { getTableCreds, dbRpc, dbSelect } from './db';
 import { batchGetUsers } from './batchUsers';
 
 export interface MarketActivityUser {
@@ -34,7 +34,7 @@ export async function getMarketActivityData(env: any, range: '24h' | '7d'): Prom
   const creds = getTableCreds(env || {}, 'item_turnover_users');
   if (!creds) return null;
 
-  const raw: any = await sbRpc(creds, 'market_activity', { p_hours: hours });
+  const raw: any = await dbRpc(creds, 'market_activity', { p_hours: hours });
   const totalsRaw = raw?.totals || {};
   const topBuyersRaw: any[] = Array.isArray(raw?.topBuyers) ? raw.topBuyers : [];
   const topSellersRaw: any[] = Array.isArray(raw?.topSellers) ? raw.topSellers : [];
@@ -61,7 +61,7 @@ export async function getMarketActivityData(env: any, range: '24h' | '7d'): Prom
   const countries = new Map<string, string>();
   if (countryCreds && countryIds.length) {
     try {
-      const rows: any[] = await sbSelect(
+      const rows: any[] = await dbSelect(
         countryCreds,
         'countries',
         `country_id=in.(${countryIds.join(',')})&select=country_id,name,code`,

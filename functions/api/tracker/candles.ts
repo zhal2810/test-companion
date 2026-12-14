@@ -5,7 +5,7 @@
 // GET /api/tracker/candles?itemCode=fish&tf=month -> 1H x 30 hari (720)
 // Respons { candles: [{time, open, high, low, close, volume}] } — IDENTIK
 // format Pulse sehingga chart existing jalan tanpa diubah.
-import { getSupabaseCreds, sbSelect } from '../_shared/supabase';
+import { getDbCreds, dbSelect } from '../_shared/db';
 import { isValidItemCode, tfSpec } from '../_shared/candles';
 
 const ALLOWED_ORIGINS = [
@@ -44,10 +44,10 @@ export const onRequestGet: PagesFunction = async (context) => {
     return Response.json({ success: false, error: 'itemCode tidak valid' }, { status: 400, headers });
   }
 
-  const creds = getSupabaseCreds((context as any)?.env || {});
+  const creds = getDbCreds((context as any)?.env || {});
   if (!creds) {
     return Response.json(
-      { success: false, error: 'Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
+      { success: false, error: 'Database belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
       { status: 500, headers },
     );
   }
@@ -73,7 +73,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     }
 
     const since = new Date(Date.now() - days * 86400000).toISOString();
-    const rows: any[] = await sbSelect(
+    const rows: any[] = await dbSelect(
       creds,
       'bursa_candles',
       `item_code=eq.${itemCode}&tf=eq.${tf}&bucket_start=gte.${encodeURIComponent(since)}&select=bucket_start,open,high,low,close,volume,tx_count&order=bucket_start.asc&limit=1000`,

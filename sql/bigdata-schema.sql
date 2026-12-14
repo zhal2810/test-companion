@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- SUPABASE PROJECT 2 — BIGDATA (Pabrik, Roster, Sensus, Transaksi)
--- Jalankan di SQL Editor Supabase Project 2
--- Digabung dari: migrations/02_supabase2_bigdata_schema.sql, account_tx.sql,
+-- Jalankan di database BIGDATA lokal (psql "$DB_URL" -f sql/bigdata-schema.sql)
+-- Digabung dari: migrations/02_bigdata_schema.sql, account_tx.sql,
 -- income_tax_schema.sql (factories versi kaya + work_daily), country_players.sql
 -- CATATAN: skema `factories` digabung (union kolom versi lama & income-tax).
 -- ==============================================================================
@@ -315,7 +315,7 @@ create table if not exists market_history (
   primary key (item_code, day_index)
 );
 
--- 19. Harga pasar live (fallback Supabase; mirror D1 market_prices)
+-- 19. Harga pasar live (fallback DB; mirror D1 market_prices)
 create table if not exists market_prices (
   item_code text primary key,
   price numeric not null default 0,
@@ -323,7 +323,7 @@ create table if not exists market_prices (
   updated_at timestamptz not null default now()
 );
 
--- 20. Kamus region (versi Supabase, kolom lengkap untuk tab Lokasi Mu)
+-- 20. Kamus region (versi DB, kolom lengkap untuk tab Lokasi Mu)
 create table if not exists regions (
   region_id text primary key,
   region_name text not null default '',

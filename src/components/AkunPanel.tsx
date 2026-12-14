@@ -380,8 +380,8 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
     return period === 'today' ? `${f(todayUTC00)} • live` : `${f(periodCutoff)}–${f(todayUTC00)}+live`;
   })();
 
-  // Baca instan dari Supabase (tabel account_tx) — tanpa pagination API.
-  const loadFromSupabase = async (fromDate?: string): Promise<any[] | null> => {
+  // Baca instan dari Database (tabel account_tx) — tanpa pagination API.
+  const loadFromDb = async (fromDate?: string): Promise<any[] | null> => {
     if (!userId) return null;
     try {
       const from = fromDate || '2026-10-01';
@@ -401,12 +401,12 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
     if (!userId) return;
     setLoading(true);
     const cut = periodCutoff;
-    // Baca Supabase pas batas jendela (tanpa lookback: pairing ketat dalam window).
+    // Baca Database pas batas jendela (tanpa lookback: pairing ketat dalam window).
     const cutDate = cut > 0 ? new Date(cut).toISOString().slice(0, 10) : undefined;
     try {
-      // Jalur utama: Supabase dulu (instan), lalu delta-ingest di server.
+      // Jalur utama: Database dulu (instan), lalu delta-ingest di server.
       if (reset) {
-        const cached = await loadFromSupabase(cutDate);
+        const cached = await loadFromDb(cutDate);
         if (cached && cached.length > 0) {
           setTxs(cached);
           setHasMore(true);
@@ -424,7 +424,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
               // done + masih ada cursor + periode berbatas = lanjut ke lebih tua.
               setHasMore(!d.done || (cut > 0 && !!d.nextCursor));
               if ((d.newRows || 0) > 0) {
-                const fresh = await loadFromSupabase(cutDate);
+                const fresh = await loadFromDb(cutDate);
                 if (fresh && fresh.length > 0) setTxs(fresh);
               }
             }
@@ -434,7 +434,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
           return;
         }
         // Tabel kosong / player baru: backfill server-side sampai batas periode
-        // (otomatis tersimpan di Supabase untuk kunjungan berikut), lalu baca.
+        // (otomatis tersimpan di Database untuk kunjungan berikut), lalu baca.
         // Dibatasi stopAt + maks 8 ronde x 40 halaman.
         setIngestCursor(null);
         try {
@@ -454,11 +454,11 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
             cursorParam = d.nextCursor || null;
             setIngestCursor(cursorParam);
             ingestDone = !!d.done;
-            const fresh = await loadFromSupabase(cutDate);
+            const fresh = await loadFromDb(cutDate);
             if (fresh && fresh.length > 0) setTxs(fresh);
             if (ingestDone) break;
           }
-          const finalRows = await loadFromSupabase(cutDate);
+          const finalRows = await loadFromDb(cutDate);
           if (finalRows && finalRows.length > 0) {
             setTxs(finalRows);
             setHasMore(!ingestDone);
@@ -480,7 +480,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
             const d = result.data;
             setIngestCursor(d.nextCursor || null);
             setHasMore(!d.done || (cut > 0 && !!d.nextCursor));
-            const fresh = await loadFromSupabase(cutDate);
+            const fresh = await loadFromDb(cutDate);
             if (fresh && fresh.length > 0) setTxs(fresh);
             return;
           }
@@ -589,7 +589,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
   }, [period, hasMore, txs.length, loading, cursor, ingestCursor, covered]);
 
   // Cakupan belum memenuhi jendela dua sisi (lebih tua ATAU basi >10 mnt):
-  // reset delta (murah bila Supabase hangat) agar/autolanjut mengisi.
+  // reset delta (murah bila Database hangat) agar/autolanjut mengisi.
   useEffect(() => {
     if (!userId || txs.length === 0) return;
     const needOlder = oldestTx > 0 && oldestTx > periodCutoff;
@@ -624,7 +624,7 @@ export default function AkunPanel({ userId, token, onLoadingChange, isSearchResu
         }
         if ((result.data.newRows || 0) > 0) {
           const from = cut > 0 ? new Date(cut).toISOString().slice(0, 10) : undefined;
-          const fresh = await loadFromSupabase(from);
+          const fresh = await loadFromDb(from);
           if (fresh && fresh.length > 0) setTxs(fresh);
         }
       } catch (error) {

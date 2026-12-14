@@ -1,6 +1,6 @@
 // functions/api/_shared/purchaseSearch.ts
 // Ambil transaksi pembelian (trading) untuk satu entitas dari API live WarEra.
-// Dipakai slash command /search — window default 30 hari, tanpa Supabase.
+// Dipakai slash command /search — window default 30 hari, tanpa Database.
 
 import { callApi2 } from './api2';
 

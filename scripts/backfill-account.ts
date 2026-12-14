@@ -4,9 +4,9 @@ import { logger } from '../src/core/logger';
 import { validateHex24, validateIntegerInRange } from '../src/core/validators';
 import {
   insertRowsIgnoreDuplicates,
-  readSupabaseConfig,
-  type SupabaseConfig,
-} from './_shared/supabase';
+  readDbConfig,
+  type DbConfig,
+} from './_shared/db';
 import { callWarera } from './_shared/warera';
 import { runScript } from './_shared/run';
 
@@ -120,7 +120,7 @@ function toAccountTxRow(
 }
 
 async function flushRows(
-  config: SupabaseConfig,
+  config: DbConfig,
   rows: Record<string, unknown>[]
 ): Promise<Result<number>> {
   return insertRowsIgnoreDuplicates(config, 'account_tx', rows, 'tx_id', 'upsert account_tx batch');
@@ -130,8 +130,8 @@ async function runBackfill(): Promise<Result<BackfillSummary>> {
   const config = readConfig();
   if (!config.success) return Err(config.error, config.code, config.details);
 
-  const supabase = readSupabaseConfig(process.env, 'account_tx');
-  if (!supabase.success) return Err(supabase.error, supabase.code, supabase.details);
+  const db = readDbConfig(process.env, 'account_tx');
+  if (!db.success) return Err(db.error, db.code, db.details);
 
   const insertedAt = new Date().toISOString();
   let cursor = config.data.cursor;
@@ -163,7 +163,7 @@ async function runBackfill(): Promise<Result<BackfillSummary>> {
       buffer.push(row);
 
       if (buffer.length >= FLUSH_SIZE) {
-        const flushed = await flushRows(supabase.data, buffer);
+        const flushed = await flushRows(db.data, buffer);
         if (!flushed.success) {
           return Err(flushed.error, flushed.code, { cursor, scanned, newRows, details: flushed.details });
         }
@@ -183,7 +183,7 @@ async function runBackfill(): Promise<Result<BackfillSummary>> {
   }
 
   if (buffer.length > 0) {
-    const flushed = await flushRows(supabase.data, buffer);
+    const flushed = await flushRows(db.data, buffer);
     if (!flushed.success) {
       return Err(flushed.error, flushed.code, { cursor, scanned, newRows, details: flushed.details });
     }

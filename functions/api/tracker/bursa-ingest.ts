@@ -8,7 +8,7 @@
 //   dedupe alami via merge per-bucket). Frontend/cron poll per item sampai done.
 import { callCommunity } from '../_shared/community';
 import { callApi2OrCommunity } from '../_shared/api2';
-import { getSupabaseCreds, sbSelect, sbUpsert, sbUpsertNew } from '../_shared/supabase';
+import { getDbCreds, dbSelect, dbUpsert, dbUpsertNew } from '../_shared/db';
 import {
   BURSA_ITEMS_FALLBACK,
   CandleRow,
@@ -48,11 +48,11 @@ export const onRequestGet: PagesFunction = async (context) => {
   const itemCode = (url.searchParams.get('itemCode') || '').trim();
   const pages = Math.max(1, Math.min(MAX_PAGES, Number(url.searchParams.get('pages')) || DEFAULT_PAGES));
 
-  const creds = getSupabaseCreds((context as any)?.env || {});
+  const creds = getDbCreds((context as any)?.env || {});
   const PAGE_ENV = (context as any)?.env || {}; // owner token (transaksi ber-key)
   if (!creds) {
     return Response.json(
-      { success: false, error: 'Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
+      { success: false, error: 'Database belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
       { status: 500, headers },
     );
   }
@@ -70,7 +70,7 @@ export const onRequestGet: PagesFunction = async (context) => {
         // fallback statis
       }
       if (items.length > 0) {
-        await sbUpsertNew(
+        await dbUpsertNew(
           creds,
           'bursa_frontier',
           items.map((item_code) => ({ item_code })),
@@ -87,7 +87,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     const nowIso = new Date().toISOString();
     let frontier: any = null;
     try {
-      const rows: any[] = await sbSelect(
+      const rows: any[] = await dbSelect(
         creds,
         'bursa_frontier',
         `item_code=eq.${itemCode}&select=newest_seen_at,updated_at`,
@@ -160,7 +160,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       const rangeStart = new Date(Math.min(minT, Date.now() - 32 * 86400000)).toISOString();
       const existing: CandleRow[] = [];
       for (const tf of tfs) {
-        const rows: any[] = await sbSelect(
+        const rows: any[] = await dbSelect(
           creds,
           'bursa_candles',
           `item_code=eq.${itemCode}&tf=eq.${tf}&bucket_start=gte.${encodeURIComponent(rangeStart)}&select=item_code,tf,bucket_start,open,high,low,close,volume,tx_count,open_time,close_time&order=bucket_start.asc&limit=2000`,
@@ -194,7 +194,7 @@ export const onRequestGet: PagesFunction = async (context) => {
         // JANGAN bungkam error write: kegagalan di sini harus terlihat di respons
         // (dulu .catch(()=>null) bikin endpoint lapor sukses padahal candle tak tersimpan).
         try {
-          await sbUpsert(creds, 'bursa_candles', touched, 'item_code,tf,bucket_start');
+          await dbUpsert(creds, 'bursa_candles', touched, 'item_code,tf,bucket_start');
           bucketsTouched = touched.length;
         } catch (e: any) {
           bucketsTouched = 0;
@@ -202,7 +202,7 @@ export const onRequestGet: PagesFunction = async (context) => {
         }
       }
       const newest = Math.max(...txs.map((x) => x.t));
-      await sbUpsert(
+      await dbUpsert(
         creds,
         'bursa_frontier',
         [{ item_code: itemCode, newest_seen_at: new Date(newest).toISOString(), updated_at: nowIso }],
@@ -210,7 +210,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       ).catch(() => null);
     } else if (done) {
       // Item tanpa histori sama sekali — tandai frontier now agar tidak di-scan ulang penuh.
-      await sbUpsert(
+      await dbUpsert(
         creds,
         'bursa_frontier',
         [{ item_code: itemCode, newest_seen_at: nowIso, updated_at: nowIso }],

@@ -41,7 +41,7 @@ Migrasi selesai dari Supabase (mati) ke PostgreSQL + PostgREST lokal:
 
 ## Script operasional
 
-- `scripts/dump-supabase.sh` — dump data-only dari Supabase (butuh `.dump.env`
+- `scripts/dump-db.sh` — dump data-only dari Supabase (butuh `.dump.env`
   berisi `CORE_DB_URL` & `BIGDATA_DB_URL`, hapus setelah selesai).
 - `scripts/restore-cutover.sh` — backup DB lokal, truncate, restore dua dump,
   post-restore, verifikasi jumlah baris. Jalankan dengan `sudo`.

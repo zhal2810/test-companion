@@ -1,7 +1,7 @@
 // functions/api/tracker/wealth-history.ts
 // Cloudflare Pages Function: histori wealth akun (badge delta tab Akun).
 // GET /api/tracker/wealth-history?userId=...
-import { getSupabaseCreds, sbSelect } from '../_shared/supabase';
+import { getDbCreds, dbSelect } from '../_shared/db';
 
 const ALLOWED_ORIGINS = [
   'https://www.warera-companion.web.id',
@@ -32,16 +32,16 @@ export const onRequestGet: PagesFunction = async (context) => {
   if (!userId) {
     return Response.json({ success: false, error: 'userId wajib diisi' }, { status: 400, headers });
   }
-  const creds = getSupabaseCreds((context as any)?.env || {});
+  const creds = getDbCreds((context as any)?.env || {});
   if (!creds) {
     return Response.json(
-      { success: false, error: 'Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
+      { success: false, error: 'Database belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
       { status: 500, headers },
     );
   }
 
   try {
-    const rows = await sbSelect(
+    const rows = await dbSelect(
       creds,
       'wealth_snapshots',
       `user_id=eq.${encodeURIComponent(userId)}&select=captured_at,total,money,companies,items,equipments,weapons&order=captured_at.desc&limit=30`,

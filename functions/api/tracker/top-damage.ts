@@ -5,7 +5,7 @@
 // type=user|country|mu). Player rows carry country + MU resolved for the
 // returned rows only (upstream cache on VPS).
 
-import { getTableCreds, sbSelect } from '../_shared/supabase';
+import { getTableCreds, dbSelect } from '../_shared/db';
 import { batchGetUsers } from '../_shared/batchUsers';
 import { callApi2OrCommunity } from '../_shared/api2';
 
@@ -35,7 +35,7 @@ async function countryMeta(env: any, ids: string[]) {
   const uniq = [...new Set(ids.filter(Boolean))];
   if (!creds || !uniq.length) return map;
   try {
-    const rows: any[] = await sbSelect(creds, 'countries', `country_id=in.(${uniq.join(',')})&select=country_id,name,code`);
+    const rows: any[] = await dbSelect(creds, 'countries', `country_id=in.(${uniq.join(',')})&select=country_id,name,code`);
     for (const r of rows || []) {
       if (r?.country_id) map.set(String(r.country_id), { name: String(r.name || ''), code: String(r.code || '') });
     }
@@ -79,7 +79,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     let rows: any[] = [];
 
     if (group === 'player') {
-      const top: any[] = await sbSelect(
+      const top: any[] = await dbSelect(
         creds,
         'v_battle_damage_user_daily',
         `battle_date=eq.${date}&select=user_id,total_damage,battles_count&order=total_damage.desc&limit=${limit}`,
@@ -117,7 +117,7 @@ export const onRequestGet: PagesFunction = async (context) => {
         };
       });
     } else if (group === 'country') {
-      const top: any[] = await sbSelect(
+      const top: any[] = await dbSelect(
         creds,
         'v_battle_damage_country_daily',
         `battle_date=eq.${date}&country_id=not.is.null&select=country_id,total_damage,battles_count,players_count&order=total_damage.desc&limit=${limit}`,
@@ -134,7 +134,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     } else {
       // mu: aggregate the type=mu extracts for the day in JS (rows are few
       // per battle: one per participating MU per side).
-      const raw: any[] = await sbSelect(
+      const raw: any[] = await dbSelect(
         creds,
         'battle_damage_agg',
         `battle_date=eq.${date}&group_type=eq.mu&select=group_id,damage,battle_id&limit=20000`,

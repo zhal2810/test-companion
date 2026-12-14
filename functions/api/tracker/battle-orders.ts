@@ -8,7 +8,7 @@
 // target = sworn enemy X; hanya dihitung akurat untuk negara yang di-track).
 // Order yang terlihat dicatat SEKALI (PK battle_id+country_id) ke battle_orders.
 import { callCommunity } from '../_shared/community';
-import { getSupabaseCreds, sbSelect, sbUpsertNew } from '../_shared/supabase';
+import { getDbCreds, dbSelect, dbUpsertNew } from '../_shared/db';
 
 const ALLOWED_ORIGINS = [
   'https://www.warera-companion.web.id',
@@ -83,10 +83,10 @@ export const onRequestGet: PagesFunction = async (context) => {
   const url = new URL(request.url);
   const countryId = url.searchParams.get('countryId') || DEFAULT_COUNTRY_ID;
 
-  const creds = getSupabaseCreds((context as any)?.env || {});
+  const creds = getDbCreds((context as any)?.env || {});
   if (!creds) {
     return Response.json(
-      { success: false, error: 'Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
+      { success: false, error: 'Database belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
       { status: 500, headers },
     );
   }
@@ -163,10 +163,10 @@ export const onRequestGet: PagesFunction = async (context) => {
       }
     }
 
-    const inserted = await sbUpsertNew(creds, 'battle_orders', sightings, 'battle_id,country_id').catch(() => []);
+    const inserted = await dbUpsertNew(creds, 'battle_orders', sightings, 'battle_id,country_id').catch(() => []);
 
     // Baca kembali order negara ini (untuk UI) + nama lawan.
-    const rows: any[] = await sbSelect(
+    const rows: any[] = await dbSelect(
       creds,
       'battle_orders',
       `country_id=eq.${countryId}&select=battle_id,side,priority,paper,discount_reason,region_name,vs_country_id,first_seen_at&order=first_seen_at.desc&limit=200`,

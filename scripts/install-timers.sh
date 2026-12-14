@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install-timers.sh — pasang timer systemd pengganti cron Supabase.
+# install-timers.sh — pasang timer systemd pengganti cron Database.
 #
 # Pakai:
 #   sudo bash scripts/install-timers.sh              # pasang + enable timer

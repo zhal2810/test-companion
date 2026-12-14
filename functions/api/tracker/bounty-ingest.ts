@@ -5,7 +5,7 @@
 // battle.getById -> bounty sisi = damages/1000 * moneyPer1kDamages.
 // -> battle_bounty + weekly_country_flow (kind=bounty).
 import { callApi2OrCommunity } from '../_shared/api2';
-import { getSupabaseCreds, sbSelect, sbUpsertNew } from '../_shared/supabase';
+import { getDbCreds, dbSelect, dbUpsertNew } from '../_shared/db';
 import { addWeeklyFlow, mondayOf } from '../_shared/flow';
 
 const ALLOWED_ORIGINS = [
@@ -48,10 +48,10 @@ export const onRequestGet: PagesFunction = async (context) => {
   const pages = Math.max(1, Math.min(MAX_PAGES, Number(url.searchParams.get('pages')) || DEFAULT_PAGES));
   const env = (context as any)?.env || {};
 
-  const creds = getSupabaseCreds(env);
+  const creds = getDbCreds(env);
   if (!creds) {
     return Response.json(
-      { success: false, error: 'Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
+      { success: false, error: 'Database belum dikonfigurasi (SUPABASE_URL / SUPABASE_SERVICE_KEY)' },
       { status: 500, headers },
     );
   }
@@ -61,7 +61,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     // Battle yang sudah tersimpan (hindari detail ulang).
     let known = new Set<string>();
     try {
-      const ex: any[] = await sbSelect(creds, 'battle_bounty', `select=battle_id&limit=5000`);
+      const ex: any[] = await dbSelect(creds, 'battle_bounty', `select=battle_id&limit=5000`);
       known = new Set((Array.isArray(ex) ? ex : []).map((r: any) => String(r.battle_id)));
     } catch {
       known = new Set();
@@ -124,7 +124,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       }
     }
 
-    const inserted = await sbUpsertNew(creds, 'battle_bounty', rows, 'battle_id,side').catch(() => []);
+    const inserted = await dbUpsertNew(creds, 'battle_bounty', rows, 'battle_id,side').catch(() => []);
     const fresh = Array.isArray(inserted) ? inserted : [];
     await addWeeklyFlow(
       creds,

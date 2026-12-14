@@ -6,7 +6,7 @@ import { fetchWarera } from '../api/apiClient';
 import { getPaginatedTransactions } from '../services/warera/transactionService';
 import { searchUsers } from '../services/warera/userService';
 import { GAME_ITEMS } from '../data/gameConfig';
-import { searchTradingHistory, cacheTradingHistory, isSupabaseBigdataConfigured } from '../services/db/supabaseBigdata';
+import { searchTradingHistory, cacheTradingHistory, isDbBigdataConfigured } from '../services/db/dbBigdata';
 import { Search, History, Calendar, Trash2, ArrowUpRight, ArrowDownLeft, AlertCircle, RefreshCw } from 'lucide-react';
 
 const TRADING_TYPES = new Set(['trading', 'itemMarket', 'market', 'buyOrder', 'sellOrder']);
@@ -59,8 +59,8 @@ export default function OnDemandTradingPanel() {
     try {
       const searchKey = cleanQuery.toLowerCase();
 
-      // 1. Coba baca dari Supabase Akun 2 (Big Data Cache)
-      if (isSupabaseBigdataConfigured()) {
+      // 1. Coba baca dari Postgres BigData (Big Data Cache)
+      if (isDbBigdataConfigured()) {
         const cached = await searchTradingHistory(searchKey);
         if (cached.success && cached.data.length > 0) {
           setResults(cached.data);
@@ -116,8 +116,8 @@ export default function OnDemandTradingPanel() {
       setResults(apiRows);
       setSource('api');
 
-      // 3. Simpan hasil ke Supabase 2 (Trigger Postgres otomatis buang hari > 30)
-      if (apiRows.length > 0 && isSupabaseBigdataConfigured()) {
+      // 3. Simpan hasil ke Database 2 (Trigger Postgres otomatis buang hari > 30)
+      if (apiRows.length > 0 && isDbBigdataConfigured()) {
         await cacheTradingHistory(apiRows);
       }
     } catch (err: any) {
@@ -209,7 +209,7 @@ export default function OnDemandTradingPanel() {
             <span className="text-[10px] text-slate-500 uppercase font-mono">Sumber Data</span>
             <div className="text-xs font-semibold text-slate-300 mt-1.5 flex items-center gap-1.5">
               <span className={`w-2 h-2 rounded-full ${source === 'cache' ? 'bg-cyan-400' : 'bg-emerald-400'}`} />
-              <span>{source === 'cache' ? 'Supabase 2 Cache' : 'Live Official WarEra API'}</span>
+              <span>{source === 'cache' ? 'DB Cache' : 'Live Official WarEra API'}</span>
             </div>
           </div>
         </div>

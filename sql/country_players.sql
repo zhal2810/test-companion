@@ -1,4 +1,4 @@
--- supabase/country_players.sql
+-- sql/country_players.sql
 -- Roster user per negara (snapshot). Tabel cache terpisah dari seller_country
 -- agar tidak mengubah logika atribusi yang berjalan; disimpan untuk pemakaian
 -- fitur berikutnya (lookup negara user lintas negara dengan cepat).

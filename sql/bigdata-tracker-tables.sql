@@ -174,7 +174,7 @@ create table if not exists market_history (
   primary key (item_code, day_index)
 );
 
--- 19. Harga pasar live (fallback Supabase; mirror D1 market_prices)
+-- 19. Harga pasar live (fallback DB; mirror D1 market_prices)
 create table if not exists market_prices (
   item_code text primary key,
   price numeric not null default 0,
@@ -182,7 +182,7 @@ create table if not exists market_prices (
   updated_at timestamptz not null default now()
 );
 
--- 20. Kamus region (versi Supabase, kolom lengkap untuk tab Lokasi Mu)
+-- 20. Kamus region (versi DB, kolom lengkap untuk tab Lokasi Mu)
 create table if not exists regions (
   region_id text primary key,
   region_name text not null default '',

@@ -2,21 +2,21 @@ import { Err, Ok, Result } from '../../src/core/result';
 import { logger } from '../../src/core/logger';
 import { validateHttpUrl, validateRequiredString } from '../../src/core/validators';
 
-const TAG = 'SCRIPT_SUPABASE' as const;
+const TAG = 'SCRIPT_DB' as const;
 
-export interface SupabaseConfig {
+export interface DbConfig {
   readonly url: string;
   readonly key: string;
 }
 
-export interface SupabaseRequestInit extends Omit<RequestInit, 'headers'> {
+export interface DbRequestInit extends Omit<RequestInit, 'headers'> {
   headers?: Record<string, string>;
 }
 
-export type SupabaseProject = 'core' | 'bigdata';
+export type DbProject = 'core' | 'bigdata';
 
-/** Peta tabel → project (sama dengan functions/api/_shared/supabase.ts). */
-const TABLE_PROJECT_MAP: Record<string, SupabaseProject> = {
+/** Peta tabel → project (sama dengan functions/api/_shared/db.ts). */
+const TABLE_PROJECT_MAP: Record<string, DbProject> = {
   countries: 'core',
   country_snapshots: 'core',
   country_flow: 'core',
@@ -61,10 +61,10 @@ function projectEnvKeys(project: string): { urlKey: string; keyKey: string } {
   return { urlKey: 'SUPABASE_CORE_URL', keyKey: 'SUPABASE_CORE_SERVICE_KEY' };
 }
 
-export function readSupabaseConfig(
+export function readDbConfig(
   env: NodeJS.ProcessEnv = process.env,
   project: string = env.SB_PROJECT || 'core',
-): Result<SupabaseConfig> {
+): Result<DbConfig> {
   // Nama tabel / project eksplisit keduanya diterima.
   const target = TABLE_PROJECT_MAP[project] ?? (project === 'bigdata' ? 'bigdata' : 'core');
   const { urlKey, keyKey } = projectEnvKeys(target);
@@ -83,8 +83,8 @@ export function readSupabaseConfig(
   return Ok({ url: url.data, key: key.data });
 }
 
-export function buildSupabaseHeaders(
-  config: SupabaseConfig,
+export function buildDbHeaders(
+  config: DbConfig,
   extra: Record<string, string> = {}
 ): Record<string, string> {
   return {
@@ -119,10 +119,10 @@ export async function readResponseJson(
   }
 }
 
-export async function requestSupabase(
-  config: SupabaseConfig,
+export async function requestDb(
+  config: DbConfig,
   path: string,
-  init: SupabaseRequestInit,
+  init: DbRequestInit,
   context: string
 ): Promise<Result<Response>> {
   let response: Response;
@@ -130,7 +130,7 @@ export async function requestSupabase(
   try {
     response = await fetch(`${config.url}/rest/v1/${path}`, {
       ...init,
-      headers: buildSupabaseHeaders(config, init.headers),
+      headers: buildDbHeaders(config, init.headers),
     });
   } catch (error) {
     logger.error(TAG, `${context}: network error`, error);
@@ -147,12 +147,12 @@ export async function requestSupabase(
 }
 
 export async function selectRows<T = Record<string, unknown>>(
-  config: SupabaseConfig,
+  config: DbConfig,
   table: string,
   query: string,
   context: string = `select ${table}`
 ): Promise<Result<T[]>> {
-  const response = await requestSupabase(config, `${table}?${query}`, {}, context);
+  const response = await requestDb(config, `${table}?${query}`, {}, context);
   if (!response.success) return Err(response.error, response.code, response.details);
 
   const payload = await readResponseJson(response.data, context);
@@ -166,7 +166,7 @@ export async function selectRows<T = Record<string, unknown>>(
 }
 
 export async function insertRowsIgnoreDuplicates(
-  config: SupabaseConfig,
+  config: DbConfig,
   table: string,
   rows: Record<string, unknown>[],
   onConflict: string,
@@ -174,7 +174,7 @@ export async function insertRowsIgnoreDuplicates(
 ): Promise<Result<number>> {
   if (rows.length === 0) return Ok(0);
 
-  const response = await requestSupabase(
+  const response = await requestDb(
     config,
     `${table}?on_conflict=${onConflict}`,
     {
@@ -196,7 +196,7 @@ export async function insertRowsIgnoreDuplicates(
 }
 
 export async function upsertRows(
-  config: SupabaseConfig,
+  config: DbConfig,
   table: string,
   rows: Record<string, unknown>[],
   onConflict: string,
@@ -204,7 +204,7 @@ export async function upsertRows(
 ): Promise<Result<number>> {
   if (rows.length === 0) return Ok(0);
 
-  const response = await requestSupabase(
+  const response = await requestDb(
     config,
     `${table}?on_conflict=${onConflict}`,
     {

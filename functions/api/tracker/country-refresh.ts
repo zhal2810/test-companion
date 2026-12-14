@@ -1,9 +1,9 @@
 // functions/api/tracker/country-refresh.ts
 // Cloudflare Pages Function: tarik detail negara live dari API game lalu simpan
-// ke tabel `countries` (Supabase CORE). Dipanggil background oleh halaman detail
+// ke tabel `countries` (DB CORE). Dipanggil background oleh halaman detail
 // negara supaya data DB ikut segar tanpa menunggu cron harian.
 // GET /api/tracker/country-refresh?countryId=...
-import { getSupabaseCreds, getTableCreds, sbUpsert } from '../_shared/supabase';
+import { getDbCreds, getTableCreds, dbUpsert } from '../_shared/db';
 
 const WARERA_API2 = 'https://api2.warera.io/trpc';
 
@@ -40,8 +40,8 @@ export const onRequestGet: PagesFunction = async (context) => {
     return Response.json({ success: false, error: 'countryId wajib diisi' }, { status: 400, headers });
   }
   const env = (context as any)?.env || {};
-  if (!getSupabaseCreds(env)) {
-    return Response.json({ success: false, error: 'Supabase belum dikonfigurasi' }, { status: 500, headers });
+  if (!getDbCreds(env)) {
+    return Response.json({ success: false, error: 'Database belum dikonfigurasi' }, { status: 500, headers });
   }
 
   try {
@@ -94,11 +94,11 @@ export const onRequestGet: PagesFunction = async (context) => {
       captured_at: nowIso,
     };
 
-    const creds = getTableCreds(env, 'countries') || getSupabaseCreds(env);
+    const creds = getTableCreds(env, 'countries') || getDbCreds(env);
     if (!creds) {
-      return Response.json({ success: false, error: 'Kredensial Supabase tidak tersedia' }, { status: 500, headers });
+      return Response.json({ success: false, error: 'Kredensial database tidak tersedia' }, { status: 500, headers });
     }
-    await sbUpsert(creds, 'countries', [row], 'country_id');
+    await dbUpsert(creds, 'countries', [row], 'country_id');
 
     return Response.json(
       { success: true, data: { countryId, savedAt: nowIso } },

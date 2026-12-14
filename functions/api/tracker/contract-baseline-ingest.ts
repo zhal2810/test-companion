@@ -1,16 +1,16 @@
 // functions/api/tracker/contract-baseline-ingest.ts
 // Worker baseline kontrak untuk SEMUA battle aktif.
 // Cron produksi tidak memanggil endpoint ini lagi: pg_net gagal resolve domain
-// Pages, jadi worker jalan di Supabase Edge Function `contract-baseline`.
+// Pages, jadi worker jalan di Database Edge Function `contract-baseline`.
 // Endpoint ini disimpan untuk manual test / dev parity.
 import {
-  getSupabaseCreds,
+  getDbCreds,
   getTableCreds,
-  sbDelete,
-  sbSelect,
-  sbUpsert,
-  type SbCreds,
-} from '../_shared/supabase';
+  dbDelete,
+  dbSelect,
+  dbUpsert,
+  type DbCreds,
+} from '../_shared/db';
 import { batchApi2, getOwnerToken } from '../_shared/api2';
 import { runContractBaselineWorker, type ContractStore } from '../_shared/contractBaseline';
 
@@ -22,21 +22,21 @@ function cors(): Record<string, string> {
   };
 }
 
-function makeStore(env: Record<string, any>, fallback: SbCreds): ContractStore {
+function makeStore(env: Record<string, any>, fallback: DbCreds): ContractStore {
   const credsFor = (table: string) => getTableCreds(env, table) || fallback;
   return {
-    select: (table, query) => sbSelect(credsFor(table), table, query),
-    upsert: (table, rows, onConflict) => sbUpsert(credsFor(table), table, rows, onConflict),
-    remove: (table, query) => sbDelete(credsFor(table), table, query),
+    select: (table, query) => dbSelect(credsFor(table), table, query),
+    upsert: (table, rows, onConflict) => dbUpsert(credsFor(table), table, rows, onConflict),
+    remove: (table, query) => dbDelete(credsFor(table), table, query),
   };
 }
 
 async function handle(context: any): Promise<Response> {
   const env = context?.env || {};
-  const fallback = getSupabaseCreds(env);
+  const fallback = getDbCreds(env);
   if (!fallback) {
     return Response.json(
-      { success: false, error: 'Supabase belum dikonfigurasi' },
+      { success: false, error: 'Database belum dikonfigurasi' },
       { status: 500, headers: cors() },
     );
   }

@@ -1,6 +1,6 @@
 // functions/api/discord-signal.ts
 // Worker sinyal BUY/SELL otomatis untuk Discord.
-// Dipanggil Supabase Edge Function / cron, bukan dari browser.
+// Dipanggil Database Edge Function / cron, bukan dari browser.
 //
 // Secret yang dibutuhkan (Cloudflare Pages secrets):
 //   CRON_SECRET

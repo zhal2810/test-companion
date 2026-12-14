@@ -26,7 +26,7 @@ Dua mode:
       6. Restore frontier = max(posisi call-1, posisi skrg) + updated_at=now.
 
 Cron yg perlu di-unschedule selama deep backfill: 'ingest-bursa-5min'
-(lihat supabase/cron.sql). Tanpa --settle dan cron masih hidup ada risiko kecil
+(lihat sql/cron.sql). Tanpa --settle dan cron masih hidup ada risiko kecil
 race: tulisan cron in-flight menimpa jendela backfill (diperbaqi dgn deep-run ulang).
 
 Butuh dev server lokal jalan (PORT 3000 default, bisa override DEV_BASE).

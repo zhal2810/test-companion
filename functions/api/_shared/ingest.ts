@@ -3,7 +3,7 @@
 // Full raw payload is always persisted in upstream_cache by upstream(); typed upserts
 // below only fill columns that actually exist in the schema.
 import { upstream, getPostgrestCreds, getOwnerTokenEnv, allowApiEgress } from './upstream.js';
-import { SbCreds, sbSelect, sbUpsert } from './supabase.js';
+import { DbCreds, dbSelect, dbUpsert } from './db.js';
 
 export type Tier = 'static' | 'paged' | 'stream' | 'ondemand' | 'prune' | 'damage' | 'all';
 
@@ -11,7 +11,7 @@ function env(): Record<string, any> {
   return { ...(process.env as any) };
 }
 
-function pg(): SbCreds | null {
+function pg(): DbCreds | null {
   // Fallback chain SUPABASE_* -> SUPABASE_CORE_* -> SUPABASE_BIGDATA_*
   // (same as server.ts); see getPostgrestCreds in upstream.ts.
   return getPostgrestCreds(env());
@@ -45,7 +45,7 @@ async function upsert(table: string, rows: any[], conflict: string): Promise<num
   const creds = pg();
   if (!creds) return 0;
   try {
-    await sbUpsert(creds, table, valid, conflict);
+    await dbUpsert(creds, table, valid, conflict);
     return valid.length;
   } catch (e: any) {
     console.warn(`[ingest] upsert ${table} failed: ${e?.message || e}`);
@@ -219,7 +219,7 @@ async function cursorGet(proc: string, scope: string): Promise<{ cursor: string 
   const creds = pg();
   if (!creds) return { cursor: null, page: 1 };
   try {
-    const rows: any[] = await sbSelect(
+    const rows: any[] = await dbSelect(
       creds,
       'upstream_cursor',
       `procedure=eq.${encodeURIComponent(proc)}&scope=eq.${encodeURIComponent(scope)}&select=cursor,page&limit=1`,
@@ -233,7 +233,7 @@ async function cursorSet(proc: string, scope: string, cursor: string | null, pag
   const creds = pg();
   if (!creds) return;
   try {
-    await sbUpsert(
+    await dbUpsert(
       creds,
       'upstream_cursor',
       [{ procedure: proc, scope, cursor, page, updated_at: new Date().toISOString() }],
@@ -521,7 +521,7 @@ export async function runPaged(maxPages = 5): Promise<void> {
           const chunk = ids.slice(i, i + 200);
           let have = new Set<string>();
           try {
-            const existing: any[] = await sbSelect(
+            const existing: any[] = await dbSelect(
               creds,
               'factories',
               `select=factory_id&factory_id=in.(${chunk.join(',')})`,
@@ -554,7 +554,7 @@ export async function runPaged(maxPages = 5): Promise<void> {
   try {
     const creds = pg();
     if (creds) {
-      const countries: any[] = await sbSelect(creds, 'countries', 'select=country_id&limit=500');
+      const countries: any[] = await dbSelect(creds, 'countries', 'select=country_id&limit=500');
       let items = 0;
       for (const c of countries || []) {
         const cid = String(c.country_id || '');
@@ -603,7 +603,7 @@ export async function runPaged(maxPages = 5): Promise<void> {
   try {
     const creds = pg();
     if (creds) {
-      const countries: any[] = await sbSelect(creds, 'countries', 'select=country_id&limit=500');
+      const countries: any[] = await dbSelect(creds, 'countries', 'select=country_id&limit=500');
       const procs: { proc: string; ttl: number }[] = [
         { proc: 'country.getCountryById', ttl: 300 },
         { proc: 'government.getByCountryId', ttl: 300 },
@@ -635,7 +635,7 @@ export async function runPaged(maxPages = 5): Promise<void> {
   try {
     const creds = pg();
     if (creds) {
-      const alliances: any[] = await sbSelect(creds, 'alliances', 'select=alliance_id&limit=500');
+      const alliances: any[] = await dbSelect(creds, 'alliances', 'select=alliance_id&limit=500');
       const procs: { proc: string; ttl: number }[] = [
         { proc: 'alliance.getById', ttl: 1800 },
         { proc: 'alliance.getStrategicResourceBonuses', ttl: 3600 },
@@ -739,8 +739,8 @@ export async function runBattleDamage(maxBattles = 10): Promise<void> {
   try {
     const cols = 'battle_id,attacker_damages,defender_damages,is_active,ended_at,battle_date';
     const [active, ended] = await Promise.all([
-      sbSelect(creds, 'battles_meta', `is_active=eq.true&select=${cols}&limit=500`).catch(() => []),
-      sbSelect(creds, 'battles_meta', `battle_date=eq.${today}&is_active=eq.false&select=${cols}&limit=500`).catch(() => []),
+      dbSelect(creds, 'battles_meta', `is_active=eq.true&select=${cols}&limit=500`).catch(() => []),
+      dbSelect(creds, 'battles_meta', `battle_date=eq.${today}&is_active=eq.false&select=${cols}&limit=500`).catch(() => []),
     ]);
     const byId = new Map<string, any>();
     for (const b of [...(active || []), ...(ended || [])]) byId.set(String(b.battle_id), b);
@@ -761,7 +761,7 @@ export async function runBattleDamage(maxBattles = 10): Promise<void> {
     if (!battleId) continue;
     // Freshness: skip final captures and recent active snapshots.
     try {
-      const prev: any[] = await sbSelect(creds, 'battle_damage', `battle_id=eq.${encodeURIComponent(battleId)}&select=captured_at&order=captured_at.desc&limit=1`);
+      const prev: any[] = await dbSelect(creds, 'battle_damage', `battle_id=eq.${encodeURIComponent(battleId)}&select=captured_at&order=captured_at.desc&limit=1`);
       const capturedAt = prev?.[0]?.captured_at ? Date.parse(prev[0].captured_at) : NaN;
       if (Number.isFinite(capturedAt)) {
         if (b.ended_at && capturedAt >= Date.parse(String(b.ended_at))) continue;
@@ -803,7 +803,7 @@ const ONDEMAND_PROCS: Record<string, { proc: string; key: string }> = {
 export async function runOnDemand(maxItems = 100): Promise<void> {
   const creds = pg();
   if (!creds) return;
-  const rows: any[] = await sbSelect(
+  const rows: any[] = await dbSelect(
     creds,
     'ingest_watchlist',
     `status=eq.pending&order=requested_at.asc&limit=${maxItems}`,
@@ -812,7 +812,7 @@ export async function runOnDemand(maxItems = 100): Promise<void> {
     const def = ONDEMAND_PROCS[String(row.entity_type)];
     const nextAttempts = Number(row.attempts || 0) + 1;
     if (!def) {
-      await sbUpsert(
+      await dbUpsert(
         creds,
         'ingest_watchlist',
         [{ entity_type: row.entity_type, entity_id: row.entity_id, status: 'failed', attempts: nextAttempts, last_attempt: new Date().toISOString(), last_error: 'unknown_entity_type' }],
@@ -821,7 +821,7 @@ export async function runOnDemand(maxItems = 100): Promise<void> {
       continue;
     }
     if (Number(row.attempts || 0) >= 5) {
-      await sbUpsert(
+      await dbUpsert(
         creds,
         'ingest_watchlist',
         [{ entity_type: row.entity_type, entity_id: row.entity_id, status: 'failed', attempts: nextAttempts, last_attempt: new Date().toISOString(), last_error: 'max_attempts' }],
@@ -871,14 +871,14 @@ export async function runOnDemand(maxItems = 100): Promise<void> {
           await upsert('user_profiles', [profile], 'user_id');
         }
       }
-      await sbUpsert(
+      await dbUpsert(
         creds,
         'ingest_watchlist',
         [{ entity_type: row.entity_type, entity_id: row.entity_id, status: 'done', attempts: nextAttempts, last_attempt: new Date().toISOString(), last_error: null }],
         'entity_type,entity_id',
       );
     } catch (e: any) {
-      await sbUpsert(
+      await dbUpsert(
         creds,
         'ingest_watchlist',
         [{ entity_type: row.entity_type, entity_id: row.entity_id, status: 'failed', attempts: nextAttempts, last_attempt: new Date().toISOString(), last_error: String(e?.message || e) }],
