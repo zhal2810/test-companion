@@ -1,0 +1,11 @@
+[Unit]
+Description=Timer orderbook snapshot (food+ammo tiap 5 menit)
+
+[Timer]
+OnBootSec=120s
+OnUnitActiveSec=5min
+AccuracySec=30s
+Unit=era-orderbook-ingest.service
+
+[Install]
+WantedBy=timers.target

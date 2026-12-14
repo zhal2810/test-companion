@@ -673,7 +673,7 @@ async function handleMarket(interaction: any, env: Env): Promise<void> {
 
   try {
     const raw = (getOption(interaction, 'item') || '').trim();
-    await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik ${raw ? ` **${raw}**` : ''}...` });
+    await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik sedang menyiapkan ${raw ? ` **${raw}**` : ''}...` });
     const items = await fetchMarketItems();
     if (items.length === 0) {
       await editFollowup(appId, token, { content: 'Data market tidak tersedia.' });
@@ -931,7 +931,7 @@ async function handleActivity(interaction: any, env: Env): Promise<void> {
   try {
     const raw = getOption(interaction, 'range');
     const range: '24h' | '7d' = raw === '7d' ? '7d' : '24h';
-    await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik **${range}**...` });
+    await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik , pilihan**${range}**...` });
     const data = await fetchMarketActivity(range, env);
     if (!data) {
       await editFollowup(appId, token, { content: 'Gagal ambil data aktivitas pasar. Coba lagi sebentar.' });
@@ -2445,7 +2445,7 @@ async function handleTurnover(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik **${match.name}** · 24h...` });
+    await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik **${match.name}** · 24h · otw` });
 
     // Jalan tengah: coba DB-only dulu (cepat, tanpa egress api2). Pakai
     // hasilnya bila segar (bucket DB <=3 jam) dan ada top list; selain itu
@@ -3134,7 +3134,7 @@ async function handleOrder(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    await editFollowup(appId, token, { content: `⏳ Sabar Ya anak Baik **${rawUser}**...` });
+    await editFollowup(appId, token, { content: `⏳ Sabar Ya anak Baik **${rawUser}**sedang disiapkan...` });
     const [owner, profile] = await Promise.all([
       callProcedure<any>('tradingOrder.getPublicOrdersByOwner', { userId }),
       callProcedure<WareraProfile>('user.getUserById', { userId }),
@@ -3271,7 +3271,7 @@ async function handleProfil(interaction: any, env: Env): Promise<void> {
       return;
     }
 
-    await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik **${raw.trim()}**...` });
+    await editFollowup(appId, token, { content: `⏳ Sabar Ya Anak Baik **${raw.trim()}**sedang disiapkan...` });
 
     const profile = await callProcedure<WareraProfile>('user.getUserById', { userId });
     if (!profile || !profile._id) {

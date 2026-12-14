@@ -35,10 +35,11 @@ Production runs on a **VPS as user `zxz`**, not on Cloudflare/Supabase:
 ## Conventions & gotchas
 - Admin slash commands `/log`, `/error`, `/status` live in `functions/api/_shared/adminMonitor.ts`, gated by `isAdminInteraction` (`default_member_permissions: '8'`). `/status` replies publicly; `/log`/`/error` are ephemeral (`flags: 64`). Keep `/status` admin-only to invoke.
 - Week buckets = Monday 00:00 UTC; use `mondayOf`/helpers in `functions/api/_shared/week.ts`; DB time filters use UTC ISO strings.
-- Secrets must never reach the browser. `OWNER_API_TOKEN`, PostgREST/Supabase service keys, Discord secrets live only in `/opt/era/.env` (prod), local `.env` (gitignored; `server.ts` loads it via dotenv), or CI secrets. Never commit them.
+- Secrets must never reach the browser. `OWNER_API_TOKEN`, DB service keys (`SUPABASE_*` env names, legacy naming), Discord secrets live only in `/opt/era/.env` (prod), local `.env` (gitignored; `server.ts` loads it via dotenv), or CI secrets. Never commit them.
 - Table routing: `functions/api/_shared/db.ts` uses `TABLE_PROJECT_MAP`/`getTableCreds`; `server.ts` has core-vs-bigdata dual-project env logic. Check routing before assuming a single DB.
 - `server.ts` serves local `test_data/`/in-memory when `NODE_ENV !== 'production'` or `USE_TEST_DATA=true`; in production it always prefers the local PostgREST. Local dev often needs both `npm run dev` + `npm run dev:client`.
 - `.github/workflows/daily-snapshot.yml` is the OLD GitHub Actions snapshot (targets Supabase). Production snapshot now runs via the `era-daily-snapshot` systemd timer (`scripts/cron/daily-snapshot.sh`, PostgREST local, 17:00 UTC).
+- `sql/` = schema/migration SQL (renamed from `supabase/`); `migration/` = ad-hoc prod SQL. Don't confuse with D1 `d1/`.
 
 ## When unsure
 Trust `package.json`, `tsconfig.json`, `vite.config.ts`, `server.ts`, `scripts/`, and `deploy/systemd/` over README. For tracker/API behavior read the handler in `functions/api/tracker/*` AND its `server.ts` counterpart.

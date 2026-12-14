@@ -277,27 +277,30 @@ export const onRequestPost: PagesFunction = async (context) => {
       groups.set(key, list);
     }
 
-    const blocks: string[] = [];
-    for (const key of groupOrder) {
-      const list = groups.get(key);
-      if (!list?.length) continue;
-      list.sort((a, b) => Math.abs(b.dev) - Math.abs(a.dev));
+   const blocks: string[] = [];
+for (const key of groupOrder) {
+  const list = groups.get(key);
+  if (!list?.length) continue;
+  list.sort((a, b) => Math.abs(b.dev) - Math.abs(a.dev));
 
-      const first = list[0];
-      const isBuy = first.signal === 'buy';
-      const emoji = isBuy ? '🟢' : '🔴';
-      const label = isBuy ? 'BUY' : 'SELL';
-      const lines = [
-        `${emoji} ${label} (${first.confidence.toUpperCase()}) · ${list.length} item`,
-        'ITEM       PRICE/FV     BOOK   DEV',
-        ...list.map((r) => {
-          const pair = `${fmtPrice(r.price)}/${fmtPrice(r.fairValue)}`;
-          const devText = `${r.dev >= 0 ? '+' : ''}${r.dev.toFixed(2)}%`;
-          return `${r.code.padEnd(10)}${pair.padEnd(13)}${r.book.padEnd(6)}${devText}`;
-        }),
-      ];
-      blocks.push(lines.join('\n'));
-    }
+  const first = list[0];
+  const emoji = first.signal === 'buy' ? '🟢' : '🔴';
+  const label = first.signal === 'buy' ? 'BUY' : 'SELL';
+
+  const header = `${emoji} **${label} (${first.confidence.toUpperCase()}) · ${list.length} item**`;
+  const items = list.map((r) => [
+    `ITEM  : ${r.code}`,
+    `PRICE : ${fmtPrice(r.price)}`,
+    `FV    : ${fmtPrice(r.fairValue)}`,
+    `BOOK  : ${r.book}`,
+    `DEV   : ${r.dev >= 0 ? '+' : ''}${r.dev.toFixed(2)}%`,
+  ].join('\n'));
+
+  for (let i = 0; i < items.length; i += 10) {
+    const body = items.slice(i, i + 10).join('\n\n');
+    blocks.push(`${header}\n\`\`\`\n${body}\n\`\`\``);
+  }
+}
 
     const contents = chunkContent(blocks);
     const stamp = new Date().toISOString().slice(11, 16);
