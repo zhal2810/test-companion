@@ -4210,6 +4210,22 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     }
   });
 
+  // 18. Market signal (food+ammo)
+  app.get('/api/tracker/market-signal', async (req: any, res: any) => {
+    const item = String(req.query?.item || '').trim();
+    try {
+      const sbUrl = DB_CORE_URL;
+      const sbKey = DB_CORE_KEY;
+      const path = item
+        ? `market_signal_daily?item_code=eq.${encodeURIComponent(item)}&order=date_utc.desc,updated_at.desc&limit=1`
+        : `market_signal_daily?order=date_utc.desc,updated_at.desc&limit=20`;
+      const rows = await sbDev(sbUrl, sbKey, path).catch(() => []);
+      return res.json({ success: true, data: Array.isArray(rows) ? rows : [] });
+    } catch (e: any) {
+      return res.status(500).json({ success: false, error: e?.message || String(e) });
+    }
+  });
+
   // INTEGRATE VITE MIDDLEWARE
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

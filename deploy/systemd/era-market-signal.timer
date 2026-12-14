@@ -1,0 +1,11 @@
+[Unit]
+Description=Timer market signal (food+ammo tiap 30 menit)
+
+[Timer]
+OnBootSec=180s
+OnUnitActiveSec=30min
+AccuracySec=30s
+Unit=era-market-signal.service
+
+[Install]
+WantedBy=timers.target

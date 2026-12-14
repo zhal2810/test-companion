@@ -2578,6 +2578,47 @@ async function handleUsage(interaction: any, env: Env): Promise<void> {
   }
 }
 
+async function handleSignal(interaction: any, env: Env): Promise<void> {
+  const appId = env.DISCORD_APPLICATION_ID;
+  const token = interaction.token;
+  try {
+    const item = (getOption(interaction, 'item') || '').trim();
+    await editFollowup(appId, token, { content: `📊 Mengambil signal ${item ? `**${item}**` : 'food+ammo'}...` });
+
+    const qs = new URLSearchParams({ ...(item ? { item } : {}), limit: item ? '1' : '20' }).toString();
+    const res = await fetchWithTimeout(`${COMPANION_BASE}/api/tracker/market-signal?${qs}`, 8000);
+    if (!res.ok) {
+      await editFollowup(appId, token, { content: 'Gagal ambil data signal.' });
+      return;
+    }
+    const json: any = await res.json();
+    const rows: any[] = Array.isArray(json?.data) ? json.data : [];
+    if (rows.length === 0) {
+      await editFollowup(appId, token, { content: 'Data signal kosong.' });
+      return;
+    }
+
+    const lines = rows.map((r) => {
+      const sig = String(r.signal || 'BALANCED');
+      const icon = sig.includes('STRONG_BUY') ? '🟢🟢' : sig.includes('BUY') ? '🟢' : sig.includes('STRONG_SELL') ? '🔴🔴' : sig.includes('SELL') ? '🔴' : '⚪';
+      return `${icon} **${r.item_code}**: ${sig} (${Number(r.score || 0).toFixed(1)})\n• ${String(r.reason || '-').slice(0, 180)}`;
+    });
+
+    await editFollowup(appId, token, {
+      embeds: [{
+        color: 0x22c55e,
+        title: item ? `Market Signal • ${item}` : 'Market Signal • Food+Ammo',
+        description: clip(lines.join('\n\n'), 4096),
+        footer: { text: `${String(rows[0].date_utc || '').slice(0, 10)} UTC • updated ${String(rows[0].updated_at || '').slice(11, 19)}Z` },
+      }],
+      content: '',
+    });
+  } catch (e: any) {
+    console.log(`[DISCORD] handleSignal error: ${e?.message || e}`);
+    await editFollowup(appId, token, { content: 'Gagal ambil market signal.' });
+  }
+}
+
 async function handleHelp(interaction: any, env: Env): Promise<void> {
   const appId = env.DISCORD_APPLICATION_ID;
   const token = interaction.token;
@@ -2601,7 +2642,7 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
             '`/turnover <item>` — volume 24 jam + top buyer/seller per item.',
             '`/activity [24h|7d]` — top buyer/seller global.',
             '`/top [user|mu|country]` — top damage hari ini (default user).',
-            '`/usage [item]` — pemakaian ammo harian (default heavyAmmo).',
+            '`/usage [item]` - pemakaian ammo harian (default heavyAmmo).\n`/signal [item]` - sinyal market food/ammo terbaru (BUY/SELL/BALANCED).',
             '`/item <item>` — grafik candle 48 jam + breakdown transaksi 6 jam + kedalaman market.',
             '`/search <nama> <item>` — pembelian item 30 hari (default personal). Pakai `mu:`, `country:`, `party:` untuk target lain. Contoh: `/search zxz steel`, `/search country:Indonesia steel`.',
             '`/order <user> [item]` — order terbuka + posisi antrian.',
@@ -3912,6 +3953,11 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     }
     if (interaction.data?.name === 'usage') {
       context.waitUntil(handleUsage(interaction, env));
+      return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+    }
+
+    if (interaction.data?.name === 'signal') {
+      context.waitUntil(handleSignal(interaction, env));
       return Response.json({ type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
     }
     if (interaction.data?.name === 'order') {

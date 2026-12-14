@@ -1,0 +1,15 @@
+[Unit]
+Description=WarEra cron: market signal (food+ammo)
+After=network-online.target era-web.service
+Wants=network-online.target
+ConditionPathExists=/opt/era/scripts/cron/market-signal.sh
+
+[Service]
+Type=oneshot
+User=zxz
+WorkingDirectory=/opt/era
+EnvironmentFile=-/opt/era/.env
+ExecStart=/usr/bin/bash /opt/era/scripts/cron/market-signal.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=180

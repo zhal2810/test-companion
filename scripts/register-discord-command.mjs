@@ -381,6 +381,19 @@ const commands = [
     ],
   },
   {
+    name: 'signal',
+    description: 'Lihat sinyal market food/ammo (BUY/SELL/BALANCED)',
+    options: [
+      {
+        type: 3, // STRING
+        name: 'item',
+        description: 'Kode item (contoh: heavyAmmo, cookedFish)',
+        required: false,
+        autocomplete: true,
+      },
+    ],
+  },
+  {
     name: 'help',
     description: 'Tampilkan daftar command & contoh penggunaan bot',
   },

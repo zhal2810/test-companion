@@ -2,9 +2,9 @@
 Description=Timer battle round damage ingest (aktif)
 
 [Timer]
-OnBootSec=120s
-OnUnitActiveSec=60s
-AccuracySec=5s
+OnBootSec=180s
+OnUnitActiveSec=15min
+AccuracySec=30s
 Unit=era-battle-damage.service
 
 [Install]

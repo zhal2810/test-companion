@@ -1,0 +1,11 @@
+[Unit]
+Description=Timer sync active battles cache (share)
+
+[Timer]
+OnBootSec=60s
+OnUnitActiveSec=60s
+AccuracySec=5s
+Unit=era-battle-sync.service
+
+[Install]
+WantedBy=timers.target
