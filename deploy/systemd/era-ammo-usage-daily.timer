@@ -1,0 +1,11 @@
+﻿[Unit]
+Description=Timer ammo usage daily (scan battle lastHits tiap 30 detik)
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=30s
+AccuracySec=1s
+Unit=era-ammo-usage-daily.service
+
+[Install]
+WantedBy=timers.target

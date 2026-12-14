@@ -37,6 +37,7 @@ SERVICES=(
   era-ingest-stream
   era-ingest-ondemand
   era-ingest-prune
+  era-ammo-usage-daily
 )
 
 if [[ "$ACTION" == uninstall ]]; then
