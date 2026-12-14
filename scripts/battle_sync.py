@@ -296,10 +296,16 @@ def main() -> int:
                 rnd = data.get("round") if isinstance(data, dict) else None
                 if not isinstance(rnd, dict):
                     continue
+                battle_obj = data.get("battle") if isinstance(data, dict) else {}
+                round_ids = battle_obj.get("roundIds") if isinstance(battle_obj, dict) else []
+                rid = str(rnd.get("roundId") or rnd.get("id") or "").strip()
+                round_no = to_int(rnd.get("number") or rnd.get("roundNumber"))
+                if round_no <= 0 and isinstance(round_ids, list) and round_ids:
+                    round_no = round_ids.index(rid) + 1 if rid in round_ids else len(round_ids)
                 live_rows.append({
                     "battle_id": bid,
-                    "round_id": str(rnd.get("roundId") or rnd.get("id") or "").strip(),
-                    "round_number": to_int(rnd.get("number") or rnd.get("roundNumber")),
+                    "round_id": rid,
+                    "round_number": round_no,
                     "attacker_damages": to_num(rnd.get("attackerDamages")),
                     "defender_damages": to_num(rnd.get("defenderDamages")),
                     "attacker_points": to_num(rnd.get("attackerPoints")),

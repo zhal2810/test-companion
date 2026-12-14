@@ -3368,9 +3368,9 @@ function formatBattleLine(r: any, index: number, startAt = 0): string {
     const ra = Number(rd?.attackerDamage) || 0;
     const rdmg = Number(rd?.defenderDamage) || 0;
     if (!roundNo || (ra <= 0 && rdmg <= 0)) continue;
-    rows.push(`Ronde ${roundNo}: ${dFlag} ${k(rdmg)} / ${aFlag} ${k(ra)}`);
+    rows.push(`Ronde ${roundNo}: ${k(rdmg)} / ${k(ra)}`);
   }
-  if (aHits > 0 || dHits > 0) rows.push(`Hit    : ${dFlag} ${k(dHits)} / ${aFlag} ${k(aHits)}`);
+  if (aHits > 0 || dHits > 0) rows.push(`Hit    : ${k(dHits)} / ${k(aHits)}`);
   if (rows.length === 0) return header;
 
   return `${header}\n\`\`\`\n${rows.join("\n")}\n\`\`\``;
