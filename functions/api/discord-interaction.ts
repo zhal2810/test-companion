@@ -3253,7 +3253,14 @@ async function handleUsage(interaction: any, env: Env): Promise<void> {
     await editFollowup(appId, token, { content: "Gagal ambil statistik." });
   }
 }
-
+function toK(text: string): string {
+  return text.replace(/\d+(\.\d+)?/g, (m) => {
+    const n = Number(m);
+    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+    return m;
+  });
+}
 async function handleSignal(interaction: any, env: Env): Promise<void> {
   const appId = env.DISCORD_APPLICATION_ID;
   const token = interaction.token;
@@ -3308,7 +3315,9 @@ async function handleSignal(interaction: any, env: Env): Promise<void> {
           const found = labels.find(([re]) => re.test(text));
           const label = found ? found[1] : "ALASAN";
           const value = found ? text.replace(found[0], "") : text;
-          return `${label.padEnd(9)}: ${value}`;
+          const shown =
+            label === "VOL 24H" || label === "WAR HITS" ? toK(value) : value;
+          return `${label.padEnd(9)}: ${shown}`;
         })
         .join("\n");
 
@@ -4408,9 +4417,7 @@ function resolveItemCode(raw: string): string | null {
 
 type SearchTargetType = "user" | "mu" | "country" | "party";
 
-function parseSearchQuery(
-  raw: string,
-): {
+function parseSearchQuery(raw: string): {
   name: string;
   itemCode: string;
   itemLabel: string;
@@ -4493,13 +4500,11 @@ async function resolveSearchTargets(
   const [userInfos, muInfos, partyInfo] = await Promise.all([
     wantUser
       ? Promise.all(
-          userIds
-            .slice(0, 5)
-            .map((id) =>
-              callProcedure<WareraProfile>("user.getUserLite", {
-                userId: id,
-              }).catch(() => null),
-            ),
+          userIds.slice(0, 5).map((id) =>
+            callProcedure<WareraProfile>("user.getUserLite", {
+              userId: id,
+            }).catch(() => null),
+          ),
         )
       : Promise.resolve([]),
     wantMu
