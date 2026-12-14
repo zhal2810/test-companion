@@ -9,10 +9,6 @@ import time
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-import os
-
-# Import battle_sync untuk collect_active_battles
-import battle_sync
 
 API2 = "https://api2.warera.io/trpc"
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -69,6 +65,20 @@ def sb_headers(key: str, prefer: str = "") -> dict[str, str]:
     if prefer:
         h["Prefer"] = prefer
     return h
+
+def sb_request(base: str, key: str, method: str, path: str, *, payload: object = None, prefer: str = "") -> object:
+    url = f"{base}/{path}"
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(url, data=data, headers=sb_headers(key, prefer), method=method)
+    with urllib.request.urlopen(req, timeout=60) as res:
+        raw = res.read().decode("utf-8").strip()
+    if not raw:
+        return []
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+
 
 def sb_post_rows(base: str, key: str, table: str, rows: list[dict], prefer: str) -> None:
     if not rows:
@@ -193,8 +203,24 @@ def main() -> int:
     snapshot_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     date_utc = datetime.now(timezone.utc).date().isoformat()
 
-    battles = battle_sync.collect_active_battles(sb_base, sb_key)
-    battle_ids: list[str] = [str(b.get("_id") or b.get("id") or "").strip() for b in battles if b.get("_id") or b.get("id")]
+    # ambil ID battle aktif dari cache lokal (disinkron battle_sync.py)
+    battle_ids: list[str] = []
+    try:
+        rows = sb_request(sb_base, sb_key, "GET", "active_battles_cache?select=battle_id")
+        if isinstance(rows, list):
+            battle_ids = [str(r.get("battle_id") or "").strip() for r in rows if isinstance(r, dict) and r.get("battle_id")]
+    except Exception as e:
+        log(f"warn: gagal baca active_battles_cache: {e}")
+
+    # fallback: kalau cache kosong, ambil langsung dari API
+    if not battle_ids:
+        try:
+            data = trpc_post("battle.getBattles", {"isActive": True, "limit": 100}, api_key)
+            items = data.get("items") if isinstance(data, dict) else None
+            if isinstance(items, list):
+                battle_ids = [str(b.get("_id") or b.get("id") or "").strip() for b in items if isinstance(b, dict) and (b.get("_id") or b.get("id"))]
+        except Exception as e:
+            log(f"warn: fallback getBattles gagal: {e}")
 
     detail_rows: list[dict] = []
     ok = 0
