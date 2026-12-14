@@ -243,10 +243,26 @@ def main() -> int:
     for i in range(0, len(detail_rows), chunk_size):
         sb_post_rows(sb_base, sb_key, "battle_round_damage", detail_rows[i:i + chunk_size], "resolution=merge-duplicates,return=minimal")
 
+    # agregat damage per battle dari ammo_hits lokal (source of truth, no extra API)
     by_battle: dict[str, float] = {}
-    for row in detail_rows:
-        bid = str(row["battle_id"])
-        by_battle[bid] = by_battle.get(bid, 0.0) + to_num(row.get("damage_total"))
+    try:
+        offset = 0
+        while True:
+            rows = sb_request(sb_base, sb_key, "GET", f"ammo_hits?select=battle_id,damages&limit=1000&offset={offset}")
+            if not isinstance(rows, list) or not rows:
+                break
+            for r in rows:
+                if not isinstance(r, dict):
+                    continue
+                bid = str(r.get("battle_id") or "").strip()
+                if not bid:
+                    continue
+                by_battle[bid] = by_battle.get(bid, 0.0) + to_num(r.get("damages"))
+            if len(rows) < 1000:
+                break
+            offset += 1000
+    except Exception as e:
+        log(f"warn: gagal agregasi dari ammo_hits: {e}")
 
     agg_rows = [
         {"date_utc": date_utc, "battle_id": bid, "total_damage": total}
