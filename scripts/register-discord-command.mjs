@@ -368,6 +368,19 @@ const commands = [
     dm_permission: false,
   },
   {
+    name: 'usage',
+    description: 'Cek statistik pemakaian ammo harian',
+    options: [
+      {
+        type: 3, // STRING
+        name: 'item',
+        description: 'Kode ammo (contoh: heavyAmmo)',
+        required: false,
+        autocomplete: true,
+      },
+    ],
+  },
+  {
     name: 'help',
     description: 'Tampilkan daftar command & contoh penggunaan bot',
   },
