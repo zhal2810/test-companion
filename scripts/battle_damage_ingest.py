@@ -175,19 +175,50 @@ def extract_round_rows(battle: dict, snapshot_at: str) -> list[dict]:
     if not battle_id:
         return []
 
-    rounds = battle.get("rounds")
     candidates: list[tuple[int | None, dict]] = []
-    if isinstance(rounds, list):
-        for i, r in enumerate(rounds, start=1):
-            if isinstance(r, dict):
-                candidates.append((i, r))
-    elif isinstance(rounds, dict):
-        for k, r in rounds.items():
-            if isinstance(r, dict):
-                rn = to_int(k, -1)
-                candidates.append((rn if rn >= 0 else None, r))
 
-    # fallback: currentRound
+    def add_rounds(obj: object) -> None:
+        if isinstance(obj, list):
+            for i, r in enumerate(obj, start=1):
+                if isinstance(r, dict):
+                    candidates.append((i, r))
+        elif isinstance(obj, dict):
+            # could be map of rounds or a single round object
+            looks_like_round = any(k in obj for k in ("attacker", "defender", "round", "roundId", "side"))
+            if looks_like_round:
+                candidates.append((None, obj))
+            else:
+                for k, r in obj.items():
+                    if isinstance(r, dict):
+                        rn = to_int(k, -1)
+                        candidates.append((rn if rn >= 0 else None, r))
+
+    raw_rounds = battle.get("rounds")
+    raw_history = battle.get("roundsHistory")
+    raw_round_history = battle.get("roundHistory")
+    add_rounds(raw_rounds)
+    add_rounds(raw_history)
+    add_rounds(raw_round_history)
+
+    # rounds bisa berupa list ID string -> simpan sebagai slot round_id dari index (detail fetch terpisah nanti)
+    if not candidates and isinstance(raw_rounds, list) and raw_rounds:
+        # tidak fetch per round (hindari 429); pakai top-level totals sebagai snapshot
+        pass
+
+    # fallback: top-level attacker/defender (current totals)
+    if isinstance(battle.get("attacker"), dict) or isinstance(battle.get("defender"), dict):
+        round_hint = battle.get("currentRound")
+        round_id_hint = to_int(round_hint, -1)
+        if round_id_hint < 0:
+            # kalau currentRound string ID, pakai jumlah round selesai sebagai hint
+            round_id_hint = to_int(battle.get("round") or battle.get("currentRoundNumber"), -1)
+        candidates.append((round_id_hint if round_id_hint >= 0 else 0, {
+            "attacker": battle.get("attacker"),
+            "defender": battle.get("defender"),
+            "round": round_id_hint if round_id_hint >= 0 else 0,
+        }))
+
+    # fallback: currentRound object
     current = battle.get("currentRound")
     if isinstance(current, dict):
         candidates.append((None, current))
@@ -195,13 +226,12 @@ def extract_round_rows(battle: dict, snapshot_at: str) -> list[dict]:
     out: list[dict] = []
     seen: set[tuple[str, int, str]] = set()
     for idx, r in candidates:
-        round_id = to_int(r.get("round") or r.get("roundId") or r.get("roundNumber") or r.get("index"), -1)
+        round_id = to_int(r.get("round") or r.get("roundId") or r.get("roundNumber") or r.get("index") or r.get("no"), -1)
         if round_id < 0:
             round_id = to_int(r.get("_id") or r.get("id"), -1)
         if round_id < 0 and idx is not None:
             round_id = idx
         if round_id < 0:
-            # current round unknown number: use 0 as snapshot slot
             round_id = 0
         for side in ("attacker", "defender"):
             side_obj = r.get(side)
@@ -290,7 +320,7 @@ def main() -> int:
         time.sleep(0.6)  # rate limit
 
     # batch upsert detail
-    chunk_size = 500
+    chunk_size = 100
     for i in range(0, len(detail_rows), chunk_size):
         sb_post_rows(
             sb_base,
