@@ -17,6 +17,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -53,7 +55,7 @@ def env_get(file_env: dict[str, str], *names: str, default: str = "") -> str:
     return default
 
 
-def trpc_post(procedure: str, payload: dict, api_key: str = "") -> dict:
+def trpc_post(procedure: str, payload: dict, api_key: str = "", retries: int = 3) -> dict:
     url = f"{API2}/{procedure}"
     body = json.dumps(payload).encode("utf-8")
     headers = {
@@ -64,11 +66,27 @@ def trpc_post(procedure: str, payload: dict, api_key: str = "") -> dict:
     if api_key:
         headers["X-API-Key"] = api_key
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=30) as res:
-        data = json.loads(res.read().decode("utf-8"))
-    result = data.get("result", {})
-    if isinstance(result, dict):
-        return result.get("data") or {}
+    for attempt in range(retries):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as res:
+                data = json.loads(res.read().decode("utf-8"))
+            result = data.get("result", {})
+            if isinstance(result, dict):
+                return result.get("data") or {}
+            return {}
+        except urllib.error.HTTPError as err:
+            retryable = err.code in (429, 500, 502, 503, 504)
+            if not retryable or attempt >= retries - 1:
+                raise
+            wait = 5 * (attempt + 1)
+            log(f"retry {attempt + 1}/{retries - 1} in {wait}s after HTTP {err.code} ({procedure})")
+            time.sleep(wait)
+        except urllib.error.URLError as err:
+            if attempt >= retries - 1:
+                raise
+            wait = 5 * (attempt + 1)
+            log(f"retry {attempt + 1}/{retries - 1} in {wait}s after network error ({err.reason})")
+            time.sleep(wait)
     return {}
 
 
@@ -169,10 +187,18 @@ def main() -> int:
             fail += 1
             log(f"fail item={item} err={e}")
 
-    if rows:
-        sb_post_rows(sb_base, sb_key, "trading_orderbook_snapshots", rows, "return=minimal")
+        if item != ITEMS[-1]:
+            time.sleep(1.0)
 
     log(f"ok={ok} fail={fail} items={len(ITEMS)}")
+    if rows:
+        try:
+            sb_post_rows(sb_base, sb_key, "trading_orderbook_snapshots", rows, "return=minimal")
+            log(f"inserted={len(rows)}")
+        except urllib.error.HTTPError as err:
+            log(f"insert failed: HTTP {err.code} {err.reason}")
+            return 1
+
     return 0 if fail == 0 else 1
 
 
