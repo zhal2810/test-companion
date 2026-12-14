@@ -273,6 +273,17 @@ def main() -> int:
     except Exception as e:
         log(f"warn: gagal baca battle_live_round: {e}")
 
+    # Satu baris per PK (battle_id, round_id, side). Baris live mengganti
+    # baris dari getById supaya upsert tidak menerima duplicate key.
+    deduped: dict[tuple[str, int, str], dict] = {}
+    for row in detail_rows:
+        try:
+            key = (str(row["battle_id"]), int(row["round_id"]), str(row["side"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        deduped[key] = row
+    detail_rows = list(deduped.values())
+
     chunk_size = 100
     for i in range(0, len(detail_rows), chunk_size):
         sb_post_rows(sb_base, sb_key, "battle_round_damage", detail_rows[i:i + chunk_size], "resolution=merge-duplicates,return=minimal")
