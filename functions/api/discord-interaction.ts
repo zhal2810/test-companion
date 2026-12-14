@@ -3343,42 +3343,33 @@ async function handleSignal(interaction: any, env: Env): Promise<void> {
   }
 }
 
-function battleMatchText(aWon: number, dWon: number, need: number, aCode: string, dCode: string): string {
-  const aNeed = Math.max(0, need - aWon);
-  const dNeed = Math.max(0, need - dWon);
-  if (aNeed <= 1 && dNeed <= 1) return "Match point";
-  if (aNeed <= 1) return `${aCode || "Attacker"} match point`;
-  if (dNeed <= 1) return `${dCode || "Defender"} match point`;
-  return `${aCode || "A"} butuh ${aNeed} · ${dCode || "D"} butuh ${dNeed}`;
-}
-
 function formatBattleLine(r: any, index: number, startAt = 0): string {
   const a = r?.attacker || {};
   const d = r?.defender || {};
-  const aCode = String(a.code || "").toUpperCase();
-  const dCode = String(d.code || "").toUpperCase();
-  const aFlag = flagEmoji(aCode);
-  const dFlag = flagEmoji(dCode);
-  const aName = `${aFlag} ${String(a.name || "-")}`.trim();
-  const dName = `${dFlag} ${String(d.name || "-")}`.trim();
+  const aFlag = flagEmoji(String(a.code || "").toUpperCase());
+  const dFlag = flagEmoji(String(d.code || "").toUpperCase());
   const aWon = Number(a.won) || 0;
   const dWon = Number(d.won) || 0;
-  const need = Math.max(Number(r?.roundsToWin) || 2, 1);
-  const lr = r?.liveRound;
-  const roundNo = Number(lr?.number) || Number(r?.rounds) || 0;
   const k = (v: unknown) => fmtCompact(Number(v) || 0);
+  const lr = r?.liveRound;
+  const aDmg = Number(lr?.attackerDamage) || 0;
+  const dDmg = Number(lr?.defenderDamage) || 0;
+  const aHits = Number(a.hits) || 0;
+  const dHits = Number(d.hits) || 0;
+  const totalDamage = Number(r?.totalDamage) || 0;
+  const region = String(r?.region || "").trim();
 
-  const parts = [
-    `**${startAt + index + 1}. ${aName}** vs **${dName}** \`${aWon}-${dWon}\``,
-    [`Ronde ${roundNo}`, battleMatchText(aWon, dWon, need, aCode, dCode), String(r?.region || "").trim().slice(0, 20)]
-      .filter(Boolean)
-      .join(" · "),
-    `Damage **${k(r?.totalDamage)}** · Hit ${aFlag} **${k(a.hits)}** / ${dFlag} **${k(d.hits)}**`,
-  ];
-  if (lr) {
-    parts.push(`Ronde ini ${aFlag} **${k(lr.attackerDamage)}** / ${dFlag} **${k(lr.defenderDamage)}**`);
-  }
-  return parts.join("\n");
+  // Judul satu baris, tanpa newline.
+  const header = `**${startAt + index + 1}. ${aFlag} ${String(a.name || "-")} vs ${dFlag} ${String(d.name || "-")}** \`${aWon}-${dWon}\``;
+
+  const rows: string[] = [];
+  if (region) rows.push(`Region : ${region}`);
+  if (totalDamage > 0) rows.push(`Damage : ${k(totalDamage)}`);
+  if (aDmg > 0 || dDmg > 0) rows.push(`Ronde  : ${aFlag} ${k(aDmg)} / ${dFlag} ${k(dDmg)}`);
+  if (aHits > 0 || dHits > 0) rows.push(`Hit    : ${aFlag} ${k(aHits)} / ${dFlag} ${k(dHits)}`);
+  if (rows.length === 0) return header;
+
+  return `${header}\n\`\`\`\n${rows.join("\n")}\n\`\`\``;
 }
 
 function battleComponents(offset: number, limit: number, total: number): any[] {
@@ -3431,6 +3422,13 @@ async function sendBattlePage(
   }
 
   const lines = rows.map((r, i) => formatBattleLine(r, i, offset));
+  // Potong hanya di batas battle, jangan di tengah code block.
+  const shown: string[] = [];
+  for (const line of lines) {
+    const next = shown.length ? `${shown.join("\n\n")}\n\n${line}` : line;
+    if (next.length > 4000) break;
+    shown.push(line);
+  }
   const total = Number(json?.total) || rows.length;
   const page = Math.floor(offset / limit) + 1;
   const pages = Math.max(1, Math.ceil(total / limit));
@@ -3440,7 +3438,7 @@ async function sendBattlePage(
     embeds: [{
       color: 0xf59e0b,
       title: "⚔️ War Aktif",
-      description: clip(lines.join("\n\n"), 4000),
+      description: shown.join("\n\n"),
       footer: { text: `Halaman ${page}/${pages} · ${total} battle · diperbarui ${updated} UTC` },
     }],
     components: battleComponents(offset, limit, total),

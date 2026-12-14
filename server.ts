@@ -4226,6 +4226,31 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     }
   });
 
+  // Region name map untuk /api/tracker/active-battles (cache DB + in-memory).
+  let activeBattleRegionCache: { map: Map<string, { name: string; code: string }>; at: number } | null = null;
+
+  async function resolveActiveBattleRegions(sbUrl: string, sbKey: string): Promise<Map<string, { name: string; code: string }>> {
+    const now = Date.now();
+    if (activeBattleRegionCache && now - activeBattleRegionCache.at < 10 * 60_000) {
+      return activeBattleRegionCache.map;
+    }
+
+    const cached = await sbDev(sbUrl, sbKey, 'regions?select=region_id,name,region_name,code&limit=1000').catch(() => []);
+    const rows: any[] = Array.isArray(cached) ? cached : [];
+
+    const map = new Map<string, { name: string; code: string }>();
+    for (const r of rows) {
+      const id = String(r?.region_id || '').trim();
+      if (!id) continue;
+      map.set(id, {
+        name: String(r?.name || r?.region_name || ''),
+        code: String(r?.code || ''),
+      });
+    }
+    activeBattleRegionCache = { map, at: now };
+    return map;
+  }
+
   // 19. Active battles (shared cache untuk Discord /battle)
   app.get('/api/tracker/active-battles', async (req: any, res: any) => {
     const limit = Math.min(Math.max(Number(req.query?.limit) || 10, 1), 20);
@@ -4234,12 +4259,12 @@ app.get('/api/tracker/state-costs', async (req, res) => {
       const sbUrl = DB_CORE_URL;
       const sbKey = DB_CORE_KEY;
       const todayUtc = new Date().toISOString().slice(0, 10);
-      const [cacheRows, damageRows, countryRows, regionRows, liveRows] = await Promise.all([
+      const [cacheRows, damageRows, countryRows, liveRows, regionMap] = await Promise.all([
         sbDev(sbUrl, sbKey, 'active_battles_cache?select=battle_id,battle_data,fetched_at&order=fetched_at.desc&limit=200').catch(() => []),
         sbDev(sbUrl, sbKey, `battle_daily_stats?date_utc=eq.${todayUtc}&select=battle_id,total_damage`).catch(() => []),
         sbDev(sbUrl, sbKey, 'countries?select=country_id,name,code&limit=250').catch(() => []),
-        sbDev(sbUrl, sbKey, 'regions?select=region_id,name,code&limit=500').catch(() => []),
         sbDev(sbUrl, sbKey, 'battle_live_round?select=battle_id,round_id,round_number,attacker_damages,defender_damages,attacker_points,defender_points,fetched_at&limit=200').catch(() => []),
+        resolveActiveBattleRegions(sbUrl, sbKey),
       ]);
 
       const damageMap = new Map<string, number>();
@@ -4255,13 +4280,6 @@ app.get('/api/tracker/state-costs', async (req, res) => {
         const id = String(r?.country_id || '').trim();
         if (!id) continue;
         countryMap.set(id, { name: r?.name ? String(r.name) : '', code: r?.code ? String(r.code) : '' });
-      }
-
-      const regionMap = new Map<string, { name?: string; code?: string }>();
-      for (const r of (Array.isArray(regionRows) ? regionRows : []) as any[]) {
-        const id = String(r?.region_id || '').trim();
-        if (!id) continue;
-        regionMap.set(id, { name: r?.name ? String(r.name) : '', code: r?.code ? String(r.code) : '' });
       }
 
       const liveMap = new Map<string, any>();
@@ -4283,7 +4301,8 @@ app.get('/api/tracker/state-costs', async (req, res) => {
       };
       const regionLabelOf = (id: string): string => {
         const r = regionMap.get(id);
-        return prettifyRegion(r?.name || r?.code || id);
+        const label = String(r?.name || r?.code || '').trim();
+        return label ? prettifyRegion(label) : '';
       };
       const idOf = (v: unknown): string => {
         if (typeof v === 'string') return v.trim();
