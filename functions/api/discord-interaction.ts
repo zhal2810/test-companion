@@ -3343,6 +3343,64 @@ async function handleSignal(interaction: any, env: Env): Promise<void> {
   }
 }
 
+async function handleBattle(interaction: any, env: Env): Promise<void> {
+  const appId = env.DISCORD_APPLICATION_ID;
+  const token = interaction.token;
+  try {
+    const requested = getNumberOption(interaction, "limit") ?? 10;
+    const limit = Math.min(Math.max(requested, 5), 20);
+    await editFollowup(appId, token, { content: `⚔️ Mengambil ${limit} battle aktif...` });
+
+    const res = await fetchWithTimeout(
+      `${COMPANION_BASE}/api/tracker/active-battles?limit=${limit}`,
+      8000,
+    );
+    if (!res.ok) {
+      await editFollowup(appId, token, { content: "Gagal ambil data battle aktif." });
+      return;
+    }
+    const json: any = await res.json();
+    const rows: any[] = Array.isArray(json?.data) ? json.data : [];
+    if (rows.length === 0) {
+      await editFollowup(appId, token, {
+        content: "Tidak ada battle aktif. Cek `era-battle-sync` / cache battle.",
+      });
+      return;
+    }
+
+    const lines = rows.map((r, i) => {
+      const a = r?.attacker || {};
+      const d = r?.defender || {};
+      const aName = `${flagEmoji(String(a.code || "").toUpperCase())} ${String(a.name || "-")}`.trim();
+      const dName = `${flagEmoji(String(d.code || "").toUpperCase())} ${String(d.name || "-")}`.trim();
+      const score = `${nl(Number(a.won) || 0)}-${nl(Number(d.won) || 0)}`;
+      const need = Number(r?.roundsToWin) || 2;
+      const region = String(r?.region || "").trim();
+      const regionText = region ? `\`${region.slice(0, 12)}\`` : "-";
+      const sync = String(r?.fetchedAt || r?.updatedAt || "").slice(11, 19) || "-";
+      return [
+        `**${i + 1}. ${aName} vs ${dName}**`,
+        `└ Skor ${score} · butuh ${need} ronde · Damage **${nl(Number(r?.totalDamage) || 0)}**`,
+        `   Hit ${nl(Number(a.hits) || 0)}/${nl(Number(d.hits) || 0)} · Ronde ${nl(Number(r?.rounds) || 0)} · Region ${regionText} · sync ${sync}Z`,
+      ].join("\n");
+    });
+
+    const footer = `${rows.length} battle aktif · ${String(json?.updatedAt || "").slice(11, 19)}Z`;
+    await editFollowup(appId, token, {
+      embeds: [{
+        color: 0xf59e0b,
+        title: "⚔️ War Aktif",
+        description: clip(lines.join("\n\n"), 4096),
+        footer: { text: footer },
+      }],
+      content: "",
+    });
+  } catch (e: any) {
+    console.log(`[DISCORD] handleBattle error: ${e?.message || e}`);
+    await editFollowup(appId, token, { content: "Gagal ambil data battle aktif." });
+  }
+}
+
 async function handleHelp(interaction: any, env: Env): Promise<void> {
   const appId = env.DISCORD_APPLICATION_ID;
   const token = interaction.token;
@@ -3367,7 +3425,7 @@ async function handleHelp(interaction: any, env: Env): Promise<void> {
             "`/turnover <item>` — volume 24 jam + top buyer/seller per item.",
             "`/activity [24h|7d]` — top buyer/seller global.",
             "`/top [user|mu|country]` — top damage hari ini (default user).",
-            "`/usage [item]` - pemakaian ammo harian (default heavyAmmo).\n`/signal [item]` - sinyal market food/ammo terbaru (BUY/SELL/BALANCED).",
+            "`/usage [item]` - pemakaian ammo harian (default heavyAmmo).\n`/signal [item]` - sinyal market food/ammo terbaru (BUY/SELL/BALANCED).\n`/battle [limit]` - battle aktif + damage hari ini (limit 5-20).",
             "`/item <item>` — grafik candle 48 jam + breakdown transaksi 6 jam + kedalaman market.",
             "`/search <nama> <item>` — pembelian item 30 hari (default personal). Pakai `mu:`, `country:`, `party:` untuk target lain. Contoh: `/search zxz steel`, `/search country:Indonesia steel`.",
             "`/order <user> [item]` — order terbuka + posisi antrian.",
@@ -5090,6 +5148,12 @@ export const onRequest: PagesFunction<Env> = async (context) => {
 
     if (interaction.data?.name === "signal") {
       context.waitUntil(handleSignal(interaction, env));
+      return Response.json({
+        type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      });
+    }
+    if (interaction.data?.name === "battle") {
+      context.waitUntil(handleBattle(interaction, env));
       return Response.json({
         type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
       });

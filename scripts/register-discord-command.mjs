@@ -394,6 +394,20 @@ const commands = [
     ],
   },
   {
+    name: 'battle',
+    description: 'Lihat daftar battle aktif + damage hari ini',
+    options: [
+      {
+        type: 10, // NUMBER
+        name: 'limit',
+        description: 'Jumlah battle (5-20, default 10)',
+        required: false,
+        min_value: 5,
+        max_value: 20,
+      },
+    ],
+  },
+  {
     name: 'help',
     description: 'Tampilkan daftar command & contoh penggunaan bot',
   },

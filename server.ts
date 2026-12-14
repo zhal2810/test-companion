@@ -4226,6 +4226,107 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     }
   });
 
+  // 19. Active battles (shared cache untuk Discord /battle)
+  app.get('/api/tracker/active-battles', async (req: any, res: any) => {
+    const limit = Math.min(Math.max(Number(req.query?.limit) || 10, 1), 20);
+    try {
+      const sbUrl = DB_CORE_URL;
+      const sbKey = DB_CORE_KEY;
+      const todayUtc = new Date().toISOString().slice(0, 10);
+      const [cacheRows, damageRows, countryRows] = await Promise.all([
+        sbDev(sbUrl, sbKey, 'active_battles_cache?select=battle_id,battle_data,fetched_at&order=fetched_at.desc&limit=200').catch(() => []),
+        sbDev(sbUrl, sbKey, `battle_daily_stats?date_utc=eq.${todayUtc}&select=battle_id,total_damage`).catch(() => []),
+        sbDev(sbUrl, sbKey, 'countries?select=country_id,name,code&limit=250').catch(() => []),
+      ]);
+
+      const damageMap = new Map<string, number>();
+      for (const r of (Array.isArray(damageRows) ? damageRows : []) as any[]) {
+        const id = String(r?.battle_id || '').trim();
+        if (!id) continue;
+        const n = Number(r?.total_damage);
+        damageMap.set(id, Number.isFinite(n) ? n : 0);
+      }
+
+      const countryMap = new Map<string, { name?: string; code?: string }>();
+      for (const r of (Array.isArray(countryRows) ? countryRows : []) as any[]) {
+        const id = String(r?.country_id || '').trim();
+        if (!id) continue;
+        countryMap.set(id, { name: r?.name ? String(r.name) : '', code: r?.code ? String(r.code) : '' });
+      }
+
+      const num = (v: unknown): number => {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : 0;
+      };
+      const idOf = (v: unknown): string => {
+        if (typeof v === 'string') return v.trim();
+        if (v && typeof v === 'object') {
+          const o = v as any;
+          return String(o._id || o.id || o.countryId || o.code || '').trim();
+        }
+        return '';
+      };
+      const labelOf = (v: unknown): string => {
+        const id = idOf(v);
+        const c = countryMap.get(id);
+        return c?.name || (typeof v === 'object' && v && (v as any)?.name ? String((v as any).name) : (id ? id.slice(0, 8) : '-'));
+      };
+      const codeOf = (v: unknown): string => {
+        const id = idOf(v);
+        const c = countryMap.get(id);
+        return c?.code || (typeof v === 'object' && v && (v as any)?.code ? String((v as any).code) : '');
+      };
+
+      const items = ((Array.isArray(cacheRows) ? cacheRows : []) as any[])
+        .map((r) => {
+          const b = (r?.battle_data && typeof r.battle_data === 'object') ? r.battle_data : {};
+          const id = String(r?.battle_id || b?._id || b?.id || '').trim();
+          if (!id) return null;
+          const attacker = b?.attacker || {};
+          const defender = b?.defender || {};
+          const totalDamage = Math.max(damageMap.get(id) ?? 0, num(attacker?.damages) + num(defender?.damages));
+          return {
+            id,
+            type: String(b?.type || 'war'),
+            isActive: b?.isActive !== false,
+            region: String(b?.region || defender?.region || attacker?.region || ''),
+            attacker: {
+              id: idOf(attacker?.country),
+              name: labelOf(attacker?.country),
+              code: codeOf(attacker?.country),
+              won: num(attacker?.wonRoundsCount),
+              hits: num(attacker?.hitCount),
+            },
+            defender: {
+              id: idOf(defender?.country),
+              name: labelOf(defender?.country),
+              code: codeOf(defender?.country),
+              won: num(defender?.wonRoundsCount),
+              hits: num(defender?.hitCount),
+            },
+            rounds: Array.isArray(b?.rounds) ? b.rounds.length : 0,
+            roundsToWin: num(b?.roundsToWin) || 2,
+            currentRound: b?.currentRound ?? null,
+            totalDamage,
+            updatedAt: String(b?.updatedAt || b?.createdAt || ''),
+            fetchedAt: String(r?.fetched_at || ''),
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => !!x && x.isActive)
+        .sort((a, b) => (b.totalDamage - a.totalDamage) || ((new Date(b.updatedAt).getTime() || 0) - (new Date(a.updatedAt).getTime() || 0)))
+        .slice(0, limit);
+
+      return res.json({
+        success: true,
+        count: items.length,
+        updatedAt: new Date().toISOString(),
+        data: items,
+      });
+    } catch (e: any) {
+      return res.status(500).json({ success: false, error: e?.message || String(e) });
+    }
+  });
+
   // INTEGRATE VITE MIDDLEWARE
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

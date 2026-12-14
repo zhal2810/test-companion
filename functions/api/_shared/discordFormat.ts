@@ -15,6 +15,7 @@ export function fmtCompact(n: number | null | undefined): string {
     const s = v.toFixed(1);
     return `${sign}${s.endsWith('.0') ? s.slice(0, -2) : s}${suffix}`;
   };
+  if (abs >= 1_000_000_000) return fmt(abs / 1_000_000_000, 'B');
   if (abs >= 1_000_000) return fmt(abs / 1_000_000, 'M');
   if (abs >= 1_000) return fmt(abs / 1_000, 'K');
   if (Number.isInteger(abs)) return `${sign}${abs.toFixed(0)}`;
