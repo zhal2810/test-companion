@@ -115,6 +115,29 @@ def to_int(v: object, default: int = 0) -> int:
         return default
 
 
+def trpc_post_retry(procedure: str, payload: dict, api_key: str = "", retries: int = 3) -> dict:
+    delay = 1.0
+    last_err: Exception | None = None
+    for attempt in range(retries):
+        try:
+            return trpc_post(procedure, payload, api_key)
+        except Exception as e:  # noqa: BLE001
+            last_err = e
+            msg = str(e)
+            if "429" in msg or "Too Many Requests" in msg:
+                time.sleep(delay)
+                delay *= 2
+                continue
+            if attempt < retries - 1:
+                time.sleep(delay)
+                delay *= 2
+                continue
+            raise
+    if last_err:
+        raise last_err
+    return {}
+
+
 def pick_side_damage(side_obj: object) -> tuple[float, int]:
     if not isinstance(side_obj, dict):
         return 0.0, 0
@@ -125,11 +148,17 @@ def pick_side_damage(side_obj: object) -> tuple[float, int]:
     if damage is None:
         damage = side_obj.get("totalDamage")
     if damage is None:
+        damage = side_obj.get("damageDealt")
+    if damage is None:
         damage = side_obj.get("value")
     # sometimes nested stats
     stats = side_obj.get("stats")
-    if damage is None and isinstance(stats, dict):
-        damage = stats.get("damage") or stats.get("totalDamage")
+    if isinstance(stats, dict):
+        if damage is None:
+            damage = stats.get("damage") or stats.get("damages") or stats.get("totalDamage")
+    points = side_obj.get("points")
+    if damage is None and isinstance(points, dict):
+        damage = points.get("damage") or points.get("total")
 
     hits = side_obj.get("hits")
     if hits is None:
@@ -147,27 +176,37 @@ def extract_round_rows(battle: dict, snapshot_at: str) -> list[dict]:
         return []
 
     rounds = battle.get("rounds")
-    candidates: list[dict] = []
+    candidates: list[tuple[int | None, dict]] = []
     if isinstance(rounds, list):
-        for r in rounds:
+        for i, r in enumerate(rounds, start=1):
             if isinstance(r, dict):
-                candidates.append(r)
+                candidates.append((i, r))
+    elif isinstance(rounds, dict):
+        for k, r in rounds.items():
+            if isinstance(r, dict):
+                rn = to_int(k, -1)
+                candidates.append((rn if rn >= 0 else None, r))
+
     # fallback: currentRound
     current = battle.get("currentRound")
     if isinstance(current, dict):
-        candidates.append(current)
+        candidates.append((None, current))
 
     out: list[dict] = []
     seen: set[tuple[str, int, str]] = set()
-    for r in candidates:
-        round_id = to_int(r.get("round") or r.get("roundId") or r.get("_id") or r.get("id"), -1)
+    for idx, r in candidates:
+        round_id = to_int(r.get("round") or r.get("roundId") or r.get("roundNumber") or r.get("index"), -1)
         if round_id < 0:
-            # try nested
-            round_id = to_int(r.get("index"), -1)
+            round_id = to_int(r.get("_id") or r.get("id"), -1)
+        if round_id < 0 and idx is not None:
+            round_id = idx
         if round_id < 0:
-            continue
+            # current round unknown number: use 0 as snapshot slot
+            round_id = 0
         for side in ("attacker", "defender"):
             side_obj = r.get(side)
+            if side_obj is None and isinstance(r.get("sides"), dict):
+                side_obj = r["sides"].get(side)
             damage_total, hit_count = pick_side_damage(side_obj)
             key = (battle_id, round_id, side)
             if key in seen:
@@ -234,16 +273,21 @@ def main() -> int:
     fail = 0
     for bid in battle_ids:
         try:
-            detail = trpc_post("battle.getById", {"battleId": bid}, api_key)
+            detail = trpc_post_retry("battle.getById", {"battleId": bid}, api_key, retries=4)
             if not isinstance(detail, dict) or not detail:
                 fail += 1
                 continue
-            detail_rows.extend(extract_round_rows(detail, snapshot_at))
+            rows = extract_round_rows(detail, snapshot_at)
+            if not rows:
+                # debug once: shape hint
+                keys = list(detail.keys())[:12]
+                log(f"warn battle={bid} no rows keys={keys}")
+            detail_rows.extend(rows)
             ok += 1
         except Exception as e:  # noqa: BLE001
             fail += 1
             log(f"fail battle={bid} err={e}")
-        time.sleep(0.2)  # rate limit
+        time.sleep(0.6)  # rate limit
 
     # batch upsert detail
     chunk_size = 500
