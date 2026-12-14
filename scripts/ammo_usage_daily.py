@@ -144,23 +144,15 @@ def pick_hit(hit: dict, battle_id: str, side: str, fetched_at: str) -> dict | No
     }
 
 
-def collect_active_battles(api_key: str, max_pages: int) -> list[dict]:
-    battles: list[dict] = []
-    cursor = ""
-    for _ in range(max_pages):
-        payload: dict[str, object] = {"isActive": True, "limit": 100}
-        if cursor:
-            payload["cursor"] = cursor
-        data = trpc_post("battle.getBattles", payload, api_key)
-        items = data.get("items") if isinstance(data, dict) else None
-        if not isinstance(items, list) or not items:
-            break
-        battles.extend([b for b in items if isinstance(b, dict)])
-        next_cursor = data.get("nextCursor") if isinstance(data, dict) else None
-        if not isinstance(next_cursor, str) or not next_cursor or next_cursor == cursor:
-            break
-        cursor = next_cursor
-    return battles
+def collect_active_battles(base: str, key: str) -> list[dict]:
+    # Baca dari cache lokal Postgres (dishare antar cron, bebas 429)
+    try:
+        rows = sb_request(base, key, "GET", "active_battles_cache?select=battle_data")
+        if isinstance(rows, list) and rows:
+            return [r["battle_data"] for r in rows if isinstance(r, dict) and "battle_data" in r]
+    except Exception:
+        pass
+    return []
 
 
 def recompute_days(base: str, key: str, dates: list[str]) -> int:

@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Sync battle aktif sekali ke Postgres (active_battles_cache) agar bisa di-share antar cron.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+API2 = "https://api2.warera.io/trpc"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+def log(msg: str) -> None:
+    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    print(f"{ts} battle-sync: {msg}", flush=True)
+
+def load_env() -> dict[str, str]:
+    env: dict[str, str] = {}
+    path = REPO_ROOT / ".env"
+    if not path.exists():
+        return env
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        env[k.strip()] = v.strip()
+    return env
+
+def env_get(file_env: dict[str, str], *names: str, default: str = "") -> str:
+    for name in names:
+        val = os.environ.get(name) or file_env.get(name) or ""
+        if val:
+            return val
+    return default
+
+def trpc_post(procedure: str, payload: dict, api_key: str = "") -> dict:
+    url = f"{API2}/{procedure}"
+    body = json.dumps(payload).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "Mozilla/5.0 (compatible; WarEraCompanion/1.0)",
+    }
+    if api_key:
+        headers["X-API-Key"] = api_key
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=30) as res:
+        data = json.loads(res.read().decode("utf-8"))
+    return data.get("result", {}).get("data") or {}
+
+def sb_headers(key: str, prefer: str = "") -> dict[str, str]:
+    h = {
+        "apikey": key,
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    if prefer:
+        h["Prefer"] = prefer
+    return h
+
+def sb_request(base: str, key: str, method: str, path: str, *, payload: object = None, prefer: str = "") -> object:
+    url = f"{base}/{path}"
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(url, data=data, headers=sb_headers(key, prefer), method=method)
+    with urllib.request.urlopen(req, timeout=60) as res:
+        raw = res.read().decode("utf-8").strip()
+    return json.loads(raw) if raw else []
+
+def main() -> int:
+    file_env = load_env()
+    sb_base = env_get(file_env, "SUPABASE_CORE_URL", "SUPABASE_URL", "SUPABASE_BIGDATA_URL").rstrip("/")
+    if sb_base and not sb_base.endswith("/rest/v1"):
+        sb_base = sb_base + "/rest/v1"
+    sb_key = env_get(file_env, "SUPABASE_CORE_SERVICE_KEY", "SUPABASE_SERVICE_KEY", "SUPABASE_BIGDATA_SERVICE_KEY")
+    api_key = env_get(file_env, "OWNER_API_TOKEN")
+
+    if not sb_base or not sb_key:
+        log("skip: DB credentials belum diset")
+        return 0
+
+    # 1. Ambil list battle aktif dari upstream (sekali saja)
+    battles: list[dict] = []
+    cursor = ""
+    for _ in range(10):
+        payload: dict[str, object] = {"isActive": True, "limit": 100}
+        if cursor:
+            payload["cursor"] = cursor
+        data = trpc_post("battle.getBattles", payload, api_key)
+        items = data.get("items") if isinstance(data, dict) else None
+        if not isinstance(items, list) or not items:
+            break
+        battles.extend([b for b in items if isinstance(b, dict)])
+        next_cursor = data.get("nextCursor") if isinstance(data, dict) else None
+        if not isinstance(next_cursor, str) or not next_cursor or next_cursor == cursor:
+            break
+        cursor = next_cursor
+
+    if not battles:
+        log("tidak ada battle aktif")
+        return 0
+
+    now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    rows = [
+        {
+            "battle_id": str(b.get("_id") or b.get("id") or "").strip(),
+            "battle_data": b,
+            "fetched_at": now_iso,
+        }
+        for b in battles
+        if b.get("_id") or b.get("id")
+    ]
+
+    # 2. Upsert ke active_battles_cache
+    chunk_size = 500
+    for i in range(0, len(rows), chunk_size):
+        sb_request(sb_base, sb_key, "POST", "active_battles_cache", payload=rows[i:i + chunk_size], prefer="resolution=merge-duplicates,return=minimal")
+
+    log(f"synced active battles count={len(rows)}")
+    return 0
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as err:
+        log(f"error: {err}")
+        raise SystemExit(1)

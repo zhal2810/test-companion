@@ -1,24 +1,7 @@
 #!/usr/bin/env python3
-"""Snapshot damage battle per round+side (aktif) ke Postgres.
-
-Sumber:
-  - battle.getBattles (isActive=true) -> battle_id
-  - battle.getById -> rounds/currentRound damage per side
-
-Tabel:
-  - battle_round_damage (detail per round+side)
-  - battle_daily_stats (agregat per date_utc + battle_id)
-
-Jalankan:
-  python3 scripts/battle_damage_ingest.py
-
-Env:
-  SUPABASE_URL / SUPABASE_CORE_URL
-  SUPABASE_SERVICE_KEY / SUPABASE_CORE_SERVICE_KEY
-  OWNER_API_TOKEN (opsional)
+"""Snapshot damage per round via battle.getById (TRPC).
+Jalankan: python3 scripts/battle_damage_ingest.py
 """
-from __future__ import annotations
-
 import json
 import os
 import sys
@@ -26,15 +9,17 @@ import time
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+import os
+
+# Import battle_sync untuk collect_active_battles
+import battle_sync
 
 API2 = "https://api2.warera.io/trpc"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-
 def log(msg: str) -> None:
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     print(f"{ts} battle-damage: {msg}", flush=True)
-
 
 def load_env() -> dict[str, str]:
     env: dict[str, str] = {}
@@ -49,14 +34,12 @@ def load_env() -> dict[str, str]:
         env[k.strip()] = v.strip()
     return env
 
-
 def env_get(file_env: dict[str, str], *names: str, default: str = "") -> str:
     for name in names:
         val = os.environ.get(name) or file_env.get(name) or ""
         if val:
             return val
     return default
-
 
 def trpc_post(procedure: str, payload: dict, api_key: str = "") -> dict:
     url = f"{API2}/{procedure}"
@@ -76,7 +59,6 @@ def trpc_post(procedure: str, payload: dict, api_key: str = "") -> dict:
         return result.get("data") or {}
     return {}
 
-
 def sb_headers(key: str, prefer: str = "") -> dict[str, str]:
     h = {
         "apikey": key,
@@ -88,7 +70,6 @@ def sb_headers(key: str, prefer: str = "") -> dict[str, str]:
         h["Prefer"] = prefer
     return h
 
-
 def sb_post_rows(base: str, key: str, table: str, rows: list[dict], prefer: str) -> None:
     if not rows:
         return
@@ -98,13 +79,11 @@ def sb_post_rows(base: str, key: str, table: str, rows: list[dict], prefer: str)
     with urllib.request.urlopen(req, timeout=60):
         pass
 
-
 def to_num(v: object) -> float:
     try:
         return float(v) if v is not None else 0.0
     except (TypeError, ValueError):
         return 0.0
-
 
 def to_int(v: object, default: int = 0) -> int:
     try:
@@ -114,61 +93,20 @@ def to_int(v: object, default: int = 0) -> int:
     except (TypeError, ValueError):
         return default
 
-
-def trpc_post_retry(procedure: str, payload: dict, api_key: str = "", retries: int = 3) -> dict:
-    delay = 1.0
-    last_err: Exception | None = None
-    for attempt in range(retries):
-        try:
-            return trpc_post(procedure, payload, api_key)
-        except Exception as e:  # noqa: BLE001
-            last_err = e
-            msg = str(e)
-            if "429" in msg or "Too Many Requests" in msg:
-                time.sleep(delay)
-                delay *= 2
-                continue
-            if attempt < retries - 1:
-                time.sleep(delay)
-                delay *= 2
-                continue
-            raise
-    if last_err:
-        raise last_err
-    return {}
-
-
 def pick_side_damage(side_obj: object) -> tuple[float, int]:
     if not isinstance(side_obj, dict):
         return 0.0, 0
-    # common shapes
-    damage = side_obj.get("damage")
-    if damage is None:
-        damage = side_obj.get("damages")
-    if damage is None:
-        damage = side_obj.get("totalDamage")
-    if damage is None:
-        damage = side_obj.get("damageDealt")
-    if damage is None:
-        damage = side_obj.get("value")
-    # sometimes nested stats
+    damage = side_obj.get("damage") or side_obj.get("damages") or side_obj.get("totalDamage") or side_obj.get("damageDealt") or side_obj.get("value")
     stats = side_obj.get("stats")
-    if isinstance(stats, dict):
-        if damage is None:
-            damage = stats.get("damage") or stats.get("damages") or stats.get("totalDamage")
+    if damage is None and isinstance(stats, dict):
+        damage = stats.get("damage") or stats.get("damages") or stats.get("totalDamage")
     points = side_obj.get("points")
     if damage is None and isinstance(points, dict):
         damage = points.get("damage") or points.get("total")
-
-    hits = side_obj.get("hits")
-    if hits is None:
-        hits = side_obj.get("hitCount")
-    if hits is None:
-        hits = side_obj.get("totalHits")
+    hits = side_obj.get("hits") or side_obj.get("hitCount") or side_obj.get("totalHits")
     if hits is None and isinstance(stats, dict):
         hits = stats.get("hits") or stats.get("hitCount")
     return to_num(damage), to_int(hits, 0)
-
 
 def extract_round_rows(battle: dict, snapshot_at: str) -> list[dict]:
     battle_id = str(battle.get("_id") or battle.get("id") or "").strip()
@@ -183,7 +121,6 @@ def extract_round_rows(battle: dict, snapshot_at: str) -> list[dict]:
                 if isinstance(r, dict):
                     candidates.append((i, r))
         elif isinstance(obj, dict):
-            # could be map of rounds or a single round object
             looks_like_round = any(k in obj for k in ("attacker", "defender", "round", "roundId", "side"))
             if looks_like_round:
                 candidates.append((None, obj))
@@ -193,24 +130,14 @@ def extract_round_rows(battle: dict, snapshot_at: str) -> list[dict]:
                         rn = to_int(k, -1)
                         candidates.append((rn if rn >= 0 else None, r))
 
-    raw_rounds = battle.get("rounds")
-    raw_history = battle.get("roundsHistory")
-    raw_round_history = battle.get("roundHistory")
-    add_rounds(raw_rounds)
-    add_rounds(raw_history)
-    add_rounds(raw_round_history)
+    add_rounds(battle.get("rounds"))
+    add_rounds(battle.get("roundsHistory"))
+    add_rounds(battle.get("roundHistory"))
 
-    # rounds bisa berupa list ID string -> simpan sebagai slot round_id dari index (detail fetch terpisah nanti)
-    if not candidates and isinstance(raw_rounds, list) and raw_rounds:
-        # tidak fetch per round (hindari 429); pakai top-level totals sebagai snapshot
-        pass
-
-    # fallback: top-level attacker/defender (current totals)
-    if isinstance(battle.get("attacker"), dict) or isinstance(battle.get("defender"), dict):
+    if not candidates and (isinstance(battle.get("attacker"), dict) or isinstance(battle.get("defender"), dict)):
         round_hint = battle.get("currentRound")
         round_id_hint = to_int(round_hint, -1)
         if round_id_hint < 0:
-            # kalau currentRound string ID, pakai jumlah round selesai sebagai hint
             round_id_hint = to_int(battle.get("round") or battle.get("currentRoundNumber"), -1)
         candidates.append((round_id_hint if round_id_hint >= 0 else 0, {
             "attacker": battle.get("attacker"),
@@ -218,7 +145,6 @@ def extract_round_rows(battle: dict, snapshot_at: str) -> list[dict]:
             "round": round_id_hint if round_id_hint >= 0 else 0,
         }))
 
-    # fallback: currentRound object
     current = battle.get("currentRound")
     if isinstance(current, dict):
         candidates.append((None, current))
@@ -252,85 +178,45 @@ def extract_round_rows(battle: dict, snapshot_at: str) -> list[dict]:
             })
     return out
 
-
-def collect_active_battles(api_key: str, max_pages: int) -> list[dict]:
-    battles: list[dict] = []
-    cursor = ""
-    for _ in range(max_pages):
-        payload: dict[str, object] = {"isActive": True, "limit": 100}
-        if cursor:
-            payload["cursor"] = cursor
-        data = trpc_post("battle.getBattles", payload, api_key)
-        items = data.get("items") if isinstance(data, dict) else None
-        if not isinstance(items, list) or not items:
-            break
-        battles.extend([b for b in items if isinstance(b, dict)])
-        next_cursor = data.get("nextCursor") if isinstance(data, dict) else None
-        if not isinstance(next_cursor, str) or not next_cursor or next_cursor == cursor:
-            break
-        cursor = next_cursor
-    return battles
-
-
 def main() -> int:
     file_env = load_env()
     sb_base = env_get(file_env, "SUPABASE_CORE_URL", "SUPABASE_URL", "SUPABASE_BIGDATA_URL").rstrip("/")
     if sb_base and not sb_base.endswith("/rest/v1"):
         sb_base = sb_base + "/rest/v1"
-    sb_key = env_get(
-        file_env,
-        "SUPABASE_CORE_SERVICE_KEY",
-        "SUPABASE_SERVICE_KEY",
-        "SUPABASE_BIGDATA_SERVICE_KEY",
-    )
+    sb_key = env_get(file_env, "SUPABASE_CORE_SERVICE_KEY", "SUPABASE_SERVICE_KEY", "SUPABASE_BIGDATA_SERVICE_KEY")
     api_key = env_get(file_env, "OWNER_API_TOKEN")
+
     if not sb_base or not sb_key:
-        log("skip: SUPABASE_URL/SUPABASE_SERVICE_KEY belum diset")
+        log("skip: DB credentials belum diset")
         return 0
 
     snapshot_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     date_utc = datetime.now(timezone.utc).date().isoformat()
 
-    battles = collect_active_battles(api_key, max_pages=10)
-    battle_ids: list[str] = []
-    for b in battles:
-        bid = str(b.get("_id") or b.get("id") or "").strip()
-        if bid:
-            battle_ids.append(bid)
+    battles = battle_sync.collect_active_battles(sb_base, sb_key)
+    battle_ids: list[str] = [str(b.get("_id") or b.get("id") or "").strip() for b in battles if b.get("_id") or b.get("id")]
 
     detail_rows: list[dict] = []
     ok = 0
     fail = 0
+
     for bid in battle_ids:
         try:
-            detail = trpc_post_retry("battle.getById", {"battleId": bid}, api_key, retries=4)
+            detail = trpc_post("battle.getById", {"battleId": bid}, api_key)
             if not isinstance(detail, dict) or not detail:
                 fail += 1
                 continue
-            rows = extract_round_rows(detail, snapshot_at)
-            if not rows:
-                # debug once: shape hint
-                keys = list(detail.keys())[:12]
-                log(f"warn battle={bid} no rows keys={keys}")
-            detail_rows.extend(rows)
+            detail_rows.extend(extract_round_rows(detail, snapshot_at))
             ok += 1
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             fail += 1
             log(f"fail battle={bid} err={e}")
-        time.sleep(0.6)  # rate limit
+        time.sleep(0.6)
 
-    # batch upsert detail
     chunk_size = 100
     for i in range(0, len(detail_rows), chunk_size):
-        sb_post_rows(
-            sb_base,
-            sb_key,
-            "battle_round_damage",
-            detail_rows[i:i + chunk_size],
-            "resolution=merge-duplicates,return=minimal",
-        )
+        sb_post_rows(sb_base, sb_key, "battle_round_damage", detail_rows[i:i + chunk_size], "resolution=merge-duplicates,return=minimal")
 
-    # agregat per battle (dari detail yang baru diambil)
     by_battle: dict[str, float] = {}
     for row in detail_rows:
         bid = str(row["battle_id"])
@@ -341,21 +227,14 @@ def main() -> int:
         for bid, total in by_battle.items()
     ]
     for i in range(0, len(agg_rows), chunk_size):
-        sb_post_rows(
-            sb_base,
-            sb_key,
-            "battle_daily_stats",
-            agg_rows[i:i + chunk_size],
-            "resolution=merge-duplicates,return=minimal",
-        )
+        sb_post_rows(sb_base, sb_key, "battle_daily_stats", agg_rows[i:i + chunk_size], "resolution=merge-duplicates,return=minimal")
 
     log(f"ok battles={ok} fail={fail} round_rows={len(detail_rows)} agg={len(agg_rows)}")
     return 0 if fail == 0 else 1
 
-
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         log(f"error: {err}")
         raise SystemExit(1)
