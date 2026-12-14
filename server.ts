@@ -4192,22 +4192,6 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     });
   });
 
-  // INTEGRATE VITE MIDDLEWARE
-  if (process.env.NODE_ENV !== 'production') {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('/{*splat}', (req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
-  }
-
   // 17. Ammo usage (harian)
   app.get('/api/tracker/usage', async (req: any, res: any) => {
     const item = String(req.query?.item || 'heavyAmmo').trim() || 'heavyAmmo';
@@ -4225,6 +4209,22 @@ app.get('/api/tracker/state-costs', async (req, res) => {
       return res.status(500).json({ success: false, error: e?.message || String(e) });
     }
   });
+
+  // INTEGRATE VITE MIDDLEWARE
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.join(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('/{*splat}', (req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Proxy & Web server running on http://localhost:${PORT}`);
