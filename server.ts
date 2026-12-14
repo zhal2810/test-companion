@@ -4194,16 +4194,16 @@ app.get('/api/tracker/state-costs', async (req, res) => {
 
   // 17. Ammo usage (harian)
   app.get('/api/tracker/usage', async (req: any, res: any) => {
-    const item = String(req.query?.item || 'heavyAmmo').trim() || 'heavyAmmo';
+    const item = String(req.query?.item || '').trim();
     const limit = Math.min(Math.max(Number(req.query?.limit) || 7, 1), 30);
     try {
       const sbUrl = DB_CORE_URL;
       const sbKey = DB_CORE_KEY;
-      const rows = await sbDev(
-        sbUrl,
-        sbKey,
-        `ammo_usage_daily?ammo=eq.${encodeURIComponent(item)}&order=date_utc.desc&limit=${limit}`,
-      ).catch(() => []);
+      let path = `ammo_usage_daily?order=date_utc.desc&limit=${item ? limit : 20}`;
+      if (item) {
+        path = `ammo_usage_daily?ammo=eq.${encodeURIComponent(item)}&order=date_utc.desc&limit=${limit}`;
+      }
+      const rows = await sbDev(sbUrl, sbKey, path).catch(() => []);
       return res.json({ success: true, data: Array.isArray(rows) ? rows : [] });
     } catch (e: any) {
       return res.status(500).json({ success: false, error: e?.message || String(e) });

@@ -25,7 +25,7 @@ export const onRequestGet: PagesFunction = async (context) => {
   const { request } = context;
   const headers = getCorsHeaders(request);
   const url = new URL(request.url);
-  const item = (url.searchParams.get('item') || 'heavyAmmo').trim() || 'heavyAmmo';
+  const item = (url.searchParams.get('item') || '').trim();
   const limit = Math.min(Math.max(Number(url.searchParams.get('limit') || 7) || 7, 1), 30);
   const env = (context as any).env || {};
   const creds = getTableCreds(env, 'ammo_usage_daily');
@@ -33,11 +33,12 @@ export const onRequestGet: PagesFunction = async (context) => {
     return Response.json({ success: false, error: 'Database belum dikonfigurasi' }, { status: 500, headers });
   }
   try {
-    const rows = await dbSelect(
-      creds,
-      'ammo_usage_daily',
-      `ammo=eq.${encodeURIComponent(item)}&order=date_utc.desc&limit=${limit}`,
-    ).catch(() => []);
+    let path = `ammo_usage_daily?order=date_utc.desc&limit=${item ? limit : 20}`;
+    if (item) {
+      path = `ammo_usage_daily?ammo=eq.${encodeURIComponent(item)}&order=date_utc.desc&limit=${limit}`;
+    }
+    const [table, query] = path.split('?');
+    const rows = await dbSelect(creds, table, query || '').catch(() => []);
     return Response.json({ success: true, data: Array.isArray(rows) ? rows : [] }, { headers });
   } catch (e: any) {
     return Response.json({ success: false, error: e?.message || String(e) }, { status: 500, headers });

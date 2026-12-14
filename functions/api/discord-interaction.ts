@@ -2539,42 +2539,42 @@ async function handleUsage(interaction: any, env: Env): Promise<void> {
   const appId = env.DISCORD_APPLICATION_ID;
   const token = interaction.token;
   try {
-    const raw = (getOption(interaction, 'item') || 'heavyAmmo').trim();
-    const item = raw || 'heavyAmmo';
-    await editFollowup(appId, token, { content: `⏳ Mengambil usage **${item}**...` });
+    const item = (getOption(interaction, 'item') || '').trim();
+    await editFollowup(appId, token, { content: `⏳ Mengambil usage ${item ? `**${item}**` : 'semua'}...` });
 
-    const qs = new URLSearchParams({ item, limit: '7' }).toString();
+    const qs = new URLSearchParams({ ...(item ? { item } : {}), limit: item ? '7' : '20' }).toString();
     const res = await fetchWithTimeout(`${COMPANION_BASE}/api/tracker/usage?${qs}`, 8000);
     if (!res.ok) {
-      await editFollowup(appId, token, { content: `Gagal ambil usage ${item} (HTTP ${res.status}).` });
+      await editFollowup(appId, token, { content: 'Gagal ambil data.' });
       return;
     }
     const json: any = await res.json();
     const rows: any[] = Array.isArray(json?.data) ? json.data : [];
     if (rows.length === 0) {
-      await editFollowup(appId, token, { content: `Belum ada data usage untuk **${item}**.` });
+      await editFollowup(appId, token, { content: 'Data kosong.' });
       return;
     }
 
-    const lines = rows.map((r) => {
-      const day = String(r?.date_utc || r?.day_utc || '?').slice(0, 10);
-      const hits = Number(r?.hits || 0);
-      const dmg = Number(r?.total_damage || 0);
-      return `• ${day} — ${nl(hits)} hit · ${nl(dmg)} dmg`;
-    });
+    let lines: string[] = [];
+    if (item) {
+      lines = rows.map((r) => `• ${String(r.date_utc).slice(5)}: ${nl(Number(r.hits))} unit`);
+    } else {
+      const latest = rows.filter((r) => r.date_utc === rows[0].date_utc);
+      lines = latest.map((r) => `• ${r.ammo}: ${nl(Number(r.hits))} unit`);
+    }
 
     await editFollowup(appId, token, {
       embeds: [{
         color: 0xf59e0b,
-        title: `Ammo Usage · ${itemName(item)}`,
+        title: `Pemakaian ${item ? `· ${item}` : '· Hari Ini'}`,
         description: clip(lines.join('\n'), 4096),
-        footer: { text: `${item} · ${rows.length} hari terakhir` },
+        footer: { text: item ? '7 hari terakhir' : `${String(rows[0].date_utc).slice(0, 10)} UTC` },
       }],
       content: '',
     });
   } catch (e: any) {
     console.log(`[DISCORD] handleUsage error: ${e?.message || e}`);
-    await editFollowup(appId, token, { content: 'Gagal ambil statistik ammo.' });
+    await editFollowup(appId, token, { content: 'Gagal ambil statistik.' });
   }
 }
 
