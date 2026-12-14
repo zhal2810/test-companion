@@ -3351,9 +3351,7 @@ function formatBattleLine(r: any, index: number, startAt = 0): string {
   const aWon = Number(a.won) || 0;
   const dWon = Number(d.won) || 0;
   const k = (v: unknown) => fmtCompact(Number(v) || 0);
-  const lr = r?.liveRound;
-  const aDmg = Number(lr?.attackerDamage) || 0;
-  const dDmg = Number(lr?.defenderDamage) || 0;
+  const roundDamage: any[] = Array.isArray(r?.roundDamage) ? r.roundDamage : [];
   const aHits = Number(a.hits) || 0;
   const dHits = Number(d.hits) || 0;
   const totalDamage = Number(r?.totalDamage) || 0;
@@ -3365,7 +3363,13 @@ function formatBattleLine(r: any, index: number, startAt = 0): string {
   const rows: string[] = [];
   if (region) rows.push(`Region : ${region}`);
   if (totalDamage > 0) rows.push(`Damage : ${k(totalDamage)}`);
-  if (aDmg > 0 || dDmg > 0) rows.push(`Ronde  : ${aFlag} ${k(aDmg)} / ${dFlag} ${k(dDmg)}`);
+  for (const rd of roundDamage) {
+    const roundNo = Number(rd?.number) || 0;
+    const ra = Number(rd?.attackerDamage) || 0;
+    const rdmg = Number(rd?.defenderDamage) || 0;
+    if (!roundNo || (ra <= 0 && rdmg <= 0)) continue;
+    rows.push(`Ronde ${roundNo}: ${aFlag} ${k(ra)} / ${dFlag} ${k(rdmg)}`);
+  }
   if (aHits > 0 || dHits > 0) rows.push(`Hit    : ${aFlag} ${k(aHits)} / ${dFlag} ${k(dHits)}`);
   if (rows.length === 0) return header;
 

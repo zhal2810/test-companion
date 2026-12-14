@@ -4259,11 +4259,12 @@ app.get('/api/tracker/state-costs', async (req, res) => {
       const sbUrl = DB_CORE_URL;
       const sbKey = DB_CORE_KEY;
       const todayUtc = new Date().toISOString().slice(0, 10);
-      const [cacheRows, damageRows, countryRows, liveRows, regionMap] = await Promise.all([
+      const [cacheRows, damageRows, countryRows, liveRows, roundRows, regionMap] = await Promise.all([
         sbDev(sbUrl, sbKey, 'active_battles_cache?select=battle_id,battle_data,fetched_at&order=fetched_at.desc&limit=200').catch(() => []),
         sbDev(sbUrl, sbKey, `battle_daily_stats?date_utc=eq.${todayUtc}&select=battle_id,total_damage`).catch(() => []),
         sbDev(sbUrl, sbKey, 'countries?select=country_id,name,code&limit=250').catch(() => []),
         sbDev(sbUrl, sbKey, 'battle_live_round?select=battle_id,round_id,round_number,attacker_damages,defender_damages,attacker_points,defender_points,fetched_at&limit=200').catch(() => []),
+        sbDev(sbUrl, sbKey, 'battle_round_damage?select=battle_id,round_id,side,damage_total&limit=5000').catch(() => []),
         resolveActiveBattleRegions(sbUrl, sbKey),
       ]);
 
@@ -4293,6 +4294,18 @@ app.get('/api/tracker/state-costs', async (req, res) => {
         const n = Number(v);
         return Number.isFinite(n) ? n : 0;
       };
+      const roundDamageMap = new Map<string, Map<number, { attacker: number; defender: number }>>();
+      for (const row of (Array.isArray(roundRows) ? roundRows : []) as any[]) {
+        const bid = String(row?.battle_id || '').trim();
+        const roundNo = num(row?.round_id);
+        if (!bid || roundNo <= 0) continue;
+        let byRound = roundDamageMap.get(bid);
+        if (!byRound) { byRound = new Map(); roundDamageMap.set(bid, byRound); }
+        const cur = byRound.get(roundNo) || { attacker: 0, defender: 0 };
+        if (String(row?.side) === 'attacker') cur.attacker = num(row?.damage_total);
+        else if (String(row?.side) === 'defender') cur.defender = num(row?.damage_total);
+        byRound.set(roundNo, cur);
+      }
       const prettifyRegion = (code: string): string => {
         if (!code) return '';
         const parts = code.split('-');
@@ -4333,6 +4346,18 @@ app.get('/api/tracker/state-costs', async (req, res) => {
           const totalDamage = Math.max(damageMap.get(id) ?? 0, num(attacker?.damages) + num(defender?.damages));
           const regionId = String(attacker?.region || b?.region || defender?.region || '').trim();
           const live = liveMap.get(id);
+          const liveRoundNo = live ? num(live?.round_number) : 0;
+          const byRound = roundDamageMap.get(id) || new Map<number, { attacker: number; defender: number }>();
+          if (live && liveRoundNo > 0) {
+            const cur = byRound.get(liveRoundNo) || { attacker: 0, defender: 0 };
+            cur.attacker = num(live?.attacker_damages);
+            cur.defender = num(live?.defender_damages);
+            byRound.set(liveRoundNo, cur);
+          }
+          const roundDamage = Array.from(byRound.entries())
+            .filter(([roundNo, d]) => roundNo > 0 && (d.attacker > 0 || d.defender > 0 || roundNo === liveRoundNo))
+            .sort((a, b) => a[0] - b[0])
+            .map(([number, d]) => ({ number, attackerDamage: d.attacker, defenderDamage: d.defender }));
           return {
             id,
             type: String(b?.type || 'war'),
@@ -4365,6 +4390,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
               defenderPoints: num(live?.defender_points),
               fetchedAt: String(live?.fetched_at || ''),
             } : null,
+            roundDamage,
             totalDamage,
             updatedAt: String(b?.updatedAt || b?.createdAt || ''),
             fetchedAt: String(r?.fetched_at || ''),
