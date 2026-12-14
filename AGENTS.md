@@ -3,6 +3,13 @@
 ## Purpose
 High-signal, verified guidance. Trust executable sources (`package.json`, configs, `server.ts`, `scripts/`, systemd units) over prose/README.
 
+## Docs
+- `README.md` — overview, layout, quick start, deploy quick reference.
+- `docs/ARCHITECTURE.md` — request flow, ports, DB routing, duplicate API implementations.
+- `docs/DEPLOY-VPS.md` — server/frontend deploy, timers, nginx, Postgres/PostgREST, rollback.
+- `docs/LOCAL-VS-VPS.md` — side-by-side environments and "edit this file where?" recipes.
+- `bash scripts/doctor.sh` — read-only health + repo↔runtime drift check (exit 1 on drift).
+
 ## Stack (verified)
 - Node 26 + npm 11 (`.nvmrc`, `engines`); CI `actions/setup-node` pins 26.
 - Frontend: React 19 + Vite 8 + TS 7 + Tailwind (`vite.config.ts`, alias `@` -> `src`). TS is `strict`, `noEmit`, bundler resolution.
@@ -17,7 +24,8 @@ Production runs on a **VPS as user `zxz`**, not on Cloudflare/Supabase:
 
 ## Deploy (VPS)
 - App: from repo run `bash scripts/deploy-server.sh` -> esbuild bundles `server.ts` to `/opt/era/dist/server.cjs`, then `sudo systemctl restart era-web`. Honors `ERA_SRC`/`ERA_DEST`.
-- Cron: systemd timers in `deploy/systemd/era-*.{service,timer}` -> installed to `/etc/systemd/system` by `scripts/install-timers.sh` (reads units/scripts from `/opt/era/...`, runs as `zxz`). Timers: contract-baseline, bursa, turnover, market-tax, countries, daily-snapshot, discord-signal.
+- Frontend: **not** part of `deploy-server.sh`. `npm run build:client`, back up `/opt/era/dist/{index.html,assets}`, then copy `dist/index.html dist/assets dist/favicon.svg dist/_redirects*` to `/opt/era/dist`. See `docs/DEPLOY-VPS.md`.
+- Cron: systemd timers in `deploy/systemd/era-*.{service,timer}` -> installed to `/etc/systemd/system` by `scripts/install-timers.sh` (reads units/scripts from `/opt/era/...`, runs as `zxz`). Timers: contract-baseline, bursa, turnover, market-tax, countries, daily-snapshot, discord-signal, ingest-{static,paged,stream,ondemand,prune}, ammo-usage-daily, orderbook-ingest (unit exists; it may not be installed — verify with `doctor.sh`).
 - **Editing repo copies of `scripts/cron/*` or `deploy/systemd/*` does NOT change production** — also update `/opt/era/{scripts/cron,deploy/systemd}` (keep runners `chmod 0755`) or `install-timers.sh` won't pick the change up.
 - After fixing a failed unit: `systemctl reset-failed era-<name>.service`; inspect with `journalctl -u era-<name> -n 50`.
 
@@ -26,8 +34,9 @@ Production runs on a **VPS as user `zxz`**, not on Cloudflare/Supabase:
 - Discord code (`functions/api/discord-interaction.ts`, `functions/api/_shared/adminMonitor.ts`) reaches production only via `mountDiscord` in `server.ts`.
 
 ## Commands (from `package.json`)
-- Install: `npm install`. Dev client: `npm run dev:client`. Dev full server: `npm run dev` (`tsx server.ts`).
+- Install: `npm install`. Dev client: `npm run dev:client`. Dev full server: `npm run dev` (`tsx server.ts`; mounts Vite middleware, so one terminal serves both).
 - Verify: `npm run lint` (`tsc --noEmit`; excludes `sql/`, `dist/`, `node_modules/`). Run after edits; add `npm run build` if you changed build/server imports.
+- Health/drift: `bash scripts/doctor.sh` (read-only; checks services, health, timers, repo↔`/opt/era` diffs, stale bundle/frontend).
 - Build: `npm run build` (Vite + esbuild `server.ts` -> `dist/server.cjs`); `npm start` runs that bundle.
 - `npm run clean` uses `rm -rf` -> fails in PowerShell; delete `dist` manually on Windows.
 - Discord: `npm run discord:register` (`scripts/register-discord-command.mjs`).

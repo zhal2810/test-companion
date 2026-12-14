@@ -1,228 +1,201 @@
+# WarEra Companion
 
-## Test Companion (ERA Production Planner)
+Full-stack web app for WarEra: production planning, market intelligence, company analysis,
+order book, country stats, and a combat/profit optimizer.
 
-Test Companion is a full-stack web application for analyzing in-game production, market intelligence, and company operations. This repository contains a Vite + React frontend and an Express-based backend used as a local API proxy.
+- **Frontend:** React 19 + Vite 8 + TypeScript 7 + Tailwind (`src/`)
+- **Backend:** Express 5 in `server.ts` (serves `/api/*` and the built frontend)
+- **Production data:** self-hosted PostgreSQL 17 + PostgREST on the VPS (no Supabase/D1)
 
-## Fitur
+> **Local development and the VPS are not the same environment.** Database, ports, and the
+> deploy flow differ. Read [docs/LOCAL-VS-VPS.md](docs/LOCAL-VS-VPS.md) before touching
+> production, and run `bash scripts/doctor.sh` when in doubt.
 
-- Market Intelligence: data pasar waktu-nyata, grafik harga, dan analitik perdagangan
-- Company Analysis: metrik kinerja perusahaan dan pelacakan rantai pasok
-- Production Management: penjadwalan produksi dan optimasi sumber daya
-- Order Management: buku order dan ledger transaksi
-- Charting: candlestick dan grafik harga dengan `lightweight-charts`
+## Documentation
 
-## Struktur Proyek
+| File | What it covers |
+| --- | --- |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Request flow, ports, DB routing, API duplication, cron pipeline |
+| [docs/DEPLOY-VPS.md](docs/DEPLOY-VPS.md) | Build/deploy steps, timers, nginx, Postgres/PostgREST, rollback |
+| [docs/LOCAL-VS-VPS.md](docs/LOCAL-VS-VPS.md) | Side-by-side local vs VPS, "edit this file where?" recipes |
+| [AGENTS.md](AGENTS.md) | Short verified guide for coding agents |
+| [DEPLOY-CHANGES.md](DEPLOY-CHANGES.md) | History of the Supabase → local Postgres migration |
 
-```
-test-companion/
-├── src/                   # Frontend React
-├── functions/api/         # Endpoint API (serverless / functions)
-├── public/                # Static assets
-├── server.ts              # Backend/Proxy server
-├── vite.config.ts
-├── tsconfig.json
-└── package.json
-```
+## Quick start (local)
 
-## Prasyarat
-
-- Node.js 26+ (lihat `package.json` `engines`)
-- npm atau yarn
-
-## Instalasi
-
-1. Pasang dependensi:
+Requirements: Node.js 26+ and npm 11+ (see `engines` in `package.json`).
 
 ```bash
 npm install
+npm run dev          # backend + Vite middleware on http://localhost:3000
 ```
 
-2. Buat file `.env` di root (opsional, untuk mengatur endpoint API):
+`npm run dev` runs `tsx server.ts` and mounts Vite as middleware, so one terminal is enough.
+Use `npm run dev:client` only if you want the standalone Vite dev server on port 5173
+(for example when the backend runs elsewhere).
 
-```env
-VITE_API_BASE_URL=http://localhost:5000
-VITE_GAME_API_ENDPOINT=https://api.era-game.com
+No `.env` is required for basic local work. Without DB credentials the server falls back to
+`test_data/` CSVs and in-memory data (`NODE_ENV !== 'production'`). Copy `.env.example` to
+`.env` only when you need real data, and **never point a local `.env` at the production
+PostgREST**.
+
+### Useful commands
+
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Express server + Vite middleware (`tsx server.ts`) |
+| `npm run dev:client` | Standalone Vite dev server (port 5173) |
+| `npm run lint` | TypeScript typecheck (`tsc --noEmit`) |
+| `npm run build` | Build frontend (`dist/`) + bundle `server.ts` → `dist/server.cjs` |
+| `npm run build:client` | Frontend only |
+| `npm start` | Run the production bundle (`node dist/server.cjs`) |
+| `npm run discord:register` | Register Discord slash commands |
+| `npm run generate:card-bg` | Generate the Discord profile-card background |
+| `bash scripts/doctor.sh` | Read-only health + repo/runtime drift check |
+
+## Architecture at a glance
+
+```text
+Browser
+  │ HTTPS 443
+  ▼
+nginx site "era" (warera-companion.web.id)
+  │ proxy_pass
+  ▼
+era-web :3000            node /opt/era/dist/server.cjs
+  ├── serves /opt/era/dist/{index.html,assets}   (process.cwd()/dist)
+  └── /api/*  ──────────►  functions/api/_shared/db.ts
+                              │ PostgREST over HTTP
+                              ▼
+                       nginx "era-internal" :3002  (client_max_body_size 64m)
+                              │ /rest/v1/ → 127.0.0.1:3001
+                              ▼
+                       postgrest-era.service :3001
+                              │
+                              ▼
+                       PostgreSQL 17, database "era"
 ```
 
-3. Jalankan secara lokal
+Local dev is different: `tsx server.ts` on port 3000 with Vite middleware, and data comes
+from `test_data/` or an in-memory store unless you configure a database.
 
-Terminal 1 - Backend server:
+## Repository layout
+
+```text
+.
+├── server.ts                 Express 5 app: API routes, Discord mount, static/Vite serving
+├── src/                      React frontend
+│   ├── api/                  HTTP clients (apiClient.ts, trackerApi.ts, …)
+│   ├── components/           UI panels, charts, tools, ui primitives
+│   ├── core/                 errors, logger, result, validators
+│   ├── data/                 game config, combat model, optimizers
+│   ├── hooks/                React hooks
+│   ├── i18n/                 translations + context
+│   ├── services/             warera client, DB clients, optimizer services
+│   └── utils/                formatting, FIFO, signals, test-data loader
+├── functions/api/            Cloudflare-Pages-style handlers (also mounted in Express)
+│   ├── _shared/              DB client, API2 client, week helpers, Discord helpers
+│   ├── tracker/              market/tracker endpoints (~43 handlers)
+│   ├── warera/               upstream WarEra proxy handlers
+│   ├── market/, players/     public market/player handlers
+│   ├── discord/ + discord-*  Discord cards, interactions, signal
+│   └── express-mount.ts      mountDiscord() used by server.ts
+├── scripts/                  Dev/ops utilities (many are VPS-only workflows)
+│   ├── cron/                 Shell runners executed by systemd timers
+│   │   └── lib.sh            shared BASE/PG/key helpers
+│   ├── doctor.sh             health + repo/runtime drift report (read-only)
+│   ├── deploy-server.sh      Build server.ts → /opt/era/dist + restart era-web
+│   ├── install-timers.sh     Install deploy/systemd units into /etc/systemd/system
+│   └── …                     dump/restore, Discord setup, imports, backfills
+├── deploy/systemd/           Source of truth for era-*.service/.timer units
+├── migration/                Production bootstrap SQL + scripts (Postgres `era`)
+├── sql/                      Schema/migration SQL (renamed from supabase/)
+├── d1/                       Legacy Cloudflare D1 SQL (not used in production)
+├── dist/                     Build output (gitignored): frontend + server.cjs
+├── AGENTS.md                 Agent-oriented cheat sheet
+└── docs/                     Architecture, deploy, and local-vs-VPS docs
+```
+
+## Local vs VPS (summary)
+
+| | Local | VPS production |
+| --- | --- | --- |
+| Source of truth | this git checkout | `/opt/era` (runtime, **not** a git repo) |
+| Backend | `npm run dev` → `tsx server.ts` | `node dist/server.cjs` via `era-web.service` |
+| Frontend | Vite middleware / `:5173` | static files in `/opt/era/dist`, nginx → `:3000` |
+| Database | `test_data/` CSV or in-memory by default | PostgreSQL `era` via PostgREST `:3002` |
+| Cron | none | 14 `era-*` timer definitions in `deploy/systemd` (13 currently installed — check `doctor.sh`) |
+| nginx | not needed | public `:443` + internal `:3002` |
+| Deploy | edit and reload | build → copy to `/opt/era/dist` → restart service |
+
+Details and recipes: [docs/LOCAL-VS-VPS.md](docs/LOCAL-VS-VPS.md).
+
+## "I want to change X" — where to edit
+
+| Change | Edit | Also check |
+| --- | --- | --- |
+| API route behavior | `server.ts` **and** `functions/api/...` (many routes exist twice) | Put shared logic in `functions/api/_shared/` |
+| Scheduled ingestion | `scripts/cron/*.sh` | Copy to `/opt/era/scripts/cron/`, then `install-timers.sh` |
+| Timer schedule | `deploy/systemd/era-*.timer` | Copy to `/opt/era/deploy/systemd/`, then `install-timers.sh` |
+| DB schema | `migration/*.sql` for prod, `sql/` for reference | Apply manually to Postgres `era` |
+| Discord behavior | `functions/api/_shared/adminMonitor.ts`, `functions/api/discord*` | Reaches prod only via `mountDiscord()` in `server.ts` |
+| Frontend only | `src/` | Rebuild client and copy to `/opt/era/dist` |
+
+## Deploy quick reference
 
 ```bash
-npm run dev
+# Server only (fast path: esbuild + restart)
+cd /home/zxz/era-repo
+npm run lint
+bash scripts/deploy-server.sh
+
+# Frontend (manual copy; back up first)
+npm run build:client
+stamp=$(date +%Y%m%d-%H%M%S)
+mkdir -p "/opt/era/dist.bak.frontend.$stamp"
+cp -a /opt/era/dist/index.html /opt/era/dist/assets /opt/era/dist/_redirects* "/opt/era/dist.bak.frontend.$stamp/"
+cp -a dist/index.html dist/assets dist/favicon.svg dist/_redirects* /opt/era/dist/
+
+# Cron runners + systemd units (two copies exist: repo and runtime)
+cp -a scripts/cron/. /opt/era/scripts/cron/
+cp -a deploy/systemd/. /opt/era/deploy/systemd/
+chmod 0755 /opt/era/scripts/cron/*.sh
+sudo bash /opt/era/scripts/install-timers.sh
 ```
 
-Terminal 2 - Frontend (Vite):
+Verify: `bash scripts/doctor.sh`, `curl -fsS http://127.0.0.1:3000/api/health`,
+`systemctl list-timers 'era-*'`, `journalctl -u era-web -n 50`.
+Full steps and rollback: [docs/DEPLOY-VPS.md](docs/DEPLOY-VPS.md).
 
-```bash
-npm run dev:client
-```
+## Environment variables
 
-## Script (sesuai `package.json`)
+Secrets live in `/opt/era/.env` on the VPS (gitignored) and in a local `.env` for dev.
+Only names are listed here — see `.env.example` for the template.
 
-- `npm run dev:client` — jalankan Vite dev server
-- `npm run dev` — jalankan server backend (tsx server.ts)
-- `npm run build` — build client & bundle server
-- `npm run build:client` — build client saja
-- `npm start` — jalankan server produksi (`node dist/server.cjs`)
-- `npm run preview` — preview build client
-- `npm run clean` — hapus artifact build (perintah `rm -rf` di package.json; pada Windows gunakan alternatif)
-- `npm run lint` — jalankan TypeScript typecheck
+| Group | Variables |
+| --- | --- |
+| WarEra API | `OWNER_API_TOKEN` |
+| PostgREST / DB | `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `SUPABASE_CORE_*`, `SUPABASE_BIGDATA_*` |
+| Server | `NODE_ENV`, `PORT`, `ALLOWED_ORIGINS`, `ALLOW_API_EGRESS` |
+| Discord | `DISCORD_TOKEN`, `DISCORD_PUBLIC_KEY`, `DISCORD_APPLICATION_ID`, `DISCORD_GUILD_ID`, `DISCORD_SIGNAL_WEBHOOK_URL`, `COMPANION_BASE` |
+| Cron/ingest | `CRON_SECRET`, `INGEST_TOKEN` |
+| Frontend (optional) | `VITE_API_BASE`, `VITE_WARERA_TOKEN` (bundled into the browser — treat as public) |
 
-Catatan: `npm run clean` menggunakan `rm -rf` yang mungkin tidak ada di PowerShell; gunakan `rimraf` atau hapus folder `dist` secara manual pada Windows.
-
-## Build & Deployment
-
-```bash
-npm run build
-npm start
-```
-
-## Konfigurasi & Lokasi Kode Penting
-
-- Client HTTP client: [src/api/apiClient.ts](src/api/apiClient.ts)
-- Proxy / handler eksternal: [src/utils/proxyHandler.ts](src/utils/proxyHandler.ts)
-- Endpoint functions: `functions/api/` (lihat subfolder seperti `market`, `tracker`, `warera`)
-
-## Daftar Endpoint (ringkasan)
-
-- `GET /api/market/items`
-- `GET /api/market/stats`
-- `GET /api/tracker/prices`
-- `GET /api/tracker/candles?itemCode=&tf=`
-- `GET /api/tracker/bursa-ingest?itemCode=`
-- `GET /api/tracker/donations?countryId=&weekStart=`
-- `GET /api/tracker/market-tax?countryId=&weekStart=`
-- `GET /api/market/offers/[itemCode]`
-- `GET /api/stats/item/[item]`
-- `GET /api/warera/...` (lihat `functions/warera`)
-- `GET /api/health`
+Production `SUPABASE_*_URL` values point at `http://127.0.0.1:3002` and the service key is the
+JWT from `/opt/era/.postgrest-service-key`. CORE and BIGDATA currently share the same database.
 
 ## Troubleshooting
 
-- Jika API tidak terhubung: periksa `VITE_API_BASE_URL` dan jalankan backend
-- Jika build gagal: periksa versi Node.js dan jalankan `npm run lint` untuk cek TypeScript
+| Symptom | Check |
+| --- | --- |
+| API returns empty/fallback data | `echo $NODE_ENV`; production always prefers PostgREST |
+| `era-web` not healthy | `systemctl status era-web`, `journalctl -u era-web -n 50` |
+| Timer failed | `systemctl status era-<name>`, `journalctl -u era-<name> -n 50`, then `systemctl reset-failed era-<name>.service` |
+| 413 on large upserts | nginx body limit: `sudo bash scripts/fix-nginx-body-limit.sh` |
+| PostgREST down | `systemctl status postgrest-era`, `journalctl -u postgrest-era -n 50` |
+| Changes "not applied" | You edited the repo but not `/opt/era` (or vice versa) — run `bash scripts/doctor.sh` |
+| Frontend shows old assets | `/opt/era/dist` was not updated; compare `dist/assets/index-*.js` in both locations |
 
-## Lisensi
+## License
 
-Lihat file LICENSE untuk detail lisensi.
-
----
-
-Jika Anda ingin saya menambahkan bagian lain (contoh konfigurasi `.env`, screenshot, atau instruksi deploy), beri tahu dan saya akan memperbarui README lagi.
-
-1. Tambah bullet di ## Fitur (setelah Charting)
-- Combat Optimizer: NSGA-II untuk build Soldier/Profiteer, gear mix, target net/1k, dan perbandingan harga pasar live
-2. Section baru — taruh sebelum ## Struktur Proyek
-## Combat Optimizer (`/tools/optimizer`)
-
-Optimizer mencari alokasi skill + gear dengan NSGA-II. Dua goal:
-
-- **Soldier** — urutkan kartu dari damage tertinggi (`stats.dPD`).
-- **Profiteer** — headline `case/hari`, plus baris `loot profit` = `case + scrap − total cost`.
-
-### Satu angka damage
-Kartu, peringkat, target damage, dan net/1k memakai `stats.dPD` (damage pada window aktif). `stats.dPDCycle` dihitung tapi hanya info siklus pil — tidak dipakai untuk ranking. `eco.damage === stats.dPD`.
-
-Model combat: miss = setengah damage dan tidak loot; crit independen dari miss; dodge hanya menghemat HP/durability armor, tidak mengurangi damage maupun loot; case = `lootRate × hits × min(1, precision/100)`.
-
-### Konvensi tanda ekonomi
-`net cost` = uang keluar − uang masuk, jadi **minus itu untung**.
-
-| Field | Rumus | Arti |
-| --- | --- | --- |
-| `net` | `revenue − totalCost` | `+` = untung |
-| `netCostSigned` | `−net` | `−` = untung |
-| `netCostPer1k` | `(totalCost − revenue) / damage × 1000` | `−` = untung |
-| `costPer1k` | `totalCost / damage × 1000` | selalu `+`, biaya kotor |
-
-Contoh kartu 8h:
-```text
-biaya    = gear 726,0 + consumables 133,8        = 859,8
-income   = scrap 187,3 + case 201,3 + rate 142,9
-         + battle loot 207,2 + company 88,1 + base 93,6 = 920,4
-net      = 920,4 − 859,8                          = +60,6 G
-damage   ≈ 1.790.000
-netPer1k = 60,6 / 1.790.000 × 1000                = +0,034
-netCostPer1k                                      = −0,034
-Jadi net +60,7 (total untung) dan 8h net cost −0,034 (untung yang sama per 1.000 damage) adalah angka yang sama dalam dua skala. cost /1k dmg 0,4813 adalah biaya kotor sebelum pendapatan dikurangkan.
-Komponen ekonomi: wear + ammo + food + pill − scrap − case − rate/1k − battle loot − company − base income. Employee income ditampilkan terpisah, tidak masuk skor. Toggle Cost Factors: Cases, Scrap, Companies, Base income, Battle loot (off|ceiling|average). Kontrak hanya satu sumber: ratePer1k; field battleLootRate di context dipakai untuk membandingkan kartu referensi.
-Gear mix
-Genome = base tier (rare 2 … mythic 5) + 5 offset slot ±1 (weapon, helmet, chest+pants, boots, gloves) + gen ammo (none/light/medium/heavy) + gen food (bread/steak/cookedFish).
-- Set armor/weapon minimal rare; tidak ada fallback ke item murah — build dengan slot kosong ditolak.
-- price <= 0 dibuang dari opsi.
-- Ammo hanya dipakai kalau weapon bukan knife.
-- Kombinasi rarity yang jaraknya lebih dari ±1 dari base tier ditolak dengan pesan jelas.
-Harga gear dari gameStat.getEquipmentAvgByCode; consumable dari itemTrading.getPrices; harga pil mengikuti cocain.
-Seleksi kartu
-NSGA-II: populasi 40, 16 generasi, Pareto + crowding di P ∪ Q, archive untuk pool akhir. optimizePlan pakai beam 300 dengan bin SP/4 : PP.
-Kartu dipilih untuk 10 target net/1k dari −0,10 sampai max(0,1, min(0,5, net/1k terbaik)). Untuk tiap target:
-λ     = 1000 / target
-score = dPD + λ × netCostSigned
-Kandidat diurutkan dari yang terdekat ke target, lalu score sebagai tie-break._sketch Satu kartu GOLD deterministik (damage maksimal) tetap ditambahkan.
-File terkait
-- src/data/combatConfig.ts — model combat, biaya, harga gear, simulasi
-- src/data/optimizerV2.ts — context, genome, NSGA-II, ekonomi, seleksi kartu
-- src/components/tools/optimizer/OptimizerPage.tsx — UI goal, pins, cost factors, kartu
-- src/api/apiClient.ts — harga pasar + rata-rata equipment
-Cek cepat: npm run lint dan npm run build.
-
-Typo di draft: "tie-break._sketch" — fix before final. I'll write clean in final.
-
-Need final answer: tell switch agent, provide draft. Terse.</think:6124c78e>Plan mode aktif — belum bisa edit. Ini teks siap paste. Switch agent buat masang.
-
-**1. Bullet baru di `## Fitur`**
-```md
-- Combat Optimizer: NSGA-II untuk build Soldier/Profiteer, gear mix, target net/1k, dan harga pasar live
-2. Section baru — sebelum ## Struktur Proyek
-## Combat Optimizer (`/tools/optimizer`)
-
-Optimizer mencari alokasi skill + gear dengan NSGA-II. Dua goal:
-
-- **Soldier** — kartu diurut dari damage tertinggi (`stats.dPD`).
-- **Profiteer** — headline `case/hari`, plus baris `loot profit` = `case + scrap − total cost`.
-
-### Satu angka damage
-Kartu, peringkat, target damage, dan net/1k memakai `stats.dPD` (damage window aktif). `stats.dPDCycle` hanya info siklus pil, tidak dipakai ranking. Berlaku `eco.damage === stats.dPD`.
-
-Model combat: miss = setengah damage dan tidak loot; crit independen dari miss; dodge hanya menghemat HP/durability armor; case = `lootRate × hits × min(1, precision/100)`.
-
-### Konvensi tanda ekonomi
-`net cost` = uang keluar − uang masuk, jadi **minus itu untung**.
-
-| Field | Rumus | Arti |
-| --- | --- | --- |
-| `net` | `revenue − totalCost` | `+` = untung |
-| `netCostSigned` | `−net` | `−` = untung |
-| `netCostPer1k` | `(totalCost − revenue) / damage × 1000` | `−` = untung |
-| `costPer1k` | `totalCost / damage × 1000` | selalu `+`, biaya kotor |
-
-Contoh kartu 8h:
-```text
-biaya    = gear 726,0 + consumables 133,8                     = 859,8
-income   = scrap 187,3 + case 201,3 + rate 142,9
-         + battle loot 207,2 + company 88,1 + base 93,6       = 920,4
-net      = 920,4 − 859,8                                       = +60,6 G
-damage   ≈ 1.790.000
-netPer1k = 60,6 / 1.790.000 × 1000                             = +0,034
-netCostPer1k                                                   = −0,034
-net +60,7 (untung total) dan 8h net cost −0,034 (untung per 1.000 damage) adalah angka sama dalam dua skala. cost /1k dmg 0,4813 = biaya kotor sebelum pendapatan.
-Rumus ekonomi: wear + ammo + food + pill − scrap − case − rate/1k − battle loot − company − base income. Employee income tampil terpisah, tidak masuk skor. Toggle Cost Factors: Cases, Scrap, Companies, Base income, Battle loot (off|ceiling|average). Kontrak satu sumber di ratePer1k; battleLootRate di context untuk banding kartu referensi.
-Gear mix
-Genome = base tier (rare 2 … mythic 5) + 5 offset slot ±1 (weapon, helmet, chest+pants, boots, gloves) + gen ammo (none/light/medium/heavy) + gen food (bread/steak/cookedFish).
-- Armor/weapon minimal rare. Tidak ada fallback murah — slot kosong membuat build ditolak.
-- price <= 0 dibuang dari opsi.
-- Ammo hanya dipakai jika weapon bukan knife.
-- Kombinasi rarity lebih dari ±1 dari base tier ditolak dengan pesan jelas.
-Harga gear dari gameStat.getEquipmentAvgByCode, consumable dari itemTrading.getPrices, pil mengikuti cocain.
-Seleksi kartu
-NSGA-II: populasi 40, 16 generasi, Pareto + crowding di P ∪ Q, archive untuk pool akhir. optimizePlan pakai beam 300 dengan bin SP/4 : PP.
-Kartu dipilih untuk 10 target net/1k dari −0,10 sampai max(0,1, min(0,5, net/1k terbaik)). Tiap target:
-λ     = 1000 / target
-score = dPD + λ × netCostSigned
-Kandidat diurut dari yang terdekat ke target, score jadi tie-break. Satu kartu GOLD deterministik (damage maksimal) tetap ditambahkan.
-File terkait
-- src/data/combatConfig.ts — model combat, biaya, harga gear, simulasi
-- src/data/optimizerV2.ts — context, genome, NSGA-II, ekonomi, seleksi kartu
-- src/components/tools/optimizer/OptimizerPage.tsx — UI goal, pins, cost factors, kartu
-- src/api/apiClient.ts — harga pasar + rata-rata equipment
+ISC (per `package.json`). No standalone `LICENSE` file is present in this repository.
