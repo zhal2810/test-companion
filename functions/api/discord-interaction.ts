@@ -3358,7 +3358,7 @@ function formatBattleLine(r: any, index: number, startAt = 0): string {
   const region = String(r?.region || "").trim();
 
   // Judul satu baris, tanpa newline.
-  const header = `**${startAt + index + 1}. ${aFlag} ${String(a.name || "-")} vs ${dFlag} ${String(d.name || "-")}** \`${aWon}-${dWon}\``;
+  const header = `**${startAt + index + 1}. ${dFlag} ${String(d.name || "-")} vs ${aFlag} ${String(a.name || "-")}** \`${dWon}-${aWon}\``;
 
   const rows: string[] = [];
   if (region) rows.push(`Region : ${region}`);
@@ -3368,9 +3368,9 @@ function formatBattleLine(r: any, index: number, startAt = 0): string {
     const ra = Number(rd?.attackerDamage) || 0;
     const rdmg = Number(rd?.defenderDamage) || 0;
     if (!roundNo || (ra <= 0 && rdmg <= 0)) continue;
-    rows.push(`Ronde ${roundNo}: ${aFlag} ${k(ra)} / ${dFlag} ${k(rdmg)}`);
+    rows.push(`Ronde ${roundNo}: ${dFlag} ${k(rdmg)} / ${aFlag} ${k(ra)}`);
   }
-  if (aHits > 0 || dHits > 0) rows.push(`Hit    : ${aFlag} ${k(aHits)} / ${dFlag} ${k(dHits)}`);
+  if (aHits > 0 || dHits > 0) rows.push(`Hit    : ${dFlag} ${k(dHits)} / ${aFlag} ${k(aHits)}`);
   if (rows.length === 0) return header;
 
   return `${header}\n\`\`\`\n${rows.join("\n")}\n\`\`\``;

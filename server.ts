@@ -4346,8 +4346,22 @@ app.get('/api/tracker/state-costs', async (req, res) => {
           const totalDamage = Math.max(damageMap.get(id) ?? 0, num(attacker?.damages) + num(defender?.damages));
           const regionId = String(attacker?.region || b?.region || defender?.region || '').trim();
           const live = liveMap.get(id);
-          const liveRoundNo = live ? num(live?.round_number) : 0;
+          const liveRoundFallback = Array.isArray(b?.roundIds) ? b.roundIds.length : 0;
+          const liveRoundNo = (live ? num(live?.round_number) : 0) || liveRoundFallback;
           const byRound = roundDamageMap.get(id) || new Map<number, { attacker: number; defender: number }>();
+
+          // Ronde selesai dari battle_data.roundHistory.
+          if (Array.isArray(b?.roundHistory)) {
+            b.roundHistory.forEach((rh: any, i: number) => {
+              const rNo = i + 1;
+              const cur = byRound.get(rNo) || { attacker: 0, defender: 0 };
+              cur.attacker = num(rh?.attackerDamages ?? rh?.attacker_damages);
+              cur.defender = num(rh?.defenderDamages ?? rh?.defender_damages);
+              byRound.set(rNo, cur);
+            });
+          }
+
+          // Ronde aktif dari battle_live_round (data terbaru).
           if (live && liveRoundNo > 0) {
             const cur = byRound.get(liveRoundNo) || { attacker: 0, defender: 0 };
             cur.attacker = num(live?.attacker_damages);
