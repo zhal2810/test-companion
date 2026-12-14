@@ -39,6 +39,7 @@ SERVICES=(
   era-ingest-prune
   era-ammo-usage-daily
   era-orderbook-ingest
+  era-battle-damage
 )
 
 if [[ "$ACTION" == uninstall ]]; then

@@ -1,0 +1,15 @@
+[Unit]
+Description=WarEra cron: battle round damage ingest
+After=network-online.target era-web.service
+Wants=network-online.target
+ConditionPathExists=/opt/era/scripts/cron/battle-damage-ingest.sh
+
+[Service]
+Type=oneshot
+User=zxz
+WorkingDirectory=/opt/era
+EnvironmentFile=-/opt/era/.env
+ExecStart=/usr/bin/bash /opt/era/scripts/cron/battle-damage-ingest.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=300

@@ -1,0 +1,11 @@
+[Unit]
+Description=Timer battle round damage ingest (aktif)
+
+[Timer]
+OnBootSec=120s
+OnUnitActiveSec=60s
+AccuracySec=5s
+Unit=era-battle-damage.service
+
+[Install]
+WantedBy=timers.target
