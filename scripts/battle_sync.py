@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 API2 = "https://api2.warera.io/trpc"
@@ -39,20 +40,42 @@ def env_get(file_env: dict[str, str], *names: str, default: str = "") -> str:
             return val
     return default
 
+RATE_REMAINING = -1.0
+RATE_RESET_AT = 0.0
+
+
+def note_rate_headers(headers: object) -> None:
+    global RATE_REMAINING, RATE_RESET_AT
+    if headers is None:
+        return
+    try:
+        remaining = headers.get("ratelimit-remaining")  # type: ignore[attr-defined]
+        if remaining is not None:
+            RATE_REMAINING = float(remaining)
+    except (TypeError, ValueError, AttributeError):
+        pass
+    try:
+        raw = headers.get("ratelimit-reset")  # type: ignore[attr-defined]
+        if raw is not None:
+            try:
+                value = float(raw)
+            except (TypeError, ValueError):
+                value = parsedate_to_datetime(str(raw)).timestamp()
+            RATE_RESET_AT = value if value > 1_000_000_000 else time.time() + value
+    except (TypeError, ValueError, AttributeError, OverflowError):
+        pass
+
+
+def wait_for_rate_limit() -> None:
+    if RATE_REMAINING == 0 and RATE_RESET_AT:
+        delay = RATE_RESET_AT - time.time()
+        if delay > 0:
+            time.sleep(min(delay + 0.5, 90))
+
+
 def trpc_post(procedure: str, payload: dict, api_key: str = "") -> dict:
-    url = f"{API2}/{procedure}"
-    body = json.dumps(payload).encode("utf-8")
-    headers = {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "User-Agent": "Mozilla/5.0 (compatible; WarEraCompanion/1.0)",
-    }
-    if api_key:
-        headers["X-API-Key"] = api_key
-    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=30) as res:
-        data = json.loads(res.read().decode("utf-8"))
-    return data.get("result", {}).get("data") or {}
+    out = trpc_batch([(procedure, payload)], api_key)
+    return out[0] if out else {}
 
 def trpc_batch(calls: list[tuple[str, dict]], api_key: str = "", attempt: int = 0) -> list[dict]:
     """Kirim banyak prosedur dalam 1 POST (protokol ?batch=1), return data per call."""
@@ -69,19 +92,27 @@ def trpc_batch(calls: list[tuple[str, dict]], api_key: str = "", attempt: int = 
     if api_key:
         headers["X-API-Key"] = api_key
     req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=30) as res:
-            raw = json.loads(res.read().decode("utf-8"))
-    except urllib.error.HTTPError as err:
-        if err.code == 429 and attempt < 3:
-            time.sleep(0.6 * (attempt + 1))
-            return trpc_batch(calls, api_key, attempt + 1)
-        raise
+    while True:
+        wait_for_rate_limit()
+        try:
+            with urllib.request.urlopen(req, timeout=45) as res:
+                note_rate_headers(res.headers)
+                raw = json.loads(res.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as err:
+            note_rate_headers(err.headers)
+            if err.code != 429 or attempt >= 4:
+                raise
+            delay = max(0.6 * (attempt + 1), RATE_RESET_AT - time.time() if RATE_RESET_AT else 0.0)
+            time.sleep(min(max(delay, 0) + 0.5, 90))
+            attempt += 1
+            continue
     if not isinstance(raw, list):
         return []
     out: list[dict] = []
     for entry in raw:
-        data = entry.get("result", {}).get("data") if isinstance(entry, dict) else None
+        result = entry.get("result", {}) if isinstance(entry, dict) else None
+        data = result.get("data") if isinstance(result, dict) else None
         out.append(data if isinstance(data, dict) else {})
     return out
 
