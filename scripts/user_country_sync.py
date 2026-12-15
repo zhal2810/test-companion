@@ -179,10 +179,21 @@ def main() -> int:
             scope = str(row.get("scope") or "")
             if not scope:
                 continue
+            ts = 0.0
+            raw_ts = row.get("updated_at")
+            if raw_ts:
+                s = str(raw_ts).replace("Z", "+00:00")
+                try:
+                    ts = datetime.fromisoformat(s).timestamp()
+                except ValueError:
+                    try:
+                        ts = datetime.strptime(s[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+                    except ValueError:
+                        ts = 0.0
             cursors[scope] = {
                 "cursor": row.get("cursor"),
                 "done": row.get("cursor") is None and row.get("page") is not None,
-                "ts": datetime.fromisoformat(str(row.get("updated_at")).replace("Z", "+00:00")).timestamp() if row.get("updated_at") else 0,
+                "ts": ts,
             }
 
     country = pick_country([c for c in countries if isinstance(c, dict) and c.get("country_id")], cursors)
