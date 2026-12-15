@@ -226,6 +226,53 @@ async function countRowsWhere(env: EnvLike, table: string, filter = ''): Promise
   } catch { return null; }
 }
 
+async function countDistinctCompany(env: EnvLike): Promise<number | null> {
+  const url = String(env.SUPABASE_URL || '').replace(/\/$/, '');
+  const key = String(env.SUPABASE_SERVICE_KEY || '');
+  if (!url || !key) return null;
+  try {
+    const res = await fetch(`${url}/rest/v1/dim_company_estimate?select=company_id`, {
+      headers: { apikey: key, Authorization: `Bearer ${key}` },
+    });
+    if (!res.ok) return null;
+    const rows = await res.json() as any[];
+    return new Set(rows.map((r) => String(r.company_id))).size;
+  } catch { return null; }
+}
+
+async function latestCompanyEstimate(env: EnvLike): Promise<string | null> {
+  const url = String(env.SUPABASE_URL || '').replace(/\/$/, '');
+  const key = String(env.SUPABASE_SERVICE_KEY || '');
+  if (!url || !key) return null;
+  try {
+    const res = await fetch(`${url}/rest/v1/dim_company_estimate?select=updated_at&order=updated_at.desc&limit=1`, {
+      headers: { apikey: key, Authorization: `Bearer ${key}` },
+    });
+    if (!res.ok) return null;
+    const rows = await res.json() as any[];
+    return rows[0]?.updated_at ?? null;
+  } catch { return null; }
+}
+
+async function latestCompanyCursor(env: EnvLike): Promise<{ page: number | null; hasCursor: boolean; updatedAt: string | null } | null> {
+  const url = String(env.SUPABASE_URL || '').replace(/\/$/, '');
+  const key = String(env.SUPABASE_SERVICE_KEY || '');
+  if (!url || !key) return null;
+  try {
+    const res = await fetch(`${url}/rest/v1/upstream_cursor?select=page,cursor,updated_at&procedure=eq.company.getCompanies&order=updated_at.desc&limit=1`, {
+      headers: { apikey: key, Authorization: `Bearer ${key}` },
+    });
+    if (!res.ok) return null;
+    const rows = await res.json() as any[];
+    if (!rows.length) return null;
+    return {
+      page: Number(rows[0].page ?? 0) || null,
+      hasCursor: rows[0].cursor != null,
+      updatedAt: rows[0].updated_at ?? null,
+    };
+  } catch { return null; }
+}
+
 async function countRows(env: EnvLike, table: string): Promise<string> {
   const cnt = await countRowsWhere(env, table, '');
   return cnt === null ? 'n/a' : String(cnt);
@@ -272,6 +319,26 @@ export async function buildProgressReport(env: EnvLike = {}, section = 'all'): P
       return lines.join('\n');
     };
 
+    const renderCompanies = async (): Promise<string> => {
+      const [estRows, estCompanies, lastUpdated, crawl] = await Promise.all([
+        countRowsWhere(env, 'dim_company_estimate', ''),
+        countDistinctCompany(env),
+        latestCompanyEstimate(env),
+        latestCompanyCursor(env),
+      ]);
+      if (estRows === null && estCompanies === null) return '❌ Gagal ambil data company.';
+      const lines = ['📊 **Companies (estimate)**'];
+      if (estRows !== null) lines.push(`Rows: ${estRows.toLocaleString()}${estCompanies !== null && estCompanies !== estRows ? ` · company: ${estCompanies.toLocaleString()}` : ''}`);
+      if (lastUpdated) {
+        const d = new Date(lastUpdated);
+        if (!Number.isNaN(d.getTime())) lines.push(`Last update: ${d.toISOString().replace('T', ' ').slice(0, 19)}Z`);
+      }
+      if (crawl) {
+        lines.push(`Company crawl: p${crawl.page ?? '?'}${crawl.hasCursor ? ' ➡️' : ' ✅'} (${crawl.updatedAt ? new Date(crawl.updatedAt).toISOString().slice(11, 19) + 'Z' : 'n/a'} lalu)`);
+      }
+      return lines.join('\n');
+    };
+
     parts.push(
       render('dim_user (detail)', user, true),
       '',
@@ -279,6 +346,8 @@ export async function buildProgressReport(env: EnvLike = {}, section = 'all'): P
       '',
       render('dim_party (detail)', party, false),
     );
+
+    parts.push('', await renderCompanies());
   }
 
   if (section === 'all' || section === 'crawl') {
