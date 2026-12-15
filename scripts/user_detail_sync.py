@@ -280,6 +280,25 @@ def main() -> int:
         buff_end_at = u.get("buffEndAt") if isinstance(u.get("buffEndAt"), str) and u.get("buffEndAt") else None
         debuff_end_at = u.get("debuffEndAt") if isinstance(u.get("debuffEndAt"), str) and u.get("debuffEndAt") else None
 
+        skills = u.get("skills") if isinstance(u.get("skills"), dict) else {}
+        def _sl(name: str) -> int:
+            v = skills.get(name)
+            if isinstance(v, dict):
+                lv = v.get("level")
+                return int(lv) if isinstance(lv, (int, float)) else 0
+            return 0
+        combat = sum(_sl(k) for k in ("attack","precision","criticalChance","criticalDamages","armor","health","dodge"))
+        eco = sum(_sl(k) for k in ("energy","production","companies","management","hunger"))
+        if combat == 0 and eco == 0:
+            build_type = "new"
+        elif combat > eco:
+            build_type = "damage"
+        elif eco > combat:
+            build_type = "eco"
+        else:
+            build_type = "hybrid"
+
+
         row = {
             "user_id": got_id,
             "country_id": country_id or "",
@@ -301,6 +320,7 @@ def main() -> int:
             "energy": int(u.get("energy")) if isinstance(u.get("energy"), (int, float)) else None,
             "health": int(u.get("health")) if isinstance(u.get("health"), (int, float)) else None,
             "premium": to_bool(u.get("isPremium") or u.get("premium")),
+            "build_type": build_type,
             "source": "getUserById",
             "detail_fetched_at": now_iso,
             "fetched_at": now_iso,

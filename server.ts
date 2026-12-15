@@ -4444,7 +4444,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
       const sbUrl = DB_CORE_URL;
       const sbKey = DB_CORE_KEY;
       const [users, mus, parties, countryRows] = await Promise.all([
-        sbDev(sbUrl, sbKey, `dim_user?select=user_id,is_active,level,damage,wealth,mu_id,party_id,detail_fetched_at,buff_end_at,debuff_end_at&country_id=eq.${encodeURIComponent(countryId)}&limit=5000`).catch(() => []),
+        sbDev(sbUrl, sbKey, `dim_user?select=user_id,is_active,level,damage,wealth,mu_id,party_id,detail_fetched_at,buff_end_at,debuff_end_at,build_type&country_id=eq.${encodeURIComponent(countryId)}&limit=5000`).catch(() => []),
         sbDev(sbUrl, sbKey, `dim_mu?select=mu_id,name,members_count,damage,wealth,is_active&country_id=eq.${encodeURIComponent(countryId)}&limit=1000`).catch(() => []),
         sbDev(sbUrl, sbKey, `dim_party?select=party_id,name,members_count,is_active&country_id=eq.${encodeURIComponent(countryId)}&limit=1000`).catch(() => []),
         sbDev(sbUrl, sbKey, `countries?select=country_id,name,code&country_id=eq.${encodeURIComponent(countryId)}&limit=1`).catch(() => []),
@@ -4461,6 +4461,9 @@ app.get('/api/tracker/state-costs', async (req, res) => {
       const activeUsers = u.filter((x: any) => x?.is_active === true);
       const knownActive = u.filter((x: any) => x?.is_active !== null && x?.is_active !== undefined);
       const leveling = u.filter((x: any) => Number(x?.level || 0) > 0 && Number(x?.level || 0) < 20).length;
+      const ecoBuild = u.filter((x: any) => String(x?.build_type || '') === 'eco').length;
+      const damageBuild = u.filter((x: any) => String(x?.build_type || '') === 'damage').length;
+      const hybridBuild = u.filter((x: any) => String(x?.build_type || '') === 'hybrid').length;
       const buffed = u.filter((x: any) => isFuture(x?.buff_end_at)).length;
       const debuffed = u.filter((x: any) => isFuture(x?.debuff_end_at)).length;
       return res.json({
@@ -4471,6 +4474,9 @@ app.get('/api/tracker/state-costs', async (req, res) => {
           citizens_active: activeUsers.length,
           citizens_active_known: knownActive.length,
           leveling,
+          eco_build: ecoBuild,
+          damage_build: damageBuild,
+          hybrid_build: hybridBuild,
           buffed,
           debuffed,
           mu_count: m.length,
