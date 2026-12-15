@@ -564,7 +564,7 @@ def parse_proc(proc: str, params: dict, data: object, acc: dict[str, list], obse
         if company_id:
             add(acc, "dim_company_estimate", [{
                 "company_id": company_id,
-                "manager": data if isinstance(data, (dict, list)) else None,
+                "manager": data if isinstance(data, (dict, list)) else {},
                 "observed_at": observed,
             }], ("company_id",))
         return
