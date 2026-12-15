@@ -183,6 +183,20 @@ export function dbUpsert(
   });
 }
 
+// Insert append-only (tanpa on_conflict).
+export function dbInsert(
+  creds: DbCreds,
+  table: string,
+  rows: Record<string, any>[],
+): Promise<any[]> {
+  if (rows.length === 0) return Promise.resolve([]);
+  return dbFetch(creds, table, {
+    method: 'POST',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify(rows),
+  });
+}
+
 // Update by filter + kembalikan baris terpengaruh (untuk rekonsiliasi).
 export function dbRpc(creds: DbCreds, fn: string, args: Record<string, any> = {}): Promise<any> {
   return dbFetch(creds, `rpc/${fn}`, {

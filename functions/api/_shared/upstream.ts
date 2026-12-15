@@ -1,6 +1,6 @@
 // functions/api/_shared/upstream.ts
 // Single chokepoint for WarEra api2: cache in DB, egress only when allowed.
-import { dbDelete, dbSelect, dbUpsert } from './db.js';
+import { dbDelete, dbInsert, dbSelect, dbUpsert } from './db.js';
 import crypto from 'node:crypto';
 
 export interface UpstreamOptions {
@@ -203,8 +203,24 @@ async function writeCache(
       'procedure,params_hash',
     );
 
-    // raw_events append bisa ditambah saat ada helper insert (tanpa on_conflict).
-    void prevHash;
+    if (rh && rh !== prevHash) {
+      try {
+        await dbInsert(creds, 'ingest_raw_events', [
+          {
+            procedure: proc,
+            params_hash: ph,
+            params: params ?? {},
+            response: body ?? null,
+            response_hash: rh,
+            http_status: status,
+            observed_at: now.toISOString(),
+            fetched_at: now.toISOString(),
+          },
+        ]);
+      } catch {
+        // events optional until migration applied
+      }
+    }
   } catch {
     // raw layer optional until migration applied
   }
