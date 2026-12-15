@@ -119,8 +119,9 @@ def text(value: object) -> str:
     return str(value)
 
 
-def ts(value: object) -> str:
-    return text(value)
+def ts(value: object) -> str | None:
+    s = text(value)
+    return s if s else None
 
 
 def ident(value: object, *keys: str) -> str:
