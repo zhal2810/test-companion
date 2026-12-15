@@ -54,6 +54,11 @@ function cacheKey(proc: string, params: unknown): string {
   return `${proc}:${stableParamsHash(params)}`;
 }
 
+function responseHash(body: unknown): string {
+  const s = typeof body === 'string' ? body : stableStringify(body ?? null);
+  return crypto.createHash('sha1').update(s).digest('hex');
+}
+
 const API2 = 'https://api2.warera.io';
 export const GAME_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
@@ -86,8 +91,30 @@ export function getPostgrestCreds(env?: Record<string, any> | null): DbCreds | n
 
 async function readCache(
   creds: DbCreds,
+  proc: string,
+  params: unknown,
   key: string,
 ): Promise<{ body: any; status: number | null; expiresAt: number | null } | null> {
+  // P1c: prefer ingest_raw_latest, fallback ke upstream_cache lama.
+  try {
+    const ph = stableParamsHash(params);
+    const rows = await dbSelect(
+      creds,
+      'ingest_raw_latest',
+      `procedure=eq.${encodeURIComponent(proc)}&params_hash=eq.${encodeURIComponent(ph)}&select=response,http_status,expires_at&limit=1`,
+    );
+    if (Array.isArray(rows) && rows.length > 0) {
+      const row: any = rows[0];
+      return {
+        body: row.response,
+        status: row.http_status == null ? null : Number(row.http_status),
+        expiresAt: row.expires_at ? new Date(row.expires_at).getTime() : null,
+      };
+    }
+  } catch {
+    // tabel baru mungkin belum ada
+  }
+
   try {
     const rows = await dbSelect(creds, 'upstream_cache', `cache_key=eq.${encodeURIComponent(key)}&select=body,status,expires_at&limit=1`);
     if (!Array.isArray(rows) || rows.length === 0) return null;
@@ -118,6 +145,10 @@ async function writeCache(
 ): Promise<void> {
   const now = new Date();
   const expires = new Date(now.getTime() + ttlSec * 1000);
+  const ph = stableParamsHash(params);
+  const rh = body == null ? null : responseHash(body);
+
+  // Legacy cache (kompatibilitas).
   try {
     await dbUpsert(
       creds,
@@ -137,7 +168,45 @@ async function writeCache(
       'cache_key',
     );
   } catch (e) {
-    console.warn('[upstream] writeCache failed:', (e as any)?.message || e);
+    console.warn('[upstream] writeCache legacy failed:', (e as any)?.message || e);
+  }
+
+  // Raw latest + event log (P1c). Gagal jangan memutus flow.
+  try {
+    let prevHash: string | null = null;
+    try {
+      const prev = await dbSelect(
+        creds,
+        'ingest_raw_latest',
+        `procedure=eq.${encodeURIComponent(proc)}&params_hash=eq.${encodeURIComponent(ph)}&select=response_hash&limit=1`,
+      );
+      if (Array.isArray(prev) && prev[0]?.response_hash) prevHash = String(prev[0].response_hash);
+    } catch { /* table may not exist yet */ }
+
+    await dbUpsert(
+      creds,
+      'ingest_raw_latest',
+      [
+        {
+          procedure: proc,
+          params_hash: ph,
+          params: params ?? {},
+          response: body ?? null,
+          response_hash: rh,
+          http_status: status,
+          observed_at: now.toISOString(),
+          fetched_at: now.toISOString(),
+          expires_at: expires.toISOString(),
+          error_msg: errorMsg ?? null,
+        },
+      ],
+      'procedure,params_hash',
+    );
+
+    // raw_events append bisa ditambah saat ada helper insert (tanpa on_conflict).
+    void prevHash;
+  } catch {
+    // raw layer optional until migration applied
   }
 }
 
@@ -201,7 +270,7 @@ export async function upstream(
 
   // 1) cache read — fresh cache wins even for egress callers (respect TTL per tier)
   if (creds) {
-    const cached = await readCache(creds, key);
+    const cached = await readCache(creds, proc, params, key);
     if (cached && cached.body != null) {
       if (!egress || isFresh(cached)) {
         return { data: cached.body, fromCache: true };
@@ -220,7 +289,7 @@ export async function upstream(
     } else {
       // On error, try return stale cache
       if (creds) {
-        const stale = await readCache(creds, key);
+        const stale = await readCache(creds, proc, params, key);
         if (stale && stale.body != null) {
           return { data: stale.body, fromCache: true, error: `api2_error_${res.status || 'net'}` };
         }
@@ -231,7 +300,7 @@ export async function upstream(
 
   // 3) no egress: return cache if any
   if (creds) {
-    const cached = await readCache(creds, key);
+    const cached = await readCache(creds, proc, params, key);
     if (cached && cached.body != null) {
       return { data: cached.body, fromCache: true };
     }
