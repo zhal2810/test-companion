@@ -64,8 +64,7 @@ ID_PLAN: dict[str, tuple[str, str, str]] = {
     "manager.getByCompanyId": ("company.getCompanies", None, "companyId"),
     "employee.getById": ("employee.getCompanyEmployees", "_id", "employeeId"),
     "donation.getManyPaginated": ("country.getAllCountries", "_id", "countryId"),
-    "battle.getById": ("round.getLastHits", "roundId", "roundId"),
-    "battle.getCurrentBattles": ("round.getLastHits", "roundId", "roundId"),
+    "round.getById": ("round.getLastHits", "roundId", "roundId"),
 }
 PAGE_PROCS = {
     "company.getCompanies",
@@ -388,6 +387,30 @@ def build_candidates(
         return [params]
 
     fixed = dict(FIXED_PARAMS.get(proc, {}))
+
+    if proc == "round.getById":
+        rows = sb_request(
+            sb_base, sb_key, "GET",
+            "ingest_raw_latest?select=params&procedure=eq.round.getLastHits&error_msg=is.null"
+            f"&order=fetched_at.desc&limit={max(1, max_ids)}",
+        )
+        ids = []
+        if isinstance(rows, list):
+            for row in rows:
+                params = row.get("params") if isinstance(row, dict) else None
+                rid = params.get("roundId") if isinstance(params, dict) else None
+                if rid:
+                    ids.append(str(rid))
+        done = existing_hashes(sb_base, sb_key, proc)
+        out = []
+        for rid in dict.fromkeys(ids):
+            params = clean_params({**fixed, "roundId": rid})
+            if digest(params) in done:
+                continue
+            out.append(params)
+            if len(out) >= max_ids:
+                break
+        return out
 
     if proc == "rankingSnapshot.getPreviousRanks":
         ids = harvest_ids(source_payload(sb_base, sb_key, "country.getAllCountries"), "_id")[:max(1, max_ids)]

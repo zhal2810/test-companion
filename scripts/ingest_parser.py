@@ -406,9 +406,16 @@ def parse_proc(proc: str, params: dict, data: object, acc: dict[str, list], obse
         add(acc, "dim_battle_hit", rows, ("hit_id",))
         return
 
-    if proc == "battle.getById":
-        hit_id = ident(data, "hitId", "hit._id", "hitId", "_id") if isinstance(data, dict) else None
-        rows = [map_hit(data or {}, text(params.get("roundId")), "blind", observed)] if hit_id else []
+    if proc == "round.getById":
+        round_id = text(params.get("roundId"))
+        rows = []
+        if isinstance(data, dict):
+            for side, key in (("attacker", "attacker"), ("defender", "defender")):
+                side_data = data.get(key)
+                hits = side_data.get("lastHits") if isinstance(side_data, dict) else None
+                if not isinstance(hits, list):
+                    continue
+                rows += [map_hit(h, round_id, side, observed) for h in hits if isinstance(h, dict)]
         add(acc, "dim_battle_hit", rows, ("hit_id",))
         return
 
