@@ -215,6 +215,9 @@ def map_country(c: dict, observed: str) -> dict:
     allies = c.get("allies")
     if isinstance(allies, list):
         row["allies_count"] = len(allies)
+    for col in ("current_population", "active_population", "damage_rank", "active_pop_rank", "country_wealth_rank", "allies_count"):
+        if col in row and row[col] is not None:
+            row[col] = int(row[col])
     return row
 
 
@@ -241,7 +244,7 @@ def map_region(r: dict, observed: str) -> dict:
     ):
         value_num = num(next((r.get(k) for k in keys if r.get(k) is not None), None))
         if value_num is not None:
-            row[col] = value_num
+            row[col] = int(value_num) if col == "current_population" else value_num
     return row
 
 
