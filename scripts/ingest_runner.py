@@ -318,7 +318,7 @@ def existing_hashes(sb_base: str, sb_key: str, procedure: str) -> set[str]:
 def get_cursor(sb_base: str, sb_key: str, procedure: str) -> tuple[str | None, int]:
     rows = sb_request(
         sb_base, sb_key, "GET",
-        f"upstream_cursor?select=cursor,page&procedure=eq.{urllib.parse.quote(procedure)}&scope=eq._all&limit=1",
+        f"upstream_cursor?select=cursor,page,updated_at&procedure=eq.{urllib.parse.quote(procedure)}&scope=eq._all&order=updated_at.desc&limit=1",
     )
     row = rows[0] if isinstance(rows, list) and rows else {}
     cur = row.get("cursor")
