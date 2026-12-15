@@ -456,7 +456,7 @@ def main() -> int:
 
         for chunk_start in range(0, len(due), 50):
             chunk = due[chunk_start:chunk_start + 50]
-            void_flags = [p in VOID_PROCS for p in chunk]
+            void_flags = [proc in VOID_PROCS] * len(chunk)
             results = trpc_batch_post([proc] * len(chunk), chunk, api_key, void_flags=void_flags)
             now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             expires = (datetime.now(timezone.utc) + timedelta(seconds=ttl)).isoformat().replace("+00:00", "Z")
