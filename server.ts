@@ -4226,131 +4226,93 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     }
   });
 
-  // Region name map untuk /api/tracker/active-battles (cache DB + in-memory).
-  let activeBattleRegionCache: { map: Map<string, { name: string; code: string }>; at: number } | null = null;
-
-  async function resolveActiveBattleRegions(sbUrl: string, sbKey: string): Promise<Map<string, { name: string; code: string }>> {
-    const now = Date.now();
-    if (activeBattleRegionCache && now - activeBattleRegionCache.at < 10 * 60_000) {
-      return activeBattleRegionCache.map;
-    }
-
-    const cached = await sbDev(sbUrl, sbKey, 'regions?select=region_id,name,region_name,code&limit=1000').catch(() => []);
-    const rows: any[] = Array.isArray(cached) ? cached : [];
-
-    const map = new Map<string, { name: string; code: string }>();
-    for (const r of rows) {
-      const id = String(r?.region_id || '').trim();
-      if (!id) continue;
-      map.set(id, {
-        name: String(r?.name || r?.region_name || ''),
-        code: String(r?.code || ''),
-      });
-    }
-    activeBattleRegionCache = { map, at: now };
-    return map;
-  }
-
   // 19. Active battles (shared cache untuk Discord /battle)
   app.get('/api/tracker/active-battles', async (req: any, res: any) => {
     const limit = Math.min(Math.max(Number(req.query?.limit) || 10, 1), 20);
     const offset = Math.max(Number(req.query?.offset) || 0, 0);
+    const num = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+    const prettifyRegion = (code: string): string => {
+      if (!code) return '';
+      const parts = code.split('-');
+      const rest = /^[a-z]{2}$/.test(parts[0] || '') ? parts.slice(1) : parts;
+      return rest.filter(Boolean).map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(' ');
+    };
+    const idOf = (v: unknown): string => {
+      if (typeof v === 'string') return v.trim();
+      if (v && typeof v === 'object') {
+        const o = v as any;
+        return String(o._id || o.id || o.countryId || o.code || '').trim();
+      }
+      return '';
+    };
+
     try {
       const sbUrl = DB_CORE_URL;
       const sbKey = DB_CORE_KEY;
-      const todayUtc = new Date().toISOString().slice(0, 10);
-      const [cacheRows, damageRows, countryRows, liveRows, roundRows, regionMap] = await Promise.all([
-        sbDev(sbUrl, sbKey, 'active_battles_cache?select=battle_id,battle_data,fetched_at&order=fetched_at.desc&limit=200').catch(() => []),
-        sbDev(sbUrl, sbKey, `battle_daily_stats?date_utc=eq.${todayUtc}&select=battle_id,total_damage`).catch(() => []),
-        sbDev(sbUrl, sbKey, 'countries?select=country_id,name,code&limit=250').catch(() => []),
-        sbDev(sbUrl, sbKey, 'battle_live_round?select=battle_id,round_id,round_number,attacker_damages,defender_damages,attacker_points,defender_points,fetched_at&limit=200').catch(() => []),
-        sbDev(sbUrl, sbKey, 'battle_round_damage?select=battle_id,round_id,side,damage_total&limit=5000').catch(() => []),
-        resolveActiveBattleRegions(sbUrl, sbKey),
-      ]);
-
-      const damageMap = new Map<string, number>();
-      for (const r of (Array.isArray(damageRows) ? damageRows : []) as any[]) {
-        const id = String(r?.battle_id || '').trim();
-        if (!id) continue;
-        const n = Number(r?.total_damage);
-        damageMap.set(id, Number.isFinite(n) ? n : 0);
+      let rows: any[] = [];
+      let usedView = false;
+      try {
+        rows = await sbDev(sbUrl, sbKey, 'v_battle_active?select=*&order=fetched_at.desc&limit=200');
+        usedView = Array.isArray(rows);
+      } catch {
+        usedView = false;
       }
 
-      const countryMap = new Map<string, { name?: string; code?: string }>();
-      for (const r of (Array.isArray(countryRows) ? countryRows : []) as any[]) {
-        const id = String(r?.country_id || '').trim();
-        if (!id) continue;
-        countryMap.set(id, { name: r?.name ? String(r.name) : '', code: r?.code ? String(r.code) : '' });
-      }
-
-      const liveMap = new Map<string, any>();
-      for (const r of (Array.isArray(liveRows) ? liveRows : []) as any[]) {
-        const id = String(r?.battle_id || '').trim();
-        if (!id) continue;
-        liveMap.set(id, r);
-      }
-
-      const num = (v: unknown): number => {
-        const n = Number(v);
-        return Number.isFinite(n) ? n : 0;
-      };
-      const roundDamageMap = new Map<string, Map<number, { attacker: number; defender: number }>>();
-      for (const row of (Array.isArray(roundRows) ? roundRows : []) as any[]) {
-        const bid = String(row?.battle_id || '').trim();
-        const roundNo = num(row?.round_id);
-        if (!bid || roundNo <= 0) continue;
-        let byRound = roundDamageMap.get(bid);
-        if (!byRound) { byRound = new Map(); roundDamageMap.set(bid, byRound); }
-        const cur = byRound.get(roundNo) || { attacker: 0, defender: 0 };
-        if (String(row?.side) === 'attacker') cur.attacker = num(row?.damage_total);
-        else if (String(row?.side) === 'defender') cur.defender = num(row?.damage_total);
-        byRound.set(roundNo, cur);
-      }
-      const prettifyRegion = (code: string): string => {
-        if (!code) return '';
-        const parts = code.split('-');
-        const rest = /^[a-z]{2}$/.test(parts[0] || '') ? parts.slice(1) : parts;
-        return rest.filter(Boolean).map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(' ');
-      };
-      const regionLabelOf = (id: string): string => {
-        const r = regionMap.get(id);
-        const label = String(r?.name || r?.code || '').trim();
-        return label ? prettifyRegion(label) : '';
-      };
-      const idOf = (v: unknown): string => {
-        if (typeof v === 'string') return v.trim();
-        if (v && typeof v === 'object') {
-          const o = v as any;
-          return String(o._id || o.id || o.countryId || o.code || '').trim();
+      // Fallback legacy kalau view belum ada.
+      if (!usedView) {
+        const todayUtc = new Date().toISOString().slice(0, 10);
+        const [cacheRows, damageRows, countryRows, liveRows, roundRows, regionRows] = await Promise.all([
+          sbDev(sbUrl, sbKey, 'active_battles_cache?select=battle_id,battle_data,fetched_at&order=fetched_at.desc&limit=200').catch(() => []),
+          sbDev(sbUrl, sbKey, `battle_daily_stats?date_utc=eq.${todayUtc}&select=battle_id,total_damage`).catch(() => []),
+          sbDev(sbUrl, sbKey, 'countries?select=country_id,name,code&limit=250').catch(() => []),
+          sbDev(sbUrl, sbKey, 'battle_live_round?select=battle_id,round_id,round_number,attacker_damages,defender_damages,attacker_points,defender_points,fetched_at&limit=200').catch(() => []),
+          sbDev(sbUrl, sbKey, 'battle_round_damage?select=battle_id,round_id,side,damage_total&limit=5000').catch(() => []),
+          sbDev(sbUrl, sbKey, 'regions?select=region_id,name,region_name,code&limit=1000').catch(() => []),
+        ]);
+        const damageMap = new Map<string, number>();
+        for (const r of (Array.isArray(damageRows) ? damageRows : []) as any[]) {
+          const id = String(r?.battle_id || '').trim();
+          if (id) damageMap.set(id, num(r?.total_damage));
         }
-        return '';
-      };
-      const labelOf = (v: unknown): string => {
-        const id = idOf(v);
-        const c = countryMap.get(id);
-        return c?.name || (typeof v === 'object' && v && (v as any)?.name ? String((v as any).name) : (id ? id.slice(0, 8) : '-'));
-      };
-      const codeOf = (v: unknown): string => {
-        const id = idOf(v);
-        const c = countryMap.get(id);
-        return c?.code || (typeof v === 'object' && v && (v as any)?.code ? String((v as any).code) : '');
-      };
-
-      const allItems = ((Array.isArray(cacheRows) ? cacheRows : []) as any[])
-        .map((r) => {
+        const countryMap = new Map<string, { name?: string; code?: string }>();
+        for (const r of (Array.isArray(countryRows) ? countryRows : []) as any[]) {
+          const id = String(r?.country_id || '').trim();
+          if (id) countryMap.set(id, { name: r?.name ? String(r.name) : '', code: r?.code ? String(r.code) : '' });
+        }
+        const regionMap = new Map<string, { name?: string; code?: string }>();
+        for (const r of (Array.isArray(regionRows) ? regionRows : []) as any[]) {
+          const id = String(r?.region_id || '').trim();
+          if (id) regionMap.set(id, { name: String(r?.name || r?.region_name || ''), code: String(r?.code || '') });
+        }
+        const liveMap = new Map<string, any>();
+        for (const r of (Array.isArray(liveRows) ? liveRows : []) as any[]) {
+          const id = String(r?.battle_id || '').trim();
+          if (id) liveMap.set(id, r);
+        }
+        const roundDamageMap = new Map<string, Map<number, { attacker: number; defender: number }>>();
+        for (const row of (Array.isArray(roundRows) ? roundRows : []) as any[]) {
+          const bid = String(row?.battle_id || '').trim();
+          const roundNo = num(row?.round_id);
+          if (!bid || roundNo <= 0) continue;
+          let byRound = roundDamageMap.get(bid);
+          if (!byRound) { byRound = new Map(); roundDamageMap.set(bid, byRound); }
+          const cur = byRound.get(roundNo) || { attacker: 0, defender: 0 };
+          if (String(row?.side) === 'attacker') cur.attacker = num(row?.damage_total);
+          else if (String(row?.side) === 'defender') cur.defender = num(row?.damage_total);
+          byRound.set(roundNo, cur);
+        }
+        rows = ((Array.isArray(cacheRows) ? cacheRows : []) as any[]).map((r) => {
           const b = (r?.battle_data && typeof r.battle_data === 'object') ? r.battle_data : {};
           const id = String(r?.battle_id || b?._id || b?.id || '').trim();
           if (!id) return null;
           const attacker = b?.attacker || {};
           const defender = b?.defender || {};
-          const totalDamage = Math.max(damageMap.get(id) ?? 0, num(attacker?.damages) + num(defender?.damages));
           const regionId = String(attacker?.region || b?.region || defender?.region || '').trim();
+          const reg = regionMap.get(regionId);
           const live = liveMap.get(id);
           const liveRoundFallback = Array.isArray(b?.roundIds) ? b.roundIds.length : 0;
           const liveRoundNo = (live ? num(live?.round_number) : 0) || liveRoundFallback;
           const byRound = roundDamageMap.get(id) || new Map<number, { attacker: number; defender: number }>();
-
-          // Ronde selesai dari battle_data.roundHistory.
           if (Array.isArray(b?.roundHistory)) {
             b.roundHistory.forEach((rh: any, i: number) => {
               const rNo = i + 1;
@@ -4360,8 +4322,6 @@ app.get('/api/tracker/state-costs', async (req, res) => {
               byRound.set(rNo, cur);
             });
           }
-
-          // Ronde aktif dari battle_live_round (data terbaru).
           if (live && liveRoundNo > 0) {
             const cur = byRound.get(liveRoundNo) || { attacker: 0, defender: 0 };
             cur.attacker = num(live?.attacker_damages);
@@ -4372,37 +4332,72 @@ app.get('/api/tracker/state-costs', async (req, res) => {
             .filter(([roundNo, d]) => roundNo > 0 && (d.attacker > 0 || d.defender > 0 || roundNo === liveRoundNo))
             .sort((a, b) => a[0] - b[0])
             .map(([number, d]) => ({ number, attackerDamage: d.attacker, defenderDamage: d.defender }));
+          const ac = countryMap.get(idOf(attacker?.country));
+          const dc = countryMap.get(idOf(defender?.country));
+          return {
+            battle_id: id,
+            fetched_at: String(r?.fetched_at || ''),
+            battle_data: b,
+            region_name: String(reg?.name || reg?.code || ''),
+            attacker_name: ac?.name || (attacker?.country?.name || ''),
+            attacker_code: ac?.code || (attacker?.country?.code || ''),
+            defender_name: dc?.name || (defender?.country?.name || ''),
+            defender_code: dc?.code || (defender?.country?.code || ''),
+            live_round_id: live?.round_id || '',
+            live_round_number: live?.round_number || 0,
+            live_attacker_damage: live?.attacker_damages || 0,
+            live_defender_damage: live?.defender_damages || 0,
+            live_attacker_points: live?.attacker_points || 0,
+            live_defender_points: live?.defender_points || 0,
+            live_fetched_at: live?.fetched_at || '',
+            total_damage: Math.max(damageMap.get(id) ?? 0, num(attacker?.damages) + num(defender?.damages)),
+            round_damage: roundDamage,
+          };
+        }).filter(Boolean);
+      }
+
+      const allItems = ((Array.isArray(rows) ? rows : []) as any[])
+        .map((r) => {
+          const b = (r?.battle_data && typeof r.battle_data === 'object') ? r.battle_data : {};
+          const id = String(r?.battle_id || b?._id || b?.id || '').trim();
+          if (!id) return null;
+          const attacker = b?.attacker || {};
+          const defender = b?.defender || {};
+          const regionId = String(attacker?.region || b?.region || defender?.region || '').trim();
+          const liveRoundNo = num(r?.live_round_number) || (Array.isArray(b?.roundIds) ? b.roundIds.length : 0);
+          const roundDamage = Array.isArray(r?.round_damage) ? r.round_damage : [];
+          const totalDamage = Math.max(num(r?.total_damage), num(attacker?.damages) + num(defender?.damages));
           return {
             id,
             type: String(b?.type || 'war'),
             isActive: b?.isActive !== false,
             regionId,
-            region: regionLabelOf(regionId),
+            region: prettifyRegion(String(r?.region_name || '')),
             attacker: {
               id: idOf(attacker?.country),
-              name: labelOf(attacker?.country),
-              code: codeOf(attacker?.country),
+              name: String(r?.attacker_name || attacker?.country?.name || idOf(attacker?.country).slice(0, 8) || '-'),
+              code: String(r?.attacker_code || attacker?.country?.code || ''),
               won: num(attacker?.wonRoundsCount),
               hits: num(attacker?.hitCount),
             },
             defender: {
               id: idOf(defender?.country),
-              name: labelOf(defender?.country),
-              code: codeOf(defender?.country),
+              name: String(r?.defender_name || defender?.country?.name || idOf(defender?.country).slice(0, 8) || '-'),
+              code: String(r?.defender_code || defender?.country?.code || ''),
               won: num(defender?.wonRoundsCount),
               hits: num(defender?.hitCount),
             },
             rounds: Array.isArray(b?.rounds) ? b.rounds.length : 0,
             roundsToWin: num(b?.roundsToWin) || 2,
             currentRound: b?.currentRound ?? null,
-            liveRound: live ? {
-              id: String(live?.round_id || ''),
-              number: num(live?.round_number),
-              attackerDamage: num(live?.attacker_damages),
-              defenderDamage: num(live?.defender_damages),
-              attackerPoints: num(live?.attacker_points),
-              defenderPoints: num(live?.defender_points),
-              fetchedAt: String(live?.fetched_at || ''),
+            liveRound: liveRoundNo > 0 ? {
+              id: String(r?.live_round_id || ''),
+              number: liveRoundNo,
+              attackerDamage: num(r?.live_attacker_damage),
+              defenderDamage: num(r?.live_defender_damage),
+              attackerPoints: num(r?.live_attacker_points),
+              defenderPoints: num(r?.live_defender_points),
+              fetchedAt: String(r?.live_fetched_at || ''),
             } : null,
             roundDamage,
             totalDamage,
