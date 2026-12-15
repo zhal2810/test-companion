@@ -439,11 +439,11 @@ def parse_proc(proc: str, params: dict, data: object, acc: dict[str, list], obse
         return
 
     if proc.startswith("rankingSnapshot."):
-        entity_id = text(params.get("entityId"))
         ranking_type = text(params.get("rankingType")) or "recent"
-        range_code = text(params.get("range")) or "recent"
-        if isinstance(data, dict) and entity_id:
-            if proc == "rankingSnapshot.getEntityRecentRanks":
+        if proc == "rankingSnapshot.getEntityRecentRanks":
+            entity_id = text(params.get("entityId"))
+            rows = []
+            if isinstance(data, dict) and entity_id:
                 rows = [{
                     "entity_id": entity_id,
                     "ranking_type": ranking_type,
@@ -451,7 +451,11 @@ def parse_proc(proc: str, params: dict, data: object, acc: dict[str, list], obse
                     "ranks": data.get("ranks") if isinstance(data.get("ranks"), dict) else {},
                     "observed_at": observed,
                 }]
-            elif proc == "rankingSnapshot.getHistory":
+        elif proc == "rankingSnapshot.getHistory":
+            entity_id = text(params.get("entityId"))
+            range_code = text(params.get("range")) or "30d"
+            rows = []
+            if entity_id:
                 rows = [{
                     "entity_id": entity_id,
                     "ranking_type": ranking_type,
@@ -459,14 +463,15 @@ def parse_proc(proc: str, params: dict, data: object, acc: dict[str, list], obse
                     "ranks": data if isinstance(data, (dict, list)) else {"value": data},
                     "observed_at": observed,
                 }]
-            else:
-                rows = [{
-                    "entity_id": eid,
-                    "ranking_type": ranking_type,
-                    "range_code": "previous",
-                    "ranks": {"rank": rank},
-                    "observed_at": observed,
-                } for eid, rank in data.items() if isinstance(eid, str)]
+        else:
+            rows = [{
+                "entity_id": str(eid),
+                "ranking_type": ranking_type,
+                "range_code": "previous",
+                "ranks": rank if isinstance(rank, (dict, list)) else {"rank": rank},
+                "observed_at": observed,
+            } for eid, rank in data.items()] if isinstance(data, dict) else []
+        if rows:
             add(acc, "dim_ranking", rows, ("entity_id", "ranking_type", "range_code"))
         return
 
