@@ -12,6 +12,9 @@ Status per 2026-12-15.
 - [x] round.getById -> dim_battle_hit (lastHits attacker/defender)
 - [x] Runner order catalog tier.desc (high dulu)
 - [x] battle.getLiveBattleData: probe sukses, butuh battleId (dari round.getById.field `battle`)
+- [x] `battle.getLiveBattleData` di-enable + ID_PLAN chain `round.getById.path:battle` -> `battleId`
+- [x] parser mapping `battle.getLiveBattleData` -> `dim_live_battle` (tabel baru, butuh apply migration)
+- [ ] Employee monitoring: `employee.getById` (employeeId dari getCompanyEmployees), `manager.getByCompanyId` (null valid) — ditunda sesuai request
 
 ## Blocked / butuh user (sudo)
 - [ ] Apply `migration/ingest_typed_tables.sql` (tabel dim_* masih 404 di schema cache)
@@ -20,7 +23,6 @@ Status per 2026-12-15.
 
 ## Plan / on hold
 - [ ] Employee monitoring: `employee.getById` (employeeId dari getCompanyEmployees), `manager.getByCompanyId` (null valid)
-- [ ] battle.getLiveBattleData -> ID_PLAN (round.getById `battle`) + parser mapping kalau ada tabel
 - [ ] company.getCompanies sweep semua halaman (sekarang 1 halaman/run)
 - [ ] rankingSnapshot per semua country
 - [ ] UI tab Regions/Companies/Alliances/Tournaments + /api/ingest/health
