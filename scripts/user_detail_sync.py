@@ -263,19 +263,19 @@ def main() -> int:
         region_id = str(u.get("region") or u.get("regionId") or "").strip()
         row = {
             "user_id": got_id,
-            "country_id": country_id,
-            "mu_id": mu_id,
-            "party_id": party_id,
-            "region_id": region_id,
+            "country_id": country_id or "",
+            "mu_id": mu_id or "",
+            "party_id": party_id or "",
+            "region_id": region_id or "",
             "username": str(u.get("username") or u.get("name") or ""),
-            "avatar_url": str(u.get("avatarUrl") or u.get("avatar") or "") or None,
+            "avatar_url": (str(u.get("avatarUrl") or u.get("avatar") or "") or None),
             "level": u.get("leveling") if isinstance(u.get("leveling"), (int, float)) else (u.get("level") if isinstance(u.get("level"), (int, float)) else None),
             "fighting_level": u.get("fightLevel") if isinstance(u.get("fightLevel"), (int, float)) else None,
             "is_active": to_bool(u.get("isActive")),
             "last_active_at": u.get("lastActiveAt") if isinstance(u.get("lastActiveAt"), str) else None,
             "wealth": num(u.get("wealth") or u.get("money")),
             "damage": num(u.get("damage") or u.get("totalDamage")),
-            "fights": int(u.get("fights") or 0) if isinstance(u.get("fights"), (int, float)) else None,
+            "fights": int(u.get("fights")) if isinstance(u.get("fights"), (int, float)) else None,
             "energy": int(u.get("energy")) if isinstance(u.get("energy"), (int, float)) else None,
             "health": int(u.get("health")) if isinstance(u.get("health"), (int, float)) else None,
             "premium": to_bool(u.get("isPremium") or u.get("premium")),
@@ -285,13 +285,9 @@ def main() -> int:
             "updated_at": now_iso,
             "raw_detail": u,
         }
-        # Postgres UPSERT butuh semua object punya key yang sama persis. Jangan filter keys per baris!
-        cleaned = {k: (v if v is not None else "") for k, v in row.items()}
-        cleaned["user_id"] = got_id
-        cleaned["detail_fetched_at"] = now_iso
-        cleaned["updated_at"] = now_iso
-        cleaned["fetched_at"] = now_iso
-        upserts.append(cleaned)
+        # Postgres UPSERT butuh semua object punya key yang sama persis.
+        # Jangan hapus key; biarkan None -> null (jangan ubah jadi "" karena kolom numeric/timestamptz error).
+        upserts.append(row)
         ok += 1
 
     for i in range(0, len(upserts), 200):
