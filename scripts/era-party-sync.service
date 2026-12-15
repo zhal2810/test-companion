@@ -1,0 +1,12 @@
+[Unit]
+Description=WarEra cron: sync party list
+After=network.target
+
+[Service]
+Type=oneshot
+User=zxz
+WorkingDirectory=/home/zxz/era-repo
+ExecStart=/usr/bin/python3 /opt/era/scripts/party_sync.py
+
+[Install]
+WantedBy=multi-user.target

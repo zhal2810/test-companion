@@ -3,17 +3,19 @@
 ## Status (cek 2026-12-15)
 
 Selesai (kode/migration ada di repo):
-- `migration/battle_sync_cache.sql`, `battle_damage_tracking.sql`, `battle_live_round.sql`, `market_orderbook_signals.sql`.
-- `scripts/battle_sync.py`: batch `getBattles` + `getLiveBattleData`, upsert cache/live round, region sync (`trpc_post_raw`, bukan batch), retry 429/5xx, fallback nomor ronde dari `roundIds`.
+- `migration/battle_sync_cache.sql`, `battle_damage_tracking.sql`, `battle_live_round.sql`, `market_orderbook_signals.sql`, `battle_active_view.sql`.
+- `scripts/battle_sync.py`: batch `getBattles` + `getLiveBattleData`, upsert cache/live round, region sync periodik (`trpc_post_raw`), retry 429/5xx, fallback nomor ronde dari `roundIds`, cleanup battle selesai dari cache.
 - `scripts/battle_damage_ingest.py`: batch `getById` + overlay `battle_live_round` + agregat `ammo_hits`, retry 429/5xx, dedupe PK.
-- `server.ts`: `/api/tracker/active-battles` (offset/total/hasMore, `roundDamage[]` dari `battle_round_damage` + `roundHistory` + live, region dari tabel `regions` via cache 10m), `/api/tracker/market-signal`.
+- `server.ts`: `/api/tracker/active-battles` pakai view `v_battle_active` (fallback legacy) + offset/total/hasMore/roundDamage; `/api/tracker/market-signal`.
 - `functions/api/discord-interaction.ts`: `/battle` pagination Next/Prev, format baru (header defender vs attacker, ronde per nomor, tanpa flag di baris ronde/hit), `/signal`.
 - `scripts/register-discord-command.mjs`: `/signal`, `/battle`.
+- Raw ingest slice: `migration/ingest_raw_layer.sql`, `upstream.ts` dual-write `ingest_raw_latest` + append `ingest_raw_events` saat hash berubah.
+- User list slice: `migration/dim_user_mu_party.sql`, `scripts/user_country_sync.py` (1 country/run, cursor).
 
 Belum diverifikasi / belum selesai:
-- VPS belum pasti pakai bundle/script terbaru.
-- `public.regions` masih `0` di VPS (log terakhir `synced regions count=0` sebelum fix deploy).
-- `round_number` aktif harus terbukti `3` untuk battle ronde 3.
+- P0 production verified (regions ada, round number ok, total battle aktif ok). Sisa cek manual Discord `/battle`.
+- Data `dim_user` masih proses dikumpulkan (crawl per country). Belum ada enrichment detail aktif / MU / party.
+- Tampilan web list users/MU/party belum dibuat.
 
 ## P0 — Deploy + verifikasi (besok pertama)
 
@@ -77,14 +79,29 @@ Aturan:
 
 ## P2 — Snapshot relasi (country/region/MU/player)
 
-Target UX: buka country/user → data gabung dari DB, tanpa API berulang.
+Target UX: buka country → ada list user/MU/party + filter top damage/wealth.
 
-Model:
-- `dim_country`, `dim_region(region_id,country_id,name,...)`, `dim_mu(mu_id,country_id,name,...)`, `dim_party(party_id,country_id,name,...)`, `dim_user(user_id,country_id,mu_id,party_id,name,observed_at,fetched_at)`.
-- Soft reference dulu (watchlist isi missing ID). Hard FK setelah coverage stabil.
-- View: `v_user_snapshot` (user join country/mu/party), `v_country_snapshot` (country + regions/mus/players agregat).
-- TTL + stale-while-revalidate: stale → refresh entity itu saja.
-- “Spy” phase (nanti): `dim_user_history` SCD Type 2 (`valid_from/valid_to`) + parser `event_history.payload` → `user_history_events`; materialized view `growth_stats`.
+Urutan:
+1. **Users dulu (jalan sekarang, kumpulkan data)**
+   - `user.getUsersByCountry` (paged, 1 country/10 menit aman). Simpan `dim_user` minimal.
+   - step 1b: batch detail `user.getUserLite/getUserById` (50/request) untuk isi `is_active`, `mu_id`, `party_id`, level, wealth/damage bila ada.
+2. **MU**
+   - dari `mu_id` user + `mu.getManyPaginated` → `dim_mu(country_id,...)`.
+3. **Party**
+   - dari `party_id` user + `party.getById/getManyPaginated` → `dim_party`.
+4. **Agregasi/API**
+   - view `v_country_snapshot` (counts + breakdown).
+   - endpoint list: `/api/country/:id/users?sort=damage|wealth`, `/api/country/:id/mus?sort=damage|wealth`, `/api/country/:id/parties`.
+
+Aturan:
+- raw semua respons ke `ingest_raw_latest`.
+- queue/watchlist, jangan scan massal paralel.
+- rate limit: batch max 50, hormati `ratelimit-remaining/reset`.
+
+TODO tampilan web (setelah data cukup):
+- tambah tab/section di `src/components/CountryDetailPanel.tsx`: Citizens list, MU list, Party list.
+- filter/sort: top damage, top wealth, active.
+- tampilkan jumlah (`221 citizens`, `67 MU`, dst) dari view, bukan hitung di client.
 
 ## P2 — Disiplin migration/schema
 

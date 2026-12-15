@@ -4435,12 +4435,96 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), 'dist');
+  
+  // 20. Country snapshot (P2 - dim_user/mu/party)
+  app.get('/api/country/:id/snapshot', async (req: any, res: any) => {
+    const countryId = String(req.params?.id || '').trim();
+    if (!countryId) return res.status(400).json({ success: false, error: 'missing countryId' });
+    try {
+      const sbUrl = DB_CORE_URL;
+      const sbKey = DB_CORE_KEY;
+      const [users, mus, parties, countryRows] = await Promise.all([
+        sbDev(sbUrl, sbKey, `dim_user?select=user_id,is_active,level,damage,wealth,mu_id,party_id,detail_fetched_at&country_id=eq.${encodeURIComponent(countryId)}&limit=5000`).catch(() => []),
+        sbDev(sbUrl, sbKey, `dim_mu?select=mu_id,name,members_count,damage,wealth,is_active&country_id=eq.${encodeURIComponent(countryId)}&limit=1000`).catch(() => []),
+        sbDev(sbUrl, sbKey, `dim_party?select=party_id,name,members_count,is_active&country_id=eq.${encodeURIComponent(countryId)}&limit=1000`).catch(() => []),
+        sbDev(sbUrl, sbKey, `countries?select=country_id,name,code&country_id=eq.${encodeURIComponent(countryId)}&limit=1`).catch(() => []),
+      ]);
+      const u = Array.isArray(users) ? users : [];
+      const m = Array.isArray(mus) ? mus : [];
+      const p = Array.isArray(parties) ? parties : [];
+      const c = Array.isArray(countryRows) && countryRows[0] ? countryRows[0] : null;
+      const activeUsers = u.filter((x: any) => x?.is_active === true);
+      const knownActive = u.filter((x: any) => x?.is_active !== null && x?.is_active !== undefined);
+      const leveling = u.filter((x: any) => Number(x?.level || 0) > 0 && Number(x?.level || 0) < 20).length;
+      return res.json({
+        success: true,
+        country: c ? { id: String(c.country_id || countryId), name: String(c.name || ''), code: String(c.code || '') } : { id: countryId },
+        counts: {
+          citizens_total: u.length,
+          citizens_active: activeUsers.length,
+          citizens_active_known: knownActive.length,
+          leveling,
+          mu_count: m.length,
+          party_count: p.length,
+          detail_fetched: u.filter((x: any) => !!x?.detail_fetched_at).length,
+        },
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (e: any) {
+      return res.status(500).json({ success: false, error: e?.message || String(e) });
+    }
+  });
+
+  app.get('/api/country/:id/users', async (req: any, res: any) => {
+    const countryId = String(req.params?.id || '').trim();
+    if (!countryId) return res.status(400).json({ success: false, error: 'missing countryId' });
+    const sort = String(req.query?.sort || 'damage');
+    const limit = Math.min(Math.max(Number(req.query?.limit) || 50, 1), 200);
+    const activeOnly = String(req.query?.activeOnly || '') === '1';
+    const order = sort === 'wealth' ? 'wealth.desc.nullslast' : (sort === 'level' ? 'level.desc.nullslast' : 'damage.desc.nullslast');
+    try {
+      let path = `dim_user?select=user_id,username,level,fighting_level,is_active,damage,wealth,mu_id,party_id,detail_fetched_at,last_active_at&country_id=eq.${encodeURIComponent(countryId)}&order=${order}&limit=${limit}`;
+      if (activeOnly) path += '&is_active=eq.true';
+      const rows = await sbDev(DB_CORE_URL, DB_CORE_KEY, path);
+      return res.json({ success: true, count: Array.isArray(rows) ? rows.length : 0, data: Array.isArray(rows) ? rows : [] });
+    } catch (e: any) {
+      return res.status(500).json({ success: false, error: e?.message || String(e) });
+    }
+  });
+
+  app.get('/api/country/:id/mus', async (req: any, res: any) => {
+    const countryId = String(req.params?.id || '').trim();
+    if (!countryId) return res.status(400).json({ success: false, error: 'missing countryId' });
+    const sort = String(req.query?.sort || 'damage');
+    const limit = Math.min(Math.max(Number(req.query?.limit) || 50, 1), 200);
+    const order = sort === 'wealth' ? 'wealth.desc.nullslast' : (sort === 'members' ? 'members_count.desc.nullslast' : 'damage.desc.nullslast');
+    try {
+      const rows = await sbDev(DB_CORE_URL, DB_CORE_KEY, `dim_mu?select=mu_id,name,avatar_url,members_count,damage,wealth,is_active&country_id=eq.${encodeURIComponent(countryId)}&order=${order}&limit=${limit}`);
+      return res.json({ success: true, count: Array.isArray(rows) ? rows.length : 0, data: Array.isArray(rows) ? rows : [] });
+    } catch (e: any) {
+      return res.status(500).json({ success: false, error: e?.message || String(e) });
+    }
+  });
+
+  app.get('/api/country/:id/parties', async (req: any, res: any) => {
+    const countryId = String(req.params?.id || '').trim();
+    if (!countryId) return res.status(400).json({ success: false, error: 'missing countryId' });
+    const limit = Math.min(Math.max(Number(req.query?.limit) || 50, 1), 200);
+    try {
+      const rows = await sbDev(DB_CORE_URL, DB_CORE_KEY, `dim_party?select=party_id,name,members_count,is_active&country_id=eq.${encodeURIComponent(countryId)}&order=members_count.desc.nullslast&limit=${limit}`);
+      return res.json({ success: true, count: Array.isArray(rows) ? rows.length : 0, data: Array.isArray(rows) ? rows : [] });
+    } catch (e: any) {
+      return res.status(500).json({ success: false, error: e?.message || String(e) });
+    }
+  });
+
+  const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
     app.get('/{*splat}', (req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
+
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Proxy & Web server running on http://localhost:${PORT}`);
