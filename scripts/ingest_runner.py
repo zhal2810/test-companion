@@ -57,6 +57,12 @@ ID_PLAN: dict[str, tuple[str, str, str]] = {
     "round.getLastHits": ("battle.getById", "path:result.data.rounds", "roundId"),
     "rankingSnapshot.getEntityRecentRanks": ("country.getAllCountries", "_id", "entityId"),
     "rankingSnapshot.getHistory": ("country.getAllCountries", "_id", "entityId"),
+    "employee.getCompanyEmployees": ("company.getCompanies", None, "companyId"),
+    "employee.getCompanyRoster": ("company.getCompanies", None, "companyId"),
+    "employee.getCompanyEstimate": ("company.getCompanies", None, "companyId"),
+    "employee.getManagerPointValue": ("company.getCompanies", None, "companyId"),
+    "manager.getByCompanyId": ("company.getCompanies", None, "companyId"),
+    "employee.getById": ("employee.getCompanyEmployees", "_id", "employeeId"),
 }
 PAGE_PROCS = {
     "company.getCompanies",
