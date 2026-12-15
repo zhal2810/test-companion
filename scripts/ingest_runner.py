@@ -463,7 +463,7 @@ def main() -> int:
     ap.add_argument("--tier", default="", help="only this tier (low|med|high)")
     ap.add_argument("--proc", default="", help="only this procedure")
     ap.add_argument("--limit", type=int, default=50, help="max procedures per run")
-    ap.add_argument("--max-ids", type=int, default=50, help="max id-calls per by-id procedure")
+    ap.add_argument("--max-ids", type=int, default=20, help="max id-calls per by-id procedure")
     ap.add_argument("--pages", type=int, default=5, help="max pages per paginated procedure per run")
     ap.add_argument("--prune-days", type=int, default=90, help="delete ingest_raw_events older than N days (0=off)")
     args = ap.parse_args()
