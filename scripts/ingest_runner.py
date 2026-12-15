@@ -354,6 +354,26 @@ def source_payload(sb_base: str, sb_key: str, procedure: str) -> object | None:
     return unwrap_response(row.get("response")) if isinstance(row, dict) else None
 
 
+def source_all_ids(sb_base: str, sb_key: str, procedure: str, field: str | None, limit_rows: int = 1000) -> list[str]:
+    rows = sb_request(
+        sb_base, sb_key, "GET",
+        f"ingest_raw_latest?select=response&procedure=eq.{urllib.parse.quote(procedure)}&error_msg=is.null&order=fetched_at.desc&limit={limit_rows}",
+    )
+    if not isinstance(rows, list):
+        return []
+    ids: list[str] = []
+    for row in rows:
+        if isinstance(row, dict):
+            ids += harvest_ids(unwrap_response(row.get("response")), field)
+    seen: set[str] = set()
+    out: list[str] = []
+    for x in ids:
+        if x and x not in seen:
+            seen.add(x)
+            out.append(x)
+    return out
+
+
 def build_candidates(
     proc: str, row: dict, sb_base: str, sb_key: str, max_ids: int,
 ) -> list[dict]:
@@ -385,8 +405,12 @@ def build_candidates(
 
     if proc in ID_PLAN:
         src_proc, id_field, param_name = ID_PLAN[proc]
-        payload = source_payload(sb_base, sb_key, src_proc)
-        ids = harvest_ids(payload, id_field)
+        if id_field == "__keys__" or (isinstance(id_field, str) and id_field.startswith("path:")):
+            ids = harvest_ids(source_payload(sb_base, sb_key, src_proc), id_field)
+        else:
+            ids = source_all_ids(sb_base, sb_key, src_proc, id_field)
+            if not ids:
+                ids = harvest_ids(source_payload(sb_base, sb_key, src_proc), id_field)
         done = existing_hashes(sb_base, sb_key, proc)
         out: list[dict] = []
         for ident in ids:
@@ -410,8 +434,9 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--tier", default="", help="only this tier (low|med|high)")
     ap.add_argument("--proc", default="", help="only this procedure")
-    ap.add_argument("--limit", type=int, default=20, help="max procedures per run")
+    ap.add_argument("--limit", type=int, default=50, help="max procedures per run")
     ap.add_argument("--max-ids", type=int, default=50, help="max id-calls per by-id procedure")
+    ap.add_argument("--pages", type=int, default=5, help="max pages per paginated procedure per run")
     ap.add_argument("--prune-days", type=int, default=90, help="delete ingest_raw_events older than N days (0=off)")
     args = ap.parse_args()
 
@@ -437,6 +462,62 @@ def main() -> int:
 
     now = datetime.now(timezone.utc)
     stats = {"procs": 0, "calls": 0, "ok": 0, "errors": 0, "stored": 0, "events": 0, "skipped": 0}
+
+    def store_chunk(proc: str, ttl: int, chunk: list[dict]) -> list[tuple[object, int, str]]:
+        void_flags = [proc in VOID_PROCS] * len(chunk)
+        results = trpc_batch_post([proc] * len(chunk), chunk, api_key, void_flags=void_flags)
+        now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        expires = (datetime.now(timezone.utc) + timedelta(seconds=ttl)).isoformat().replace("+00:00", "Z")
+        latest_rows: list[dict] = []
+        event_rows: list[dict] = []
+        for params, (data, http_status, err_msg) in zip(chunk, results):
+            stats["calls"] += 1
+            if err_msg or http_status >= 400 or data is None:
+                stats["errors"] += 1
+                latest_rows.append({
+                    "procedure": proc,
+                    "params_hash": digest(params),
+                    "params": params,
+                    "response": None,
+                    "response_hash": None,
+                    "http_status": http_status,
+                    "observed_at": now_iso,
+                    "expires_at": now_iso,
+                    "error_msg": err_msg or f"http {http_status}",
+                })
+                continue
+            rh = digest(data)
+            latest_rows.append({
+                "procedure": proc,
+                "params_hash": digest(params),
+                "params": params,
+                "response": data,
+                "response_hash": rh,
+                "http_status": http_status,
+                "observed_at": now_iso,
+                "expires_at": expires,
+                "error_msg": None,
+            })
+            event_rows.append({
+                "procedure": proc,
+                "params_hash": digest(params),
+                "params": params,
+                "response": data,
+                "response_hash": rh,
+                "http_status": http_status,
+                "observed_at": now_iso,
+            })
+            stats["ok"] += 1
+        for i in range(0, len(latest_rows), 200):
+            sb_request(sb_base, sb_key, "POST", "ingest_raw_latest",
+                       payload=latest_rows[i:i + 200], prefer="resolution=merge-duplicates,return=minimal")
+        if event_rows:
+            for i in range(0, len(event_rows), 200):
+                sb_request(sb_base, sb_key, "POST", "ingest_raw_events",
+                           payload=event_rows[i:i + 200], prefer="return=minimal")
+            stats["events"] += len(event_rows)
+        stats["stored"] += len(latest_rows)
+        return results
 
     for cat in catalog[: max(1, args.limit)]:
         if not isinstance(cat, dict):
@@ -473,73 +554,29 @@ def main() -> int:
             stats["procs"] += 1
             continue
 
-        for chunk_start in range(0, len(due), 50):
-            chunk = due[chunk_start:chunk_start + 50]
-            void_flags = [proc in VOID_PROCS] * len(chunk)
-            results = trpc_batch_post([proc] * len(chunk), chunk, api_key, void_flags=void_flags)
-            now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-            expires = (datetime.now(timezone.utc) + timedelta(seconds=ttl)).isoformat().replace("+00:00", "Z")
-            latest_rows: list[dict] = []
-            event_rows: list[dict] = []
-            for params, (data, http_status, err_msg) in zip(chunk, results):
-                stats["calls"] += 1
-                if err_msg or http_status >= 400 or data is None:
-                    stats["errors"] += 1
-                    latest_rows.append({
-                        "procedure": proc,
-                        "params_hash": digest(params),
-                        "params": params,
-                        "response": None,
-                        "response_hash": None,
-                        "http_status": http_status,
-                        "observed_at": now_iso,
-                        "expires_at": now_iso,
-                        "error_msg": err_msg or f"http {http_status}",
-                    })
-                    continue
-                rh = digest(data)
-                latest_rows.append({
-                    "procedure": proc,
-                    "params_hash": digest(params),
-                    "params": params,
-                    "response": data,
-                    "response_hash": rh,
-                    "http_status": http_status,
-                    "observed_at": now_iso,
-                    "expires_at": expires,
-                    "error_msg": None,
-                })
-                event_rows.append({
-                    "procedure": proc,
-                    "params_hash": digest(params),
-                    "params": params,
-                    "response": data,
-                    "response_hash": rh,
-                    "http_status": http_status,
-                    "observed_at": now_iso,
-                })
-                stats["ok"] += 1
-
-            for i in range(0, len(latest_rows), 200):
-                sb_request(sb_base, sb_key, "POST", "ingest_raw_latest",
-                           payload=latest_rows[i:i + 200], prefer="resolution=merge-duplicates,return=minimal")
-            if event_rows:
-                for i in range(0, len(event_rows), 200):
-                    sb_request(sb_base, sb_key, "POST", "ingest_raw_events",
-                               payload=event_rows[i:i + 200], prefer="return=minimal")
-                stats["events"] += len(event_rows)
-            stats["stored"] += len(latest_rows)
-
-        if proc in PAGE_PROCS or cat.get("mode") == "paginated":
-            cursor, page = get_cursor(sb_base, sb_key, proc)
-            # advance one page: mark done with null cursor if this was last page
-            last = results[-1][0] if results else None
-            items = extract_items(last)
-            next_cursor = None
-            if isinstance(last, dict):
-                nc = last.get("nextCursor") or last.get("cursor")
-                next_cursor = nc if isinstance(nc, str) and nc else None
-            set_cursor(sb_base, sb_key, proc, next_cursor or None, page + 1)
+        is_paginated = proc in PAGE_PROCS or cat.get("mode") == "paginated"
+        if is_paginated:
+            page_params = due
+            for _ in range(max(1, args.pages)):
+                if not page_params:
+                    break
+                last_data: object = None
+                for chunk_start in range(0, len(page_params), 50):
+                    results = store_chunk(proc, ttl, page_params[chunk_start:chunk_start + 50])
+                    if results:
+                        last_data = results[-1][0]
+                _, page = get_cursor(sb_base, sb_key, proc)
+                next_cursor = None
+                if isinstance(last_data, dict):
+                    nc = last_data.get("nextCursor") or last_data.get("cursor")
+                    next_cursor = nc if isinstance(nc, str) and nc else None
+                set_cursor(sb_base, sb_key, proc, next_cursor or None, page + 1)
+                if not next_cursor:
+                    break
+                page_params = [{"limit": 100, "cursor": next_cursor}]
+        else:
+            for chunk_start in range(0, len(due), 50):
+                store_chunk(proc, ttl, due[chunk_start:chunk_start + 50])
         stats["procs"] += 1
 
     if args.prune_days > 0:
