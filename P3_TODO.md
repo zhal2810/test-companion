@@ -18,6 +18,8 @@ Status per 2026-12-16.
 - [x] Hapus cursor stale `company.getCompanies` scope `all`
 - [x] `/api/companies` (list factories + dim_company_estimate) dan `/api/ingest/health` (token-protected, read-only) — deploy build baru ke 3000: factories 120,616 / named 1,137 / roster 23,670 / estimate 1,188; catalog 57/44; cursor 4708 (scope `_all`, sudah usang karena per-user)
 - [x] Health v2: `company.latestFetch` 19:30:42 + `latestUser:true`, `latestError` null (filter 2j); catalog 43 enable
+- [x] Runner 19:40: 43 procs (tourney mati), 202 calls, 0 errors
+- [x] Parser 19:45: factories 120,656 (+40), named 1,197 (+60), estimate 1,248 (+60), roster 23,790 (+120); 43 procs/21 tabel, tanpa `_ignore_factories`/warning
 - [x] UI Companies `/tools/perusahaan` (factories + estimate, search/sort)
 - [x] `company.getCompanies` per-user aktif: runner special-case 1 user/request (API batch 50 hanya return 1 item), 50 user/run, fresh 6h, dedup user di `dim_user.is_active=true`; parser tidak menulis ID-only ke `factories`
 - [x] Test per-user: 20 user sequential -> 92 ID unik (2-7/user); 50-user dalam 1 batch gagal (API return 1); downstream `company.getById` dari ID per-user sukses (5/5)
