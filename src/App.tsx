@@ -19,6 +19,7 @@ import MarketActivityPage from './components/bursa/MarketActivityPage';
 import OrderBook from './components/OrderBook';
 import OnDemandTradingPanel from './components/OnDemandTradingPanel';
 import CompanyAnalysis from './components/CompanyAnalysis';
+import CompaniesPanel from './components/CompaniesPanel';
 import TransactionLedgerContainer from './components/TransactionLedgerContainer';
 import DatabaseSettingsPanel from './components/DatabaseSettingsPanel';
 import SayaProfile from './components/SayaProfile';
@@ -123,6 +124,7 @@ export default function App() {
               {/* TOOLS */}
               <Route path="/tools" element={<Navigate to="/tools/pabrik" replace />} />
               <Route path="/tools/pabrik" element={<FactoryToolsPanel config={config} />} />
+              <Route path="/tools/perusahaan" element={<CompaniesPanel />} />
               <Route path="/tools/region" element={<PlayerLocations token={activeToken} />} />
               <Route path="/tools/perang" element={<LiveBattles userId={activeUserId} />} />
               <Route path="/tools/optimizer" element={<CombatUnitOptimizer userId={activeUserId} token={activeToken} />} />

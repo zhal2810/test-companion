@@ -51,6 +51,7 @@ const SB_BIGDATA_TABLES = new Set([
   'market_history',
   'market_prices',
   'regions',
+  'dim_company_estimate',
   'item_turnover',
   'item_turnover_users',
 ]);
@@ -674,6 +675,29 @@ async function startServer() {
         console.warn(`[DATA] PostgREST gagal (${table}): ${e?.message || e}`);
       }
       return queryInMemoryTable(table, q || '');
+    }
+  }
+
+  async function sbCount(sbUrl: string, sbKey: string, path: string): Promise<number> {
+    const [table] = path.split('?');
+    const creds = sbResolve(table, sbUrl, sbKey);
+    if (!creds.url || !creds.key) return 0;
+    try {
+      const r = await fetch(`${creds.url}/rest/v1/${path}?select=*&limit=1`, {
+        headers: {
+          apikey: creds.key,
+          Authorization: `Bearer ${creds.key}`,
+          Prefer: 'count=exact',
+          Range: '0-0',
+        },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!r.ok) return 0;
+      const range = r.headers.get('content-range') || '';
+      const total = Number(range.split('/')[1]);
+      return Number.isFinite(total) ? total : 0;
+    } catch {
+      return 0;
     }
   }
 
@@ -4446,6 +4470,76 @@ app.get('/api/tracker/state-costs', async (req, res) => {
       return res.status(500).json({ success: false, error: e?.message || String(e) });
     }
   });
+  app.get('/api/companies', async (req: any, res: any) => {
+    try {
+      const limit = Math.min(Math.max(Number(req.query?.limit) || 100, 1), 200);
+      const offset = Math.max(Number(req.query?.offset) || 0, 0);
+      const q = String(req.query?.q || '').trim();
+      const sort = String(req.query?.sort || 'production');
+      const order = sort === 'name' ? 'name.asc.nullslast' : 'production.desc.nullslast';
+      let path = `factories?select=factory_id,owner_id,name,item_code,production,worker_count,updated_at&name=not.is.null&name=neq.&order=${order}&limit=${limit}&offset=${offset}`;
+      if (q) path += `&name=ilike.*${encodeURIComponent(q)}*`;
+      const rows = (await sbDev(DB_BIGDATA_URL, DB_BIGDATA_KEY, path).catch(() => [])) as any[];
+      const ids = rows.map((r) => String(r?.factory_id || '')).filter(Boolean);
+      let estimates: any[] = [];
+      if (ids.length > 0) {
+        const inList = ids.map((id) => encodeURIComponent(id)).join(',');
+        estimates = (await sbDev(
+          DB_BIGDATA_URL,
+          DB_BIGDATA_KEY,
+          `dim_company_estimate?select=company_id,item_code,production,toolboxes,wage_cost,manager_cost,cap,engine_multiplier,production_per_point,observed_at&company_id=in.(${inList})`,
+        ).catch(() => [])) as any[];
+      }
+      const estMap = new Map(estimates.map((e) => [String(e?.company_id), e]));
+      const data = rows.map((r) => ({ ...r, estimate: estMap.get(String(r?.factory_id)) || null }));
+      const total = await sbCount(
+        DB_BIGDATA_URL,
+        DB_BIGDATA_KEY,
+        `factories?name=not.is.null&name=neq.${q ? `&name=ilike.*${encodeURIComponent(q)}*` : ''}`,
+      );
+      return res.json({ success: true, count: data.length, total, updatedAt: new Date().toISOString(), data });
+    } catch (e: any) {
+      return res.status(500).json({ success: false, error: e?.message || String(e) });
+    }
+  });
+
+  app.get('/api/ingest/health', async (req: any, res: any) => {
+    const given = String(req.headers?.['x-ingest-token'] || '');
+    const expected = String(process.env.INGEST_TOKEN || '');
+    if (!expected || !given || given !== expected) return res.status(401).json({ success: false, error: 'unauthorized' });
+    try {
+      const [catalog, companyCursors, latestError, factoryCount, rosterCount, estimateCount, latestFactory, latestEstimate, latestRoster] = await Promise.all([
+        sbDev(DB_CORE_URL, DB_CORE_KEY, 'ingest_endpoint_catalog?select=procedure,enabled').catch(() => []),
+        sbDev(DB_CORE_URL, DB_CORE_KEY, 'upstream_cursor?select=scope,page,updated_at&procedure=eq.company.getCompanies&order=updated_at.desc').catch(() => []),
+        sbDev(DB_CORE_URL, DB_CORE_KEY, 'ingest_raw_latest?select=procedure,error_msg,fetched_at&error_msg=not.is.null&order=fetched_at.desc&limit=1').catch(() => []),
+        sbCount(DB_BIGDATA_URL, DB_BIGDATA_KEY, 'factories'),
+        sbCount(DB_BIGDATA_URL, DB_BIGDATA_KEY, 'active_roster'),
+        sbCount(DB_BIGDATA_URL, DB_BIGDATA_KEY, 'dim_company_estimate'),
+        sbDev(DB_BIGDATA_URL, DB_BIGDATA_KEY, 'factories?select=updated_at&order=updated_at.desc&limit=1').catch(() => []),
+        sbDev(DB_BIGDATA_URL, DB_BIGDATA_KEY, 'dim_company_estimate?select=updated_at&order=updated_at.desc&limit=1').catch(() => []),
+        sbDev(DB_BIGDATA_URL, DB_BIGDATA_KEY, 'active_roster?select=updated_at&order=updated_at.desc&limit=1').catch(() => []),
+      ]);
+      const catalogRows = Array.isArray(catalog) ? catalog : [];
+      const cursorRows = (Array.isArray(companyCursors) ? companyCursors : []).filter((r: any) => r?.scope === '_all');
+      const cursor = cursorRows[0] || null;
+      return res.json({
+        success: true,
+        updatedAt: new Date().toISOString(),
+        catalog: { total: catalogRows.length, enabled: catalogRows.filter((r: any) => r?.enabled).length },
+        company: { cursor: cursor?.page ?? null, cursorUpdatedAt: cursor?.updated_at || null },
+        counts: { factories: factoryCount, active_roster: rosterCount, dim_company_estimate: estimateCount },
+        freshness: {
+          factories: latestFactory[0]?.updated_at || null,
+          dim_company_estimate: latestEstimate[0]?.updated_at || null,
+          active_roster: latestRoster[0]?.updated_at || null,
+        },
+        latestError: Array.isArray(latestError) && latestError[0] ? latestError[0] : null,
+      });
+    } catch (e: any) {
+      return res.status(500).json({ success: false, error: e?.message || String(e) });
+    }
+  });
+
   app.get('/api/country/:id/snapshot', async (req: any, res: any) => {
     const countryId = String(req.params?.id || '').trim();
     if (!countryId) return res.status(400).json({ success: false, error: 'missing countryId' });

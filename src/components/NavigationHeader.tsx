@@ -81,6 +81,7 @@ export default function NavigationHeader({ config, onOpenConfig }: NavigationHea
       icon: <Wrench className="w-4 h-4" />,
       subtabs: [
         { to: '/tools/pabrik', label: t('sub_tools_factories') },
+        { to: '/tools/perusahaan', label: t('sub_tools_companies') },
         // { to: '/tools/roster', label: t('sub_tools_roster') },
         { to: '/tools/region', label: t('sub_tools_regions') },
         { to: '/tools/perang', label: t('sub_tools_war') },
