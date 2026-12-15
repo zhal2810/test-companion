@@ -438,6 +438,38 @@ def parse_proc(proc: str, params: dict, data: object, acc: dict[str, list], obse
             add(acc, "dim_live_battle", [map_live_battle(data, battle_id, observed)], ("battle_id",))
         return
 
+    if proc.startswith("rankingSnapshot."):
+        entity_id = text(params.get("entityId"))
+        ranking_type = text(params.get("rankingType")) or "recent"
+        range_code = text(params.get("range")) or "recent"
+        if isinstance(data, dict) and entity_id:
+            if proc == "rankingSnapshot.getEntityRecentRanks":
+                rows = [{
+                    "entity_id": entity_id,
+                    "ranking_type": ranking_type,
+                    "range_code": f"{len(data.get('days') or [])}d",
+                    "ranks": data.get("ranks") if isinstance(data.get("ranks"), dict) else {},
+                    "observed_at": observed,
+                }]
+            elif proc == "rankingSnapshot.getHistory":
+                rows = [{
+                    "entity_id": entity_id,
+                    "ranking_type": ranking_type,
+                    "range_code": range_code,
+                    "ranks": data if isinstance(data, (dict, list)) else {"value": data},
+                    "observed_at": observed,
+                }]
+            else:
+                rows = [{
+                    "entity_id": eid,
+                    "ranking_type": ranking_type,
+                    "range_code": "previous",
+                    "ranks": {"rank": rank},
+                    "observed_at": observed,
+                } for eid, rank in data.items() if isinstance(eid, str)]
+            add(acc, "dim_ranking", rows, ("entity_id", "ranking_type", "range_code"))
+        return
+
     if proc in ("country.getAllCountries", "country.getCountryById"):
         add(acc, "countries", [map_country(c, observed) for c in items_of(data) if isinstance(c, dict)], ("country_id",))
         for c in items_of(data):
