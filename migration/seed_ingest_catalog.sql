@@ -45,7 +45,7 @@ INSERT INTO public.ingest_endpoint_catalog (procedure, domain, mode, ttl_sec, ti
 ('tournamentTeam.getById', 'tournament', 'latest', 1800, 'med', true, 'team detail'),
 ('tournamentTeam.getByTournamentId', 'tournament', 'latest', 1800, 'med', true, 'teams by tourney'),
 -- Pasar & Transaksi (TTL 10 menit)
-('company.getCompanies', 'company', 'paginated', 600, 'high', true, 'discovery'),
+('company.getCompanies', 'company', 'paginated', 21600, 'high', true, 'per-user active discovery (dim_user.is_active=true)'),
 ('tradingOrder.getTopOrders', 'market', 'latest', 600, 'high', true, 'top market'),
 ('tradingOrder.getTopOrdersPerItemCode', 'market', 'latest', 600, 'high', true, 'orders by item'),
 ('transaction.getPaginatedTransactions', 'market', 'paginated', 600, 'high', true, 'transactions'),

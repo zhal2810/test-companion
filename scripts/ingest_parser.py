@@ -512,9 +512,8 @@ def parse_proc(proc: str, params: dict, data: object, acc: dict[str, list], obse
         return
 
     if proc == "company.getCompanies":
-        rows = [{"factory_id": x} for x in items_of(data) if isinstance(x, str) and x.strip()]
-        rows += [{"factory_id": ident(x, "_id", "companyId", "factoryId", "id")} for x in items_of(data) if isinstance(x, dict)]
-        add(acc, "_ignore_factories", rows, ("factory_id",))
+        # ID-only discovery. Typed factories must come from company.getById (named),
+        # otherwise every user page writes unnamed ID rows into factories.
         return
 
     if proc in ("employee.getCompanyEmployees", "employee.getCompanyRoster", "employee.getById"):

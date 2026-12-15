@@ -1,5 +1,5 @@
 # AGENTS.md (repo guide for OpenCode/agents)
-
+- panduan untuk agents semua doc dari api2 ada di sini https://github.com/WarEraProjects
 ## Purpose
 High-signal, verified guidance. Trust executable sources (`package.json`, configs, `server.ts`, `scripts/`, systemd units) over prose/README.
 

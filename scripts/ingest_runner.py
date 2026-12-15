@@ -68,11 +68,16 @@ ID_PLAN: dict[str, tuple[str, str, str]] = {
     "battle.getLiveBattleData": ("round.getById", "path:battle", "battleId"),
 }
 PAGE_PROCS = {
-    "company.getCompanies",
     "event.getEventsPaginated",
     "tournament.getManyPaginated",
     "transaction.getPaginatedTransactions",
 }
+
+# company.getCompanies is per-user ({userId, perPage}) and the API returns only
+# the first item when several entries share one procedure, so call it singly.
+PER_USER_PROCS = {"company.getCompanies"}
+COMPANY_USER_TTL_SEC = 6 * 3600
+COMPANY_USER_RAW_LIMIT = 10000
 
 # tRPC procedures declared with `void` input: omit the key from batch body entirely.
 VOID_PROCS = {
@@ -305,10 +310,12 @@ def harvest_ids(data: object, field: str | None) -> list[str]:
     return out
 
 
-def existing_hashes(sb_base: str, sb_key: str, procedure: str) -> set[str]:
+def existing_hashes(
+    sb_base: str, sb_key: str, procedure: str, limit: int = 1000,
+) -> set[str]:
     rows = sb_request(
         sb_base, sb_key, "GET",
-        f"ingest_raw_latest?select=params_hash&procedure=eq.{urllib.parse.quote(procedure)}&limit=1000",
+        f"ingest_raw_latest?select=params_hash&procedure=eq.{urllib.parse.quote(procedure)}&limit={limit}",
     )
     if not isinstance(rows, list):
         return set()
@@ -378,9 +385,58 @@ def source_all_ids(sb_base: str, sb_key: str, procedure: str, field: str | None,
     return out
 
 
+def company_user_candidates(sb_base: str, sb_key: str, limit: int) -> list[dict]:
+    """Active users (dim_user.is_active = true) without a fresh company discovery row."""
+    if limit <= 0:
+        return []
+    users = sb_request(
+        sb_base, sb_key, "GET",
+        "dim_user?select=user_id,is_active&is_active=eq.true&order=updated_at.desc&limit=3000",
+    )
+    if not isinstance(users, list):
+        return []
+    cutoff = datetime.now(timezone.utc) - timedelta(seconds=COMPANY_USER_TTL_SEC)
+    fresh: set[str] = set()
+    rows = sb_request(
+        sb_base, sb_key, "GET",
+        "ingest_raw_latest?select=params,observed_at&procedure=eq.company.getCompanies"
+        f"&error_msg=is.null&order=fetched_at.desc&limit={COMPANY_USER_RAW_LIMIT}",
+    )
+    if isinstance(rows, list):
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            params = row.get("params")
+            uid = params.get("userId") if isinstance(params, dict) else None
+            if not uid:
+                continue
+            stamp = row.get("observed_at") or row.get("fetched_at")
+            try:
+                ts = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+                if ts.tzinfo is None:
+                    ts = ts.replace(tzinfo=timezone.utc)
+            except ValueError:
+                continue
+            if ts >= cutoff:
+                fresh.add(str(uid))
+    out: list[dict] = []
+    seen: set[str] = set()
+    for user in users:
+        uid = str(user.get("user_id") or "")
+        if not uid or uid in fresh or uid in seen:
+            continue
+        seen.add(uid)
+        out.append({"userId": uid, "perPage": 100})
+        if len(out) >= limit:
+            break
+    return out
+
+
 def build_candidates(
-    proc: str, row: dict, sb_base: str, sb_key: str, max_ids: int,
+    proc: str, row: dict, sb_base: str, sb_key: str, max_ids: int, company_limit: int = 50,
 ) -> list[dict]:
+    if proc in PER_USER_PROCS:
+        return company_user_candidates(sb_base, sb_key, company_limit)
     mode = str(row.get("mode") or "latest")
     if proc in PAGE_PROCS or (mode == "paginated" and proc not in ID_PLAN):
         cursor, _ = get_cursor(sb_base, sb_key, proc)
@@ -433,13 +489,14 @@ def build_candidates(
 
     if proc in ID_PLAN:
         src_proc, id_field, param_name = ID_PLAN[proc]
+        limit_rows = 20000 if src_proc == "company.getCompanies" else 1000
         if id_field == "__keys__" or (isinstance(id_field, str) and id_field.startswith("path:")):
             ids = harvest_ids(source_payload(sb_base, sb_key, src_proc), id_field)
         else:
-            ids = source_all_ids(sb_base, sb_key, src_proc, id_field)
+            ids = source_all_ids(sb_base, sb_key, src_proc, id_field, limit_rows)
             if not ids:
                 ids = harvest_ids(source_payload(sb_base, sb_key, src_proc), id_field)
-        done = existing_hashes(sb_base, sb_key, proc)
+        done = existing_hashes(sb_base, sb_key, proc, 20000 if src_proc == "company.getCompanies" else 1000)
         out: list[dict] = []
         for ident in ids:
             params = clean_params({**fixed, param_name: ident})
@@ -464,6 +521,7 @@ def main() -> int:
     ap.add_argument("--proc", default="", help="only this procedure")
     ap.add_argument("--limit", type=int, default=50, help="max procedures per run")
     ap.add_argument("--max-ids", type=int, default=20, help="max id-calls per by-id procedure")
+    ap.add_argument("--max-company-users", type=int, default=50, help="max active users per run for company.getCompanies")
     ap.add_argument("--pages", type=int, default=5, help="max pages per paginated procedure per run")
     ap.add_argument("--prune-days", type=int, default=90, help="delete ingest_raw_events older than N days (0=off)")
     args = ap.parse_args()
@@ -554,7 +612,15 @@ def main() -> int:
         if not proc:
             continue
         ttl = int(cat.get("ttl_sec") or 120)
-        candidates = build_candidates(proc, cat, sb_base, sb_key, max(1, args.max_ids))
+        candidates = build_candidates(
+            proc, cat, sb_base, sb_key, max(1, args.max_ids), args.max_company_users
+        )
+        if proc in PER_USER_PROCS:
+            # Freshness handled in company_user_candidates (6h window); one request per user.
+            for params in candidates:
+                store_chunk(proc, ttl, [params])
+            stats["procs"] += 1
+            continue
         if not candidates:
             stats["procs"] += 1
             continue

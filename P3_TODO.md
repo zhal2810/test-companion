@@ -18,6 +18,9 @@ Status per 2026-12-16.
 - [x] Hapus cursor stale `company.getCompanies` scope `all`
 - [x] `/api/companies` (list factories + dim_company_estimate) dan `/api/ingest/health` (token-protected, read-only) — verif via tunnel VPS: total 867 named + estimate, health 57/44, cursor 3892
 - [x] UI Companies `/tools/perusahaan` (factories + estimate, search/sort)
+- [x] `company.getCompanies` per-user aktif: runner special-case 1 user/request (API batch 50 hanya return 1 item), 50 user/run, fresh 6h, dedup user di `dim_user.is_active=true`; parser tidak menulis ID-only ke `factories`
+- [x] Test per-user: 20 user sequential -> 92 ID unik (2-7/user); 50-user dalam 1 batch gagal (API return 1); downstream `company.getById` dari ID per-user sukses (5/5)
+- [x] Catalog VPS `company.getCompanies` TTL 600 -> 21600, notes per-user active; seed SQL sinkron
 
 ## Blocked / butuh user (sudo)
 - [ ] Apply `migration/ingest_typed_tables.sql` — mungkin sudah terapply (parser tulis `dim_live_battle`/`dim_ranking`); verifikasi dulu, jangan re-apply blind
@@ -25,7 +28,7 @@ Status per 2026-12-16.
 - [ ] Install service/timer ke `/etc/systemd/system` — sudah selesai di VPS (`era-ingest-runner.service` pakai `--max-ids 20`)
 
 ## Plan / on hold
-- [ ] `company.getCompanies` sweep: loop background 30x100 pages (iter 23/30 @ 17:43Z, nextCursor=true) -> parser; stop saat `nextCursor=false`
+- [ ] Global `company.getCompanies` sweep tidak dipakai lagi; per-user aktif menggantikan (opsional hanya kalau butuh company owner non-active)
 - [ ] `rankingSnapshot` per semua country
 - [ ] UI tab Regions/Alliances/Tournaments (Companies sudah di `/tools/perusahaan`)
 - [ ] Deprecate `ingest.ts` static/paged/stream; matikan `era-ingest-stream.timer` dulu (duplikat event/donation/transaction); `static` terakhir (map/shop OFF catalog)
@@ -40,3 +43,4 @@ Status per 2026-12-16.
 - donation_tx masih 60: cek params countryId terkirim
 - stream timer 2m duplikat procs yang sudah di catalog; paged 1j; static 15m (sumber map/shop)
 - `tournamentTeam.getById` error 400 berulang (tournamentTeamId undefined) -> cek ID_PLAN / disable bila tetap
+- butuh beberapa perbaikan di UI
