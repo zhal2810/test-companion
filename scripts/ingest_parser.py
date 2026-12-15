@@ -215,7 +215,7 @@ def map_country(c: dict, observed: str) -> dict:
     allies = c.get("allies")
     if isinstance(allies, list):
         row["allies_count"] = len(allies)
-    for col in ("current_population", "active_population", "damage_rank", "active_pop_rank", "country_wealth_rank", "allies_count"):
+    for col in ("current_population", "active_population", "active_pop_value", "damage_rank", "active_pop_rank", "country_wealth_rank", "allies_count"):
         if col in row and row[col] is not None:
             row[col] = int(row[col])
     return row
