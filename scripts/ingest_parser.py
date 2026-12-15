@@ -702,12 +702,17 @@ def main() -> int:
             continue
         prefer = "resolution=ignore-duplicates,return=minimal" if table.startswith("_ignore_") else "resolution=merge-duplicates,return=minimal"
         target = table[8:] if table.startswith("_ignore_") else table
-        try:
-            for i in range(0, len(rows), 200):
-                sb_request(sb_base, sb_key, "POST", target, payload=rows[i:i + 200], prefer=prefer)
-            written += len(rows)
-        except Exception as err:
-            log(f"upsert {target} warn: {err}")
+        # PostgREST requires identical object keys in one payload.
+        shapes: dict[tuple[str, ...], list[dict]] = {}
+        for row in rows:
+            shapes.setdefault(tuple(sorted(row.keys())), []).append(row)
+        for shape_rows in shapes.values():
+            try:
+                for i in range(0, len(shape_rows), 200):
+                    sb_request(sb_base, sb_key, "POST", target, payload=shape_rows[i:i + 200], prefer=prefer)
+                written += len(shape_rows)
+            except Exception as err:
+                log(f"upsert {target} warn: {err}")
     log(f"written={written}")
     return 0
 
