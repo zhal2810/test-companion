@@ -1,0 +1,12 @@
+[Unit]
+Description=WarEra cron: generic raw ingest runner
+After=network.target
+
+[Service]
+Type=oneshot
+User=zxz
+WorkingDirectory=/home/zxz/era-repo
+ExecStart=/usr/bin/python3 /opt/era/scripts/ingest_runner.py --limit 20
+
+[Install]
+WantedBy=multi-user.target

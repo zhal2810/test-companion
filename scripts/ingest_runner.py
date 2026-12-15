@@ -1,0 +1,485 @@
+#!/usr/bin/env python3
+"""Generic raw ingest runner.
+
+Reads public.ingest_endpoint_catalog (enabled=true), fetches tRPC procedures,
+stores payloads into ingest_raw_latest / ingest_raw_events, honours TTL and
+rate-limit headers. Batch tRPC max 50 procedures per POST.
+
+Usage:
+  python3 ingest_runner.py                 # all enabled due procedures
+  python3 ingest_runner.py --tier high     # only tier=high
+  python3 ingest_runner.py --proc country.getCountryById
+  python3 ingest_runner.py --limit 10      # max procedures per run
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+
+API2 = "https://api2.warera.io/trpc"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+RATE_REMAINING = -1.0
+RATE_RESET_AT = 0.0
+
+# Params strategy per procedure.
+#   "none"  -> {}
+#   "page"  -> {limit:100, cursor:<upstream_cursor>} (1 page/run, global scope)
+#   "id"    -> one call per harvested id from source procedure
+ID_PLAN: dict[str, tuple[str, str, str]] = {
+    # proc: (source_procedure, id_field_in_source_item, target_param_name)
+    "country.getCountryById": ("country.getAllCountries", "_id", "countryId"),
+    "country.getUnrestData": ("country.getAllCountries", "_id", "countryId"),
+    "country.getStrategicResourceBonuses": ("country.getAllCountries", "_id", "countryId"),
+    "countryDiplomacy.getByCountry": ("country.getAllCountries", "_id", "countryId"),
+    "government.getByCountryId": ("country.getAllCountries", "_id", "countryId"),
+    "government.getCongressSeats": ("country.getAllCountries", "_id", "countryId"),
+    "stateArmyExpense.getOverview": ("country.getAllCountries", "_id", "countryId"),
+    "stateArmyExpense.getLedger": ("country.getAllCountries", "_id", "countryId"),
+    "alliance.getById": ("country.getAllCountries", "allianceId", "allianceId"),
+    "alliance.getStrategicResourceBonuses": ("country.getAllCountries", "allianceId", "allianceId"),
+    "company.getById": ("company.getCompanies", None, "companyId"),
+    "tournament.getById": ("tournament.getManyPaginated", "_id", "tournamentId"),
+    "tournamentTeam.getByTournamentId": ("tournament.getManyPaginated", "_id", "tournamentId"),
+    "tournamentTeam.getById": ("tournamentTeam.getByTournamentId", "_id", "teamId"),
+}
+PAGE_PROCS = {
+    "company.getCompanies",
+    "donation.getManyPaginated",
+    "event.getEventsPaginated",
+    "tournament.getManyPaginated",
+    "transaction.getPaginatedTransactions",
+}
+
+
+def log(msg: str) -> None:
+    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    print(f"{ts} ingest-runner: {msg}", flush=True)
+
+
+def load_env() -> dict[str, str]:
+    env: dict[str, str] = {}
+    path = REPO_ROOT / ".env"
+    if not path.exists():
+        return env
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        env[k.strip()] = v.strip()
+    return env
+
+
+def env_get(file_env: dict[str, str], *names: str, default: str = "") -> str:
+    for name in names:
+        val = os.environ.get(name) or file_env.get(name) or ""
+        if val:
+            return val
+    return default
+
+
+def note_rate_headers(headers: object) -> None:
+    global RATE_REMAINING, RATE_RESET_AT
+    if headers is None:
+        return
+    try:
+        remaining = headers.get("ratelimit-remaining")  # type: ignore[attr-defined]
+        if remaining is not None:
+            RATE_REMAINING = float(remaining)
+    except (TypeError, ValueError, AttributeError):
+        pass
+    try:
+        raw = headers.get("ratelimit-reset")  # type: ignore[attr-defined]
+        if raw is not None:
+            try:
+                value = float(raw)
+            except (TypeError, ValueError):
+                value = parsedate_to_datetime(str(raw)).timestamp()
+            RATE_RESET_AT = value if value > 1_000_000_000 else time.time() + value
+    except (TypeError, ValueError, AttributeError, OverflowError):
+        pass
+
+
+def wait_for_rate_limit() -> None:
+    if RATE_REMAINING == 0 and RATE_RESET_AT:
+        delay = RATE_RESET_AT - time.time()
+        if delay > 0:
+            time.sleep(min(delay + 0.5, 90))
+
+
+def trpc_batch_post(procedures: list[str], payloads: list[dict], api_key: str = "") -> list[tuple[object, int, str]]:
+    """Return (data, http_status, error_msg) per call. Never raise on per-item error."""
+    if not procedures:
+        return []
+    proc = ",".join(procedures)
+    body = {str(i): payloads[i] for i in range(len(payloads))}
+    url = f"{API2}/{proc}?batch=1"
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "Mozilla/5.0 (compatible; WarEraCompanion/1.0)",
+    }
+    if api_key:
+        headers["X-API-Key"] = api_key
+    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+    attempt = 0
+    raw: object = None
+    http_status = 200
+    while True:
+        wait_for_rate_limit()
+        try:
+            with urllib.request.urlopen(req, timeout=60) as res:
+                note_rate_headers(res.headers)
+                http_status = res.status
+                raw = json.loads(res.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as err:
+            note_rate_headers(err.headers)
+            http_status = err.code
+            transient = err.code == 429 or err.code in (500, 502, 503, 504, 520, 521, 522, 524)
+            body_txt = ""
+            try:
+                body_txt = err.read().decode("utf-8", errors="replace")[:300]
+            except Exception:
+                pass
+            if not transient or attempt >= 4:
+                return [(None, http_status, body_txt) for _ in procedures]
+            delay = 0.6 * (attempt + 1)
+            if err.code == 429 and RATE_RESET_AT:
+                delay = max(delay, RATE_RESET_AT - time.time())
+            time.sleep(min(max(delay, 0) + 0.5, 90))
+            attempt += 1
+
+    items = raw if isinstance(raw, list) else [raw]
+    out: list[tuple[object, int, str]] = []
+    for idx in range(len(procedures)):
+        item = items[idx] if idx < len(items) else None
+        if not isinstance(item, dict):
+            out.append((None, http_status, "invalid batch item"))
+            continue
+        if "error" in item:
+            err = item["error"]
+            msg = json.dumps(err, ensure_ascii=False)[:500] if not isinstance(err, str) else err[:500]
+            out.append((None, 400, msg))
+            continue
+        result = item.get("result", item)
+        data = result.get("data") if isinstance(result, dict) else None
+        if data is None and isinstance(result, dict):
+            data = result
+        out.append((data, http_status, ""))
+    return out
+
+
+def sb_headers(key: str, prefer: str = "") -> dict[str, str]:
+    h = {
+        "apikey": key,
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    if prefer:
+        h["Prefer"] = prefer
+    return h
+
+
+def sb_request(base: str, key: str, method: str, path: str, *, payload: object = None, prefer: str = "") -> object:
+    url = f"{base}/{path}"
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(url, data=data, headers=sb_headers(key, prefer), method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as res:
+            raw = res.read().decode("utf-8").strip()
+    except urllib.error.HTTPError as err:
+        body = ""
+        try:
+            body = err.read().decode("utf-8", errors="replace")[:500]
+        except Exception:
+            pass
+        raise RuntimeError(f"sb {method} {path[:120]} -> {err.code} {body}") from err
+    if not raw:
+        return []
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+
+
+def digest(value: object) -> str:
+    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def clean_params(params: dict) -> dict:
+    return {k: v for k, v in params.items() if v is not None and v != ""}
+
+
+def extract_items(data: object) -> list:
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        for key in ("items", "rows", "countries", "regions", "alliances", "companies",
+                    "tournaments", "events", "transactions", "orders", "offers", "users"):
+            v = data.get(key)
+            if isinstance(v, list):
+                return v
+    return []
+
+
+def harvest_ids(data: object, field: str | None) -> list[str]:
+    items = extract_items(data)
+    ids: list[str] = []
+    for it in items:
+        if isinstance(it, str):
+            if it.strip():
+                ids.append(it.strip())
+            continue
+        if not isinstance(it, dict):
+            continue
+        candidates = [field] if field else ["_id", "id", "countryId", "companyId", "allianceId", "tournamentId", "teamId"]
+        for k in candidates:
+            v = it.get(k)
+            if isinstance(v, str) and v.strip():
+                ids.append(v.strip())
+                break
+    # unique preserve order
+    seen: set[str] = set()
+    out: list[str] = []
+    for x in ids:
+        if x not in seen:
+            seen.add(x)
+            out.append(x)
+    return out
+
+
+def existing_hashes(sb_base: str, sb_key: str, procedure: str) -> set[str]:
+    rows = sb_request(
+        sb_base, sb_key, "GET",
+        f"ingest_raw_latest?select=params_hash&procedure=eq.{urllib.parse.quote(procedure)}&limit=1000",
+    )
+    if not isinstance(rows, list):
+        return set()
+    return {str(r.get("params_hash") or "") for r in rows if isinstance(r, dict)}
+
+
+def get_cursor(sb_base: str, sb_key: str, procedure: str) -> tuple[str | None, int]:
+    rows = sb_request(
+        sb_base, sb_key, "GET",
+        f"upstream_cursor?select=cursor,page&procedure=eq.{urllib.parse.quote(procedure)}&scope=eq._all&limit=1",
+    )
+    row = rows[0] if isinstance(rows, list) and rows else {}
+    cur = row.get("cursor")
+    page = row.get("page") if isinstance(row.get("page"), (int, float)) else 0
+    return (cur if isinstance(cur, str) and cur else None), int(page)
+
+
+def set_cursor(sb_base: str, sb_key: str, procedure: str, cursor: str | None, page: int) -> None:
+    sb_request(sb_base, sb_key, "POST", "upstream_cursor", payload={
+        "procedure": procedure,
+        "scope": "_all",
+        "cursor": cursor,
+        "page": page,
+        "updated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+    }, prefer="resolution=merge-duplicates,return=minimal")
+
+
+def source_payload(sb_base: str, sb_key: str, procedure: str) -> object | None:
+    rows = sb_request(
+        sb_base, sb_key, "GET",
+        f"ingest_raw_latest?select=response&procedure=eq.{urllib.parse.quote(procedure)}&limit=1",
+    )
+    row = rows[0] if isinstance(rows, list) and rows else {}
+    return row.get("response") if isinstance(row, dict) else None
+
+
+def build_candidates(
+    proc: str, row: dict, sb_base: str, sb_key: str, max_ids: int,
+) -> list[dict]:
+    mode = str(row.get("mode") or "latest")
+    if proc in PAGE_PROCS or mode == "paginated":
+        cursor, _ = get_cursor(sb_base, sb_key, proc)
+        params: dict[str, object] = {"limit": 100}
+        if cursor:
+            params["cursor"] = cursor
+        return [params]
+
+    if proc in ID_PLAN:
+        src_proc, id_field, param_name = ID_PLAN[proc]
+        payload = source_payload(sb_base, sb_key, src_proc)
+        ids = harvest_ids(payload, id_field)
+        done = existing_hashes(sb_base, sb_key, proc)
+        out: list[dict] = []
+        for ident in ids:
+            params = clean_params({param_name: ident})
+            if digest(params) in done:
+                continue
+            out.append(params)
+            if len(out) >= max_ids:
+                break
+        return out
+
+    return [{}]
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--tier", default="", help="only this tier (low|med|high)")
+    ap.add_argument("--proc", default="", help="only this procedure")
+    ap.add_argument("--limit", type=int, default=20, help="max procedures per run")
+    ap.add_argument("--max-ids", type=int, default=50, help="max id-calls per by-id procedure")
+    ap.add_argument("--prune-days", type=int, default=90, help="delete ingest_raw_events older than N days (0=off)")
+    args = ap.parse_args()
+
+    file_env = load_env()
+    sb_base = env_get(file_env, "SUPABASE_CORE_URL", "SUPABASE_URL", "SUPABASE_BIGDATA_URL").rstrip("/")
+    if sb_base and not sb_base.endswith("/rest/v1"):
+        sb_base += "/rest/v1"
+    sb_key = env_get(file_env, "SUPABASE_CORE_SERVICE_KEY", "SUPABASE_SERVICE_KEY", "SUPABASE_BIGDATA_SERVICE_KEY")
+    api_key = env_get(file_env, "OWNER_API_TOKEN")
+    if not sb_base or not sb_key:
+        log("skip: DB credentials belum diset")
+        return 0
+
+    path = "ingest_endpoint_catalog?select=procedure,domain,mode,ttl_sec,tier,enabled&enabled=eq.true&order=tier.asc,procedure.asc&limit=200"
+    if args.tier:
+        path += f"&tier=eq.{urllib.parse.quote(args.tier)}"
+    if args.proc:
+        path += f"&procedure=eq.{urllib.parse.quote(args.proc)}"
+    catalog = sb_request(sb_base, sb_key, "GET", path)
+    if not isinstance(catalog, list) or not catalog:
+        log("skip: catalog kosong")
+        return 0
+
+    now = datetime.now(timezone.utc)
+    stats = {"procs": 0, "calls": 0, "ok": 0, "errors": 0, "stored": 0, "events": 0, "skipped": 0}
+
+    for cat in catalog[: max(1, args.limit)]:
+        if not isinstance(cat, dict):
+            continue
+        proc = str(cat.get("procedure") or "").strip()
+        if not proc:
+            continue
+        ttl = int(cat.get("ttl_sec") or 120)
+        candidates = build_candidates(proc, cat, sb_base, sb_key, max(1, args.max_ids))
+        if not candidates:
+            stats["procs"] += 1
+            continue
+
+        # TTL check (skip fresh non-paginated rows)
+        due: list[dict] = []
+        for params in candidates:
+            ph = digest(params)
+            rows = sb_request(sb_base, sb_key, "GET", (
+                f"ingest_raw_latest?select=expires_at,response_hash,error_msg&procedure=eq."
+                f"{urllib.parse.quote(proc)}&params_hash=eq.{ph}&limit=1"
+            ))
+            row = rows[0] if isinstance(rows, list) and rows else {}
+            exp = row.get("expires_at")
+            if exp:
+                try:
+                    exp_dt = datetime.fromisoformat(str(exp).replace("Z", "+00:00"))
+                    if exp_dt > now and not row.get("error_msg"):
+                        stats["skipped"] += 1
+                        continue
+                except ValueError:
+                    pass
+            due.append(params)
+        if not due:
+            stats["procs"] += 1
+            continue
+
+        for chunk_start in range(0, len(due), 50):
+            chunk = due[chunk_start:chunk_start + 50]
+            results = trpc_batch_post([proc] * len(chunk), chunk, api_key)
+            now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            expires = (datetime.now(timezone.utc) + timedelta(seconds=ttl)).isoformat().replace("+00:00", "Z")
+            latest_rows: list[dict] = []
+            event_rows: list[dict] = []
+            for params, (data, http_status, err_msg) in zip(chunk, results):
+                stats["calls"] += 1
+                if err_msg or http_status >= 400 or data is None:
+                    stats["errors"] += 1
+                    latest_rows.append({
+                        "procedure": proc,
+                        "params_hash": digest(params),
+                        "params": params,
+                        "response": None,
+                        "response_hash": None,
+                        "http_status": http_status,
+                        "observed_at": now_iso,
+                        "expires_at": now_iso,
+                        "error_msg": err_msg or f"http {http_status}",
+                    })
+                    continue
+                rh = digest(data)
+                latest_rows.append({
+                    "procedure": proc,
+                    "params_hash": digest(params),
+                    "params": params,
+                    "response": data,
+                    "response_hash": rh,
+                    "http_status": http_status,
+                    "observed_at": now_iso,
+                    "expires_at": expires,
+                    "error_msg": None,
+                })
+                event_rows.append({
+                    "procedure": proc,
+                    "params_hash": digest(params),
+                    "params": params,
+                    "response": data,
+                    "response_hash": rh,
+                    "http_status": http_status,
+                    "observed_at": now_iso,
+                })
+                stats["ok"] += 1
+
+            for i in range(0, len(latest_rows), 200):
+                sb_request(sb_base, sb_key, "POST", "ingest_raw_latest",
+                           payload=latest_rows[i:i + 200], prefer="resolution=merge-duplicates,return=minimal")
+            if event_rows:
+                for i in range(0, len(event_rows), 200):
+                    sb_request(sb_base, sb_key, "POST", "ingest_raw_events",
+                               payload=event_rows[i:i + 200], prefer="return=minimal")
+                stats["events"] += len(event_rows)
+            stats["stored"] += len(latest_rows)
+
+        if proc in PAGE_PROCS or cat.get("mode") == "paginated":
+            cursor, page = get_cursor(sb_base, sb_key, proc)
+            # advance one page: mark done with null cursor if this was last page
+            last = results[-1][0] if results else None
+            items = extract_items(last)
+            next_cursor = None
+            if isinstance(last, dict):
+                nc = last.get("nextCursor") or last.get("cursor")
+                next_cursor = nc if isinstance(nc, str) and nc else None
+            set_cursor(sb_base, sb_key, proc, next_cursor or None, page + 1)
+        stats["procs"] += 1
+
+    if args.prune_days > 0:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=args.prune_days)).isoformat().replace("+00:00", "Z")
+        try:
+            sb_request(sb_base, sb_key, "DELETE", f"ingest_raw_events?fetched_at=lt.{urllib.parse.quote(cutoff)}", prefer="return=minimal")
+        except Exception as err:
+            log(f"prune warn: {err}")
+
+    log("procs={procs} calls={calls} ok={ok} errors={errors} stored={stored} events={events} skipped={skipped}".format(**stats))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as err:
+        log(f"error: {err}")
+        raise SystemExit(1)

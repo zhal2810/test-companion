@@ -1,0 +1,9 @@
+[Unit]
+Description=WarEra cron: generic raw ingest runner timer
+
+[Timer]
+OnBootSec=13min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target
