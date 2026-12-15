@@ -1,0 +1,9 @@
+[Unit]
+Description=WarEra cron: sync user details timer
+
+[Timer]
+OnBootSec=7min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target

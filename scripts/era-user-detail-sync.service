@@ -1,0 +1,12 @@
+[Unit]
+Description=WarEra cron: sync user details
+After=network.target
+
+[Service]
+Type=oneshot
+User=zxz
+WorkingDirectory=/home/zxz/era-repo
+ExecStart=/usr/bin/python3 /opt/era/scripts/user_detail_sync.py
+
+[Install]
+WantedBy=multi-user.target
