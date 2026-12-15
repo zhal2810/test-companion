@@ -251,47 +251,45 @@ def main() -> int:
 
     log(f"synced active battles count={len(rows)}")
 
-    # 3. Isi tabel regions sekali kalau kosong (mapping region battle -> nama)
+    # 3. Sync regions periodik (mapping region battle -> nama). Upsert tiap run.
     try:
-        existing = sb_request(sb_base, sb_key, "GET", "regions?select=region_id&limit=1")
-        if not existing:
-            data = trpc_post_raw("region.getAll", {}, api_key)
-            entries: list[dict] = []
-            if isinstance(data, dict) and isinstance(data.get("regions"), list):
-                entries = [r for r in data["regions"] if isinstance(r, dict)]
-            elif isinstance(data, dict):
-                for key, rg in data.items():
-                    if isinstance(rg, dict):
-                        item = dict(rg)
-                        item.setdefault("_id", key)
-                        entries.append(item)
-                    elif isinstance(rg, str):
-                        entries.append({"_id": key, "name": rg})
-            elif isinstance(data, list):
-                entries = [r for r in data if isinstance(r, dict)]
+        data = trpc_post_raw("region.getAll", {}, api_key)
+        entries: list[dict] = []
+        if isinstance(data, dict) and isinstance(data.get("regions"), list):
+            entries = [r for r in data["regions"] if isinstance(r, dict)]
+        elif isinstance(data, dict):
+            for key, rg in data.items():
+                if isinstance(rg, dict):
+                    item = dict(rg)
+                    item.setdefault("_id", key)
+                    entries.append(item)
+                elif isinstance(rg, str):
+                    entries.append({"_id": key, "name": rg})
+        elif isinstance(data, list):
+            entries = [r for r in data if isinstance(r, dict)]
 
-            region_rows: list[dict] = []
-            for rg in entries:
-                rid = str(rg.get("regionId") or rg.get("_id") or rg.get("id") or "").strip()
-                if not rid:
-                    continue
-                name = str(rg.get("name") or rg.get("regionName") or rg.get("code") or rid)
-                region_rows.append({
-                    "region_id": rid,
-                    "region_name": name,
-                    "name": name,
-                    "code": str(rg.get("code") or ""),
-                    "country_id": str(rg.get("countryId") or rg.get("country") or rg.get("country_id") or ""),
-                    "updated_at": now_iso,
-                })
-            for i in range(0, len(region_rows), chunk_size):
-                sb_request(sb_base, sb_key, "POST", "regions", payload=region_rows[i:i + chunk_size], prefer="resolution=merge-duplicates,return=minimal")
-            log(f"synced regions count={len(region_rows)}")
-            if not region_rows:
-                shape = f"dict keys={list(data.keys())[:5]}" if isinstance(data, dict) else (
-                    f"list len={len(data)}" if isinstance(data, list) else type(data).__name__
-                )
-                log(f"warn: region.getAll kosong/format tak dikenali: {shape}")
+        region_rows: list[dict] = []
+        for rg in entries:
+            rid = str(rg.get("regionId") or rg.get("_id") or rg.get("id") or "").strip()
+            if not rid:
+                continue
+            name = str(rg.get("name") or rg.get("regionName") or rg.get("code") or rid)
+            region_rows.append({
+                "region_id": rid,
+                "region_name": name,
+                "name": name,
+                "code": str(rg.get("code") or ""),
+                "country_id": str(rg.get("countryId") or rg.get("country") or rg.get("country_id") or ""),
+                "updated_at": now_iso,
+            })
+        for i in range(0, len(region_rows), chunk_size):
+            sb_request(sb_base, sb_key, "POST", "regions", payload=region_rows[i:i + chunk_size], prefer="resolution=merge-duplicates,return=minimal")
+        log(f"synced regions count={len(region_rows)}")
+        if not region_rows:
+            shape = f"dict keys={list(data.keys())[:5]}" if isinstance(data, dict) else (
+                f"list len={len(data)}" if isinstance(data, list) else type(data).__name__
+            )
+            log(f"warn: region.getAll kosong/format tak dikenali: {shape}")
     except Exception as err:
         log(f"warn: region sync gagal: {err}")
 
