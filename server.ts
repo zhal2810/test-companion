@@ -4437,6 +4437,15 @@ app.get('/api/tracker/state-costs', async (req, res) => {
   } else {
   
   // 20. Country snapshot (P2 - dim_user/mu/party)
+  app.get('/api/country-snapshots', async (req: any, res: any) => {
+    const limit = Math.min(Math.max(Number(req.query?.limit) || 200, 1), 500);
+    try {
+      const rows = await sbDev(DB_CORE_URL, DB_CORE_KEY, `v_country_snapshot?select=*&order=citizens_total.desc.nullslast&limit=${limit}`);
+      return res.json({ success: true, count: Array.isArray(rows) ? rows.length : 0, data: Array.isArray(rows) ? rows : [] });
+    } catch (e: any) {
+      return res.status(500).json({ success: false, error: e?.message || String(e) });
+    }
+  });
   app.get('/api/country/:id/snapshot', async (req: any, res: any) => {
     const countryId = String(req.params?.id || '').trim();
     if (!countryId) return res.status(400).json({ success: false, error: 'missing countryId' });
@@ -4496,10 +4505,12 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     const sort = String(req.query?.sort || 'damage');
     const limit = Math.min(Math.max(Number(req.query?.limit) || 50, 1), 200);
     const activeOnly = String(req.query?.activeOnly || '') === '1';
+    const buildType = String(req.query?.buildType || '').trim();
     const order = sort === 'wealth' ? 'wealth.desc.nullslast' : (sort === 'level' ? 'level.desc.nullslast' : 'damage.desc.nullslast');
     try {
-      let path = `dim_user?select=user_id,username,level,fighting_level,is_active,damage,wealth,mu_id,party_id,detail_fetched_at,last_active_at&country_id=eq.${encodeURIComponent(countryId)}&order=${order}&limit=${limit}`;
+      let path = `dim_user?select=user_id,username,level,fighting_level,is_active,damage,wealth,weekly_damage,build_type,mu_id,party_id,detail_fetched_at,last_active_at&country_id=eq.${encodeURIComponent(countryId)}&order=${order}&limit=${limit}`;
       if (activeOnly) path += '&is_active=eq.true';
+      if (buildType) path += `&build_type=eq.${encodeURIComponent(buildType)}`;
       const rows = await sbDev(DB_CORE_URL, DB_CORE_KEY, path);
       return res.json({ success: true, count: Array.isArray(rows) ? rows.length : 0, data: Array.isArray(rows) ? rows : [] });
     } catch (e: any) {

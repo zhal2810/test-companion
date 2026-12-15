@@ -124,6 +124,13 @@ export default function CountryDetailPanel() {
   const [liveDiplomacy, setLiveDiplomacy] = useState<any | null>(null);
   const [liveCountryData, setLiveCountryData] = useState<any | null>(null);
   const [nonAggressionUntil, setNonAggressionUntil] = useState<Record<string, string> | null>(null);
+  const [snapshot, setSnapshot] = useState<any | null>(null);
+  const [topUsers, setTopUsers] = useState<any[]>([]);
+  const [topMus, setTopMus] = useState<any[]>([]);
+  const [topParties, setTopParties] = useState<any[]>([]);
+  const [entityTab, setEntityTab] = useState<'users' | 'mus' | 'parties'>('users');
+  const [userSort, setUserSort] = useState<'damage' | 'wealth' | 'level'>('damage');
+  const [muSort, setMuSort] = useState<'damage' | 'wealth' | 'members'>('damage');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -180,6 +187,35 @@ export default function CountryDetailPanel() {
 
     return () => { cancelled = true; };
   }, [countryId]);
+
+  useEffect(() => {
+    if (!countryId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [sRes, uRes, mRes, pRes] = await Promise.all([
+          fetch(`/api/country/${encodeURIComponent(countryId)}/snapshot`).then(r => r.json()).catch(() => null),
+          fetch(`/api/country/${encodeURIComponent(countryId)}/users?sort=${userSort}&limit=20`).then(r => r.json()).catch(() => null),
+          fetch(`/api/country/${encodeURIComponent(countryId)}/mus?sort=${muSort}&limit=20`).then(r => r.json()).catch(() => null),
+          fetch(`/api/country/${encodeURIComponent(countryId)}/parties?limit=20`).then(r => r.json()).catch(() => null),
+        ]);
+        if (cancelled) return;
+        const sAny: any = sRes;
+        const uAny: any = uRes;
+        const mAny: any = mRes;
+        const pAny: any = pRes;
+        setSnapshot(sAny?.success ? sAny : null);
+        setTopUsers(Array.isArray(uAny?.data) ? uAny.data : []);
+        setTopMus(Array.isArray(mAny?.data) ? mAny.data : []);
+        setTopParties(Array.isArray(pAny?.data) ? pAny.data : []);
+      } catch {
+        if (!cancelled) {
+          setSnapshot(null); setTopUsers([]); setTopMus([]); setTopParties([]);
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [countryId, userSort, muSort]);
 
   const countryBase = useMemo(
     () => countries.find((entry) => entry.id === countryId) || null,
@@ -339,6 +375,102 @@ export default function CountryDetailPanel() {
           <StatBox label="Wealth / capita" value={fmtCompact(country.wealthPerCapita)} />
         </div>
       </div>
+
+      <Section title="Snapshot Warga/MU/Party (DB)" icon={<Users className="w-3.5 h-3.5 text-emerald-400" />}>
+        {!snapshot ? (
+          <div className="text-[11px] text-slate-600">Snapshot belum tersedia (data masih dikumpulkan).</div>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+              <StatBox label="Citizens (total)" value={fmtInt(snapshot.counts?.citizens_total)} sub={`detail ${fmtInt(snapshot.counts?.detail_fetched)}`} />
+              <StatBox label="Active" value={fmtInt(snapshot.counts?.citizens_active)} sub={`known ${fmtInt(snapshot.counts?.citizens_active_known)}`} accent="text-emerald-300" />
+              <StatBox label="Leveling" value={fmtInt(snapshot.counts?.leveling)} />
+              <StatBox label="Eco / Dmg / Hyb" value={`${fmtInt(snapshot.counts?.eco_build)} / ${fmtInt(snapshot.counts?.damage_build)} / ${fmtInt(snapshot.counts?.hybrid_build)}`} />
+              <StatBox label="Buffed / Debuffed" value={`${fmtInt(snapshot.counts?.buffed)} / ${fmtInt(snapshot.counts?.debuffed)}`} accent="text-amber-300" />
+              <StatBox label="MU / Party" value={`${fmtInt(snapshot.counts?.mu_count)} / ${fmtInt(snapshot.counts?.party_count)}`} />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {(['users','mus','parties'] as const).map((t) => (
+                <button key={t} onClick={() => setEntityTab(t)} className={`text-[10px] px-2 py-1 rounded border ${entityTab===t ? 'bg-slate-800 border-slate-600 text-white' : 'bg-slate-950/40 border-slate-800 text-slate-400 hover:text-slate-200'}`}>
+                  {t === 'users' ? 'Citizens' : t === 'mus' ? 'MU' : 'Party'}
+                </button>
+              ))}
+              {entityTab === 'users' && (
+                <div className="ml-auto flex items-center gap-1 text-[10px] text-slate-500">
+                  <span>sort</span>
+                  {(['damage','wealth','level'] as const).map((k) => (
+                    <button key={k} onClick={() => setUserSort(k)} className={`px-1.5 py-0.5 rounded border ${userSort===k ? 'border-sky-500/50 text-sky-300' : 'border-slate-800 text-slate-500 hover:text-slate-300'}`}>{k}</button>
+                  ))}
+                </div>
+              )}
+              {entityTab === 'mus' && (
+                <div className="ml-auto flex items-center gap-1 text-[10px] text-slate-500">
+                  <span>sort</span>
+                  {(['damage','wealth','members'] as const).map((k) => (
+                    <button key={k} onClick={() => setMuSort(k)} className={`px-1.5 py-0.5 rounded border ${muSort===k ? 'border-sky-500/50 text-sky-300' : 'border-slate-800 text-slate-500 hover:text-slate-300'}`}>{k}</button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="overflow-x-auto rounded-lg border border-slate-800/50">
+              {entityTab === 'users' && (
+                <table className="min-w-full text-[10px]">
+                  <thead className="bg-slate-900/60 text-slate-500 uppercase text-[9px]">
+                    <tr><th className="text-left px-2 py-1">User</th><th className="text-right px-2 py-1">Lv</th><th className="text-right px-2 py-1">Damage</th><th className="text-right px-2 py-1">Wealth</th><th className="text-left px-2 py-1">Build</th><th className="text-left px-2 py-1">Active</th></tr>
+                  </thead>
+                  <tbody>
+                    {topUsers.length ? topUsers.map((u: any) => (
+                      <tr key={String(u.user_id)} className="border-t border-slate-800/40">
+                        <td className="px-2 py-1.5 text-slate-200">{u.username || String(u.user_id).slice(0, 8)}</td>
+                        <td className="px-2 py-1.5 text-right font-mono text-slate-300">{fmtInt(u.level)}</td>
+                        <td className="px-2 py-1.5 text-right font-mono text-slate-300">{fmtCompact(u.damage)}</td>
+                        <td className="px-2 py-1.5 text-right font-mono text-amber-300">{fmtCompact(u.wealth)}</td>
+                        <td className="px-2 py-1.5 text-slate-400">{u.build_type || '—'}</td>
+                        <td className="px-2 py-1.5">{u.is_active === true ? <span className="text-emerald-400">yes</span> : u.is_active === false ? <span className="text-slate-500">no</span> : <span className="text-slate-600">?</span>}</td>
+                      </tr>
+                    )) : <tr><td className="px-2 py-2 text-slate-600" colSpan={6}>Belum ada data.</td></tr>}
+                  </tbody>
+                </table>
+              )}
+              {entityTab === 'mus' && (
+                <table className="min-w-full text-[10px]">
+                  <thead className="bg-slate-900/60 text-slate-500 uppercase text-[9px]">
+                    <tr><th className="text-left px-2 py-1">MU</th><th className="text-right px-2 py-1">Members</th><th className="text-right px-2 py-1">Damage</th><th className="text-right px-2 py-1">Wealth</th></tr>
+                  </thead>
+                  <tbody>
+                    {topMus.length ? topMus.map((m: any) => (
+                      <tr key={String(m.mu_id)} className="border-t border-slate-800/40">
+                        <td className="px-2 py-1.5 text-slate-200">{m.name || String(m.mu_id).slice(0, 8)}</td>
+                        <td className="px-2 py-1.5 text-right font-mono text-slate-300">{fmtInt(m.members_count)}</td>
+                        <td className="px-2 py-1.5 text-right font-mono text-slate-300">{fmtCompact(m.damage)}</td>
+                        <td className="px-2 py-1.5 text-right font-mono text-amber-300">{fmtCompact(m.wealth)}</td>
+                      </tr>
+                    )) : <tr><td className="px-2 py-2 text-slate-600" colSpan={4}>Belum ada data.</td></tr>}
+                  </tbody>
+                </table>
+              )}
+              {entityTab === 'parties' && (
+                <table className="min-w-full text-[10px]">
+                  <thead className="bg-slate-900/60 text-slate-500 uppercase text-[9px]">
+                    <tr><th className="text-left px-2 py-1">Party</th><th className="text-right px-2 py-1">Members</th><th className="text-left px-2 py-1">Active</th></tr>
+                  </thead>
+                  <tbody>
+                    {topParties.length ? topParties.map((p: any) => (
+                      <tr key={String(p.party_id)} className="border-t border-slate-800/40">
+                        <td className="px-2 py-1.5 text-slate-200">{p.name || String(p.party_id).slice(0, 8)}</td>
+                        <td className="px-2 py-1.5 text-right font-mono text-slate-300">{fmtInt(p.members_count)}</td>
+                        <td className="px-2 py-1.5">{p.is_active === true ? <span className="text-emerald-400">yes</span> : p.is_active === false ? <span className="text-slate-500">no</span> : <span className="text-slate-600">?</span>}</td>
+                      </tr>
+                    )) : <tr><td className="px-2 py-2 text-slate-600" colSpan={3}>Belum ada data.</td></tr>}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </>
+        )}
+      </Section>
 
       <Section title="Aliansi" icon={<Users className="w-3.5 h-3.5 text-sky-400" />}>
         {liveAlliance ? (
