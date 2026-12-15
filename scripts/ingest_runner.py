@@ -54,7 +54,7 @@ ID_PLAN: dict[str, tuple[str, str, str]] = {
     "tournamentTeam.getById": ("tournamentTeam.getByTournamentId", "_id", "tournamentTeamId"),
     "tradingOrder.getTopOrders": ("gameConfig.getGameConfig", "__keys__", "itemCode"),
     "gameStat.getEquipmentAvgByCode": ("gameConfig.getGameConfig", "__keys__", "itemCode"),
-    "round.getLastHits": ("battle.getById", "path:result.data.rounds", "roundId"),
+    "round.getLastHits": ("round.getById", "path:rounds", "roundId"),
     "rankingSnapshot.getEntityRecentRanks": ("country.getAllCountries", "_id", "entityId"),
     "rankingSnapshot.getHistory": ("country.getAllCountries", "_id", "entityId"),
     "employee.getCompanyEmployees": ("company.getCompanies", None, "companyId"),
@@ -276,6 +276,8 @@ def harvest_ids(data: object, field: str | None) -> list[str]:
             cur = cur.get(part) if isinstance(cur, dict) else None
         if isinstance(cur, list):
             return [str(x).strip() for x in cur if isinstance(x, (str, int)) and str(x).strip()]
+        if isinstance(cur, str) and cur.strip():
+            return [cur.strip()]
         return []
     items = extract_items(data)
     ids: list[str] = []
