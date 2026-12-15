@@ -277,6 +277,9 @@ def main() -> int:
         weekly_damage_val = num(weekly.get("value"))
         fights_val = stats.get("fightsCount") if isinstance(stats.get("fightsCount"), (int, float)) else (u.get("fights") if isinstance(u.get("fights"), (int, float)) else None)
 
+        buff_end_at = u.get("buffEndAt") if isinstance(u.get("buffEndAt"), str) and u.get("buffEndAt") else None
+        debuff_end_at = u.get("debuffEndAt") if isinstance(u.get("debuffEndAt"), str) and u.get("debuffEndAt") else None
+
         row = {
             "user_id": got_id,
             "country_id": country_id or "",
@@ -289,6 +292,8 @@ def main() -> int:
             "fighting_level": u.get("fightLevel") if isinstance(u.get("fightLevel"), (int, float)) else None,
             "is_active": to_bool(u.get("isActive")),
             "last_active_at": u.get("lastActiveAt") if isinstance(u.get("lastActiveAt"), str) else None,
+            "buff_end_at": buff_end_at,
+            "debuff_end_at": debuff_end_at,
             "wealth": wealth_val,
             "damage": damage_val,
             "weekly_damage": weekly_damage_val,
