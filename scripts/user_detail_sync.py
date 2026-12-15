@@ -79,8 +79,11 @@ def wait_for_rate_limit() -> None:
 
 
 def trpc_batch_post(procedures: list[str], payloads: list[dict], api_key: str = "") -> list[dict | None]:
-    url = f"{API2}/{','.join(procedures)}?batch=1"
+    if not procedures:
+        return []
+    proc = ",".join(procedures)
     body = {str(i): payloads[i] for i in range(len(payloads))}
+    url = f"{API2}/{proc}?batch=1"
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json",
@@ -113,7 +116,6 @@ def trpc_batch_post(procedures: list[str], payloads: list[dict], api_key: str = 
     for idx, item in enumerate(items):
         if not isinstance(item, dict):
             continue
-        # batch response can be {"result":{"data":...}} or indexed
         result = item.get("result", item)
         data = result.get("data") if isinstance(result, dict) else None
         if isinstance(data, dict):
@@ -121,32 +123,6 @@ def trpc_batch_post(procedures: list[str], payloads: list[dict], api_key: str = 
         elif isinstance(result, dict) and any(k in result for k in ("_id", "id", "username", "user")):
             out[idx] = result
     return out
-
-
-def sb_headers(key: str, prefer: str = "") -> dict[str, str]:
-    h = {
-        "apikey": key,
-        "Authorization": f"Bearer {key}",
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-    }
-    if prefer:
-        h["Prefer"] = prefer
-    return h
-
-
-def sb_request(base: str, key: str, method: str, path: str, *, payload: object = None, prefer: str = "") -> object:
-    url = f"{base}/{path}"
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(url, data=data, headers=sb_headers(key, prefer), method=method)
-    with urllib.request.urlopen(req, timeout=60) as res:
-        raw = res.read().decode("utf-8").strip()
-    if not raw:
-        return []
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        return []
 
 
 def pick_user_id(u: dict) -> str:
@@ -190,7 +166,7 @@ def main() -> int:
         log("skip: DB credentials belum diset")
         return 0
 
-    # Ambil kandidat: belum pernah detail, lalu stale > 24 jam.
+    # Ambil kandidat: belum pernah detail, atau stale > 24 jam.
     rows = sb_request(
         sb_base, sb_key, "GET",
         "dim_user?select=user_id,country_id&detail_fetched_at=is.null&order=fetched_at.asc&limit=50",
