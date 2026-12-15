@@ -477,7 +477,7 @@ def main() -> int:
         log("skip: DB credentials belum diset")
         return 0
 
-    path = "ingest_endpoint_catalog?select=procedure,domain,mode,ttl_sec,tier,enabled&enabled=eq.true&order=tier.asc,procedure.asc&limit=200"
+    path = "ingest_endpoint_catalog?select=procedure,domain,mode,ttl_sec,tier,enabled&enabled=eq.true&order=tier.desc,procedure.asc&limit=200"
     if args.tier:
         path += f"&tier=eq.{urllib.parse.quote(args.tier)}"
     if args.proc:
