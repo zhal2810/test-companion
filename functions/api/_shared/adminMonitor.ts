@@ -218,7 +218,7 @@ async function countRowsWhere(env: EnvLike, table: string, filter = ''): Promise
   if (!url || !key) return null;
   try {
     const q = filter ? `&${filter}` : '';
-    const res = await fetch(`${url}/rest/v1/${table}?select=id${q}`, {
+    const res = await fetch(`${url}/rest/v1/${table}?select=*${q}`, {
       headers: { apikey: key, Authorization: `Bearer ${key}`, Prefer: 'count=exact', Range: '0-0' },
     });
     const total = (res.headers.get('content-range') || '').split('/')[1];
