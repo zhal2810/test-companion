@@ -261,6 +261,22 @@ def main() -> int:
         mu_id = str(u.get("mu") or u.get("muId") or u.get("militaryUnit") or u.get("militaryUnitId") or "").strip()
         party_id = str(u.get("party") or u.get("partyId") or "").strip()
         region_id = str(u.get("region") or u.get("regionId") or "").strip()
+        leveling = u.get("leveling") if isinstance(u.get("leveling"), dict) else {}
+        stats = u.get("stats") if isinstance(u.get("stats"), dict) else {}
+        rankings = u.get("rankings") if isinstance(u.get("rankings"), dict) else {}
+        wealth_obj = stats.get("wealth") if isinstance(stats.get("wealth"), dict) else {}
+        weekly = rankings.get("weeklyUserDamages") if isinstance(rankings.get("weeklyUserDamages"), dict) else {}
+
+        level_val = leveling.get("level") if isinstance(leveling.get("level"), (int, float)) else (u.get("level") if isinstance(u.get("level"), (int, float)) else None)
+        wealth_val = num(wealth_obj.get("total"))
+        if wealth_val is None:
+            wealth_val = num(u.get("wealth") or u.get("money"))
+        damage_val = num(stats.get("damagesCount"))
+        if damage_val is None:
+            damage_val = num(u.get("damage") or u.get("totalDamage"))
+        weekly_damage_val = num(weekly.get("value"))
+        fights_val = stats.get("fightsCount") if isinstance(stats.get("fightsCount"), (int, float)) else (u.get("fights") if isinstance(u.get("fights"), (int, float)) else None)
+
         row = {
             "user_id": got_id,
             "country_id": country_id or "",
@@ -269,13 +285,14 @@ def main() -> int:
             "region_id": region_id or "",
             "username": str(u.get("username") or u.get("name") or ""),
             "avatar_url": (str(u.get("avatarUrl") or u.get("avatar") or "") or None),
-            "level": u.get("leveling") if isinstance(u.get("leveling"), (int, float)) else (u.get("level") if isinstance(u.get("level"), (int, float)) else None),
+            "level": int(level_val) if isinstance(level_val, (int, float)) else None,
             "fighting_level": u.get("fightLevel") if isinstance(u.get("fightLevel"), (int, float)) else None,
             "is_active": to_bool(u.get("isActive")),
             "last_active_at": u.get("lastActiveAt") if isinstance(u.get("lastActiveAt"), str) else None,
-            "wealth": num(u.get("wealth") or u.get("money")),
-            "damage": num(u.get("damage") or u.get("totalDamage")),
-            "fights": int(u.get("fights")) if isinstance(u.get("fights"), (int, float)) else None,
+            "wealth": wealth_val,
+            "damage": damage_val,
+            "weekly_damage": weekly_damage_val,
+            "fights": int(fights_val) if isinstance(fights_val, (int, float)) else None,
             "energy": int(u.get("energy")) if isinstance(u.get("energy"), (int, float)) else None,
             "health": int(u.get("health")) if isinstance(u.get("health"), (int, float)) else None,
             "premium": to_bool(u.get("isPremium") or u.get("premium")),
