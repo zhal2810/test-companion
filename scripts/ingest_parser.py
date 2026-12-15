@@ -534,15 +534,15 @@ def parse_proc(proc: str, params: dict, data: object, acc: dict[str, list], obse
             ife = data.get("ifEnabled") if isinstance(data.get("ifEnabled"), dict) else {}
 
             def metric(keys):
-            for k in keys:
-                v = data.get(k)
-                if v is not None and num(v) not in (None, 0):
-                    return v
-            for k in keys:
-                v = ife.get(k)
-                if v is not None and num(v) not in (None, 0):
-                    return v
-            return data.get(keys[0])
+                for k in keys:
+                    v = data.get(k)
+                    if v is not None and num(v) not in (None, 0):
+                        return v
+                for k in keys:
+                    v = ife.get(k)
+                    if v is not None and num(v) not in (None, 0):
+                        return v
+                return data.get(keys[0])
 
             row: dict[str, object] = {
                 "company_id": text(params.get("companyId")),
