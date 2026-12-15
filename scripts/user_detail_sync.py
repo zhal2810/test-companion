@@ -125,6 +125,32 @@ def trpc_batch_post(procedures: list[str], payloads: list[dict], api_key: str = 
     return out
 
 
+def sb_headers(key: str, prefer: str = "") -> dict[str, str]:
+    h = {
+        "apikey": key,
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    if prefer:
+        h["Prefer"] = prefer
+    return h
+
+
+def sb_request(base: str, key: str, method: str, path: str, *, payload: object = None, prefer: str = "") -> object:
+    url = f"{base}/{path}"
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(url, data=data, headers=sb_headers(key, prefer), method=method)
+    with urllib.request.urlopen(req, timeout=60) as res:
+        raw = res.read().decode("utf-8").strip()
+    if not raw:
+        return []
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+
+
 def pick_user_id(u: dict) -> str:
     for k in ("_id", "id", "userId"):
         v = u.get(k)
