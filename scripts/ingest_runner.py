@@ -52,6 +52,8 @@ ID_PLAN: dict[str, tuple[str, str, str]] = {
     "tournament.getById": ("tournament.getManyPaginated", "_id", "tournamentId"),
     "tournamentTeam.getByTournamentId": ("tournament.getManyPaginated", "_id", "tournamentId"),
     "tournamentTeam.getById": ("tournamentTeam.getByTournamentId", "_id", "teamId"),
+    "tradingOrder.getTopOrders": ("gameConfig.getGameConfig", "__keys__", "itemCode"),
+    "round.getLastHits": ("battle.getById", "path:result.data.rounds", "roundId"),
 }
 PAGE_PROCS = {
     "company.getCompanies",
@@ -237,6 +239,18 @@ def extract_items(data: object) -> list:
 
 
 def harvest_ids(data: object, field: str | None) -> list[str]:
+    if field == "__keys__":
+        obj = data.get("items") if isinstance(data, dict) else None
+        if isinstance(obj, dict):
+            return [str(k).strip() for k in obj.keys() if str(k).strip()]
+        return []
+    if isinstance(field, str) and field.startswith("path:"):
+        cur: object = data
+        for part in field[5:].split("."):
+            cur = cur.get(part) if isinstance(cur, dict) else None
+        if isinstance(cur, list):
+            return [str(x).strip() for x in cur if isinstance(x, (str, int)) and str(x).strip()]
+        return []
     items = extract_items(data)
     ids: list[str] = []
     for it in items:
