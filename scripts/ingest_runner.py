@@ -63,10 +63,10 @@ ID_PLAN: dict[str, tuple[str, str, str]] = {
     "employee.getManagerPointValue": ("company.getCompanies", None, "companyId"),
     "manager.getByCompanyId": ("company.getCompanies", None, "companyId"),
     "employee.getById": ("employee.getCompanyEmployees", "_id", "employeeId"),
+    "donation.getManyPaginated": ("country.getAllCountries", "_id", "countryId"),
 }
 PAGE_PROCS = {
     "company.getCompanies",
-    "donation.getManyPaginated",
     "event.getEventsPaginated",
     "tournament.getManyPaginated",
     "transaction.getPaginatedTransactions",

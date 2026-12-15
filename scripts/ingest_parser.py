@@ -635,7 +635,7 @@ def parse_proc(proc: str, params: dict, data: object, acc: dict[str, list], obse
             rows.append({
                 "tx_id": ident(d, "_id", "donationId", "txId", "id"),
                 "country_id": country_id,
-                "donor_id": ident(d, "donorId", "buyerId", "sellerId", "user"),
+                "donor_id": ident(d, "donorId", "userId", "user_id", "buyerId", "sellerId", "user"),
                 "amount": amount,
                 "created_at": created,
             })
