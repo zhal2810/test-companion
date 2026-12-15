@@ -51,7 +51,7 @@ ID_PLAN: dict[str, tuple[str, str, str]] = {
     "company.getById": ("company.getCompanies", None, "companyId"),
     "tournament.getById": ("tournament.getManyPaginated", "_id", "tournamentId"),
     "tournamentTeam.getByTournamentId": ("tournament.getManyPaginated", "_id", "tournamentId"),
-    "tournamentTeam.getById": ("tournamentTeam.getByTournamentId", "_id", "teamId"),
+    "tournamentTeam.getById": ("tournamentTeam.getByTournamentId", "_id", "tournamentTeamId"),
     "tradingOrder.getTopOrders": ("gameConfig.getGameConfig", "__keys__", "itemCode"),
     "gameStat.getEquipmentAvgByCode": ("gameConfig.getGameConfig", "__keys__", "itemCode"),
     "round.getLastHits": ("battle.getById", "path:result.data.rounds", "roundId"),
