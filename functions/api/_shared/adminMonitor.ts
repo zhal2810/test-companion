@@ -237,28 +237,43 @@ export async function buildProgressReport(env: EnvLike = {}, section = 'all'): P
   const parts: string[] = [];
 
   if (section === 'all' || section === 'detail') {
-    const [total, done, active, inactive] = await Promise.all([
-      countRowsWhere(env, 'dim_user', ''),
-      countRowsWhere(env, 'dim_user', 'detail_fetched_at=not.is.null'),
-      countRowsWhere(env, 'dim_user', 'is_active=eq.true'),
-      countRowsWhere(env, 'dim_user', 'is_active=eq.false'),
+    const [user, mu, party] = await Promise.all([
+      Promise.all([
+        countRowsWhere(env, 'dim_user', ''),
+        countRowsWhere(env, 'dim_user', 'detail_fetched_at=not.is.null'),
+        countRowsWhere(env, 'dim_user', 'is_active=eq.true'),
+        countRowsWhere(env, 'dim_user', 'is_active=eq.false'),
+      ]),
+      Promise.all([
+        countRowsWhere(env, 'dim_mu', ''),
+        countRowsWhere(env, 'dim_mu', 'detail_fetched_at=not.is.null'),
+        countRowsWhere(env, 'dim_mu', 'is_active=eq.true'),
+        countRowsWhere(env, 'dim_mu', 'is_active=eq.false'),
+      ]),
+      Promise.all([
+        countRowsWhere(env, 'dim_party', ''),
+        countRowsWhere(env, 'dim_party', 'detail_fetched_at=not.is.null'),
+        countRowsWhere(env, 'dim_party', 'is_active=eq.true'),
+        countRowsWhere(env, 'dim_party', 'is_active=eq.false'),
+      ]),
     ]);
-    if (total === null) {
-      parts.push('❌ Gagal ambil data dim_user.');
-    } else {
+
+    const render = (title: string, counts: (number | null)[]) => {
+      const [total, done, active, inactive] = counts;
+      if (total === null) return `❌ Gagal ambil data ${title}.`;
       const pending = Math.max(0, total - (done ?? 0));
       const pct = total > 0 ? (((done ?? 0) / total) * 100).toFixed(1) : '0.0';
-      const barLen = 20;
+      const barLen = 12;
       const filled = total > 0 ? Math.round(((done ?? 0) / total) * barLen) : 0;
       const bar = '█'.repeat(filled) + '░'.repeat(barLen - filled);
-      parts.push(
-        '📊 **Progress dim_user (detail)**',
-        `\`${bar}\` ${pct}%`,
-        `Done: ${(done ?? 0).toLocaleString()} / ${total.toLocaleString()}`,
-        `Pending: ${pending.toLocaleString()}`,
+      return [
+        `📊 **${title}** \`${bar}\` ${pct}%`,
+        `Done: ${(done ?? 0).toLocaleString()} / ${total.toLocaleString()} · Pending: ${pending.toLocaleString()}`,
         `Active: ${active?.toLocaleString() ?? 'n/a'} · Inactive: ${inactive?.toLocaleString() ?? 'n/a'}`,
-      );
-    }
+      ].join('\n');
+    };
+
+    parts.push(render('dim_user (detail)', user), '', render('dim_mu (detail)', mu), '', render('dim_party (detail)', party));
   }
 
   if (section === 'all' || section === 'crawl') {
