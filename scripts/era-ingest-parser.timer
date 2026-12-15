@@ -1,0 +1,9 @@
+[Unit]
+Description=WarEra cron: raw payload to typed tables timer
+
+[Timer]
+OnBootSec=20min
+OnUnitActiveSec=30min
+
+[Install]
+WantedBy=timers.target
