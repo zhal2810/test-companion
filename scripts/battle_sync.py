@@ -239,6 +239,16 @@ def main() -> int:
     for i in range(0, len(rows), chunk_size):
         sb_request(sb_base, sb_key, "POST", "active_battles_cache", payload=rows[i:i + chunk_size], prefer="resolution=merge-duplicates,return=minimal")
 
+    # Hapus battle yang sudah tidak aktif agar /battle tidak menampilkan war selesai.
+    active_ids = [r["battle_id"] for r in rows if r.get("battle_id")]
+    if active_ids:
+        id_list = ",".join(active_ids)
+        try:
+            sb_request(sb_base, sb_key, "DELETE", f"active_battles_cache?battle_id=not.in.({id_list})")
+            sb_request(sb_base, sb_key, "DELETE", f"battle_live_round?battle_id=not.in.({id_list})")
+        except Exception as err:
+            log(f"warn: cleanup stale battle gagal: {err}")
+
     log(f"synced active battles count={len(rows)}")
 
     # 3. Isi tabel regions sekali kalau kosong (mapping region battle -> nama)

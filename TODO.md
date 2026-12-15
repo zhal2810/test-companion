@@ -1,124 +1,112 @@
-# TODO — Ingest & Upstream (sisa setelah deploy pertama)
+# TODO
 
-Referensi katalog: https://warera.realmarijn.nl/api-explorer (149 endpoint).
-Status saat todo ini dibuat: ingest tier static/stream/paged/ondemand/prune
-sudah diimplementasikan (40 endpoint rutin + 12 on-demand), users-by-country
-disimpan ID-only ke `country_players`, companies ID-only ke `factories`.
+## Status (cek 2026-12-15)
 
-## Deploy pertama (VPS) — checklist
+Selesai (kode/migration ada di repo):
+- `migration/battle_sync_cache.sql`, `battle_damage_tracking.sql`, `battle_live_round.sql`, `market_orderbook_signals.sql`.
+- `scripts/battle_sync.py`: batch `getBattles` + `getLiveBattleData`, upsert cache/live round, region sync (`trpc_post_raw`, bukan batch), retry 429/5xx, fallback nomor ronde dari `roundIds`.
+- `scripts/battle_damage_ingest.py`: batch `getById` + overlay `battle_live_round` + agregat `ammo_hits`, retry 429/5xx, dedupe PK.
+- `server.ts`: `/api/tracker/active-battles` (offset/total/hasMore, `roundDamage[]` dari `battle_round_damage` + `roundHistory` + live, region dari tabel `regions` via cache 10m), `/api/tracker/market-signal`.
+- `functions/api/discord-interaction.ts`: `/battle` pagination Next/Prev, format baru (header defender vs attacker, ronde per nomor, tanpa flag di baris ronde/hit), `/signal`.
+- `scripts/register-discord-command.mjs`: `/signal`, `/battle`.
 
-Urutan di VPS (`zxz@217.217.46.218`, repo `~/era-repo`, runtime `/opt/era`):
+Belum diverifikasi / belum selesai:
+- VPS belum pasti pakai bundle/script terbaru.
+- `public.regions` masih `0` di VPS (log terakhir `synced regions count=0` sebelum fix deploy).
+- `round_number` aktif harus terbukti `3` untuk battle ronde 3.
 
-1. `cd ~/era-repo && git pull`
-2. Copy file baru ke runtime (repo copy saja tidak mengubah produksi):
-   `scripts/cron/ingest-*.sh`, `deploy/systemd/era-ingest-*`, `migration/era_upstream.sql`.
-3. Terapkan migration:
-   `sudo -u postgres psql -v ON_ERROR_STOP=1 -d era -f /opt/era/migration/era_upstream.sql`
-   lalu reload schema PostgREST: `sudo -u postgres psql -d era -c "NOTIFY pgrst, 'reload schema';"`
-4. Token ingest (nilai yang sama di dua tempat):
-   - `INGEST_TOKEN=<token>` di `/opt/era/.env`
-   - file `/opt/era/.ingest-token` (owner `zxz`, `chmod 600`)
-5. `ALLOW_API_EGRESS=true` di `/opt/era/.env` (baru diset di VPS; lokal tetap `false`).
-6. `sudo bash scripts/install-timers.sh` (dari `/opt/era`) — pasang
-   `era-ingest-static/paged/stream/ondemand/prune` + `era-daily-snapshot`.
-7. `bash scripts/deploy-server.sh` — build + restart `era-web`, cek `/api/health`.
-8. Uji satu tier manual: `sudo systemctl start era-ingest-static.service`,
-   lalu `journalctl -u era-ingest-static -n 50 --no-pager` dan cek
-   `upstream_cache` terisi lewat PostgREST.
+## P0 — Deploy + verifikasi (besok pertama)
 
-## Sisa pekerjaan (todo)
+Tujuan: bug `/battle` kelihatan selesai di produksi.
 
-### A. Endpoint yang sudah dipakai web, belum dijadwalkan ingest (28)
+```bash
+cd ~/era-repo && git pull
+cp ~/era-repo/scripts/battle_sync.py /opt/era/scripts/
+cp ~/era-repo/scripts/battle_damage_ingest.py /opt/era/scripts/
+bash scripts/deploy-server.sh
+sudo systemctl start era-battle-sync.service
+journalctl -u era-battle-sync -n 30 --no-pager
+```
 
-Endpoint ini masuk `upstream_cache` hanya saat diminta web. Putuskan per
-endpoint: masuk tier static/paged/stream/watchlist, atau biarkan on-demand.
+Cek:
 
-`alliance.getById`, `alliance.getStrategicResourceBonuses`,
-`battle.getLiveBattleData`, `battleOrder.getByBattle`,
-`battleRanking.getRanking`, `battleRanking.getPrivateMercenaryDamage`,
-`country.getCountryById`, `country.getStrategicResourceBonuses`,
-`countryDiplomacy.getByCountry` (perlu loop per negara),
-`employee.getCompanyEstimate`, `employee.getCompanyRoster`,
-`employee.getMyWorkforceSummary`, `gameStat.getEquipmentAvgByCode`,
-`government.getByCountryId` (perlu loop per negara),
-`inventory.fetchCurrentEquipment`, `league.getUserLeague`,
-`manager.getByCompanyId`, `managerOffer.getWageStats`, `mu.getById`,
-`muLeague.getMuLeague`, `party.getById`, `rankingSnapshot.getHistory`,
-`search.searchAnything`, `tradingOrder.getPublicOrdersByOwner`,
-`tradingOrder.getTopOrders`, `upgrade.getUpgradeByTypeAndEntity`,
-`user.getUserLite`, `worker.getWorkers`.
+```bash
+sudo -u postgres psql -d era -c "select count(*) as regions from public.regions;"
+sudo -u postgres psql -d era -c "select battle_id,round_number,attacker_damages,defender_damages from battle_live_round order by fetched_at desc limit 5;"
+curl -sS "http://127.0.0.1:3000/api/tracker/active-battles?limit=2&offset=0"
+```
 
-### B. Endpoint yang belum ada sama sekali di kode (69) — pilih yang publik
+Accept:
+- `regions > 0` atau log `synced regions count=N`.
+- `round_number` sesuai ronde aktif (bukan `0`).
+- JSON battle punya `region` nama, `roundDamage[]`, `total/hasMore`.
+- Discord `/battle` tampil Region nama, `Ronde 1/2/3` (ronde 0/0 dilewati), Hit total, tombol Next/Prev.
 
-Belum ada pemanggil maupun penjadwal. Kandidat publik yang layak
-dipertimbangkan dulu: `mu.getManyPaginated`, `giveaway.getManyPaginated`,
-`election.getElections`, `region.getById`, `alliance.getByIds`,
-`user.getUserSkills`, `battle.getActiveBattlesByCountry`,
-`mercenaryContractAuction.getActiveAuctions`,
-`tradingOrder.getTopOrdersPerItemCode`, keluarga `work.*` (6) dan
-`employee.*` per company.
+Kalau region masih 0: kirim log `warn: region.getAll ...` / bentuk response; sesuaikan parser `battle_sync.py`.
 
-Sisanya (69 total, per namespace):
-alliance 1 · article 2 · articleInteraction 4 · assetSale 1 · battle 2 ·
-battleLootSummary 1 · company 2 · contribution 2 · country 1 · donation 1 ·
-election 1 · employee 5 · employeeEvent 3 · giveaway 1 · government 1 ·
-itemTrading 1 · managerOffer 1 · mercenaryContractAuction 2 · mu 2 ·
-muMember 1 · muSponsorship 4 · party 1 · poll 1 · ranking 2 ·
-rankingSnapshot 2 · region 1 · round 1 · search 2 · stateArmyExpense 2 ·
-subGiftDrop 1 · tournament 2 · tournamentTeam 1 · tradingOrder 1 ·
-upgradeConstruction 2 · user 2 · work 6 · workOffer 2 · worker 1.
-Daftar lengkap per endpoint ada di commit/riwayat sesi (perbandingan
-explorer 149 vs kode, 2026-12-09).
+## P1 — Rapikan domain battle (setelah P0 hijau)
 
-Catatan: sebagian bersifat personal pemilik token
-(`employee.getMyEmployees`, `employeeEvent.getMine`, `getPendingCount`)
-— tidak wajib untuk coverage publik.
+Masalah: sumber ronde tersebar (`active_battles_cache`, `battle_live_round`, `battle_round_damage`, `battles_meta`/`era_battle_damage.sql`).
 
-### C. Fetch langsung yang belum lewat `upstream()`
+Rencana:
+- Satu tabel kanonik `battle_round`:
+  - `battle_id text, round_number int, round_id text, is_active bool, attacker_damage numeric, defender_damage numeric, attacker_points numeric, defender_points numeric, observed_at timestamptz, ingested_at timestamptz, PRIMARY KEY (battle_id, round_number)`
+- `battle_live_round` jadi view kompatibilitas atau diganti bertahap.
+- `active_battles_cache.battle_data jsonb` tetap raw ingest; jangan jadi sumber hitung nomor ronde di server.
+- Pindah join/shape ke view `v_battle_active` (battle + region + country + round aktif + round history). `server.ts` endpoint jadi query tipis.
+- `dim.region` upsert setiap sync (bukan hanya kalau kosong). Sumber utama evaluasi: `map.getRegionState` (punya region+country+nama) vs `region.getAll`; pilih satu yang stabil.
+- Tambah `CHECK (side IN ('attacker','defender'))` di tabel damage/side.
 
-Alihkan ke `upstream()`/cache agar tidak ada egress liar di luar cache:
+## P1 — Raw ingest layer generik (fondasi 149 endpoint)
 
-- `server.ts`: `api/gevechten/battles` (2 tempat), blok `W2/trpc`,
-  `country.getCountryById` di country-refresh, market series
-  `api/markt/items/.../series.json`.
-- `functions/api/tracker/country-regions.ts`, `country-refresh.ts`,
-  `item-detail.ts`, `functions/api/_shared/playerDamage.ts`.
-- `src/utils/batchUsers.ts` (browser masih fetch api2/api4 langsung).
-- `scripts/_shared/warera.ts` (masih ada base api4).
+Jangan 1 endpoint = 1 tabel. Pakai schema `ingest`:
 
-### D. Pisahkan flag egress worker vs web
+```sql
+ingest.endpoint_catalog(procedure text primary key, domain text, mode text, ttl_sec int, tier text, enabled bool default true)
+ingest.raw_latest(procedure text, params_hash text, params jsonb, response jsonb, response_hash text, http_status int, observed_at timestamptz, fetched_at timestamptz not null default now(), primary key (procedure, params_hash))
+ingest.raw_events(id bigserial primary key, procedure text, params_hash text, response jsonb, response_hash text, fetched_at timestamptz not null default now())
+```
 
-Saat ini satu flag `ALLOW_API_EGRESS` mengontrol proses `era-web` yang
-sama dengan handler ingest (`/api/ingest/run`). Kalau mau strict
-“web read-only DB”: buat flag/fetch khusus worker agar `era-web` bisa
-`ALLOW_API_EGRESS=false` sementara ingest tetap boleh fetch. Perlu
-desain ulang kecil (mis. env terpisah dibaca `fetchProc`, atau proses
-worker terpisah dari `era-web`).
+Aturan:
+- Lebur `upstream_cache` ke `raw_latest`; pakai ulang `upstream_cursor`, `ingest_watchlist`, `ingest_runs`.
+- `params_hash` = sha256 JSON key-sorted. `response_hash` sama → skip append event.
+- Mode: `static` (gameConfig/gameStat/map), `latest` (getById), `paginated` (cursor), `timeseries` (live battle/price/orderbook).
+- Batch tRPC maks 50 prosedur/POST; hormati `ratelimit-remaining`/`ratelimit-reset`; retry 429/5xx.
+- Index: `(procedure,fetched_at desc)`, GIN `response jsonb_path_ops`; generated column untuk id panas (`country_id`,`battle_id`,`item_code`,`user_id`).
+- Retention `raw_events` 90 hari; `raw_latest` keep last.
 
-### F. Endpoint tidak aktif (menurut explorer, dicek Nov 2026)
+## P2 — Snapshot relasi (country/region/MU/player)
 
-**Removed — menjawab 404 "No procedure found", jangan dijadwalkan/dipakai:**
+Target UX: buka country/user → data gabung dari DB, tanpa API berulang.
 
-- `sanction.getPaginated` (diganti sistem karma) — sudah dikeluarkan dari ingest.
-- `workOffer.getById`, `workOffer.getWorkOffersPaginated`,
-  `workOffer.getWageStats`, `workOffer.getWorkOfferByCompanyId` —
-  `getById`/`getWorkOffersPaginated` sudah dikeluarkan dari ingest.
-- `work.getStatsByWorker`, `work.getStatsByWorkerAndCompany`
-- `worker.getTotalWorkersCount`, `worker.getWorkers` — wrapper web
-  `getWorkersByUserId` tidak punya pemanggil dan sudah dihapus dari
-  `src/api/apiClient.ts` (sejak v0.27 pakai `employee.getCompanyRoster`).
+Model:
+- `dim_country`, `dim_region(region_id,country_id,name,...)`, `dim_mu(mu_id,country_id,name,...)`, `dim_party(party_id,country_id,name,...)`, `dim_user(user_id,country_id,mu_id,party_id,name,observed_at,fetched_at)`.
+- Soft reference dulu (watchlist isi missing ID). Hard FK setelah coverage stabil.
+- View: `v_user_snapshot` (user join country/mu/party), `v_country_snapshot` (country + regions/mus/players agregat).
+- TTL + stale-while-revalidate: stale → refresh entity itu saja.
+- “Spy” phase (nanti): `dim_user_history` SCD Type 2 (`valid_from/valid_to`) + parser `event_history.payload` → `user_history_events`; materialized view `growth_stats`.
 
-**Deprecated — masih menjawab, tapi client game sudah tidak memanggilnya:**
+## P2 — Disiplin migration/schema
 
-- `upgrade.getMapUpgrades`, `upgradeConstruction.getMapConstructions`
-  (dihapus dari tier static ingest; tidak ada kode pemakai lain).
-- `ranking.getRanking` (penggantinya `ranking.getRankingPage`, sudah terjadwal).
+- Numbered migration `001_...sql` + tabel `schema_migrations`. Stop copy massal dump.
+- Satu source of truth; `era_schema.sql`/`core_schema.sql`/`bigdata_schema.sql`/`era_extras.sql` sekarang duplikat/overlap.
+- Pisah schema DB: `dim`, `battle`, `market`, `social`, `ingest`, `discord`. Update PostgREST `db-schemas` + grant `era_service`.
+- Konvensi waktu: `observed_at` (API), `fetched_at` (request), `ingested_at` (DB write).
+- Damage pakai `numeric` (jangan float/bigint silang).
 
-### E. Lainnya
+## P3 — Backlog endpoint ingest (dari TODO lama)
 
-- `batchApi2` masih sequential per-call lewat `callApi2`; belum pakai
-  tRPC batch asli ke api2 saat egress.
-- Event/transaksi stream: cursor saat ini bisa mengulang halaman pertama
-  (duplikat di `*_history`) kalau API tidak memberi `nextCursor` —
-  pertimbangkan dedupe/unique index bila volume history mengganggu.
-- `ingest_runs.finished_at` belum diisi (hanya `started_at` default).
+Prioritas publik/berguna:
+- `mu.getManyPaginated`, `region.getById`, `alliance.getByIds`, `user.getUserSkills`, `battle.getActiveBattlesByCountry`, `mercenaryContractAuction.getActiveAuctions`, `giveaway.getManyPaginated`, `election.getElections`.
+- Endpoint yang dipakai web tapi belum dijadwalkan (lihat daftar lama): putuskan per endpoint `static/paged/stream/watchlist/on-demand`.
+
+Hutang teknis:
+- Alihkan fetch langsung ke `upstream()` (`server.ts` W2/trpc/market series, `country-regions.ts`, `country-refresh.ts`, `item-detail.ts`, `_shared/playerDamage.ts`, `src/utils/batchUsers.ts`, `scripts/_shared/warera.ts`).
+- Pisah flag egress worker vs web (`ALLOW_API_EGRESS` sekarang satu proses).
+- Isi `ingest_runs.finished_at`.
+- Dedupe cursor/history kalau `nextCursor` kosong.
+- tRPC batch asli saat egress (batchApi2 sekarang sequential).
+
+Jangan jadwalkan endpoint removed/deprecated:
+- Removed: `sanction.getPaginated`, `workOffer.getById`, `workOffer.getWorkOffersPaginated`, `workOffer.getWageStats`, `workOffer.getWorkOfferByCompanyId`, `work.getStatsByWorker`, `work.getStatsByWorkerAndCompany`, `worker.getTotalWorkersCount`, `worker.getWorkers`.
+- Deprecated: `upgrade.getMapUpgrades`, `upgradeConstruction.getMapConstructions`, `ranking.getRanking`.
