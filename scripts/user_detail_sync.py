@@ -141,8 +141,16 @@ def sb_request(base: str, key: str, method: str, path: str, *, payload: object =
     url = f"{base}/{path}"
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(url, data=data, headers=sb_headers(key, prefer), method=method)
-    with urllib.request.urlopen(req, timeout=60) as res:
-        raw = res.read().decode("utf-8").strip()
+    try:
+        with urllib.request.urlopen(req, timeout=60) as res:
+            raw = res.read().decode("utf-8").strip()
+    except urllib.error.HTTPError as err:
+        body = ""
+        try:
+            body = err.read().decode("utf-8", errors="replace")[:500]
+        except Exception:
+            pass
+        raise RuntimeError(f"sb {method} {path[:120]} -> {err.code} {body}") from err
     if not raw:
         return []
     try:
