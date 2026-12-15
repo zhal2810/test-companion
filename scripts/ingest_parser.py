@@ -290,6 +290,8 @@ def map_company(c: dict, observed: str) -> dict:
 def map_employee(e: dict, observed: str) -> dict:
     base = e.get("base") if isinstance(e.get("base"), dict) else {}
     trained = e.get("trained") if isinstance(e.get("trained"), dict) else {}
+    estimate = e.get("estimate") if isinstance(e.get("estimate"), dict) else {}
+    tool_item = e.get("toolItem") if isinstance(e.get("toolItem"), dict) else {}
     row: dict[str, object] = {
         "employee_id": ident(e, "_id", "employeeId", "id"),
         "company_id": ident(e, "company", "companyId"),
@@ -308,6 +310,9 @@ def map_employee(e: dict, observed: str) -> dict:
     production = num(e.get("potential") if e.get("potential") is not None else trained.get("production") if trained.get("production") is not None else base.get("production"))
     if production is not None:
         row["estimated_production"] = production
+    item_code = ident(e, "itemCode", "item_code") or ident(estimate, "itemCode", "item_code") or ident(tool_item, "code", "itemCode")
+    if item_code:
+        row["item_code"] = item_code
     return row
 
 
@@ -517,6 +522,8 @@ def parse_proc(proc: str, params: dict, data: object, acc: dict[str, list], obse
         if proc == "employee.getCompanyRoster" and isinstance(data, dict):
             source = data.get("employees")
             employees = source if isinstance(source, list) else []
+        elif proc == "employee.getById" and isinstance(data, dict):
+            employees = [data]
         else:
             employees = items_of(data)
         add(acc, "active_roster", [map_employee(e, observed) for e in employees if isinstance(e, dict)], ("employee_id",))
