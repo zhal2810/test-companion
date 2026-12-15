@@ -285,8 +285,8 @@ def main() -> int:
             "updated_at": now_iso,
             "raw_detail": u,
         }
-        # hapus key kosong supaya tidak menimpa data bagus dengan string kosong
-        cleaned = {k: v for k, v in row.items() if v is not None and v != ""}
+        # Postgres UPSERT butuh semua object punya key yang sama persis. Jangan filter keys per baris!
+        cleaned = {k: (v if v is not None else "") for k, v in row.items()}
         cleaned["user_id"] = got_id
         cleaned["detail_fetched_at"] = now_iso
         cleaned["updated_at"] = now_iso
