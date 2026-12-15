@@ -1,0 +1,9 @@
+[Unit]
+Description=WarEra cron: sync country users timer
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target
