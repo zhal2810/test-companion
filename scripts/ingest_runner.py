@@ -53,7 +53,10 @@ ID_PLAN: dict[str, tuple[str, str, str]] = {
     "tournamentTeam.getByTournamentId": ("tournament.getManyPaginated", "_id", "tournamentId"),
     "tournamentTeam.getById": ("tournamentTeam.getByTournamentId", "_id", "teamId"),
     "tradingOrder.getTopOrders": ("gameConfig.getGameConfig", "__keys__", "itemCode"),
+    "gameStat.getEquipmentAvgByCode": ("gameConfig.getGameConfig", "__keys__", "itemCode"),
     "round.getLastHits": ("battle.getById", "path:result.data.rounds", "roundId"),
+    "rankingSnapshot.getEntityRecentRanks": ("country.getAllCountries", "_id", "entityId"),
+    "rankingSnapshot.getHistory": ("country.getAllCountries", "_id", "entityId"),
 }
 PAGE_PROCS = {
     "company.getCompanies",
@@ -61,6 +64,21 @@ PAGE_PROCS = {
     "event.getEventsPaginated",
     "tournament.getManyPaginated",
     "transaction.getPaginatedTransactions",
+}
+
+# tRPC procedures declared with `void` input: omit the key from batch body entirely.
+VOID_PROCS = {
+    "gameStat.getWorldDevelopment",
+    "gameStat.getPpMoneyValue",
+    "gameStat.getMilestoneStats",
+    "gameStat.getPpMoneyValueByItem",
+}
+
+# Required constant params for procedures with enum/array inputs.
+FIXED_PARAMS: dict[str, dict] = {
+    "rankingSnapshot.getHistory": {"rankingType": "countryDamages", "range": "30d"},
+    "rankingSnapshot.getPreviousRanks": {"rankingType": "countryDamages"},
+    "tradingOrder.getTopOrdersPerItemCode": {},  # filled with itemCodes below
 }
 
 
@@ -120,12 +138,13 @@ def wait_for_rate_limit() -> None:
             time.sleep(min(delay + 0.5, 90))
 
 
-def trpc_batch_post(procedures: list[str], payloads: list[dict], api_key: str = "") -> list[tuple[object, int, str]]:
+def trpc_batch_post(procedures: list[str], payloads: list[dict], api_key: str = "", void_flags: list[bool] | None = None) -> list[tuple[object, int, str]]:
     """Return (data, http_status, error_msg) per call. Never raise on per-item error."""
     if not procedures:
         return []
     proc = ",".join(procedures)
-    body = {str(i): payloads[i] for i in range(len(payloads))}
+    flags = void_flags or [False] * len(procedures)
+    body = {str(i): payloads[i] for i in range(len(payloads)) if not flags[i]}
     url = f"{API2}/{proc}?batch=1"
     headers = {
         "Content-Type": "application/json",
@@ -327,6 +346,24 @@ def build_candidates(
             params["cursor"] = cursor
         return [params]
 
+    fixed = dict(FIXED_PARAMS.get(proc, {}))
+
+    if proc == "rankingSnapshot.getPreviousRanks":
+        ids = harvest_ids(source_payload(sb_base, sb_key, "country.getAllCountries"), "_id")[:max(1, max_ids)]
+        done = existing_hashes(sb_base, sb_key, proc)
+        if not ids:
+            return []
+        params = clean_params({**fixed, "entityIds": ids})
+        return [] if digest(params) in done else [params]
+
+    if proc == "tradingOrder.getTopOrdersPerItemCode":
+        codes = harvest_ids(source_payload(sb_base, sb_key, "gameConfig.getGameConfig"), "__keys__")[:max(1, max_ids)]
+        done = existing_hashes(sb_base, sb_key, proc)
+        if not codes:
+            return []
+        params = clean_params({**fixed, "itemCodes": codes})
+        return [] if digest(params) in done else [params]
+
     if proc in ID_PLAN:
         src_proc, id_field, param_name = ID_PLAN[proc]
         payload = source_payload(sb_base, sb_key, src_proc)
@@ -334,13 +371,18 @@ def build_candidates(
         done = existing_hashes(sb_base, sb_key, proc)
         out: list[dict] = []
         for ident in ids:
-            params = clean_params({param_name: ident})
+            params = clean_params({**fixed, param_name: ident})
             if digest(params) in done:
                 continue
             out.append(params)
             if len(out) >= max_ids:
                 break
         return out
+
+    if fixed:
+        params = clean_params(fixed)
+        done = existing_hashes(sb_base, sb_key, proc)
+        return [] if digest(params) in done else [params]
 
     return [{}]
 
@@ -414,7 +456,8 @@ def main() -> int:
 
         for chunk_start in range(0, len(due), 50):
             chunk = due[chunk_start:chunk_start + 50]
-            results = trpc_batch_post([proc] * len(chunk), chunk, api_key)
+            void_flags = [p in VOID_PROCS for p in chunk]
+            results = trpc_batch_post([proc] * len(chunk), chunk, api_key, void_flags=void_flags)
             now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             expires = (datetime.now(timezone.utc) + timedelta(seconds=ttl)).isoformat().replace("+00:00", "Z")
             latest_rows: list[dict] = []
