@@ -23,6 +23,7 @@ Status per 2026-12-15.
 
 ## Plan / on hold
 - [x] Employee monitoring: `employee.getById` (employeeId dari getCompanyEmployees) + `employee.getCompanyEmployees`/`getCompanyRoster` -> `active_roster`; `getCompanyEstimate`/`getManagerPointValue` -> `dim_company_estimate`; `manager.getByCompanyId` null -> `{}`
+- [x] `employee.getCompanyEstimate`: fallback `ifEnabled` untuk production/toolboxes saat top-level 0 (company disabled)
 - [ ] `employee.getCompanyRoster` duplikat `getCompanyEmployees` (sama company) — bisa di-disable kalau perlu hemat call
 - [ ] company.getCompanies sweep semua halaman (sekarang 1 halaman/run)
 - [ ] rankingSnapshot per semua country
