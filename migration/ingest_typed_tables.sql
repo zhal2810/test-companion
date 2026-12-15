@@ -151,6 +151,19 @@ CREATE TABLE IF NOT EXISTS public.dim_market_order (
 CREATE INDEX IF NOT EXISTS idx_dim_market_order_item_side
   ON public.dim_market_order (item_code, side, price DESC);
 
+CREATE TABLE IF NOT EXISTS public.dim_live_battle (
+  battle_id text PRIMARY KEY,
+  round_id text,
+  is_active boolean,
+  attacker_damages numeric,
+  defender_damages numeric,
+  observed_at timestamptz,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_dim_live_battle_round
+  ON public.dim_live_battle (round_id DESC);
+
 CREATE TABLE IF NOT EXISTS public.dim_battle_hit (
   hit_id text PRIMARY KEY,
   round_id text NOT NULL DEFAULT '',

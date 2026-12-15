@@ -393,6 +393,19 @@ def map_hit(h: dict, round_id: str, side: str, observed: str) -> dict:
     }
 
 
+def map_live_battle(b: dict, battle_id: str, observed: str) -> dict:
+    battle = b.get("battle") if isinstance(b.get("battle"), dict) else {}
+    round_data = b.get("round") if isinstance(b.get("round"), dict) else {}
+    return {
+        "battle_id": battle_id,
+        "round_id": round_data.get("roundId"),
+        "is_active": bool(battle.get("isActive")),
+        "attacker_damages": num(round_data.get("attackerDamages")),
+        "defender_damages": num(round_data.get("defenderDamages")),
+        "observed_at": observed,
+    }
+
+
 def parse_proc(proc: str, params: dict, data: object, acc: dict[str, list], observed: str) -> None:
     if proc == "round.getLastHits":
         round_id = text(params.get("roundId"))
@@ -417,6 +430,12 @@ def parse_proc(proc: str, params: dict, data: object, acc: dict[str, list], obse
                     continue
                 rows += [map_hit(h, round_id, side, observed) for h in hits if isinstance(h, dict)]
         add(acc, "dim_battle_hit", rows, ("hit_id",))
+        return
+
+    if proc == "battle.getLiveBattleData":
+        battle_id = text(params.get("battleId"))
+        if isinstance(data, dict):
+            add(acc, "dim_live_battle", [map_live_battle(data, battle_id, observed)], ("battle_id",))
         return
 
     if proc in ("country.getAllCountries", "country.getCountryById"):
