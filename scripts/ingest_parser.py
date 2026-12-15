@@ -661,17 +661,39 @@ def parse_proc(proc: str, params: dict, data: object, acc: dict[str, list], obse
         add(acc, "dim_market_order", rows, ("order_id",))
         return
 
-    if proc == "round.getLastHits":
-        round_id = text(params.get("roundId"))
-        rows = []
-        if isinstance(data, dict):
-            for side in ("attacker", "defender"):
-                hits = data.get(side)
-                if not isinstance(hits, list):
-                    continue
-                rows += [map_hit(h, round_id, side, observed) for h in hits if isinstance(h, dict)]
-        add(acc, "dim_battle_hit", rows, ("hit_id",))
-        return
+def map_hit(v: dict, round_id: str | None, side: str, observed: str) -> dict:
+    ident_key = next((k for k in ("_id", "hitId", "hit.id", "hitId", "id") if k in v), None)
+    hit_id = ident(v, *list(filter(None, ident_key.split(".")))) if ident_key else text(observed)
+    row: dict[str, object] = {
+        "hit_id": hit_id,
+        "round_id_hex": round_id or None,
+        "player_id": ident(v, "attackerId", "defenderId", "player", "attacker", "defender"),
+        "side": side,
+        "company_id": ident(v, "attackerCompanyId", "defenderCompanyId", "company"),
+        "damage_amount": num(v.get("damage")),
+        "damage_value": num(v.get("damageValue")),
+        "timestamp": ts(v.get("timestamp") or v.get("createdAt") or v.get("date")),
+    }
+    return row
+
+
+if proc == "round.getLastHits":
+    round_id = text(params.get("roundId"))
+    rows = []
+    if isinstance(data, dict):
+        for side in ("attacker", "defender"):
+            hits = data.get(side)
+            if not isinstance(hits, list):
+                continue
+            rows += [map_hit(h, round_id, side, observed) for h in hits if isinstance(h, dict)]
+    add(acc, "dim_battle_hit", rows, ("hit_id",))
+    return
+
+if proc == "battle.getById":
+    hit_id = ident(data, "hitId", "hit._id", "hitId", "_id") if isinstance(data, dict) else None
+    rows = [map_hit(data or {}, text(params.get("roundId")), "blind", observed)] if hit_id else []
+    add(acc, "dim_battle_hit", rows, ("hit_id",))
+    return
 
     if proc == "rankingSnapshot.getEntityRecentRanks":
         entity_id = text(params.get("entityId"))

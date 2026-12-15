@@ -64,6 +64,8 @@ ID_PLAN: dict[str, tuple[str, str, str]] = {
     "manager.getByCompanyId": ("company.getCompanies", None, "companyId"),
     "employee.getById": ("employee.getCompanyEmployees", "_id", "employeeId"),
     "donation.getManyPaginated": ("country.getAllCountries", "_id", "countryId"),
+    "battle.getById": ("round.getLastHits", "roundId", "roundId"),
+    "battle.getCurrentBattles": ("round.getLastHits", "roundId", "roundId"),
 }
 PAGE_PROCS = {
     "company.getCompanies",
