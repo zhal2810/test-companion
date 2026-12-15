@@ -531,6 +531,19 @@ def parse_proc(proc: str, params: dict, data: object, acc: dict[str, list], obse
 
     if proc == "employee.getCompanyEstimate":
         if isinstance(data, dict):
+            ife = data.get("ifEnabled") if isinstance(data.get("ifEnabled"), dict) else {}
+
+            def metric(keys):
+            for k in keys:
+                v = data.get(k)
+                if v is not None and num(v) not in (None, 0):
+                    return v
+            for k in keys:
+                v = ife.get(k)
+                if v is not None and num(v) not in (None, 0):
+                    return v
+            return data.get(keys[0])
+
             row: dict[str, object] = {
                 "company_id": text(params.get("companyId")),
                 "item_code": ident(data, "itemCode", "item_code"),
@@ -544,7 +557,7 @@ def parse_proc(proc: str, params: dict, data: object, acc: dict[str, list], obse
                 ("engine_multiplier", ("engineMultiplier", "engine_multiplier")),
                 ("cap", ("cap",)),
             ):
-                value_num = num(next((data.get(k) for k in keys if data.get(k) is not None), None))
+                value_num = num(metric(keys) if col in ("production", "toolboxes") else next((data.get(k) for k in keys if data.get(k) is not None), None))
                 if value_num is not None:
                     row[col] = int(value_num) if col == "cap" else value_num
             add(acc, "dim_company_estimate", [row], ("company_id",))
