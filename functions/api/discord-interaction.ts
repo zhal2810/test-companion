@@ -102,6 +102,7 @@ import { COLOR } from "./_shared/profileCardLayout";
 import {
   buildErrorReport,
   buildLogReport,
+  buildProgressReport,
   buildStatusReport,
 } from "./_shared/adminMonitor";
 
@@ -120,7 +121,7 @@ interface Env {
 }
 
 // Command monitoring admin. Sengaja TIDAK dimasukkan ke daftar /help.
-const ADMIN_COMMANDS = new Set(["log", "error", "status"]);
+const ADMIN_COMMANDS = new Set(["log", "error", "status", "progress"]);
 const ADMIN_PERMISSION = 8n; // Discord permission bit: Administrator
 
 function isAdminInteraction(interaction: any, env: Env): boolean {
@@ -3555,6 +3556,8 @@ async function handleAdminCommand(interaction: any, env: Env): Promise<void> {
       );
     } else if (name === "error") {
       content = await buildErrorReport();
+    } else if (name === "progress") {
+      content = await buildProgressReport(env as Record<string, any>, String(get("section") || "all"));
     } else {
       content = await buildStatusReport(env as Record<string, any>);
     }
@@ -5114,11 +5117,11 @@ export const onRequest: PagesFunction<Env> = async (context) => {
         });
       }
       context.waitUntil(handleAdminCommand(interaction, env));
-      const isStatus = interaction.data?.name === "status";
+      const isPublic = interaction.data?.name === "status" || interaction.data?.name === "progress";
       return Response.json({
         type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
-        // /status tampil publik agar member lain bisa lihat; /log & /error tetap ephemeral.
-        data: isStatus ? {} : { flags: 64 },
+        // /status & /progress publik; /log & /error tetap ephemeral.
+        data: isPublic ? {} : { flags: 64 },
       });
     }
     if (interaction.data?.name === "help") {

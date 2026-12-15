@@ -368,6 +368,23 @@ const commands = [
     dm_permission: false,
   },
   {
+    name: 'progress',
+    description: 'Admin: cek progres ingest/sync (dim_user + crawl cursor)',
+    default_member_permissions: '8',
+    dm_permission: false,
+    options: [{
+      type: 3, // STRING
+      name: 'section',
+      description: 'all/detail/crawl (default all)',
+      required: false,
+      choices: [
+        { name: 'all', value: 'all' },
+        { name: 'detail (dim_user)', value: 'detail' },
+        { name: 'crawl (cursor)', value: 'crawl' },
+      ],
+    }],
+  },
+  {
     name: 'usage',
     description: 'Cek statistik pemakaian ammo harian',
     options: [

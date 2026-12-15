@@ -212,25 +212,80 @@ async function readMemInfo(): Promise<{ total: number; used: number } | null> {
   }
 }
 
-async function countRows(env: EnvLike, table: string): Promise<string> {
+async function countRowsWhere(env: EnvLike, table: string, filter = ''): Promise<number | null> {
   const url = String(env.SUPABASE_URL || '').replace(/\/$/, '');
   const key = String(env.SUPABASE_SERVICE_KEY || '');
-  if (!url || !key) return 'n/a';
+  if (!url || !key) return null;
   try {
-    const res = await fetch(`${url}/rest/v1/${table}?select=*`, {
-      headers: {
-        apikey: key,
-        Authorization: `Bearer ${key}`,
-        Prefer: 'count=exact',
-        Range: '0-0',
-      },
+    const q = filter ? `&${filter}` : '';
+    const res = await fetch(`${url}/rest/v1/${table}?select=id${q}`, {
+      headers: { apikey: key, Authorization: `Bearer ${key}`, Prefer: 'count=exact', Range: '0-0' },
     });
-    const range = res.headers.get('content-range') || '';
-    const total = range.split('/')[1];
-    return total && total !== '*' ? total : 'n/a';
-  } catch {
-    return 'n/a';
+    const total = (res.headers.get('content-range') || '').split('/')[1];
+    return total && total !== '*' ? Number(total) : null;
+  } catch { return null; }
+}
+
+async function countRows(env: EnvLike, table: string): Promise<string> {
+  const cnt = await countRowsWhere(env, table, '');
+  return cnt === null ? 'n/a' : String(cnt);
+}
+
+export async function buildProgressReport(env: EnvLike = {}, section = 'all'): Promise<string> {
+
+  if (!isNode) return 'Perintah ini hanya tersedia di server VPS.';
+  const parts: string[] = [];
+
+  if (section === 'all' || section === 'detail') {
+    const [total, done, active, inactive] = await Promise.all([
+      countRowsWhere(env, 'dim_user', ''),
+      countRowsWhere(env, 'dim_user', 'detail_fetched_at=not.is.null'),
+      countRowsWhere(env, 'dim_user', 'is_active=eq.true'),
+      countRowsWhere(env, 'dim_user', 'is_active=eq.false'),
+    ]);
+    if (total === null) {
+      parts.push('❌ Gagal ambil data dim_user.');
+    } else {
+      const pending = Math.max(0, total - (done ?? 0));
+      const pct = total > 0 ? (((done ?? 0) / total) * 100).toFixed(1) : '0.0';
+      const barLen = 20;
+      const filled = total > 0 ? Math.round(((done ?? 0) / total) * barLen) : 0;
+      const bar = '█'.repeat(filled) + '░'.repeat(barLen - filled);
+      parts.push(
+        '📊 **Progress dim_user (detail)**',
+        `\`${bar}\` ${pct}%`,
+        `Done: ${(done ?? 0).toLocaleString()} / ${total.toLocaleString()}`,
+        `Pending: ${pending.toLocaleString()}`,
+        `Active: ${active?.toLocaleString() ?? 'n/a'} · Inactive: ${inactive?.toLocaleString() ?? 'n/a'}`,
+      );
+    }
   }
+
+  if (section === 'all' || section === 'crawl') {
+    if (parts.length > 0) parts.push('');
+    parts.push('🕸️ **Crawl Upstream Cursor**');
+    try {
+      const url = String(env.SUPABASE_URL || '').replace(/\/$/, '');
+      const key = String(env.SUPABASE_SERVICE_KEY || '');
+      const procs = 'user.getUsersByCountry,mu.getManyPaginated,party.getManyPaginated';
+      const res = await fetch(`${url}/rest/v1/upstream_cursor?select=procedure,scope,page,cursor,updated_at&procedure=in.(${procs})&order=updated_at.desc&limit=15`, {
+        headers: { apikey: key, Authorization: `Bearer ${key}` },
+      });
+      const data = await res.json() as any[];
+      if (Array.isArray(data) && data.length > 0) {
+        for (const r of data) {
+          const procShort = String(r.procedure).replace('user.getUsersByCountry', 'user.country').replace('mu.getManyPaginated', 'mu').replace('party.getManyPaginated', 'party');
+          const hasNext = r.cursor != null;
+          const ago = fmtUptime(Math.floor((Date.now() - new Date(r.updated_at).getTime()) / 1000));
+          parts.push(`• \`${procShort}\` [${r.scope}] p${r.page} ${hasNext ? '➡️' : '✅'} (${ago} lalu)`);
+        }
+      } else {
+        parts.push('_Tidak ada data cursor_');
+      }
+    } catch { parts.push('_Gagal ambil data cursor_'); }
+  }
+
+  return clamp(parts.join('\n'));
 }
 
 export async function buildStatusReport(env: EnvLike = {}): Promise<string> {
