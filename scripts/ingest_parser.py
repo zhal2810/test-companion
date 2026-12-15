@@ -710,11 +710,13 @@ def parse_proc(proc: str, params: dict, data: object, acc: dict[str, list], obse
         for t in items_of(data):
             if not isinstance(t, dict) or not ident(t, "_id", "txId", "id"):
                 continue
+            quantity = num(t.get("quantity"))
+            money = num(t.get("money"))
             rows.append({
                 "tx_id": ident(t, "_id", "txId", "id"),
                 "item_code": ident(t, "itemCode", "item_code"),
-                "money": num(t.get("money")),
-                "quantity": num(t.get("quantity")),
+                "money": 0 if money is None else money,
+                "quantity": 0 if quantity is None else quantity,
                 "buyer_id": ident(t, "buyerId", "buyer_id"),
                 "seller_id": ident(t, "sellerId", "seller_id"),
                 "created_at": ts(t.get("createdAt") or t.get("soldAt")),

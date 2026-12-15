@@ -21,6 +21,8 @@ Status per 2026-12-16.
 - [x] `company.getCompanies` per-user aktif: runner special-case 1 user/request (API batch 50 hanya return 1 item), 50 user/run, fresh 6h, dedup user di `dim_user.is_active=true`; parser tidak menulis ID-only ke `factories`
 - [x] Test per-user: 20 user sequential -> 92 ID unik (2-7/user); 50-user dalam 1 batch gagal (API return 1); downstream `company.getById` dari ID per-user sukses (5/5)
 - [x] Catalog VPS `company.getCompanies` TTL 600 -> 21600, notes per-user active; seed SQL sinkron
+- [x] Parser skip ID-only verified: 18:45 run tables=21 (no `_ignore_factories`), factories 244
+- [x] Fix `trading_tx` null money/quantity -> 0; parser 18:48 run tanpa upsert warning
 
 ## Blocked / butuh user (sudo)
 - [ ] Apply `migration/ingest_typed_tables.sql` — mungkin sudah terapply (parser tulis `dim_live_battle`/`dim_ranking`); verifikasi dulu, jangan re-apply blind
