@@ -219,9 +219,24 @@ def main() -> int:
         log("skip: kandidat kosong")
         return 0
 
-    procs = ["user.getUserLite"] * len(ids)
+    procs = ["user.getUserById"] * len(ids)
     payloads = [{"userId": uid} for uid in ids]
-    results = trpc_batch_post(procs, payloads, api_key)
+    try:
+        results = trpc_batch_post(procs, payloads, api_key)
+    except urllib.error.HTTPError as err:
+        body = ""
+        try:
+            body = err.read().decode("utf-8", errors="replace")[:500]
+        except Exception:
+            pass
+        log(f"batch getUserById gagal: {err} body={body}; fallback per-user")
+        results = []
+        for uid in ids:
+            try:
+                r = trpc_batch_post(["user.getUserById"], [{"userId": uid}], api_key)
+                results.append(r[0] if r else None)
+            except Exception:
+                results.append(None)
 
     now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     upserts: list[dict] = []
@@ -256,7 +271,7 @@ def main() -> int:
             "energy": int(u.get("energy")) if isinstance(u.get("energy"), (int, float)) else None,
             "health": int(u.get("health")) if isinstance(u.get("health"), (int, float)) else None,
             "premium": to_bool(u.get("isPremium") or u.get("premium")),
-            "source": "getUserLite",
+            "source": "getUserById",
             "detail_fetched_at": now_iso,
             "fetched_at": now_iso,
             "updated_at": now_iso,
