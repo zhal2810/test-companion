@@ -28,6 +28,8 @@ Production runs on a **VPS as user `zxz`**, not on Cloudflare/Supabase:
 - Cron: systemd timers in `deploy/systemd/era-*.{service,timer}` -> installed to `/etc/systemd/system` by `scripts/install-timers.sh` (reads units/scripts from `/opt/era/...`, runs as `zxz`). Timers: contract-baseline, bursa, turnover, market-tax, countries, daily-snapshot, discord-signal, ingest-{static,paged,stream,ondemand,prune}, ammo-usage-daily, orderbook-ingest (unit exists; it may not be installed — verify with `doctor.sh`).
 - **Editing repo copies of `scripts/cron/*` or `deploy/systemd/*` does NOT change production** — also update `/opt/era/{scripts/cron,deploy/systemd}` (keep runners `chmod 0755`) or `install-timers.sh` won't pick the change up.
 - After fixing a failed unit: `systemctl reset-failed era-<name>.service`; inspect with `journalctl -u era-<name> -n 50`.
+- No interactive sudo on VPS: restart `era-web` by killing PID `node /opt/era/dist/server.cjs`; unit has `Restart=always`, `RestartSec=5`.
+- VPS `npm run build` often fails (vite/rolldown error and/or missing `functions/` in `/opt/era`). Build server locally with `./node_modules/.bin/esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs`, scp to `/opt/era/dist/server.cjs`, then kill/restart as above.
 
 ## Two API implementations (biggest gotcha)
 - Many handlers exist twice: Cloudflare-Pages style in `functions/api/**` and inline Express routes in `server.ts` (~48 `/api/tracker|warera/*` routes, e.g. `country-refresh`, `countries`, `bursa-ingest` are duplicated). Change route behavior in BOTH, or put shared logic in `functions/api/_shared/*` (imported by both).
