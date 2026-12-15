@@ -32,7 +32,7 @@ INSERT INTO public.ingest_endpoint_catalog (procedure, domain, mode, ttl_sec, ti
 ('alliance.getById', 'alliance', 'latest', 21600, 'low', true, 'alliance detail'),
 ('alliance.getStrategicResourceBonuses', 'alliance', 'latest', 21600, 'low', true, 'alliance bonuses'),
 -- Ranking & Donasi (TTL 30 menit)
-('donation.getManyPaginated', 'social', 'paginated', 1800, 'med', true, 'donations'),
+('donation.getManyPaginated', 'social', 'latest', 1800, 'med', true, 'donations by countryId'),
 ('donation.getTotalDonations', 'social', 'latest', 1800, 'med', true, 'donation totals'),
 ('rankingSnapshot.getEntityRecentRanks', 'ranking', 'latest', 1800, 'med', true, 'recent ranks'),
 ('rankingSnapshot.getHistory', 'ranking', 'latest', 1800, 'med', true, 'rank history'),

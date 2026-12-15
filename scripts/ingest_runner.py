@@ -378,7 +378,7 @@ def build_candidates(
     proc: str, row: dict, sb_base: str, sb_key: str, max_ids: int,
 ) -> list[dict]:
     mode = str(row.get("mode") or "latest")
-    if proc in PAGE_PROCS or mode == "paginated":
+    if proc in PAGE_PROCS or (mode == "paginated" and proc not in ID_PLAN):
         cursor, _ = get_cursor(sb_base, sb_key, proc)
         params: dict[str, object] = {"limit": 100}
         if cursor:
