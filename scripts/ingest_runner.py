@@ -326,13 +326,26 @@ def set_cursor(sb_base: str, sb_key: str, procedure: str, cursor: str | None, pa
     }, prefer="resolution=merge-duplicates,return=minimal")
 
 
+def unwrap_response(data: object) -> object:
+    """Accept both runner payload (data) and legacy upstream payload (result.data)."""
+    for _ in range(3):
+        if isinstance(data, dict) and "result" in data and "data" not in data:
+            result = data.get("result")
+            data = result.get("data", result) if isinstance(result, dict) else result
+        elif isinstance(data, dict) and set(data.keys()) == {"data"}:
+            data = data.get("data")
+        else:
+            break
+    return data
+
+
 def source_payload(sb_base: str, sb_key: str, procedure: str) -> object | None:
     rows = sb_request(
         sb_base, sb_key, "GET",
-        f"ingest_raw_latest?select=response&procedure=eq.{urllib.parse.quote(procedure)}&limit=1",
+        f"ingest_raw_latest?select=response&procedure=eq.{urllib.parse.quote(procedure)}&order=fetched_at.desc&limit=1",
     )
     row = rows[0] if isinstance(rows, list) and rows else {}
-    return row.get("response") if isinstance(row, dict) else None
+    return unwrap_response(row.get("response")) if isinstance(row, dict) else None
 
 
 def build_candidates(
