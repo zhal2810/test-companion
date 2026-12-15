@@ -23,6 +23,7 @@ Status per 2026-12-16.
 - [x] Catalog VPS `company.getCompanies` TTL 600 -> 21600, notes per-user active; seed SQL sinkron
 - [x] Parser skip ID-only verified: 18:45 run tables=21 (no `_ignore_factories`), factories 244
 - [x] Fix `trading_tx` null money/quantity -> 0; parser 18:48 run tanpa upsert warning
+- [x] Cron 18:50 new runner: 44 procs, 220 calls, 0 errors (50 user/run); parser manual 18:48 clean
 
 ## Blocked / butuh user (sudo)
 - [ ] Apply `migration/ingest_typed_tables.sql` — mungkin sudah terapply (parser tulis `dim_live_battle`/`dim_ranking`); verifikasi dulu, jangan re-apply blind
