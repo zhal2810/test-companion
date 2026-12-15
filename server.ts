@@ -4490,10 +4490,12 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     const expected = String(process.env.INGEST_TOKEN || '');
     if (!expected || !given || given !== expected) return res.status(401).json({ success: false, error: 'unauthorized' });
     try {
-      const [catalog, companyCursors, latestError, factoryCount, factoryNamed, rosterCount, estimateCount, latestFactory, latestEstimate, latestRoster] = await Promise.all([
+      const errorCutoff = new Date(Date.now() - 2 * 3600 * 1000).toISOString();
+      const [catalog, companyCursors, latestError, latestCompanyFetch, factoryCount, factoryNamed, rosterCount, estimateCount, latestFactory, latestEstimate, latestRoster] = await Promise.all([
         sbDev(DB_CORE_URL, DB_CORE_KEY, 'ingest_endpoint_catalog?select=procedure,enabled').catch(() => []),
         sbDev(DB_CORE_URL, DB_CORE_KEY, 'upstream_cursor?select=scope,page,updated_at&procedure=eq.company.getCompanies&order=updated_at.desc').catch(() => []),
-        sbDev(DB_CORE_URL, DB_CORE_KEY, 'ingest_raw_latest?select=procedure,error_msg,fetched_at&error_msg=not.is.null&order=fetched_at.desc&limit=1').catch(() => []),
+        sbDev(DB_CORE_URL, DB_CORE_KEY, `ingest_raw_latest?select=procedure,error_msg,fetched_at&error_msg=not.is.null&fetched_at=gt.${errorCutoff}&order=fetched_at.desc&limit=1`).catch(() => []),
+        sbDev(DB_CORE_URL, DB_CORE_KEY, 'ingest_raw_latest?select=observed_at,params&procedure=eq.company.getCompanies&error_msg=is.null&order=observed_at.desc&limit=1').catch(() => []),
         sbCount(DB_BIGDATA_URL, DB_BIGDATA_KEY, 'factories'),
         sbCount(DB_BIGDATA_URL, DB_BIGDATA_KEY, 'factories?name=neq.&name=not.is.null'),
         sbCount(DB_BIGDATA_URL, DB_BIGDATA_KEY, 'active_roster'),
@@ -4509,7 +4511,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
         success: true,
         updatedAt: new Date().toISOString(),
         catalog: { total: catalogRows.length, enabled: catalogRows.filter((r: any) => r?.enabled).length },
-        company: { cursor: cursor?.page ?? null, cursorUpdatedAt: cursor?.updated_at || null },
+        company: { cursor: cursor?.page ?? null, cursorUpdatedAt: cursor?.updated_at || null, latestFetch: latestCompanyFetch[0]?.observed_at || null, latestUser: !!(latestCompanyFetch[0]?.params?.userId) },
         counts: { factories: factoryCount, factories_named: factoryNamed, active_roster: rosterCount, dim_company_estimate: estimateCount },
         freshness: {
           factories: latestFactory[0]?.updated_at || null,

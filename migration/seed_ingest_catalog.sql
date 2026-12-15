@@ -42,7 +42,7 @@ INSERT INTO public.ingest_endpoint_catalog (procedure, domain, mode, ttl_sec, ti
 ('tournament.getById', 'tournament', 'latest', 1800, 'med', true, 'tournament detail'),
 ('tournament.getLastTournament', 'tournament', 'latest', 1800, 'med', true, 'last tourney'),
 ('tournament.getManyPaginated', 'tournament', 'paginated', 1800, 'med', true, 'tourney list'),
-('tournamentTeam.getById', 'tournament', 'latest', 1800, 'med', true, 'team detail'),
+('tournamentTeam.getById', 'tournament', 'latest', 1800, 'med', false, 'disabled: 400 tournamentTeamId undefined'),
 ('tournamentTeam.getByTournamentId', 'tournament', 'latest', 1800, 'med', true, 'teams by tourney'),
 -- Pasar & Transaksi (TTL 10 menit)
 ('company.getCompanies', 'company', 'paginated', 21600, 'high', true, 'per-user active discovery (dim_user.is_active=true)'),
