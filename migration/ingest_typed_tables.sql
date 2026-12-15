@@ -68,6 +68,21 @@ CREATE TABLE IF NOT EXISTS public.dim_congress_seat (
   PRIMARY KEY (country_id, user_id)
 );
 
+CREATE TABLE IF NOT EXISTS public.dim_company_estimate (
+  company_id text PRIMARY KEY,
+  item_code text NOT NULL DEFAULT '',
+  production numeric,
+  toolboxes numeric,
+  wage_cost numeric,
+  manager_cost numeric,
+  cap integer,
+  engine_multiplier numeric,
+  production_per_point numeric,
+  manager jsonb NOT NULL DEFAULT '{}'::jsonb,
+  observed_at timestamptz,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS public.dim_army_expense (
   country_id text PRIMARY KEY,
   by_day jsonb NOT NULL DEFAULT '[]'::jsonb,

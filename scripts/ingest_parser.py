@@ -286,6 +286,30 @@ def map_company(c: dict, observed: str) -> dict:
     return row
 
 
+def map_employee(e: dict, observed: str) -> dict:
+    base = e.get("base") if isinstance(e.get("base"), dict) else {}
+    trained = e.get("trained") if isinstance(e.get("trained"), dict) else {}
+    row: dict[str, object] = {
+        "employee_id": ident(e, "_id", "employeeId", "id"),
+        "company_id": ident(e, "company", "companyId"),
+        "owner_id": ident(e, "owner", "ownerId"),
+        "employee_name": text(e.get("name") or e.get("_id")),
+        "updated_at": observed,
+    }
+    for col, keys in (
+        ("age", ("age",)),
+        ("wage", ("wage",)),
+        ("retire_in_days", ("retireInDays", "retire_in_days")),
+    ):
+        value_num = num(next((e.get(k) for k in keys if e.get(k) is not None), None))
+        if value_num is not None:
+            row[col] = int(value_num) if col in ("age", "retire_in_days") else value_num
+    production = num(e.get("potential") if e.get("potential") is not None else trained.get("production") if trained.get("production") is not None else base.get("production"))
+    if production is not None:
+        row["estimated_production"] = production
+    return row
+
+
 def map_tournament(t: dict, observed: str) -> dict:
     row: dict[str, object] = {
         "tournament_id": ident(t, "_id", "tournamentId", "id"),
@@ -404,6 +428,56 @@ def parse_proc(proc: str, params: dict, data: object, acc: dict[str, list], obse
         rows = [{"factory_id": x} for x in items_of(data) if isinstance(x, str) and x.strip()]
         rows += [{"factory_id": ident(x, "_id", "companyId", "factoryId", "id")} for x in items_of(data) if isinstance(x, dict)]
         add(acc, "_ignore_factories", rows, ("factory_id",))
+        return
+
+    if proc in ("employee.getCompanyEmployees", "employee.getCompanyRoster", "employee.getById"):
+        employees = []
+        if proc == "employee.getCompanyRoster" and isinstance(data, dict):
+            source = data.get("employees")
+            employees = source if isinstance(source, list) else []
+        else:
+            employees = items_of(data)
+        add(acc, "active_roster", [map_employee(e, observed) for e in employees if isinstance(e, dict)], ("employee_id",))
+        return
+
+    if proc == "employee.getCompanyEstimate":
+        if isinstance(data, dict):
+            row: dict[str, object] = {
+                "company_id": text(params.get("companyId")),
+                "item_code": ident(data, "itemCode", "item_code"),
+                "observed_at": observed,
+            }
+            for col, keys in (
+                ("production", ("production",)),
+                ("toolboxes", ("toolboxes",)),
+                ("wage_cost", ("wageCost", "wage_cost")),
+                ("manager_cost", ("managerCost", "manager_cost")),
+                ("engine_multiplier", ("engineMultiplier", "engine_multiplier")),
+                ("cap", ("cap",)),
+            ):
+                value_num = num(next((data.get(k) for k in keys if data.get(k) is not None), None))
+                if value_num is not None:
+                    row[col] = int(value_num) if col == "cap" else value_num
+            add(acc, "dim_company_estimate", [row], ("company_id",))
+        return
+
+    if proc == "employee.getManagerPointValue":
+        if isinstance(data, dict):
+            value_num = num(data.get("productionPerPoint"))
+            row = {"company_id": text(params.get("companyId")), "observed_at": observed}
+            if value_num is not None:
+                row["production_per_point"] = value_num
+            add(acc, "dim_company_estimate", [row], ("company_id",))
+        return
+
+    if proc == "manager.getByCompanyId":
+        company_id = text(params.get("companyId"))
+        if company_id:
+            add(acc, "dim_company_estimate", [{
+                "company_id": company_id,
+                "manager": data if isinstance(data, (dict, list)) else None,
+                "observed_at": observed,
+            }], ("company_id",))
         return
 
     if proc == "government.getByCountryId":
