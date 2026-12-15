@@ -16,7 +16,7 @@ Status per 2026-12-16.
 - [x] Parser mapping `battle.getLiveBattleData` -> `dim_live_battle`
 - [x] Runner default `--max-ids 20`; unit systemd ikut 20; `get_cursor` order `updated_at.desc`
 - [x] Hapus cursor stale `company.getCompanies` scope `all`
-- [x] `/api/companies` (list factories + dim_company_estimate) dan `/api/ingest/health` (token-protected, read-only)
+- [x] `/api/companies` (list factories + dim_company_estimate) dan `/api/ingest/health` (token-protected, read-only) — verif via tunnel VPS: total 867 named + estimate, health 57/44, cursor 3892
 - [x] UI Companies `/tools/perusahaan` (factories + estimate, search/sort)
 
 ## Blocked / butuh user (sudo)
@@ -25,9 +25,8 @@ Status per 2026-12-16.
 - [ ] Install service/timer ke `/etc/systemd/system` — sudah selesai di VPS (`era-ingest-runner.service` pakai `--max-ids 20`)
 
 ## Plan / on hold
-- [ ] `company.getCompanies` sweep: loop background 30x100 pages -> parser; stop saat `nextCursor=false`
+- [ ] `company.getCompanies` sweep: loop background 30x100 pages (iter 23/30 @ 17:43Z, nextCursor=true) -> parser; stop saat `nextCursor=false`
 - [ ] `rankingSnapshot` per semua country
-- [ ] `/api/ingest/health` (read-only: catalog, raw last/error, cursor, count tabel)
 - [ ] UI tab Regions/Alliances/Tournaments (Companies sudah di `/tools/perusahaan`)
 - [ ] Deprecate `ingest.ts` static/paged/stream; matikan `era-ingest-stream.timer` dulu (duplikat event/donation/transaction); `static` terakhir (map/shop OFF catalog)
 - [ ] On-demand G2: `region.getById`, `round.getById` (sudah ON), `tradingOrder.getPublicOrdersByOwner`
@@ -40,3 +39,4 @@ Status per 2026-12-16.
 - round.getLastHits superseded oleh round.getById -> disabled
 - donation_tx masih 60: cek params countryId terkirim
 - stream timer 2m duplikat procs yang sudah di catalog; paged 1j; static 15m (sumber map/shop)
+- `tournamentTeam.getById` error 400 berulang (tournamentTeamId undefined) -> cek ID_PLAN / disable bila tetap
