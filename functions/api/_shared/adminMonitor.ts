@@ -247,18 +247,14 @@ export async function buildProgressReport(env: EnvLike = {}, section = 'all'): P
       Promise.all([
         countRowsWhere(env, 'dim_mu', ''),
         countRowsWhere(env, 'dim_mu', 'detail_fetched_at=not.is.null'),
-        countRowsWhere(env, 'dim_mu', 'is_active=eq.true'),
-        countRowsWhere(env, 'dim_mu', 'is_active=eq.false'),
       ]),
       Promise.all([
         countRowsWhere(env, 'dim_party', ''),
         countRowsWhere(env, 'dim_party', 'detail_fetched_at=not.is.null'),
-        countRowsWhere(env, 'dim_party', 'is_active=eq.true'),
-        countRowsWhere(env, 'dim_party', 'is_active=eq.false'),
       ]),
     ]);
 
-    const render = (title: string, counts: (number | null)[]) => {
+    const render = (title: string, counts: (number | null)[], showActive: boolean) => {
       const [total, done, active, inactive] = counts;
       if (total === null) return `❌ Gagal ambil data ${title}.`;
       const pending = Math.max(0, total - (done ?? 0));
@@ -266,14 +262,23 @@ export async function buildProgressReport(env: EnvLike = {}, section = 'all'): P
       const barLen = 12;
       const filled = total > 0 ? Math.round(((done ?? 0) / total) * barLen) : 0;
       const bar = '█'.repeat(filled) + '░'.repeat(barLen - filled);
-      return [
+      const lines = [
         `📊 **${title}** \`${bar}\` ${pct}%`,
         `Done: ${(done ?? 0).toLocaleString()} / ${total.toLocaleString()} · Pending: ${pending.toLocaleString()}`,
-        `Active: ${active?.toLocaleString() ?? 'n/a'} · Inactive: ${inactive?.toLocaleString() ?? 'n/a'}`,
-      ].join('\n');
+      ];
+      if (showActive) {
+        lines.push(`Active: ${active?.toLocaleString() ?? 'n/a'} · Inactive: ${inactive?.toLocaleString() ?? 'n/a'}`);
+      }
+      return lines.join('\n');
     };
 
-    parts.push(render('dim_user (detail)', user), '', render('dim_mu (detail)', mu), '', render('dim_party (detail)', party));
+    parts.push(
+      render('dim_user (detail)', user, true),
+      '',
+      render('dim_mu (detail)', mu, false),
+      '',
+      render('dim_party (detail)', party, false),
+    );
   }
 
   if (section === 'all' || section === 'crawl') {
