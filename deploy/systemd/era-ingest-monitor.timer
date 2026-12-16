@@ -1,0 +1,12 @@
+[Unit]
+Description=Timer monitoring ingest tiap 15 menit
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+Persistent=true
+AccuracySec=1min
+Unit=era-ingest-monitor.service
+
+[Install]
+WantedBy=timers.target

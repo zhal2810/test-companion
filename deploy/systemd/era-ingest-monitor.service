@@ -1,0 +1,15 @@
+[Unit]
+Description=WarEra cron: alert health ingest
+After=network-online.target era-web.service
+Wants=era-web.service
+ConditionPathExists=/opt/era/scripts/ingest_monitor.py
+
+[Service]
+Type=oneshot
+User=zxz
+WorkingDirectory=/opt/era
+EnvironmentFile=-/opt/era/.env
+ExecStart=/usr/bin/python3 /opt/era/scripts/ingest_monitor.py
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=120

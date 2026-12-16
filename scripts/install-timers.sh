@@ -33,8 +33,7 @@ SERVICES=(
   era-daily-snapshot
   era-discord-signal
   era-ingest-static
-  era-ingest-paged
-  era-ingest-stream
+  era-ingest-monitor
   era-ingest-ondemand
   era-ingest-prune
   era-ammo-usage-daily

@@ -149,15 +149,21 @@ systemctl reset-failed era-bursa.service   # after fixing a failed service
 | `era-countries` | daily 03:00 UTC | `countries.sh` | `/api/tracker/country-refresh` → `countries` |
 | `era-daily-snapshot` | daily 17:00 UTC | `daily-snapshot.sh` | PostgREST → `country_snapshots` |
 | `era-discord-signal` | every 30 min | `discord-signal.sh` | `/api/discord-signal` (needs `CRON_SECRET`) |
-| `era-ingest-static` | every 15 min | `ingest-static.sh` | `/api/ingest/run` (static snapshots) |
-| `era-ingest-paged` | hourly | `ingest-paged.sh` | `/api/ingest/run` (paged collections) |
-| `era-ingest-stream` | every 2 min | `ingest-stream.sh` | `/api/ingest/run` (incremental streams) |
+| `era-ingest-static` | every 15 min | `ingest-static.sh` | `/api/ingest/run` (static snapshots, termasuk OFF-catalog) |
+| `era-ingest-monitor` | every 15 min | `ingest_monitor.py` | alert `ingest_runs` error / `dim_*` stale → journal + Discord |
 | `era-ingest-ondemand` | every 30 s | `ingest-ondemand.sh` | `/api/ingest/run` (watchlist) |
 | `era-ingest-prune` | daily 04:00 UTC | `ingest-prune.sh` | `/api/ingest/run` (retention, default 90 days) |
 | `era-ammo-usage-daily` | every 30 s | `ammo-usage-daily.sh` | `scripts/ammo_usage_daily.py` (active battles) |
 | `era-orderbook-ingest` | every 5 min | `orderbook-ingest.sh` | `scripts/orderbook_ingest.py` → orderbook snapshots |
 
 The first run also uses `OnBootSec` offsets (90 s – 10 min) to avoid a boot-time stampede.
+
+`era-ingest-paged` and `era-ingest-stream` were disabled on 2026-12-16: the catalog-driven
+`era-ingest-runner`/`era-ingest-parser` and the dedicated user/party/MU sync timers cover them,
+and the legacy paged crawl was the source of `factories` rows with empty `name`/`owner_id`.
+`era-ingest-runner`/`era-ingest-parser` are installed manually from `/etc/systemd/system`, not by
+`install-timers.sh`. To apply the monitor + disable the two legacy timers, run
+`sudo bash /opt/era/scripts/apply-ingest-timer-changes.sh`.
 
 ## nginx
 

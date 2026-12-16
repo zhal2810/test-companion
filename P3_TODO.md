@@ -27,8 +27,8 @@ Status per 2026-12-16, update 01:11 UTC.
 - [ ] Resolve 1.690 user `is_active=null` (+18 false) via `user.getUserById`; sample dulu, kalau mayoritas true queue job terpisah. Keputusan A: sekarang skip.
 - [ ] Cleanup ~119.261 factories `name=''` (total 121.058 - named 1.797); batch, eksklusi yang punya `dim_company_estimate`/referensi; UI filter named jadi aman.
 - [ ] Deploy frontend: VPS `/opt/era/dist` masih 12/14, local build 12/16 12:43; server baru live tapi UI/assets lama. Backup + copy `index.html`, `assets`, `favicon.svg`, `_redirects*`.
-- [ ] Matikan `era-ingest-stream.timer` (2m, duplikat event/donation/transaction); pertahankan `static` 15m (satu-satunya sumber OFF-catalog map/shop/skinStudio/seasonal/muLeague/article); cek duplikat `paged` 1j.
-- [ ] Monitoring: tabel `ingest_runs` + alert `error>0`/`dim_*` stale > TTL.
+- [x] Deprecate stream & paged: timer dimatikan 2026-12-16 (stream 2m duplikat event/donation/transaction; paged 1j); pertahankan `static` 15m (satu-satunya sumber OFF-catalog map/shop/skinStudio/seasonal/muLeague/article).
+- [x] Monitoring: `scripts/ingest_monitor.py` + `era-ingest-monitor.timer` — alert `error>0` / `dim_*` stale > TTL ke journal; Discord butuh `DISCORD_ALERT_WEBHOOK_URL`.
 - [ ] Dedup `employee.getCompanyRoster` vs `getCompanyEmployees` (hemat call).
 - [ ] UI perbaikan (catatan lama: "butuh beberapa perbaikan di UI").
 - [ ] Global `company.getCompanies` sweep opsional hanya kalau butuh owner non-active; tidak dipakai.
