@@ -2,6 +2,7 @@
 """Backfill kolom detail dim_user yang pernah ditimpa country sync.
 
 - username: diambil dari raw_detail->>username (authoritative, dari tRPC).
+- level: diambil dari raw_detail.leveling.level.
 - is_active: null -> false (nilai asli bukan boolean; lihat user_detail_sync).
 
 Dry-run default. Pakai --apply untuk menulis via PostgREST upsert.
@@ -55,6 +56,19 @@ def main() -> int:
         for i in range(0, len(payload), CHUNK):
             post(key, "dim_user", payload[i:i + CHUNK])
         print("username: written")
+
+    rows = get(key, "dim_user?select=user_id,raw_detail&level=is.null&raw_detail=not.is.null&limit=5000")
+    levels = [
+        {"user_id": r["user_id"], "level": int(r["raw_detail"]["leveling"]["level"])}
+        for r in rows
+        if isinstance(r.get("raw_detail"), dict)
+        and isinstance((r["raw_detail"].get("leveling") or {}).get("level"), (int, float))
+    ]
+    print(f"level backfill: {len(levels)} rows dari {len(rows)} kandidat")
+    if APPLY:
+        for i in range(0, len(levels), CHUNK):
+            post(key, "dim_user", levels[i:i + CHUNK])
+        print("level: written")
 
     inactive = get(key, "dim_user?select=user_id&is_active=is.null&limit=5000")
     print(f"is_active null -> false: {len(inactive)} rows")
