@@ -227,14 +227,13 @@ def main() -> int:
         uid = str(it.get("_id") or it.get("id") or it.get("userId") or "").strip()
         if not uid:
             continue
+        # getUsersByCountry hanya mengembalikan _id/createdAt. Jangan kirim
+        # kolom detail (username/mu/party/level/is_active) dengan nilai kosong:
+        # UPSERT merge-duplicates akan menimpa data dari user_detail_sync dan
+        # membuat UI menampilkan ID. Kolom detail diisi oleh detail sync saja.
         rows.append({
             "user_id": uid,
             "country_id": country_id,
-            "mu_id": str(it.get("muId") or it.get("mu") or ""),
-            "party_id": str(it.get("partyId") or it.get("party") or ""),
-            "username": str(it.get("username") or it.get("name") or ""),
-            "level": it.get("levelingLevel") or it.get("level"),
-            "is_active": it.get("isActive") if isinstance(it.get("isActive"), bool) else None,
             "source": "getUsersByCountry",
             "observed_at": now_iso,
             "fetched_at": now_iso,
