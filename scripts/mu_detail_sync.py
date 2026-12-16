@@ -70,7 +70,7 @@ def wait_for_rate_limit() -> None:
             time.sleep(min(delay + 0.5, 90))
 
 
-def trpc_batch_post(procedures: list[str], payloads: list[dict], api_key: str = "") -> list[dict | None]:
+def trpc_batch_post(procedures: list[str], payloads: list[dict], api_key: str = "") -> list[object | None]:
     if not procedures:
         return []
     proc = ",".join(procedures)
@@ -98,14 +98,15 @@ def trpc_batch_post(procedures: list[str], payloads: list[dict], api_key: str = 
                 delay = max(delay, RATE_RESET_AT - time.time())
             time.sleep(min(max(delay, 0) + 0.5, 90))
             attempt += 1
-    out: list[dict | None] = [None] * len(procedures)
+    out: list[object | None] = [None] * len(procedures)
     items = raw if isinstance(raw, list) else [raw]
     for idx, item in enumerate(items):
         if not isinstance(item, dict):
             continue
         result = item.get("result", item)
         data = result.get("data") if isinstance(result, dict) else None
-        if isinstance(data, dict):
+        # muMember.getByMu mengembalikan array, bukan object.
+        if isinstance(data, (dict, list)):
             out[idx] = data
         elif isinstance(result, dict):
             out[idx] = result
@@ -201,6 +202,19 @@ def main() -> int:
             except Exception:
                 results.append(None)
 
+    # mu.getById tidak mengirim membersCount. Hitung dari muMember.getByMu
+    # (sumber resmi, tidak paginated) agar Members di UI tidak kosong.
+    member_counts: dict[str, int] = {}
+    try:
+        member_rows = trpc_batch_post(
+            ["muMember.getByMu"] * len(ids), [{"muId": mid} for mid in ids], api_key
+        )
+        for mid, data in zip(ids, member_rows):
+            if isinstance(data, list):
+                member_counts[mid] = len(data)
+    except Exception as err:
+        log(f"muMember.getByMu gagal: {err}; pakai fallback raw_detail.members")
+
     now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     upserts: list[dict] = []
     ok = 0
@@ -212,9 +226,13 @@ def main() -> int:
             continue
         got_id = str(mu.get("_id") or mu.get("id") or mu.get("muId") or mid).strip()
         country_id = str(mu.get("country") or mu.get("countryId") or mu.get("country_id") or "").strip()
-        members = mu.get("membersCount")
+        members = member_counts.get(mid)
+        if members is None:
+            members = mu.get("membersCount")
         if not isinstance(members, (int, float)):
             members = mu.get("memberCount")
+        if not isinstance(members, (int, float)) and isinstance(mu.get("members"), list):
+            members = len(mu["members"])
         # damage/wealth locations vary; be defensive
         damage = num(mu.get("damage"))
         wealth = num(mu.get("wealth"))
