@@ -277,8 +277,12 @@ def main() -> int:
         weekly_damage_val = num(weekly.get("value"))
         fights_val = stats.get("fightsCount") if isinstance(stats.get("fightsCount"), (int, float)) else (u.get("fights") if isinstance(u.get("fights"), (int, float)) else None)
 
-        buff_end_at = u.get("buffEndAt") if isinstance(u.get("buffEndAt"), str) and u.get("buffEndAt") else None
-        debuff_end_at = u.get("debuffEndAt") if isinstance(u.get("debuffEndAt"), str) and u.get("debuffEndAt") else None
+        # API menaruh buff/debuff di dalam objek `buffs`, bukan di root user.
+        buffs = u.get("buffs") if isinstance(u.get("buffs"), dict) else {}
+        buff_end_at = buffs.get("buffEndAt") or u.get("buffEndAt")
+        debuff_end_at = buffs.get("debuffEndAt") or u.get("debuffEndAt")
+        buff_end_at = buff_end_at if isinstance(buff_end_at, str) and buff_end_at else None
+        debuff_end_at = debuff_end_at if isinstance(debuff_end_at, str) and debuff_end_at else None
 
         skills = u.get("skills") if isinstance(u.get("skills"), dict) else {}
         def _sl(name: str) -> int:

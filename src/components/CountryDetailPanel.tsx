@@ -128,6 +128,7 @@ export default function CountryDetailPanel() {
   const [topUsers, setTopUsers] = useState<any[]>([]);
   const [topMus, setTopMus] = useState<any[]>([]);
   const [topParties, setTopParties] = useState<any[]>([]);
+  const [buffs, setBuffs] = useState<any[]>([]);
   const [entityTab, setEntityTab] = useState<'users' | 'mus' | 'parties'>('users');
   const [userSort, setUserSort] = useState<'damage' | 'wealth' | 'level'>('damage');
   const [muSort, setMuSort] = useState<'damage' | 'wealth' | 'members'>('damage');
@@ -193,24 +194,27 @@ export default function CountryDetailPanel() {
     let cancelled = false;
     (async () => {
       try {
-        const [sRes, uRes, mRes, pRes] = await Promise.all([
+        const [sRes, uRes, mRes, pRes, bRes] = await Promise.all([
           fetch(`/api/country/${encodeURIComponent(countryId)}/snapshot`).then(r => r.json()).catch(() => null),
           fetch(`/api/country/${encodeURIComponent(countryId)}/users?sort=${userSort}&limit=20`).then(r => r.json()).catch(() => null),
           fetch(`/api/country/${encodeURIComponent(countryId)}/mus?sort=${muSort}&limit=20`).then(r => r.json()).catch(() => null),
           fetch(`/api/country/${encodeURIComponent(countryId)}/parties?limit=20`).then(r => r.json()).catch(() => null),
+          fetch(`/api/country/${encodeURIComponent(countryId)}/buffs`).then(r => r.json()).catch(() => null),
         ]);
         if (cancelled) return;
         const sAny: any = sRes;
         const uAny: any = uRes;
         const mAny: any = mRes;
         const pAny: any = pRes;
+        const bAny: any = bRes;
         setSnapshot(sAny?.success ? sAny : null);
         setTopUsers(Array.isArray(uAny?.data) ? uAny.data : []);
         setTopMus(Array.isArray(mAny?.data) ? mAny.data : []);
         setTopParties(Array.isArray(pAny?.data) ? pAny.data : []);
+        setBuffs(Array.isArray(bAny?.data) ? bAny.data : []);
       } catch {
         if (!cancelled) {
-          setSnapshot(null); setTopUsers([]); setTopMus([]); setTopParties([]);
+          setSnapshot(null); setTopUsers([]); setTopMus([]); setTopParties([]); setBuffs([]);
         }
       }
     })();
@@ -467,6 +471,51 @@ export default function CountryDetailPanel() {
                   </tbody>
                 </table>
               )}
+            </div>
+
+            <div className="pt-3 mt-3 border-t border-slate-800/40">
+              <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                Buff / Debuff aktif ({buffs.length})
+              </div>
+              <div className="overflow-x-auto rounded-lg border border-slate-800/50">
+                <table className="min-w-full text-[10px]">
+                  <thead className="bg-slate-900/60 text-slate-500 uppercase text-[9px]">
+                    <tr>
+                      <th className="text-left px-2 py-1">User</th>
+                      <th className="text-left px-2 py-1">Jenis</th>
+                      <th className="text-left px-2 py-1">Kode</th>
+                      <th className="text-left px-2 py-1">Berakhir</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {buffs.length ? buffs.flatMap((b: any) => [
+                      ...(b.buff_end_at ? [{
+                        key: `${b.user_id}-buff`,
+                        user: b.username,
+                        kind: 'Buff',
+                        codes: b.buff_codes || [],
+                        until: b.buff_end_at,
+                      }] : []),
+                      ...(b.debuff_end_at ? [{
+                        key: `${b.user_id}-debuff`,
+                        user: b.username,
+                        kind: 'Debuff',
+                        codes: b.debuff_codes || [],
+                        until: b.debuff_end_at,
+                      }] : []),
+                    ]).map((row: any) => (
+                      <tr key={row.key} className="border-t border-slate-800/40">
+                        <td className="px-2 py-1.5 text-slate-200">{row.user}</td>
+                        <td className={`px-2 py-1.5 font-bold ${row.kind === 'Buff' ? 'text-emerald-400' : 'text-rose-400'}`}>{row.kind}</td>
+                        <td className="px-2 py-1.5 font-mono text-slate-400">{(row.codes || []).join(', ') || '—'}</td>
+                        <td className="px-2 py-1.5 font-mono text-slate-300">{fmtDate(row.until)}</td>
+                      </tr>
+                    )) : (
+                      <tr><td className="px-2 py-2 text-slate-600" colSpan={4}>Tidak ada buff/debuff aktif.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </>
         )}

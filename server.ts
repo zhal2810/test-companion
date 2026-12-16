@@ -4643,6 +4643,43 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     }
   });
 
+  app.get('/api/country/:id/buffs', async (req: any, res: any) => {
+    const countryId = String(req.params?.id || '').trim();
+    if (!countryId) return res.status(400).json({ success: false, error: 'missing countryId' });
+    try {
+      const now = new Date().toISOString();
+      const filter = `or=(buff_end_at.gt.${now},debuff_end_at.gt.${now})`;
+      const rows = await sbDev(
+        DB_CORE_URL,
+        DB_CORE_KEY,
+        `dim_user?select=user_id,username,buff_end_at,debuff_end_at,raw_detail&country_id=eq.${encodeURIComponent(countryId)}&${filter}&order=buff_end_at.desc.nullslast&limit=200`,
+      );
+      const nowMs = Date.now();
+      const isFuture = (v: unknown) => {
+        const t = Date.parse(String(v || ''));
+        return Number.isFinite(t) && t > nowMs;
+      };
+      const data: any[] = [];
+      for (const r of (Array.isArray(rows) ? rows : []) as any[]) {
+        const b = r?.raw_detail?.buffs || {};
+        const buffEnd = isFuture(r.buff_end_at) ? r.buff_end_at : null;
+        const debuffEnd = isFuture(r.debuff_end_at) ? r.debuff_end_at : null;
+        if (!buffEnd && !debuffEnd) continue;
+        data.push({
+          user_id: r.user_id,
+          username: r.username || String(r.user_id || '').slice(0, 8),
+          buff_end_at: buffEnd,
+          debuff_end_at: debuffEnd,
+          buff_codes: Array.isArray(b.buffCodes) ? b.buffCodes : [],
+          debuff_codes: Array.isArray(b.debuffCodes) ? b.debuffCodes : [],
+        });
+      }
+      return res.json({ success: true, count: data.length, data });
+    } catch (e: any) {
+      return res.status(500).json({ success: false, error: e?.message || String(e) });
+    }
+  });
+
   const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
     app.get('/{*splat}', (req, res) => {

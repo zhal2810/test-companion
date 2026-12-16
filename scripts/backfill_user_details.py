@@ -3,6 +3,8 @@
 
 - username: diambil dari raw_detail->>username (authoritative, dari tRPC).
 - level: diambil dari raw_detail.leveling.level.
+- buff_end_at/debuff_end_at: diambil dari raw_detail.buffs (API mengirimnya
+  bersarang, bukan di root user).
 - is_active: null -> false (nilai asli bukan boolean; lihat user_detail_sync).
 
 Dry-run default. Pakai --apply untuk menulis via PostgREST upsert.
@@ -69,6 +71,23 @@ def main() -> int:
         for i in range(0, len(levels), CHUNK):
             post(key, "dim_user", levels[i:i + CHUNK])
         print("level: written")
+
+    rows = get(key, "dim_user?select=user_id,buff_end_at,debuff_end_at,raw_detail&raw_detail=not.is.null&limit=5000")
+    buffs: list[dict] = []
+    for r in rows:
+        b = (r.get("raw_detail") or {}).get("buffs") or {}
+        rec: dict = {"user_id": r["user_id"], "buff_end_at": None, "debuff_end_at": None}
+        if not r.get("buff_end_at") and isinstance(b.get("buffEndAt"), str):
+            rec["buff_end_at"] = b["buffEndAt"]
+        if not r.get("debuff_end_at") and isinstance(b.get("debuffEndAt"), str):
+            rec["debuff_end_at"] = b["debuffEndAt"]
+        if rec["buff_end_at"] or rec["debuff_end_at"]:
+            buffs.append(rec)
+    print(f"buff/debuff backfill: {len(buffs)} rows dari {len(rows)} kandidat")
+    if APPLY:
+        for i in range(0, len(buffs), CHUNK):
+            post(key, "dim_user", buffs[i:i + CHUNK])
+        print("buff/debuff: written")
 
     inactive = get(key, "dim_user?select=user_id&is_active=is.null&limit=5000")
     print(f"is_active null -> false: {len(inactive)} rows")
