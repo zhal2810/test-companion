@@ -1,6 +1,6 @@
 # P3 Ingest Plan / TODO
 
-Status per 2026-12-16, update 19:46 UTC.
+Status per 2026-12-16, update 01:11 UTC.
 
 ## Selesai
 - [x] Runner catalog-driven: 57 total/43 enabled, batch 50, TTL, cursor, rate-limit, prune 90d; timer 10m `--max-ids 20`.
@@ -13,18 +13,20 @@ Status per 2026-12-16, update 19:46 UTC.
 - [x] Earlier fixes: G3 employee/manager company-scoped, donation countryId, `round.getById` -> `dim_battle_hit`, `battle.getLiveBattleData` mapping/ID chain, runner `--max-ids 20`, cleanup cursor stale `all`.
 - [x] `tournamentTeam.getById` disable (VPS + seed): 400 `tournamentTeamId` undefined.
 - [x] Runner 19:40: 43 procs/202 calls/0 errors. Parser 19:45: 43 procs/21 tabel, factories 120,656 (named 1,197), estimate 1,248, roster 23,790; tanpa `_ignore_factories`/warning.
-- [x] Per-user progress: 316 user unik @19:30, latest 19:30:42.
+- [x] Runner 01:10: 43 procs/202 calls/0 errors; parser 00:45 clean (0 warn/error sejak 00:00). Per-user 1.998/2.675 active @01:10; factories 121.058 (named 1.797), estimate 1.848, roster 24.986.
+- [x] Per-user progress: 1.998 user unik @01:10, latest 01:10:40.
 
 ## Berjalan
-- [ ] Full first pass per-user active: 316/1.971 @19:30; 50/run -> ETA ~01:00–01:10 UTC; setelah itu rolling refresh 6h. Monitor runner/parser, action kalau error/stale.
+- [ ] Full first pass per-user active: 1.998/2.675 @01:10; sisa ~677, 50/run -> ETA ~03:30 UTC; setelah itu rolling refresh 6h. Monitor runner/parser, action kalau error/stale.
 
 ## Blocked / butuh user (sudo)
-- [ ] Verifikasi/apply `migration/ingest_typed_tables.sql` — parser sudah tulis `dim_live_battle`/`dim_ranking`; jangan re-apply blind, lanjut NOTIFY pgrst reload.
+- [ ] Verifikasi/apply `migration/ingest_typed_tables.sql` — `dim_live_battle` (48) dan `dim_ranking` (428) sudah ada terisi; full apply/re-apply masih blocked sudo, jangan blind; lanjut NOTIFY pgrst reload kalau benar-benar perlu.
 - [ ] Install service/timer ke `/etc/systemd/system` — sudah selesai (runner `--max-ids 20`); tidak perlu ulang.
 
 ## Plan / on hold (opsional)
-- [ ] Resolve 1.533 user `is_active=null` via `user.getUserById`; sample dulu, kalau mayoritas true queue job terpisah. Keputusan A: sekarang skip.
-- [ ] Cleanup ~119.459 factories `name=''` (total 120.656 - named 1.197); batch, eksklusi yang punya `dim_company_estimate`/referensi; UI filter named jadi aman.
+- [ ] Resolve 1.690 user `is_active=null` (+18 false) via `user.getUserById`; sample dulu, kalau mayoritas true queue job terpisah. Keputusan A: sekarang skip.
+- [ ] Cleanup ~119.261 factories `name=''` (total 121.058 - named 1.797); batch, eksklusi yang punya `dim_company_estimate`/referensi; UI filter named jadi aman.
+- [ ] Deploy frontend: VPS `/opt/era/dist` masih 12/14, local build 12/16 12:43; server baru live tapi UI/assets lama. Backup + copy `index.html`, `assets`, `favicon.svg`, `_redirects*`.
 - [ ] Matikan `era-ingest-stream.timer` (2m, duplikat event/donation/transaction); pertahankan `static` 15m (satu-satunya sumber OFF-catalog map/shop/skinStudio/seasonal/muLeague/article); cek duplikat `paged` 1j.
 - [ ] Monitoring: tabel `ingest_runs` + alert `error>0`/`dim_*` stale > TTL.
 - [ ] Dedup `employee.getCompanyRoster` vs `getCompanyEmployees` (hemat call).
@@ -37,5 +39,5 @@ Status per 2026-12-16, update 19:46 UTC.
 - Disabled: `battle.getById`/`battle.getCurrentBattles` 404, `round.getLastHits` superseded, `tournamentTeam.getById` 400.
 - `donation_tx` masih 60: cek params countryId.
 - Timer: stream 2m duplikat, paged 1j, static 15m (sumber map/shop OFF-catalog).
-- `dim_user` 3.504: active 1.971, null 1.533, false 0.
+- `dim_user` 4.383: active 2.675, null 1.690, false 18.
 - Health `company.cursor` 4708 masih scope `_all` lama (kosmetik; `latestFetch` yang dipakai).
