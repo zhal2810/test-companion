@@ -138,15 +138,15 @@ def sb_request(base: str, key: str, method: str, path: str, *, payload: object =
 
 
 def pick_country(countries: list[dict], cursors: dict[str, dict]) -> dict | None:
-    # Prioritas: belum pernah di-crawl, lalu cursor tertua.
+    # Round-robin adil: negara yang belum pernah di-crawl lebih dulu, lalu
+    # urut berdasarkan cursor/updated_at tertua. Jangan prioritaskan negara
+    # "in progress" — kalau tidak, negara besar dengan pagination panjang
+    # akan dipilih terus dan negara lain tidak pernah dapat giliran.
     def score(c: dict) -> tuple[int, float]:
         cid = str(c.get("country_id") or "")
         cur = cursors.get(cid)
         if not cur:
             return (0, 0.0)
-        # selesai (cursor null marker) taruh belakang
-        if cur.get("done"):
-            return (2, float(cur.get("ts") or 0))
         return (1, float(cur.get("ts") or 0))
 
     ranked = sorted(countries, key=score)
