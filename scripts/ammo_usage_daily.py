@@ -226,7 +226,7 @@ def main(argv: list[str]) -> int:
         log("skip: SUPABASE_URL/SUPABASE_SERVICE_KEY belum diset")
         return 0
 
-    battles = collect_active_battles(api_key, max(1, args.max_pages))
+    battles = collect_active_battles(sb_base, sb_key)
     fetched_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
     hits: list[dict] = []

@@ -1,9 +1,10 @@
 // functions/api/tracker/top-damage.ts
 // GET /api/tracker/top-damage?date=YYYY-MM-DD&group=player|country|mu&limit=10
 // Leaderboard total damage hari ini dari extract battle_damage /
-// battle_damage_agg (diisi tier ingest damage dari battleRanking.getRanking
-// type=user|country|mu). Player rows carry country + MU resolved for the
-// returned rows only (upstream cache on VPS).
+// battle_damage_agg (diisi cron battle-damage dari battleRanking.getRanking
+// type=user|country|mu). Country/MU diagregat langsung dari agg supaya tidak
+// bergantung pada battles_meta yang bisa stale. Player rows carry country +
+// MU resolved for the returned rows only (upstream cache on VPS).
 
 import { getTableCreds, dbSelect } from '../_shared/db';
 import { batchGetUsers } from '../_shared/batchUsers';
@@ -117,19 +118,58 @@ export const onRequestGet: PagesFunction = async (context) => {
         };
       });
     } else if (group === 'country') {
-      const top: any[] = await dbSelect(
-        creds,
-        'v_battle_damage_country_daily',
-        `battle_date=eq.${date}&country_id=not.is.null&select=country_id,total_damage,battles_count,players_count&order=total_damage.desc&limit=${limit}`,
-      ).catch(() => []);
-      const countries = await countryMeta(env, (top || []).map((r: any) => String(r.country_id || '')));
-      rows = (top || []).map((r: any) => ({
-        countryId: String(r.country_id || ''),
-        countryName: countries.get(String(r.country_id))?.name || '',
-        countryCode: countries.get(String(r.country_id))?.code || '',
-        totalDamage: Number(r.total_damage) || 0,
-        battles: Number(r.battles_count) || 0,
-        players: Number(r.players_count) || 0,
+      // Aggregate the type=country extracts directly. The old view joined
+      // battles_meta, which can go stale when the stream ingest is disabled,
+      // and would hide otherwise-fresh damage rows.
+      const raw: any[] = [];
+      for (let offset = 0; offset < 20000; offset += 1000) {
+        const part: any[] = await dbSelect(
+          creds,
+          'battle_damage_agg',
+          `battle_date=eq.${date}&group_type=eq.country&select=group_id,damage,battle_id,side&limit=1000&offset=${offset}`,
+        ).catch(() => []);
+        raw.push(...part);
+        if (part.length < 1000) break;
+      }
+      const agg = new Map<string, { totalDamage: number; battles: Set<string> }>();
+      for (const r of raw || []) {
+        const id = String(r.group_id || '');
+        if (!id) continue;
+        const e = agg.get(id) || { totalDamage: 0, battles: new Set<string>() };
+        e.totalDamage += Number(r.damage) || 0;
+        if (r.battle_id) e.battles.add(String(r.battle_id));
+        agg.set(id, e);
+      }
+      const top = [...agg.entries()]
+        .map(([countryId, v]) => ({ countryId, totalDamage: v.totalDamage, battles: v.battles.size }))
+        .sort((a, b) => b.totalDamage - a.totalDamage)
+        .slice(0, limit);
+      // Player count: one bounded lookup against the latest country census.
+      // Joining every battle_damage row to user_profiles per request would be
+      // heavy and the profiles are often stale after country transfers.
+      const playersByCountry = new Map<string, Set<string>>();
+      const census: any[] = top.length
+        ? await dbSelect(
+            creds,
+            'country_players',
+            `country_id=in.(${top.map((r) => r.countryId).join(',')})&select=user_id,country_id&limit=20000`,
+          ).catch(() => [])
+        : [];
+      for (const p of census || []) {
+        const cid = String(p?.country_id || '');
+        if (!cid || !p?.user_id) continue;
+        const set = playersByCountry.get(cid) || new Set<string>();
+        set.add(String(p.user_id));
+        playersByCountry.set(cid, set);
+      }
+      const countries = await countryMeta(env, top.map((r) => r.countryId));
+      rows = top.map((r) => ({
+        countryId: r.countryId,
+        countryName: countries.get(r.countryId)?.name || '',
+        countryCode: countries.get(r.countryId)?.code || '',
+        totalDamage: r.totalDamage,
+        battles: r.battles,
+        players: playersByCountry.get(r.countryId)?.size || 0,
       }));
     } else {
       // mu: aggregate the type=mu extracts for the day in JS (rows are few

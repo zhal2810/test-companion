@@ -7,6 +7,7 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -41,6 +42,13 @@ def env_get(file_env: dict[str, str], *names: str, default: str = "") -> str:
 
 RATE_REMAINING = -1.0
 RATE_RESET_AT = 0.0
+
+# Top Damage leaderboard: ranking damage per user/country/MU diambil dari
+# battle aktif yang paling besar. Dibatasi supaya cron 15 menit tidak memicu
+# rate limit api2 (riwayat HTTP 429 dari pipeline lama).
+MAX_RANK_BATTLES = 8
+MAX_RANK_PAGES = 2          # 100 baris/halaman -> cukup untuk top 10 global
+RANK_REFRESH_SECONDS = 600  # lewati battle yang baru di-extract
 
 
 def note_rate_headers(headers: object) -> None:
@@ -261,6 +269,120 @@ def extract_round_rows(battle: dict, snapshot_at: str) -> list[dict]:
             })
     return out
 
+def fetch_damage_rankings(
+    battle_ids: list[str],
+    live_by_battle: dict[str, dict],
+    date_utc: str,
+    snapshot_at: str,
+    sb_base: str,
+    sb_key: str,
+    api_key: str,
+) -> tuple[int, int]:
+    """Snapshot ranking damage (user/country/mu) untuk Top Damage hari ini.
+
+    Sumber battle ID = active_battles_cache (sama dengan round damage), bukan
+    battles_meta yang bisa stale. Ranking battleRanking.getRanking bersifat
+    kumulatif per battle; untuk battle aktif hasilnya dilabeli tanggal UTC
+    hari ini agar view harian tetap bisa mengagregasi.
+    """
+    def live_damage(bid: str) -> float:
+        lr = live_by_battle.get(bid) or {}
+        return to_num(lr.get("attacker_damages")) + to_num(lr.get("defender_damages"))
+
+    candidates: list[str] = []
+    for bid in sorted(battle_ids, key=live_damage, reverse=True):
+        if not bid:
+            continue
+        try:
+            prev = sb_request(
+                sb_base, sb_key, "GET",
+                f"battle_damage?battle_id=eq.{urllib.parse.quote(bid)}"
+                "&select=captured_at&order=captured_at.desc&limit=1",
+            )
+            if isinstance(prev, list) and prev and prev[0].get("captured_at"):
+                ts = str(prev[0]["captured_at"]).replace("Z", "+00:00")
+                age = (datetime.now(timezone.utc) - datetime.fromisoformat(ts)).total_seconds()
+                if age < RANK_REFRESH_SECONDS:
+                    continue
+        except Exception:
+            pass
+        candidates.append(bid)
+        if len(candidates) >= MAX_RANK_BATTLES:
+            break
+    if not candidates:
+        return 0, 0
+
+    tracks: dict[tuple[str, str, str], dict] = {}
+    for bid in candidates:
+        for rtype in ("user", "country", "mu"):
+            for side in ("attacker", "defender"):
+                tracks[(bid, rtype, side)] = {"cursor": "", "seen": set(), "done": False}
+
+    user_rows: dict[tuple[str, str], dict] = {}
+    agg_rows: dict[tuple[str, str, str], dict] = {}
+    for _ in range(MAX_RANK_PAGES):
+        pending = [(k, tr) for k, tr in tracks.items() if not tr["done"]]
+        if not pending:
+            break
+        calls: list[tuple[str, dict]] = []
+        for (bid, rtype, side), tr in pending:
+            payload = {
+                "battleId": bid,
+                "dataType": "damage",
+                "type": rtype,
+                "side": side,
+                "limit": 100,
+            }
+            if tr["cursor"]:
+                payload["cursor"] = tr["cursor"]
+            calls.append(("battleRanking.getRanking", payload))
+        try:
+            results = trpc_batch(calls, api_key)
+        except Exception as e:
+            log(f"warn: ranking batch gagal: {e}")
+            break
+
+        for ((bid, rtype, side), tr), data in zip(pending, results):
+            if not isinstance(data, dict):
+                tr["done"] = True
+                continue
+            items = data.get("items") or []
+            total = to_int(data.get("itemCount"), len(items))
+            for r in items:
+                if not isinstance(r, dict):
+                    continue
+                field = "user" if rtype == "user" else "country" if rtype == "country" else "mu"
+                gid = str(r.get(field) or "").strip()
+                if not gid:
+                    continue
+                common = {
+                    "battle_id": bid,
+                    "side": side,
+                    "damage": to_num(r.get("value")),
+                    "rank": to_int(r.get("rank"), 0) if r.get("rank") is not None else None,
+                    "total_participants": total or None,
+                    "battle_date": date_utc,
+                    "captured_at": snapshot_at,
+                }
+                if rtype == "user":
+                    user_rows[(bid, gid)] = {"user_id": gid, **common}
+                else:
+                    agg_rows[(bid, rtype, gid)] = {"group_type": rtype, "group_id": gid, **common}
+            nxt = data.get("nextCursor")
+            if not isinstance(nxt, str) or not nxt or nxt in tr["seen"] or not items:
+                tr["done"] = True
+            else:
+                tr["seen"].add(nxt)
+                tr["cursor"] = nxt
+
+    for table, rows in (
+        ("battle_damage", list(user_rows.values())),
+        ("battle_damage_agg", list(agg_rows.values())),
+    ):
+        for i in range(0, len(rows), 100):
+            sb_post_rows(sb_base, sb_key, table, rows[i:i + 100], "resolution=merge-duplicates,return=minimal")
+    return len(candidates), len(user_rows) + len(agg_rows)
+
 def main() -> int:
     file_env = load_env()
     sb_base = env_get(file_env, "SUPABASE_CORE_URL", "SUPABASE_URL", "SUPABASE_BIGDATA_URL").rstrip("/")
@@ -295,6 +417,22 @@ def main() -> int:
         except Exception as e:
             log(f"warn: fallback getBattles gagal: {e}")
 
+    # round aktif: damage asli dari battle_live_round (getLiveBattleData via battle_sync)
+    # Dipakai dua kali: urutkan kandidat ranking dan mengganti round aktif
+    # pada detail_rows di bawah.
+    live_by_battle: dict[str, dict] = {}
+    try:
+        live_rows = sb_request(
+            sb_base, sb_key, "GET",
+            "battle_live_round?select=battle_id,round_number,attacker_damages,defender_damages,fetched_at",
+        )
+        if isinstance(live_rows, list):
+            for lr in live_rows:
+                if isinstance(lr, dict) and lr.get("battle_id"):
+                    live_by_battle[str(lr["battle_id"])] = lr
+    except Exception as e:
+        log(f"warn: gagal baca battle_live_round: {e}")
+
     detail_rows: list[dict] = []
     ok = 0
     fail = 0
@@ -315,33 +453,24 @@ def main() -> int:
             detail_rows.extend(extract_round_rows(detail, snapshot_at))
             ok += 1
 
-    # round aktif: damage asli dari battle_live_round (getLiveBattleData via battle_sync)
+    # round aktif: damage asli dari battle_live_round sudah dibaca di atas.
     try:
-        live_rows = sb_request(
-            sb_base, sb_key, "GET",
-            "battle_live_round?select=battle_id,round_number,attacker_damages,defender_damages,fetched_at",
-        )
-        if isinstance(live_rows, list):
-            live_by_battle: dict[str, dict] = {}
-            for lr in live_rows:
-                if isinstance(lr, dict) and lr.get("battle_id"):
-                    live_by_battle[str(lr["battle_id"])] = lr
-            hit_by_key: dict[tuple[str, int, str], int] = {}
-            for row in detail_rows:
-                hit_by_key[(str(row["battle_id"]), int(row["round_id"]), str(row["side"]))] = to_int(row.get("hit_count"), 0)
-            for bid, lr in live_by_battle.items():
-                rn = to_int(lr.get("round_number"), 0)
-                for side in ("attacker", "defender"):
-                    detail_rows.append({
-                        "battle_id": bid,
-                        "round_id": rn,
-                        "side": side,
-                        "damage_total": to_num(lr.get(f"{side}_damages")),
-                        "hit_count": hit_by_key.get((bid, rn, side), 0),
-                        "snapshot_at": str(lr.get("fetched_at") or snapshot_at),
-                    })
+        hit_by_key: dict[tuple[str, int, str], int] = {}
+        for row in detail_rows:
+            hit_by_key[(str(row["battle_id"]), int(row["round_id"]), str(row["side"]))] = to_int(row.get("hit_count"), 0)
+        for bid, lr in live_by_battle.items():
+            rn = to_int(lr.get("round_number"), 0)
+            for side in ("attacker", "defender"):
+                detail_rows.append({
+                    "battle_id": bid,
+                    "round_id": rn,
+                    "side": side,
+                    "damage_total": to_num(lr.get(f"{side}_damages")),
+                    "hit_count": hit_by_key.get((bid, rn, side), 0),
+                    "snapshot_at": str(lr.get("fetched_at") or snapshot_at),
+                })
     except Exception as e:
-        log(f"warn: gagal baca battle_live_round: {e}")
+        log(f"warn: gagal gabung battle_live_round: {e}")
 
     # Satu baris per PK (battle_id, round_id, side). Baris live mengganti
     # baris dari getById supaya upsert tidak menerima duplicate key.
@@ -386,7 +515,22 @@ def main() -> int:
     for i in range(0, len(agg_rows), chunk_size):
         sb_post_rows(sb_base, sb_key, "battle_daily_stats", agg_rows[i:i + chunk_size], "resolution=merge-duplicates,return=minimal")
 
-    log(f"ok battles={ok} fail={fail} round_rows={len(detail_rows)} agg={len(agg_rows)}")
+    # Top Damage Today: tulis ranking per user/country/MU ke tabel yang dibaca
+    # /api/tracker/top-damage. Gagal ranking tidak boleh menggagalkan round damage.
+    rank_battles = 0
+    rank_rows = 0
+    try:
+        rank_battles, rank_rows = fetch_damage_rankings(
+            battle_ids, live_by_battle, date_utc, snapshot_at,
+            sb_base, sb_key, api_key,
+        )
+    except Exception as e:
+        log(f"warn: gagal ranking top damage: {e}")
+
+    log(
+        f"ok battles={ok} fail={fail} round_rows={len(detail_rows)} "
+        f"agg={len(agg_rows)} rank_battles={rank_battles} rank_rows={rank_rows}"
+    )
     return 0 if fail == 0 else 1
 
 if __name__ == "__main__":
