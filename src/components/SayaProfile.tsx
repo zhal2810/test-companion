@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { Fragment, useEffect, useId, useState } from 'react';
 import { AlertCircle, CheckCircle2, Coins, RefreshCw, Search, Shield, Skull, Star, Swords, User as UserIcon, X } from 'lucide-react';
 import TopDamagePanel from './TopDamagePanel';
 import { getUserById } from '../services/warera/userService';
@@ -10,6 +10,7 @@ import { getRankingHistoryBatch, type RankingHistoryDay } from '../api/rankingHi
 import { useMemo } from 'react';
 import type { UserProfileRow, UserSearchResult } from '../utils/userProfiles';
 import { getMilitaryRankByLevel, getNextMilitaryRank } from '../data/combatConfig';
+import { getBattleLoot, type LootItem } from '../api/lootClient';
 
 interface SayaProfileProps {
   config: any;
@@ -38,6 +39,8 @@ interface PlayerDamageBattle {
   opponentCountryId: string;
   opponentCountryName: string;
   opponentCountryCode: string;
+  /** Isi loot setelah loader battle menyelesaikan fetch (kosong bila gagal/tertunda). */
+  loot?: LootItem[];
 }
 
 interface PlayerDamageToday {
@@ -742,6 +745,32 @@ export default function SayaProfile({ config }: SayaProfileProps) {
     [damageToday],
   );
 
+  // Loot per battle (api2 battleLootSummary, batch 20/call). Hanya untuk battle
+  // yang sudah muncul di damage hari ini; hasil di-cache 5 menit.
+  const [lootByBattle, setLootByBattle] = useState<Record<string, LootItem[]>>({});
+
+  useEffect(() => {
+    const battleIds = battleRows.map((row) => row.battleId).filter((id) => !!id);
+    const userId = profile?.userId;
+    setLootByBattle({});
+    if (!userId || battleIds.length === 0) return;
+    let cancelled = false;
+    getBattleLoot(battleIds, userId)
+      .then((map) => {
+        if (cancelled) return;
+        const next: Record<string, LootItem[]> = {};
+        for (const id of battleIds) {
+          const items = map[id]?.items || [];
+          if (items.length > 0) next[id] = items;
+        }
+        setLootByBattle(next);
+      })
+      .catch(() => {
+        if (!cancelled) setLootByBattle({});
+      });
+    return () => { cancelled = true; };
+  }, [battleRows.map((row) => row.battleId).join('|'), profile?.userId]);
+
   const militaryRankLevel = profile?.militaryRank ?? 0;
   const militaryRankInfo = getMilitaryRankByLevel(militaryRankLevel);
   const militaryRankStars = militaryRankInfo.name.match(/^(\d+★)/)?.[1] || '★';
@@ -1122,30 +1151,40 @@ export default function SayaProfile({ config }: SayaProfileProps) {
                         const ownIso = isoForCountry(row.ownCountryCode, row.ownCountryName) || row.ownCountryCode.toLowerCase();
                         const oppIso = isoForCountry(row.opponentCountryCode, row.opponentCountryName) || row.opponentCountryCode.toLowerCase();
                         return (
-                          <div
-                            key={row.battleId}
-                            className="flex items-center gap-1.5 rounded-lg border border-slate-800/50 bg-[#0A0B10] px-2.5 py-1.5 text-[10px] font-mono"
-                            title={`${row.ownCountryName || row.ownCountryCode} → ${row.opponentCountryName || row.opponentCountryCode}`}
-                          >
-                            <span className={`shrink-0 font-bold ${row.side === 'attacker' ? 'text-sky-400' : 'text-rose-400'}`}>
-                              {row.side === 'attacker' ? '⚔️' : '🛡️'}
-                            </span>
-                            {flagImgUrl(ownIso) && (
-                              <img src={flagImgUrl(ownIso)} alt="" loading="lazy" className="w-4 h-3 object-cover rounded-[2px] shrink-0" />
+                          <Fragment key={row.battleId}>
+                            <div
+                              className="flex items-center gap-1.5 rounded-lg border border-slate-800/50 bg-[#0A0B10] px-2.5 py-1.5 text-[10px] font-mono"
+                              title={`${row.ownCountryName || row.ownCountryCode} → ${row.opponentCountryName || row.opponentCountryCode}`}
+                            >
+                              <span className={`shrink-0 font-bold ${row.side === 'attacker' ? 'text-sky-400' : 'text-rose-400'}`}>
+                                {row.side === 'attacker' ? '⚔️' : '🛡️'}
+                              </span>
+                              {flagImgUrl(ownIso) && (
+                                <img src={flagImgUrl(ownIso)} alt="" loading="lazy" className="w-4 h-3 object-cover rounded-[2px] shrink-0" />
+                              )}
+                              <span className="shrink-0 text-slate-600">→</span>
+                              {flagImgUrl(oppIso) && (
+                                <img src={flagImgUrl(oppIso)} alt="" loading="lazy" className="w-4 h-3 object-cover rounded-[2px] shrink-0" />
+                              )}
+                              <span className="truncate min-w-0 text-slate-200">
+                                {row.opponentCountryName || row.opponentCountryCode || '—'}
+                              </span>
+                              <span className="shrink-0 text-slate-500">
+                                {row.rank > 0 ? `#${fmtNumber(row.rank)}` : '—'}/{fmtNumber(row.totalParticipants)}
+                              </span>
+                              <span className="ml-auto shrink-0 text-slate-200 font-bold">{fmtNumber(row.damage)}</span>
+                              {row.isActive && <span className="shrink-0 text-[8px] text-emerald-400">Active</span>}
+                            </div>
+                            {lootByBattle[row.battleId] && lootByBattle[row.battleId].length > 0 && (
+                              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-4 text-[9px] font-mono text-amber-300/90">
+                                {lootByBattle[row.battleId].map((item, idx) => (
+                                  <span key={`${item.itemCode}:${idx}`} className="truncate" title={item.itemName || item.itemCode}>
+                                    {item.qty > 0 ? `${fmtNumber(item.qty)}× ` : ''}{item.itemName || item.itemCode}
+                                  </span>
+                                ))}
+                              </div>
                             )}
-                            <span className="shrink-0 text-slate-600">→</span>
-                            {flagImgUrl(oppIso) && (
-                              <img src={flagImgUrl(oppIso)} alt="" loading="lazy" className="w-4 h-3 object-cover rounded-[2px] shrink-0" />
-                            )}
-                            <span className="truncate min-w-0 text-slate-200">
-                              {row.opponentCountryName || row.opponentCountryCode || '—'}
-                            </span>
-                            <span className="shrink-0 text-slate-500">
-                              {row.rank > 0 ? `#${fmtNumber(row.rank)}` : '—'}/{fmtNumber(row.totalParticipants)}
-                            </span>
-                            <span className="ml-auto shrink-0 text-slate-200 font-bold">{fmtNumber(row.damage)}</span>
-                            {row.isActive && <span className="shrink-0 text-[8px] text-emerald-400">Active</span>}
-                          </div>
+                          </Fragment>
                         );
                       })}
                     </div>
