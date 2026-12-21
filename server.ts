@@ -354,6 +354,35 @@ async function readPlayerDamageDb(
   }
 }
 
+async function readPlayerDamageBattlesDb(
+  userId: string,
+  date: string,
+): Promise<any[] | null> {
+  try {
+    const creds = { url: DB_BIGDATA_URL, key: DB_BIGDATA_KEY };
+    const res = await fetch(
+      `${creds.url}/rest/v1/battle_damage?` +
+      `user_id=eq.${encodeURIComponent(userId)}&` +
+      `battle_date=eq.${encodeURIComponent(date)}&` +
+      `select=battle_id,user_id,side,damage,battle_date,captured_at,loot_summary&` +
+      `order=damage.desc&limit=1000`,
+      {
+        headers: {
+          apikey: creds.key,
+          Authorization: `Bearer ${creds.key}`,
+        },
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+    if (!res.ok) return null;
+    const rows = await res.json();
+    return Array.isArray(rows) ? rows : null;
+  } catch (e) {
+    console.error('[readPlayerDamageBattlesDb]', e);
+    return null;
+  }
+}
+
 // ─── Server ────────────────────────────────────────────────────────
 async function startServer() {
   const app = express();
@@ -3300,6 +3329,40 @@ app.get('/api/tracker/state-costs', async (req, res) => {
       return res.status(404).json({ success: false, error: 'Belum ada data damage di DB' });
     }
     return res.json({ success: true, source: 'db', data: { userId, fromDb: true, rows: all } });
+  });
+
+  // 2.6 Battle list + loot per user, hari ini dari battle_damage (ingest)
+  app.get('/api/tracker/player-damage-battles', async (req, res) => {
+    const userId = String(req.query.userId || '').trim();
+    const date = String(req.query.date || '').trim() || new Date().toISOString().slice(0, 10);
+    if (!userId) {
+      return res.status(400).json({ success: false, error: 'userId wajib diisi' });
+    }
+    try {
+      const rows = await readPlayerDamageBattlesDb(userId, date);
+      if (!Array.isArray(rows)) {
+        return res.status(500).json({ success: false, error: 'DB read error' });
+      }
+      const battles = rows
+        .filter((r) => r && r.battle_id)
+        .map((r) => ({
+          battleId: r.battle_id,
+          userId: r.user_id,
+          side: r.side === 'defender' ? 'defender' : 'attacker',
+          damage: Number(r.damage) || 0,
+          battleDate: r.battle_date,
+          capturedAt: r.captured_at || null,
+          loot: r.loot_summary?.items || [],
+        }));
+      return res.json({
+        success: true,
+        source: 'db',
+        data: { userId, date, battles },
+      });
+    } catch (err: any) {
+      console.error('[Player Damage Battles]', err);
+      res.status(502).json({ success: false, error: 'Gagal baca battles dari DB' });
+    }
   });
 
   // 2.5 Damage hari ini — DB-first (battle_damage, attacker+defender) →
