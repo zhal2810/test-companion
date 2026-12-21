@@ -733,11 +733,14 @@ export default function SayaProfile({ config }: SayaProfileProps) {
   // `battles` kosong saat data dari DB: total sudah lengkap dari SUM(),
   // jadi stat live tidak perlu menimpanya (selalu boleh lebih kecil).
   const statDamageTotal = !useDbTotal ? (latestDelta(rankingHistory.userDamages || [], profile?.damagesCount ?? profile?.rankDamageValue ?? 0) ?? 0) : 0;
+  const dbTodayTotal = damageHistory.length > 0
+    ? Number(damageHistory.find((row) => row.date?.slice(0, 10) === (damageToday?.date || new Date().toISOString().slice(0, 10)))?.totalDamage) || 0
+    : 0;
   const dbHistoryTotal = damageHistory.length > 0
     ? Number(damageHistory[damageHistory.length - 1]?.totalDamage) || 0
     : 0;
   const todayDamageTotal = useDbTotal
-    ? (scanDamageTotal > 0 ? scanDamageTotal : dbHistoryTotal)
+    ? (scanDamageTotal > 0 ? scanDamageTotal : dbTodayTotal > 0 ? dbTodayTotal : dbHistoryTotal)
     : Math.max(statDamageTotal, scanDamageTotal);
 
   const battleRows = useMemo(
@@ -1101,7 +1104,7 @@ export default function SayaProfile({ config }: SayaProfileProps) {
                     <div className="flex items-center gap-2 text-[10px] font-mono">
                       {damageToday?.date && <span className="text-slate-500">{damageToday.date}</span>}
                       {damageHistory.length > 0 && (
-                        <span className="text-slate-600" title="Riwayat 7 hari dari DB (battle_damage)">7 hari</span>
+                        <span className="text-slate-600" title="Riwayat 7 hari dari DB (battle_damage), baris hari ini disorot">7 hari</span>
                       )}
                       {damageToday && <span className="text-slate-500">{battleRows.length} battle</span>}
                       {damageToday?.fromDb && (
@@ -1132,20 +1135,16 @@ export default function SayaProfile({ config }: SayaProfileProps) {
                   ) : damageHistory.length > 0 ? (
                     <div className="mt-2 space-y-1">
                       {damageHistory.slice(0, 7).map((row: any) => (
-                        <div key={row?.date} className="flex items-center gap-2 rounded-lg border border-slate-800/50 bg-[#0A0B10] px-2.5 py-1.5 text-[10px] font-mono">
+                        <div key={row?.date} className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[10px] font-mono ${String(row?.date || '').slice(0, 10) === (damageToday?.date || new Date().toISOString().slice(0, 10))
+                          ? 'border-rose-500/30 bg-rose-950/20'
+                          : 'border-slate-800/50 bg-[#0A0B10]'}`}>
                           <span className="shrink-0 text-slate-400 w-16">{String(row?.date || '').slice(5)}</span>
                           <span className="shrink-0 text-slate-500">{Number(row?.battles) || 0} battle</span>
                           <span className="ml-auto shrink-0 text-rose-300 font-bold">{fmtNumber(Number(row?.totalDamage) || 0)}</span>
                         </div>
                       ))}
                     </div>
-                  ) : !damageToday || !Array.isArray(damageToday.battles) || damageToday.battles.length === 0 ? (
-                    <p className="mt-2 text-[10px] text-slate-600">
-                      {todayDamageTotal > 0
-                        ? `Total ${fmtNumber(todayDamageTotal)}; rincian battle belum tersedia.`
-                        : `Belum ada damage tercatat hari ini${damageToday ? ` (${damageToday.candidateCount ?? 0} kandidat battle)` : ''}.`}
-                    </p>
-                  ) : (
+                  ) : damageToday?.battles && damageToday.battles.length > 0 ? (
                     <div className="mt-2 grid grid-cols-1 lg:grid-cols-2 gap-2">
                       {battleRows.map((row) => {
                         const ownIso = isoForCountry(row.ownCountryCode, row.ownCountryName) || row.ownCountryCode.toLowerCase();
@@ -1191,6 +1190,12 @@ export default function SayaProfile({ config }: SayaProfileProps) {
                         );
                       })}
                     </div>
+                  ) : (
+                    <p className="mt-2 text-[10px] text-slate-600">
+                      {todayDamageTotal > 0
+                        ? `Total ${fmtNumber(todayDamageTotal)}; rincian battle belum tersedia.`
+                        : `Belum ada damage tercatat hari ini${damageToday ? ` (${damageToday.candidateCount ?? 0} kandidat battle)` : ''}.`}
+                    </p>
                   )}
       
                 </div>
