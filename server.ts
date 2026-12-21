@@ -3365,82 +3365,38 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     }
   });
 
-  // 2.5 Damage hari ini — DB-first (battle_damage, attacker+defender) →
-  // cache scan api2 → scan api2. DB di-ingest 15 menit, jadi total hari ini
-  // bisa langsung dibaca tanpa scan ulang (lihat /api/tracker/player-damage).
+  // 2.5 Damage hari ini — DB-first + battles + loot (tidak api2 scan)
   app.get('/api/tracker/player-damage', async (req, res) => {
     const userId = String(req.query.userId || '').trim();
     if (!userId) {
       return res.status(400).json({ success: false, error: 'userId wajib diisi' });
     }
-    const force = String(req.query.refresh || '') === '1';
-    const apiKey = String(process.env.OWNER_API_TOKEN || '');
-    const today = new Date().toISOString().slice(0, 10);
-
-    // DB-first: baca battle_damage (attacker+defender) hari ini. Cukup segar
-    // (≤15 menit) → instan, tanpa api2. Kalau belum ada/usang → scan.
-    if (!force) {
-      const db = await readPlayerDamageDb(userId, today, sbDev);
-      if (db && db.lastCapturedAt) {
-        const ageMs = Date.now() - new Date(db.lastCapturedAt).getTime();
-        if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs < PLAYER_DAMAGE_DB_TTL_MS) {
-          return res.json({
-            success: true,
-            source: 'db',
-            data: {
-              userId,
-              date: today,
-              scannedAt: db.lastCapturedAt,
-              candidateCount: db.battles,
-              totalDamage: db.totalDamage,
-              battles: [],
-              against: [],
-              fromDb: true,
-            },
-          });
-        }
-      }
-    }
-
-    const cached = await readPlayerDamageCache(userId);
-    const cachedToday = cached && cached.data?.date === today ? cached : null;
-    const cachedHasBattles = !!cachedToday && Array.isArray(cachedToday.data?.battles) && cachedToday.data.battles.length > 0;
-
-    if (!force && cachedHasBattles && cachedToday) {
-      if (cachedToday.ageMs >= PLAYER_DAMAGE_FRESH_MS) {
-        // Refresh di belakang; respons tetap instan pakai data tersimpan.
-        void (async () => {
-          try {
-            const fresh = await getPlayerDamageToday(userId, { force: true, apiKey });
-            if (fresh.battles.length > 0) await writePlayerDamageCache(userId, fresh);
-          } catch {
-            /* diamkan */
-          }
-        })();
-      }
-      return res.json({ success: true, source: 'cache', data: cachedToday.data });
-    }
-    if (!force && !cachedHasBattles && cachedToday && cachedToday.ageMs < 60_000) {
-      return res.json({ success: true, source: 'cache', data: cachedToday.data });
-    }
-
     try {
-      const data = await getPlayerDamageToday(userId, { apiKey });
-      // Scan tanpa detail battle: kirim total + tandai rincian belum ada.
-      // Response tetap memakai bentuk `PlayerDamageToday` yang dikenali UI.
-      if (data.battles.length === 0 && cachedToday) {
-        return res.json({ success: true, source: 'cache-fallback', data: cachedToday.data });
+      const today = new Date().toISOString().slice(0, 10);
+      const dbRows = await readPlayerDamageBattlesDb(userId, today);
+      if (Array.isArray(dbRows) && dbRows.length > 0) {
+        const totalDamage = dbRows.reduce((sum, r) => sum + (Number(r.damage) || 0), 0);
+        const battles = dbRows
+          .filter((r) => r && r.battle_id)
+          .map((r) => ({
+            battleId: r.battle_id,
+            userId: r.user_id,
+            side: r.side === 'defender' ? 'defender' : 'attacker',
+            damage: Number(r.damage) || 0,
+            loot: r.loot_summary?.items || [],
+          }));
+        return res.json({
+          success: true,
+          source: 'db',
+          totalDamage,
+          battles,
+          fromDb: true,
+        });
       }
-      if (data.battles.length > 0 || !cachedToday) {
-        await writePlayerDamageCache(userId, data);
-      }
-      res.json({ success: true, source: 'scan', data });
+      return res.status(404).json({ success: false, error: 'Belum ada data damage hari ini di DB' });
     } catch (err: any) {
-      console.error('[Player Damage] Error:', err);
-      if (cachedToday) {
-        return res.json({ success: true, source: 'cache-stale', data: cachedToday.data });
-      }
-      res.status(502).json({ success: false, error: 'Gagal scan damage harian' });
+      console.error('[Player Damage]', err);
+      res.status(502).json({ success: false, error: 'Gagal baca damage' });
     }
   });
 
