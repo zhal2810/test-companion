@@ -9,3 +9,5 @@ ALTER TABLE battle_damage ADD COLUMN IF NOT EXISTS loot_summary jsonb DEFAULT NU
 CREATE INDEX IF NOT EXISTS idx_battle_damage_loot ON battle_damage USING GIN (loot_summary);
 
 GRANT SELECT ON battle_damage TO era_service;
+GRANT SELECT ON battle_damage_agg TO era_service;
+
