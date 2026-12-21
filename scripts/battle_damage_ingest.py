@@ -43,12 +43,12 @@ def env_get(file_env: dict[str, str], *names: str, default: str = "") -> str:
 RATE_REMAINING = -1.0
 RATE_RESET_AT = 0.0
 
-# Top Damage leaderboard: ranking damage per user/country/MU diambil dari
-# SEMUA battle aktif hari ini dan SEMUA halaman per sisi (bukan 8/2).
-# Dibatasi hanya untuk kesiapan rate limit api2 (200 req/menit per key);
-# pagination murni via nextCursor, tanpa potongan 100 baris.
-MAX_RANK_BATTLES = 10_000  # semua battle aktif
-MAX_RANK_PAGES = 400       # putaran batch; tiap putaran 50 prosedur (?batch=1)
+# Top Damage leaderboard: ranking damage per user/country/MU.
+# api2 rate limit per token ~500 req/menit, 1 request = batch maks 50 prosedur,
+# jadi tiap putaran = 1 HTTP request. Kandidat dibatasi 25 battle (live damage
+# terbesar, yang paling relevan untuk leaderboard hari ini), bukan semua battle.
+MAX_RANK_BATTLES = 25     # batas kandidat ranking (rate limit api2)
+MAX_RANK_PAGES = 400      # putaran batch; tiap putaran 50 prosedur (?batch=1)
 RANK_REFRESH_SECONDS = 600 # lewati battle yang baru di-extract
 
 
@@ -88,6 +88,13 @@ def trpc_batch(calls: list[tuple[str, dict]], api_key: str = "", attempt: int = 
         return []
     proc = ",".join(name for name, _ in calls)
     body = {str(i): payload for i, (_, payload) in enumerate(calls)}
+    if len(calls) > 50:
+        # api2: 1 request = batch maks 50 prosedur (?batch=1); lebih banyak
+        # -> 429/400. Bagi per 50, hasil digabung per urutan input.
+        out: list[dict] = []
+        for i in range(0, len(calls), 50):
+            out.extend(trpc_batch(calls[i:i + 50], api_key, attempt))
+        return out
     url = f"{API2}/{proc}?batch=1"
     headers = {
         "Content-Type": "application/json",
@@ -294,6 +301,8 @@ def fetch_damage_rankings(
     for bid in sorted(battle_ids, key=live_damage, reverse=True):
         if not bid:
             continue
+        if len(candidates) >= MAX_RANK_BATTLES:
+            break
         try:
             prev = sb_request(
                 sb_base, sb_key, "GET",
@@ -308,8 +317,6 @@ def fetch_damage_rankings(
         except Exception:
             pass
         candidates.append(bid)
-        if len(candidates) >= MAX_RANK_BATTLES:
-            break
     if not candidates:
         return 0, 0
 
@@ -355,8 +362,11 @@ def fetch_damage_rankings(
                 if not isinstance(r, dict):
                     continue
                 field = "user" if rtype == "user" else "country" if rtype == "country" else "mu"
-                gid = str(r.get(field) or "").strip()
+                gid = str(r.get(field) or r.get("group_id") or "").strip()
                 if not gid:
+                    # baris tanpa id grup tidak bisa dikelompokkan -> skip,
+                    # tapi tetap di-log supaya bisa dicek kalau tidak normal.
+                    log(f"warn: ranking {rtype} tanpa id di battle {bid} sisi {side}")
                     continue
                 common = {
                     "battle_id": bid,
@@ -388,6 +398,87 @@ def fetch_damage_rankings(
             sb_post_rows(sb_base, sb_key, table, rows[i:i + 100], "resolution=merge-duplicates,return=minimal")
     return len(candidates), len(user_rows) + len(agg_rows)
 
+def build_agg_from_users(
+    user_rows: dict[tuple[str, str, str], dict],
+    group_by_user: dict[str, dict[str, str]],
+    battle_date: str,
+    captured_at: str,
+) -> dict[tuple[str, str, str, str], dict]:
+    """Battle_damage_agg (country/mu) juga dihitung dari baris user (battle_damage).
+
+    Tanpa ini, agg hanya dari getRanking type=country/mu yang bisa putus saat
+    pagination berhenti (battle >100 pemain). Total grup = total user di battle,
+    jadi leaderboard konsisten dengan per-user. group_by_user diisi pemanggil
+    dari mapping user -> (country_id, mu_id) lewat battles_meta.
+    """
+    totals: dict[tuple[str, str, str, str], dict] = {}
+    for (bid, uid, side), row in user_rows.items():
+        if not bid:
+            continue
+        info = group_by_user.get(uid) or {}
+        for group_type, gid in (("country", info.get("country")), ("mu", info.get("mu"))):
+            if not gid:
+                continue
+            key = (bid, group_type, gid, side)
+            entry = totals.get(key)
+            if entry is None:
+                entry = totals[key] = {
+                    "battle_id": bid,
+                    "group_type": group_type,
+                    "group_id": gid,
+                    "side": side,
+                    "damage": 0.0,
+                    "battle_date": battle_date,
+                    "captured_at": captured_at,
+                }
+            entry["damage"] += float(row.get("damage") or 0)
+    return totals
+
+
+def resolve_user_groups(
+    sb_base: str,
+    sb_key: str,
+    rows: list[dict],
+) -> dict[str, dict[str, str]]:
+    """user -> {country, mu} dari battles_meta per sisi peserta battle."""
+    if not rows:
+        return {}
+    out: dict[str, dict[str, str]] = {}
+    try:
+        meta = sb_request(
+            sb_base, sb_key, "GET",
+            "battles_meta?select=battle_id,attacker_country,defender_country,attacker_mu,defender_mu&limit=200000",
+        ) or []
+    except Exception:
+        meta = []
+    meta_by_battle = {
+        str(r.get("battle_id")): r for r in meta if isinstance(r, dict) and r.get("battle_id")
+    }
+    # (battle,user) -> side dari battle_damage
+    side_of: dict[tuple[str, str], str] = {}
+    for r in rows:
+        bid = str(r.get("battle_id") or "")
+        uid = str(r.get("user_id") or "")
+        if bid and uid:
+            side_of[(bid, uid)] = str(r.get("side") or "")
+    for (bid, uid), side in side_of.items():
+        m = meta_by_battle.get(bid) or {}
+        if not (m.get("attacker_country") or m.get("defender_country")):
+            continue
+        cur = out.setdefault(uid, {"country": "", "mu": ""})
+        if side == "defender":
+            if m.get("defender_country"):
+                cur["country"] = str(m.get("defender_country"))
+            if m.get("defender_mu"):
+                cur["mu"] = str(m.get("defender_mu"))
+        else:
+            if m.get("attacker_country"):
+                cur["country"] = str(m.get("attacker_country"))
+            if m.get("attacker_mu"):
+                cur["mu"] = str(m.get("attacker_mu"))
+    return out
+
+
 def main() -> int:
     file_env = load_env()
     sb_base = env_get(file_env, "SUPABASE_CORE_URL", "SUPABASE_URL", "SUPABASE_BIGDATA_URL").rstrip("/")
@@ -411,6 +502,22 @@ def main() -> int:
             battle_ids = [str(r.get("battle_id") or "").strip() for r in rows if isinstance(r, dict) and r.get("battle_id")]
     except Exception as e:
         log(f"warn: gagal baca active_battles_cache: {e}")
+
+    # ranking hanya butuh battle aktif yang datanya sudah ada; ambil yang ada
+    # di battle_damage/battle_live_round supaya tidak request untuk battle
+    # yang belum pernah diekstrak (404/duplikat batch).
+    if battle_ids:
+        try:
+            seen = sb_request(
+                sb_base, sb_key, "GET",
+                "battle_damage?select=battle_id&limit=100000",
+            )
+            if isinstance(seen, list):
+                known = {str(r.get("battle_id")) for r in seen if isinstance(r, dict) and r.get("battle_id")}
+                if known:
+                    battle_ids = [b for b in battle_ids if b in known]
+        except Exception:
+            pass
 
     # fallback: kalau cache kosong, ambil langsung dari API
     if not battle_ids:
@@ -525,10 +632,44 @@ def main() -> int:
     rank_battles = 0
     rank_rows = 0
     try:
+        # 1) ranking per-user/country/mu dari api2 -> battle_damage + agg
         rank_battles, rank_rows = fetch_damage_rankings(
             battle_ids, live_by_battle, date_utc, snapshot_at,
             sb_base, sb_key, api_key,
         )
+        log(f"ranking: {rank_battles} battle, {rank_rows} baris (user+agg)")
+        # 2) agg grup dari baris user DB hari ini: pagination ranking bisa berhenti.
+        user_rows_all = sb_request(
+            sb_base, sb_key, "GET",
+            f"battle_damage?battle_date=eq.{date_utc}"
+            "&select=battle_id,user_id,side,damage&limit=100000",
+        )
+        if not isinstance(user_rows_all, list):
+            user_rows_all = []
+        user_rows_all = [r for r in user_rows_all if isinstance(r, dict)]
+        log(f"battle_damage hari ini: {len(user_rows_all)} baris")
+        if len(user_rows_all) < 500:
+            log("warn: baris battle_damage hari ini sedikit — cek ingest round damage dulu")
+        group_by_user = resolve_user_groups(sb_base, sb_key, user_rows_all)
+        agg_rows_from_users = build_agg_from_users(
+            {
+                (str(r.get("battle_id")), str(r.get("user_id")), str(r.get("side"))): {
+                    "damage": float(r.get("damage") or 0),
+                }
+                for r in user_rows_all
+            },
+            group_by_user,
+            date_utc,
+            snapshot_at,
+        )
+        if agg_rows_from_users:
+            agg_batch = list(agg_rows_from_users.values())
+            for i in range(0, len(agg_batch), 100):
+                sb_post_rows(
+                    sb_base, sb_key, "battle_damage_agg", agg_batch[i:i + 100],
+                    "resolution=merge-duplicates,return=minimal",
+                )
+            log(f"agg from users: {len(agg_batch)} baris ({len(group_by_user)} user punya country/mu)")
     except Exception as e:
         log(f"warn: gagal ranking top damage: {e}")
 
