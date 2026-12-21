@@ -390,6 +390,42 @@ def fetch_damage_rankings(
                 tr["seen"].add(nxt)
                 tr["cursor"] = nxt
 
+    # Fetch loot untuk setiap (battle, user) dari api2 battleLootSummary.getByBattleAndUser
+    if user_rows and api_key:
+        try:
+            loot_calls = [
+                ("battleLootSummary.getByBattleAndUser", {"battleId": bid, "userId": uid})
+                for bid, uid, side in sorted(user_rows.keys())
+            ]
+            for i in range(0, len(loot_calls), 20):
+                batch_calls = loot_calls[i:i + 20]
+                try:
+                    loot_results = trpc_batch(batch_calls, api_key)
+                    for (bid, uid, side), loot_data in zip(
+                        sorted(user_rows.keys())[i:i + 20],
+                        loot_results,
+                    ):
+                        if not isinstance(loot_data, dict):
+                            continue
+                        # Parse loot response: {items: [...], case1Count, poolLoot, ...}
+                        loot_summary = {"items": []}
+                        pool_loot = loot_data.get("poolLoot")
+                        if isinstance(pool_loot, list):
+                            for item in pool_loot:
+                                if isinstance(item, dict):
+                                    loot_summary["items"].append({
+                                        "code": str(item.get("itemCode") or item.get("code") or ""),
+                                        "name": str(item.get("itemName") or item.get("name") or ""),
+                                        "qty": to_int(item.get("quantity") or item.get("qty"), 1),
+                                        "side": side,
+                                    })
+                        if loot_summary["items"]:
+                            user_rows[(bid, uid, side)]["loot_summary"] = loot_summary
+                except Exception as e:
+                    log(f"warn: loot batch {i // 20 + 1} gagal: {e}")
+        except Exception as e:
+            log(f"warn: loot fetch gagal: {e}")
+
     for table, rows in (
         ("battle_damage", list(user_rows.values())),
         ("battle_damage_agg", list(agg_rows.values())),
