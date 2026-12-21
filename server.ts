@@ -54,6 +54,10 @@ const SB_BIGDATA_TABLES = new Set([
   'dim_company_estimate',
   'item_turnover',
   'item_turnover_users',
+  'battle_damage',
+  'battle_damage_agg',
+  'battles_meta',
+  'battle_live_round',
 ]);
 
 /** Pilih kredensial sesuai nama tabel pada path PostgREST (mis. 'account_tx?...'). */
@@ -160,8 +164,8 @@ async function setCachedMarketData(data: any, source: string) {
 }
 
 // ─── Cache damage harian (dev) ─────────────────────────────────────
-// Simpan hasil scan per user+tanggal ke cache/player-damage-daily.json supaya
-// buka profil berikutnya tidak scan ulang (produksi: tabel D1 player_damage_daily).
+// File cache hanya untuk hasil scan api2 (serverless/dev). Jalur produksi
+// utama adalah tabel battle_damage via readPlayerDamageDb (lihat /api/tracker/player-damage).
 const PLAYER_DAMAGE_FRESH_MS = 5 * 60_000;
 
 async function readPlayerDamageCache(userId: string): Promise<{ data: any; ageMs: number } | null> {
@@ -189,6 +193,164 @@ async function writePlayerDamageCache(userId: string, data: any): Promise<void> 
     await fs.writeFile(PLAYER_DAMAGE_CACHE_FILE, JSON.stringify(all));
   } catch (err) {
     console.log('[Player Damage] gagal simpan cache:', (err as any)?.message || err);
+  }
+}
+
+// ─── Damage Hari Ini: baca DB (battle_damage) sebelum scan api2 ─────────
+const PLAYER_DAMAGE_DB_TTL_MS = 15 * 60_000;
+
+interface PlayerDamageDbResult {
+  totalDamage: number;
+  battles: number;
+  lastCapturedAt: string | null;
+}
+
+// Maksimal baris per page select (attacker+defender; 1000 = ~500 battle/hari).
+const PLAYER_DAMAGE_DB_MAX_ROWS = 5000;
+
+// SQL RPC `player_damage_daily` (migration/era_top_damage_rpc.sql) kalau ada.
+async function readPlayerDamageDbRpc(
+  userId: string,
+  date: string,
+  creds: { url: string; key: string },
+): Promise<PlayerDamageDbResult | null> {
+  try {
+    const res = await fetch(`${creds.url}/rest/v1/rpc/player_damage_daily`, {
+      method: 'POST',
+      headers: {
+        apikey: creds.key,
+        Authorization: `Bearer ${creds.key}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ p_user_id: userId, p_date: date }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+    const rows: any[] = await res.json();
+    const r = Array.isArray(rows) ? rows[0] : null;
+    if (!r) return null;
+    return {
+      totalDamage: Number(r.total_damage) || 0,
+      battles: Number(r.battles) || 0,
+      lastCapturedAt: r.last_captured_at ? String(r.last_captured_at) : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+// Fallback: langsung select battle_damage (RPC belum ada di DB lama).
+async function readPlayerDamageDbPages(
+  userId: string,
+  date: string,
+  creds: { url: string; key: string },
+  maxRows: number = PLAYER_DAMAGE_DB_MAX_ROWS,
+  fromDate: string = '',
+): Promise<any[]> {
+  const base = `battle_damage?user_id=eq.${encodeURIComponent(userId)}&${date ? `battle_date=eq.${date}` : `battle_date=gte.${fromDate}`}&select=battle_id,side,damage,captured_at,battle_date&order=battle_id.asc&limit=1000`;
+  const rows: any[] = [];
+  for (let offset = 0; offset < maxRows; offset += 1000) {
+    const pageRows = (await fetch(
+      `${creds.url}/rest/v1/${base}&offset=${offset}`,
+      {
+        method: 'GET',
+        headers: {
+          apikey: creds.key,
+          Authorization: `Bearer ${creds.key}`,
+        },
+      },
+    ).then((r) => r.json()).catch(() => [])) as any[];
+    if (!Array.isArray(pageRows) || pageRows.length === 0) break;
+    rows.push(...pageRows);
+    if (pageRows.length < 1000) break;
+  }
+  return rows;
+}
+
+// Riwayat harian dari DB (battle_damage) — dipakai UI untuk rincian "sasaran".
+async function readPlayerDamageDbUserAll(
+  userId: string,
+  days: number,
+  sbDev: (url: string, key: string, path: string) => Promise<any[]>,
+): Promise<any[] | null> {
+  const creds = { url: DB_BIGDATA_URL, key: DB_BIGDATA_KEY };
+  const rpc = await readPlayerDamageDbUserAllRpc(userId, days, creds);
+  if (rpc) return rpc;
+  try {
+    const from = new Date(Date.now() - (days - 1) * 86400_000).toISOString().slice(0, 10);
+    const rows = await readPlayerDamageDbPages(userId, '', creds, PLAYER_DAMAGE_DB_MAX_ROWS, from);
+    if (rows.length === 0) return null;
+    const byDay = new Map<string, { totalDamage: number; battles: Set<string> }>();
+    for (const r of rows) {
+      const date = String(r?.battle_date || '');
+      if (!date) continue;
+      const e = byDay.get(date) || { totalDamage: 0, battles: new Set<string>() };
+      e.totalDamage += Number(r?.damage) || 0;
+      if (r?.battle_id) e.battles.add(String(r.battle_id));
+      byDay.set(date, e);
+    }
+    return [...byDay.entries()]
+      .map(([date, v]) => ({
+        date,
+        totalDamage: v.totalDamage,
+        battles: v.battles.size,
+        lastCapturedAt: null,
+      }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+  } catch {
+    return null;
+  }
+}
+
+async function readPlayerDamageDbUserAllRpc(
+  userId: string,
+  days: number,
+  creds: { url: string; key: string },
+): Promise<any[] | null> {
+  try {
+    const res = await fetch(`${creds.url}/rest/v1/rpc/player_damage_daily_range`, {
+      method: 'POST',
+      headers: {
+        apikey: creds.key,
+        Authorization: `Bearer ${creds.key}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ p_user_id: userId, p_days: days }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+    const rows: any[] = await res.json();
+    return Array.isArray(rows) ? rows : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readPlayerDamageDb(
+  userId: string,
+  date: string,
+  sbDev: (url: string, key: string, path: string) => Promise<any[]>,
+): Promise<PlayerDamageDbResult | null> {
+  const creds = { url: DB_BIGDATA_URL, key: DB_BIGDATA_KEY };
+  const rpc = await readPlayerDamageDbRpc(userId, date, creds);
+  if (rpc) return rpc;
+  try {
+    const rows = await readPlayerDamageDbPages(userId, date, creds);
+    if (rows.length === 0) return null;
+    let total = 0;
+    let battles = new Set<string>();
+    let lastCapturedAt: string | null = null;
+    for (const r of rows) {
+      total += Number(r?.damage) || 0;
+      if (r?.battle_id) battles.add(String(r.battle_id));
+      const cap = r?.captured_at ? new Date(String(r.captured_at)).getTime() : 0;
+      if (Number.isFinite(cap) && (!lastCapturedAt || cap > new Date(lastCapturedAt).getTime())) {
+        lastCapturedAt = String(r.captured_at);
+      }
+    }
+    return { totalDamage: total, battles: battles.size, lastCapturedAt };
+  } catch {
+    return null;
   }
 }
 
@@ -239,6 +401,10 @@ async function startServer() {
   app.get('/api/health', (req, res) => {
     res.json({ status: 'ok', message: 'WarEra Companion Proxy Server is running.' });
   });
+
+  // 2.0 Ringkasan damage hari ini per user (DB-first, dipakai profil).
+  // Uji cepat: curl 'http://localhost:3000/api/tracker/player-damage?userId=<id>'
+  // → response `source: db|scan|cache` + `fromDb`.
 
   // 2. Players Proxy
   app.all('/api/players/:procedure', async (req, res) => {
@@ -1782,15 +1948,32 @@ async function startServer() {
   });
 
   // 2.4.4d Top Damage leaderboard (delegate ke handler functions)
+  // Cache proses 60s per (group,date,limit) + forward Cache-Control dari handler,
+  // supaya refresh panel tidak memanggil DB/api2 tiap klik.
+  const topDamageCache = new Map<string, { at: number; body: string; status: number; headers: Record<string, string> }>();
+  const TOP_DAMAGE_CACHE_MS = 60_000;
   app.get('/api/tracker/top-damage', async (req, res) => {
+    const key = `${String(req.query.group || 'player')}|${String(req.query.date || '')}|${String(req.query.limit || 10)}`;
+    const cached = topDamageCache.get(key);
+    if (cached && Date.now() - cached.at < TOP_DAMAGE_CACHE_MS) {
+      for (const [k, v] of Object.entries(cached.headers)) res.set(k, v);
+      res.status(cached.status).send(cached.body);
+      return;
+    }
     try {
       const mod = await import('./functions/api/tracker/top-damage.js');
       const request = new Request(`http://127.0.0.1:3000${req.originalUrl}`, { headers: req.headers as any });
       const resp: any = await (mod as any).onRequestGet({ request, env: process.env, params: {} });
       const body = await resp.text();
+      const outHeaders: Record<string, string> = {};
+      resp.headers?.forEach?.((v: string, k: string) => {
+        if (k.toLowerCase() !== 'content-encoding' && k.toLowerCase() !== 'content-length') outHeaders[k] = v;
+      });
       res.status(resp.status);
-      const ct = resp.headers?.get?.('content-type');
-      if (ct) res.set('Content-Type', ct);
+      if (outHeaders['Content-Type']) res.set('Content-Type', outHeaders['Content-Type']);
+      if (outHeaders['Cache-Control']) res.set('Cache-Control', outHeaders['Cache-Control']);
+      if (outHeaders['Access-Control-Allow-Origin']) res.set('Access-Control-Allow-Origin', outHeaders['Access-Control-Allow-Origin']);
+      topDamageCache.set(key, { at: Date.now(), body, status: resp.status, headers: outHeaders });
       res.send(body);
     } catch (err: any) {
       console.error('[Top Damage] Error:', err);
@@ -3105,7 +3288,23 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     }
   });
 
-  // 2.5 Damage hari ini — scan battle.getBattles + battleRanking.getRanking
+  // 2.5.1 Riwayat damage harian dari DB (battle_damage) — UI "sasaran hari ini".
+  app.get('/api/tracker/player-damage-history', async (req, res) => {
+    const userId = String(req.query.userId || '').trim();
+    if (!userId) {
+      return res.status(400).json({ success: false, error: 'userId wajib diisi' });
+    }
+    const days = Math.max(1, Math.min(7, Number(req.query.days || 7)));
+    const all = await readPlayerDamageDbUserAll(userId, days, sbDev);
+    if (!all) {
+      return res.status(404).json({ success: false, error: 'Belum ada data damage di DB' });
+    }
+    return res.json({ success: true, source: 'db', data: { userId, fromDb: true, rows: all } });
+  });
+
+  // 2.5 Damage hari ini — DB-first (battle_damage, attacker+defender) →
+  // cache scan api2 → scan api2. DB di-ingest 15 menit, jadi total hari ini
+  // bisa langsung dibaca tanpa scan ulang (lihat /api/tracker/player-damage).
   app.get('/api/tracker/player-damage', async (req, res) => {
     const userId = String(req.query.userId || '').trim();
     if (!userId) {
@@ -3114,6 +3313,32 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     const force = String(req.query.refresh || '') === '1';
     const apiKey = String(process.env.OWNER_API_TOKEN || '');
     const today = new Date().toISOString().slice(0, 10);
+
+    // DB-first: baca battle_damage (attacker+defender) hari ini. Cukup segar
+    // (≤15 menit) → instan, tanpa api2. Kalau belum ada/usang → scan.
+    if (!force) {
+      const db = await readPlayerDamageDb(userId, today, sbDev);
+      if (db && db.lastCapturedAt) {
+        const ageMs = Date.now() - new Date(db.lastCapturedAt).getTime();
+        if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs < PLAYER_DAMAGE_DB_TTL_MS) {
+          return res.json({
+            success: true,
+            source: 'db',
+            data: {
+              userId,
+              date: today,
+              scannedAt: db.lastCapturedAt,
+              candidateCount: db.battles,
+              totalDamage: db.totalDamage,
+              battles: [],
+              against: [],
+              fromDb: true,
+            },
+          });
+        }
+      }
+    }
+
     const cached = await readPlayerDamageCache(userId);
     const cachedToday = cached && cached.data?.date === today ? cached : null;
     const cachedHasBattles = !!cachedToday && Array.isArray(cachedToday.data?.battles) && cachedToday.data.battles.length > 0;
@@ -3138,7 +3363,8 @@ app.get('/api/tracker/state-costs', async (req, res) => {
 
     try {
       const data = await getPlayerDamageToday(userId, { apiKey });
-      // Scan kosong tapi ada simpanan hari ini: pakai simpanan terakhir.
+      // Scan tanpa detail battle: kirim total + tandai rincian belum ada.
+      // Response tetap memakai bentuk `PlayerDamageToday` yang dikenali UI.
       if (data.battles.length === 0 && cachedToday) {
         return res.json({ success: true, source: 'cache-fallback', data: cachedToday.data });
       }

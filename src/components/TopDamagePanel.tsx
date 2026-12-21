@@ -24,6 +24,7 @@ export default function TopDamagePanel({ limit = 10, embedded = false }: { limit
   const [date, setDate] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const rowsRef = useRef<any[]>([]);
 
   const load = (g: GroupKey) => {
     abortRef.current?.abort();
@@ -38,11 +39,13 @@ export default function TopDamagePanel({ limit = 10, embedded = false }: { limit
           setRows(json.data.rows);
           setDate(String(json.data.date || ''));
         } else {
+          // Response non-OK: kosongkan supaya label grup tidak menyesatkan.
           setRows([]);
         }
       })
       .catch((err) => {
         if (err?.name === 'AbortError' || controller.signal.aborted) return;
+        // Network error: kosongkan, bukan sisa data grup lain.
         setRows([]);
       })
       .finally(() => {
@@ -52,12 +55,18 @@ export default function TopDamagePanel({ limit = 10, embedded = false }: { limit
       });
   };
 
+  rowsRef.current = rows;
+
   useEffect(() => {
-    setRows([]);
+    // Jangan kosongkan rows saat grup berubah: rows lama tampil sambil
+    // request baru berjalan (flicker hilang). Rows dikosongkan hanya saat
+    // pertama mount (tanpa data) atau saat fetch gagal.
+    if (rowsRef.current.length === 0) setRows([]);
     load(group);
     return () => {
       abortRef.current?.abort();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [group, limit]);
 
   const shell = embedded
@@ -125,7 +134,7 @@ export default function TopDamagePanel({ limit = 10, embedded = false }: { limit
               onClick={() => setGroup(g.key)}
               className={`px-2 py-0.5 rounded-md border text-[10px] font-bold normal-case tracking-normal ${
                 group === g.key
-                  ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
                   : 'border-slate-800 text-slate-400 hover:text-slate-200'
               }`}
             >

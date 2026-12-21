@@ -44,11 +44,12 @@ RATE_REMAINING = -1.0
 RATE_RESET_AT = 0.0
 
 # Top Damage leaderboard: ranking damage per user/country/MU diambil dari
-# battle aktif yang paling besar. Dibatasi supaya cron 15 menit tidak memicu
-# rate limit api2 (riwayat HTTP 429 dari pipeline lama).
-MAX_RANK_BATTLES = 8
-MAX_RANK_PAGES = 2          # 100 baris/halaman -> cukup untuk top 10 global
-RANK_REFRESH_SECONDS = 600  # lewati battle yang baru di-extract
+# SEMUA battle aktif hari ini dan SEMUA halaman per sisi (bukan 8/2).
+# Dibatasi hanya untuk kesiapan rate limit api2 (200 req/menit per key);
+# pagination murni via nextCursor, tanpa potongan 100 baris.
+MAX_RANK_BATTLES = 10_000  # semua battle aktif
+MAX_RANK_PAGES = 400       # putaran batch; tiap putaran 50 prosedur (?batch=1)
+RANK_REFRESH_SECONDS = 600 # lewati battle yang baru di-extract
 
 
 def note_rate_headers(headers: object) -> None:
@@ -318,8 +319,10 @@ def fetch_damage_rankings(
             for side in ("attacker", "defender"):
                 tracks[(bid, rtype, side)] = {"cursor": "", "seen": set(), "done": False}
 
-    user_rows: dict[tuple[str, str], dict] = {}
-    agg_rows: dict[tuple[str, str, str], dict] = {}
+    user_rows: dict[tuple[str, str, str], dict] = {}
+    agg_rows: dict[tuple[str, str, str, str], dict] = {}
+    # Loop per track sampai nextCursor habis (MAX_RANK_PAGES = putaran batch,
+    # bukan halaman: tiap putaran bisa memuat banyak halaman lewat trpc_batch).
     for _ in range(MAX_RANK_PAGES):
         pending = [(k, tr) for k, tr in tracks.items() if not tr["done"]]
         if not pending:
@@ -365,9 +368,11 @@ def fetch_damage_rankings(
                     "captured_at": snapshot_at,
                 }
                 if rtype == "user":
-                    user_rows[(bid, gid)] = {"user_id": gid, **common}
+                    # PK battle_damage = (battle_id, user_id, side).
+                    user_rows[(bid, gid, side)] = {"user_id": gid, **common}
                 else:
-                    agg_rows[(bid, rtype, gid)] = {"group_type": rtype, "group_id": gid, **common}
+                    # PK battle_damage_agg = (battle_id, group_type, group_id, side).
+                    agg_rows[(bid, rtype, gid, side)] = {"group_type": rtype, "group_id": gid, **common}
             nxt = data.get("nextCursor")
             if not isinstance(nxt, str) or not nxt or nxt in tr["seen"] or not items:
                 tr["done"] = True

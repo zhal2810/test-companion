@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS battle_damage (
   total_participants int,
   battle_date        date NOT NULL DEFAULT CURRENT_DATE,
   captured_at        timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (battle_id, user_id)
+  PRIMARY KEY (battle_id, user_id, side)
 );
 CREATE INDEX IF NOT EXISTS idx_battle_damage_date_damage ON battle_damage (battle_date, damage DESC);
 CREATE INDEX IF NOT EXISTS idx_battle_damage_user_date ON battle_damage (user_id, battle_date);
@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS battle_damage_agg (
   total_participants int,
   battle_date        date NOT NULL DEFAULT CURRENT_DATE,
   captured_at        timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (battle_id, group_type, group_id)
+  PRIMARY KEY (battle_id, group_type, group_id, side)
 );
 CREATE INDEX IF NOT EXISTS idx_battle_damage_agg_date ON battle_damage_agg (battle_date, group_type, damage DESC);
 
@@ -72,6 +72,7 @@ CREATE OR REPLACE VIEW v_battle_damage_country_daily AS
            CASE WHEN bd.side = 'attacker' THEN bm.attacker_country
                 ELSE bm.defender_country END;
 
-GRANT SELECT, INSERT, UPDATE, DELETE ON battles_meta, battle_damage, battle_damage_agg TO era_service;
 GRANT SELECT ON v_battle_damage_user_daily, v_battle_damage_country_daily TO era_service;
+-- PERINGATAN: PK battle_damage/agg sekarang mencakup `side`.
+-- Jika tabel sudah berisi data, backfill/ubah PK sebelum ingest memakai PK baru.
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO era_service;

@@ -7,6 +7,7 @@ import { getPartyById } from '../services/warera/partyService';
 import { getCountryMap, flagImgUrl, isoForCountry } from '../utils/countryFlag';
 import { searchUserProfiles } from '../api/trackerApi';
 import { getRankingHistoryBatch, type RankingHistoryDay } from '../api/rankingHistory';
+import { useMemo } from 'react';
 import type { UserProfileRow, UserSearchResult } from '../utils/userProfiles';
 import { getMilitaryRankByLevel, getNextMilitaryRank } from '../data/combatConfig';
 
@@ -43,6 +44,7 @@ interface PlayerDamageToday {
   userId: string;
   date: string;
   scannedAt?: string;
+  fromDb?: boolean;
   candidateCount?: number;
   totalDamage: number;
   battles: PlayerDamageBattle[];
@@ -53,6 +55,27 @@ interface PlayerDamageToday {
     damage: number;
     battles: number;
   }>;
+}
+
+interface PlayerDamageHistoryRow {
+  date?: string;
+  totalDamage?: number;
+  battles?: number;
+  lastCapturedAt?: string | null;
+}
+
+interface PlayerDamageHistoryRow {
+  date?: string;
+  totalDamage?: number;
+  battles?: number;
+  lastCapturedAt?: string | null;
+}
+
+interface DamageHistoryRow {
+  date: string;
+  totalDamage: number;
+  battles: number;
+  lastCapturedAt: string | null;
 }
 
 interface SkillBar {
@@ -510,6 +533,7 @@ export default function SayaProfile({ config }: SayaProfileProps) {
   const [partyAvatarUrl, setPartyAvatarUrl] = useState<string | null>(null);
   const [damageToday, setDamageToday] = useState<PlayerDamageToday | null>(null);
   const [damageTodayLoading, setDamageTodayLoading] = useState(false);
+  const [damageHistory, setDamageHistory] = useState<DamageHistoryRow[]>([]);
   const [rankingHistory, setRankingHistory] = useState<Record<string, RankingHistoryDay[]>>({});
 
   const [query, setQuery] = useState('');
@@ -624,7 +648,32 @@ export default function SayaProfile({ config }: SayaProfileProps) {
     return () => { cancelled = true; };
   }, [profile?.party]);
 
-  // Damage hari ini — hasil scan battle.getBattles + battleRanking.getRanking.
+  // Riwayat harian dari DB (battle_damage) — dipakai panel "sasaran hari ini".
+  useEffect(() => {
+    const p = profile;
+    if (!p?.userId) { setDamageHistory([]); return; }
+    let cancelled = false;
+    setDamageHistory([]);
+    fetch(`/api/tracker/player-damage-history?userId=${encodeURIComponent(p.userId)}&days=7`)
+      .then((res) => (res.ok ? res.json() : null) as Promise<any>)
+      .then((json: any) => {
+        if (!cancelled) {
+          const rows: DamageHistoryRow[] = Array.isArray(json?.data?.rows)
+            ? json.data.rows.map((r: any) => ({
+                date: String(r?.date || ''),
+                totalDamage: Number(r?.total_damage ?? r?.totalDamage) || 0,
+                battles: Number(r?.battles) || 0,
+                lastCapturedAt: r?.last_captured_at ? String(r.last_captured_at) : null,
+              }))
+            : [];
+          setDamageHistory(rows);
+        }
+      })
+      .catch(() => { if (!cancelled) setDamageHistory([]); });
+    return () => { cancelled = true; };
+  }, [profile?.userId]);
+
+  // Damage Hari Ini — dari DB (battle_damage) atau scan api2.
   useEffect(() => {
     const p = profile;
     if (!p?.userId) {
@@ -634,7 +683,7 @@ export default function SayaProfile({ config }: SayaProfileProps) {
     let cancelled = false;
     setDamageToday(null);
     setDamageTodayLoading(true);
-    fetch(`/api/tracker/player-damage?userId=${encodeURIComponent(p.userId)}`)
+    fetch(`/api/tracker/player-damage?userId=${encodeURIComponent(p.userId)}${p.userId === ownUserId ? '&refresh=1' : ''}`)
       .then((res) => (res.ok ? res.json() : null) as Promise<any>)
       .then((json: any) => {
         if (!cancelled) setDamageToday(json?.success ? json.data : null);
@@ -648,7 +697,7 @@ export default function SayaProfile({ config }: SayaProfileProps) {
     return () => {
       cancelled = true;
     };
-  }, [profile?.userId]);
+  }, [profile?.userId, ownUserId]);
 
   // History 7 hari semua rankingType (satu batch request). Tidak menulis DB.
   useEffect(() => {
@@ -675,12 +724,23 @@ export default function SayaProfile({ config }: SayaProfileProps) {
   const ownProfile = selectedId !== null && selectedId !== ownUserId;
   const iso = country ? (isoForCountry(country.code, country.name) || country.code.toLowerCase()) : '';
 
-  // Damage Hari Ini = stats.damagesCount live - snapshot H-1. Fallback ke scan battle.
+  // DB (battle_damage) -> total hari ini, termasuk sisi defender.
   const scanDamageTotal = damageToday?.totalDamage || 0;
-  const liveDamage = profile?.damagesCount ?? profile?.rankDamageValue ?? 0;
-  const damageDelta = latestDelta(rankingHistory.userDamages || [], liveDamage);
-  const statDamageDelta = damageDelta != null ? Math.max(0, Math.round(damageDelta)) : null;
-  const todayDamageTotal = statDamageDelta ?? scanDamageTotal;
+  const useDbTotal = Boolean(damageToday?.fromDb);
+  // `battles` kosong saat data dari DB: total sudah lengkap dari SUM(),
+  // jadi stat live tidak perlu menimpanya (selalu boleh lebih kecil).
+  const statDamageTotal = !useDbTotal ? (latestDelta(rankingHistory.userDamages || [], profile?.damagesCount ?? profile?.rankDamageValue ?? 0) ?? 0) : 0;
+  const dbHistoryTotal = damageHistory.length > 0
+    ? Number(damageHistory[damageHistory.length - 1]?.totalDamage) || 0
+    : 0;
+  const todayDamageTotal = useDbTotal
+    ? (scanDamageTotal > 0 ? scanDamageTotal : dbHistoryTotal)
+    : Math.max(statDamageTotal, scanDamageTotal);
+
+  const battleRows = useMemo(
+    () => (Array.isArray(damageToday?.battles) ? (damageToday!.battles as PlayerDamageBattle[]) : []),
+    [damageToday],
+  );
 
   const militaryRankLevel = profile?.militaryRank ?? 0;
   const militaryRankInfo = getMilitaryRankByLevel(militaryRankLevel);
@@ -1011,7 +1071,13 @@ export default function SayaProfile({ config }: SayaProfileProps) {
                     </div>
                     <div className="flex items-center gap-2 text-[10px] font-mono">
                       {damageToday?.date && <span className="text-slate-500">{damageToday.date}</span>}
-                      {damageToday && <span className="text-slate-500">{(damageToday.battles || []).length} battle</span>}
+                      {damageHistory.length > 0 && (
+                        <span className="text-slate-600" title="Riwayat 7 hari dari DB (battle_damage)">7 hari</span>
+                      )}
+                      {damageToday && <span className="text-slate-500">{battleRows.length} battle</span>}
+                      {damageToday?.fromDb && (
+                        <span className="text-[8px] text-emerald-500/70" title="Data dari DB (battle_damage)">DB</span>
+                      )}
                       {damageToday?.scannedAt && (
                         <span className="text-slate-600" title={`${damageToday.candidateCount ?? 0} kandidat battle`}>
                           {new Date(damageToday.scannedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
@@ -1020,9 +1086,11 @@ export default function SayaProfile({ config }: SayaProfileProps) {
                       <span
                         className="text-rose-300 font-black"
                         title={
-                          statDamageDelta != null
-                            ? `Dari stat damages live − snapshot H-1: +${fmtNumber(statDamageDelta)} · rincian battle ${fmtNumber(scanDamageTotal)}`
-                            : 'Hasil scan battle ranking'
+                          statDamageTotal > 0
+                            ? `Status damages live − snapshot H-1: +${fmtNumber(statDamageTotal)} · rincian battle ${fmtNumber(scanDamageTotal)}`
+                            : useDbTotal
+                              ? 'Total dari DB (battle_damage, semua sisi)'
+                              : 'Hasil scan battle ranking'
                         }
                       >
                         {fmtNumber(todayDamageTotal)}
@@ -1032,15 +1100,25 @@ export default function SayaProfile({ config }: SayaProfileProps) {
 
                   {damageTodayLoading ? (
                     <div className="mt-2 h-10 rounded-lg bg-slate-800/40 animate-pulse" />
+                  ) : damageHistory.length > 0 ? (
+                    <div className="mt-2 space-y-1">
+                      {damageHistory.slice(0, 7).map((row: any) => (
+                        <div key={row?.date} className="flex items-center gap-2 rounded-lg border border-slate-800/50 bg-[#0A0B10] px-2.5 py-1.5 text-[10px] font-mono">
+                          <span className="shrink-0 text-slate-400 w-16">{String(row?.date || '').slice(5)}</span>
+                          <span className="shrink-0 text-slate-500">{Number(row?.battles) || 0} battle</span>
+                          <span className="ml-auto shrink-0 text-rose-300 font-bold">{fmtNumber(Number(row?.totalDamage) || 0)}</span>
+                        </div>
+                      ))}
+                    </div>
                   ) : !damageToday || !Array.isArray(damageToday.battles) || damageToday.battles.length === 0 ? (
                     <p className="mt-2 text-[10px] text-slate-600">
                       {todayDamageTotal > 0
-                        ? `Rincian battle belum tersedia (scan ${fmtNumber(scanDamageTotal)} dari ${damageToday?.candidateCount ?? 0} kandidat).`
+                        ? `Total ${fmtNumber(todayDamageTotal)}; rincian battle belum tersedia.`
                         : `Belum ada damage tercatat hari ini${damageToday ? ` (${damageToday.candidateCount ?? 0} kandidat battle)` : ''}.`}
                     </p>
                   ) : (
                     <div className="mt-2 grid grid-cols-1 lg:grid-cols-2 gap-2">
-                      {damageToday.battles.map((row) => {
+                      {battleRows.map((row) => {
                         const ownIso = isoForCountry(row.ownCountryCode, row.ownCountryName) || row.ownCountryCode.toLowerCase();
                         const oppIso = isoForCountry(row.opponentCountryCode, row.opponentCountryName) || row.opponentCountryCode.toLowerCase();
                         return (

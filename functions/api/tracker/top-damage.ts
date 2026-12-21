@@ -6,9 +6,9 @@
 // bergantung pada battles_meta yang bisa stale. Player rows carry country +
 // MU resolved for the returned rows only (upstream cache on VPS).
 
-import { getTableCreds, dbSelect } from '../_shared/db';
+import { getTableCreds, dbSelect, dbRpc } from '../_shared/db';
 import { batchGetUsers } from '../_shared/batchUsers';
-import { callApi2OrCommunity } from '../_shared/api2';
+import { upstream } from '../_shared/upstream';
 
 const ALLOWED_ORIGINS = [
   'https://www.warera-companion.web.id',
@@ -47,14 +47,116 @@ async function countryMeta(env: any, ids: string[]) {
 async function muMeta(env: any, muIds: string[]) {
   const map = new Map<string, { name: string; tag: string }>();
   const uniq = [...new Set(muIds.filter(Boolean))];
-  for (const id of uniq) {
-    try {
-      const j: any = await callApi2OrCommunity('mu.getById', { muId: id }, env);
-      const d = j?.result?.data ?? j?.data;
-      if (d) map.set(id, { name: String(d.name || ''), tag: String(d.tag || d.name || '') });
-    } catch {}
-  }
+  if (!uniq.length) return map;
+  // Cache di DB (ingest_raw_latest/upstream_cache, 120s) seperti callApi2 lain.
+  // Egress api2 hanya lewat upstream() dan hanya bila ALLOW_API_EGRESS=true.
+  const results = await Promise.all(
+    uniq.slice(0, 25).map(async (id) => {
+      try {
+        const j: any = await upstream(
+          'mu.getById',
+          { muId: id },
+          env,
+          { egress: true, ttlSec: 60, timeoutMs: 4000 },
+        );
+        const d = j?.data?.result?.data ?? j?.data?.data ?? j?.data;
+        if (d) map.set(id, { name: String(d.name || ''), tag: String(d.tag || d.name || '') });
+      } catch {}
+    }),
+  );
   return map;
+}
+
+async function resolveMuForUsers(
+  env: any,
+  creds: any,
+  userIds: string[],
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!userIds.length) return out;
+  // 1) DB: user_profiles (bigdata) kalau ada kolom mu. Bila tabel/tidak ada
+  // kolomnya, query gagal dan kita lewat ke api2.
+  try {
+    const rows: any[] = await dbSelect(
+      creds,
+      'user_profiles',
+      `user_id=in.(${userIds.join(',')})&select=user_id,mu`,
+    ).catch(() => []);
+    for (const r of rows || []) {
+      if (r?.user_id && r?.mu) out.set(String(r.user_id), String(r.mu));
+    }
+  } catch {}
+  // 2) Sisa: api2 lewat upstream (cache 60s, egress bila ALLOW_API_EGRESS).
+  const missing = userIds.filter((id) => !out.has(id));
+  if (missing.length) {
+    const res = await Promise.all(
+      missing.slice(0, 25).map(async (uid) => {
+        try {
+          const j: any = await upstream('user.getUserById', { userId: uid }, env, {
+            egress: true,
+            ttlSec: 60,
+            timeoutMs: 4000,
+          });
+          const d = j?.data?.result?.data ?? j?.data?.data ?? j?.data;
+          return d?.mu ? String(d.mu) : '';
+        } catch {
+          return '';
+        }
+      }),
+    );
+    missing.slice(0, 25).forEach((uid, i) => {
+      if (res[i]) out.set(uid, res[i]);
+    });
+  }
+  return out;
+}
+
+async function fetchAggGroup(
+  creds: any,
+  group: 'country' | 'mu',
+  date: string,
+  limit: number,
+): Promise<any[]> {
+  const fn = group === 'country' ? 'top_damage_countries' : 'top_damage_mus';
+  const res: any = await dbRpc(creds, fn, { p_date: date, p_limit: limit });
+  const rows = Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : [];
+  return rows.map((r: any) => ({
+    country_id: String(r.country_id ?? r.mu_id ?? ''),
+    mu_id: String(r.mu_id ?? ''),
+    total_damage: r.total_damage,
+    battles: r.battles,
+  }));
+}
+
+// Fallback kalau RPC belum dipasang (misal deploy SQL ke project lain): paging
+// kecil + dedupe di server, bukan 20000 baris. Perlu diingat cakupan tetap
+// dibatasi oleh jumlah baris yang dikembalikan PostgREST.
+async function fallbackAgg(
+  creds: any,
+  group: 'country' | 'mu',
+  date: string,
+  limit: number,
+): Promise<any[]> {
+  const groupType = group === 'country' ? 'country' : 'mu';
+  const key = group === 'country' ? 'country_id' : 'mu_id';
+  const raw: any[] = await dbSelect(
+    creds,
+    'battle_damage_agg',
+    `battle_date=eq.${date}&group_type=eq.${groupType}&select=group_id,damage,battle_id&limit=${Math.max(limit, 1000)}`,
+  ).catch(() => []);
+  const agg = new Map<string, { totalDamage: number; battles: Set<string> }>();
+  for (const r of raw || []) {
+    const id = String(r.group_id || '');
+    if (!id) continue;
+    const e = agg.get(id) || { totalDamage: 0, battles: new Set<string>() };
+    e.totalDamage += Number(r.damage) || 0;
+    if (r.battle_id) e.battles.add(String(r.battle_id));
+    agg.set(id, e);
+  }
+  return [...agg.entries()]
+    .map(([id, v]) => ({ [key]: id, total_damage: v.totalDamage, battles: v.battles.size }))
+    .sort((a, b) => Number(b.total_damage) - Number(a.total_damage))
+    .slice(0, limit);
 }
 
 export const onRequestOptions: PagesFunction = async ({ request }) =>
@@ -87,16 +189,9 @@ export const onRequestGet: PagesFunction = async (context) => {
       ).catch(() => []);
       const userIds = (top || []).map((r: any) => String(r.user_id));
       const users = userIds.length ? await batchGetUsers(userIds, 10000, creds).catch(() => new Map()) : new Map();
-      // Country + MU per player: country from user_profiles, MU from the
-      // (cached) user detail — only for the returned top rows.
-      const muByUser = new Map<string, string>();
-      await Promise.all(userIds.map(async (uid) => {
-        try {
-          const j: any = await callApi2OrCommunity('user.getUserById', { userId: uid }, env);
-          const d = j?.result?.data ?? j?.data;
-          if (d?.mu) muByUser.set(uid, String(d.mu));
-        } catch {}
-      }));
+      // MU per player: resolve dari DB dulu (user_profiles), baru api2/cache
+      // via upstream() untuk yang belum ada. Satu round paralel + cache 60s.
+      const muByUser = await resolveMuForUsers(env, creds, userIds);
       const countries = await countryMeta(env, [...users.values()].map((u: any) => String(u?.country || '')));
       const mus = await muMeta(env, [...muByUser.values()]);
       rows = (top || []).map((r: any) => {
@@ -117,89 +212,38 @@ export const onRequestGet: PagesFunction = async (context) => {
           battles: Number(r.battles_count) || 0,
         };
       });
-    } else if (group === 'country') {
-      // Aggregate the type=country extracts directly. The old view joined
-      // battles_meta, which can go stale when the stream ingest is disabled,
-      // and would hide otherwise-fresh damage rows.
-      const raw: any[] = [];
-      for (let offset = 0; offset < 20000; offset += 1000) {
-        const part: any[] = await dbSelect(
-          creds,
-          'battle_damage_agg',
-          `battle_date=eq.${date}&group_type=eq.country&select=group_id,damage,battle_id,side&limit=1000&offset=${offset}`,
-        ).catch(() => []);
-        raw.push(...part);
-        if (part.length < 1000) break;
+    } else if (group === 'country' || group === 'mu') {
+      try {
+        const fetched: any[] = await fetchAggGroup(creds, group, date, limit);
+        const labels: Map<string, { name: string; code?: string; tag?: string }> =
+          group === 'country'
+            ? ((await countryMeta(env, fetched.map((r: any) => r.country_id))) as any)
+            : ((await muMeta(env, fetched.map((r: any) => r.mu_id))) as any);
+        rows = (fetched || []).map((r: any) => {
+          if (group === 'country') {
+            const cid = String(r.country_id);
+            return {
+              countryId: cid,
+              countryName: labels.get(cid)?.name || '',
+              countryCode: labels.get(cid)?.code || '',
+              totalDamage: Number(r.total_damage) || 0,
+              battles: Number(r.battles) || 0,
+              players: 0,
+            };
+          }
+          const mid = String(r.mu_id);
+          return {
+            muId: mid,
+            muName: labels.get(mid)?.name || '',
+            muTag: labels.get(mid)?.tag || '',
+            totalDamage: Number(r.total_damage) || 0,
+            battles: Number(r.battles) || 0,
+          };
+        });
+      } catch (err: any) {
+        console.error('[Top Damage] RPC gagal, pakai fallback agg:', err?.message || err);
+        rows = await fallbackAgg(creds, group, date, limit);
       }
-      const agg = new Map<string, { totalDamage: number; battles: Set<string> }>();
-      for (const r of raw || []) {
-        const id = String(r.group_id || '');
-        if (!id) continue;
-        const e = agg.get(id) || { totalDamage: 0, battles: new Set<string>() };
-        e.totalDamage += Number(r.damage) || 0;
-        if (r.battle_id) e.battles.add(String(r.battle_id));
-        agg.set(id, e);
-      }
-      const top = [...agg.entries()]
-        .map(([countryId, v]) => ({ countryId, totalDamage: v.totalDamage, battles: v.battles.size }))
-        .sort((a, b) => b.totalDamage - a.totalDamage)
-        .slice(0, limit);
-      // Player count: one bounded lookup against the latest country census.
-      // Joining every battle_damage row to user_profiles per request would be
-      // heavy and the profiles are often stale after country transfers.
-      const playersByCountry = new Map<string, Set<string>>();
-      const census: any[] = top.length
-        ? await dbSelect(
-            creds,
-            'country_players',
-            `country_id=in.(${top.map((r) => r.countryId).join(',')})&select=user_id,country_id&limit=20000`,
-          ).catch(() => [])
-        : [];
-      for (const p of census || []) {
-        const cid = String(p?.country_id || '');
-        if (!cid || !p?.user_id) continue;
-        const set = playersByCountry.get(cid) || new Set<string>();
-        set.add(String(p.user_id));
-        playersByCountry.set(cid, set);
-      }
-      const countries = await countryMeta(env, top.map((r) => r.countryId));
-      rows = top.map((r) => ({
-        countryId: r.countryId,
-        countryName: countries.get(r.countryId)?.name || '',
-        countryCode: countries.get(r.countryId)?.code || '',
-        totalDamage: r.totalDamage,
-        battles: r.battles,
-        players: playersByCountry.get(r.countryId)?.size || 0,
-      }));
-    } else {
-      // mu: aggregate the type=mu extracts for the day in JS (rows are few
-      // per battle: one per participating MU per side).
-      const raw: any[] = await dbSelect(
-        creds,
-        'battle_damage_agg',
-        `battle_date=eq.${date}&group_type=eq.mu&select=group_id,damage,battle_id&limit=20000`,
-      ).catch(() => []);
-      const agg = new Map<string, { totalDamage: number; battles: Set<string> }>();
-      for (const r of raw || []) {
-        const id = String(r.group_id || '');
-        if (!id) continue;
-        const e = agg.get(id) || { totalDamage: 0, battles: new Set<string>() };
-        e.totalDamage += Number(r.damage) || 0;
-        if (r.battle_id) e.battles.add(String(r.battle_id));
-        agg.set(id, e);
-      }
-      const top = [...agg.entries()]
-        .map(([muId, v]) => ({ muId, totalDamage: v.totalDamage, battles: v.battles.size }))
-        .sort((a, b) => b.totalDamage - a.totalDamage)
-        .slice(0, limit);
-      const mus = await muMeta(env, top.map((r) => r.muId));
-      rows = top.map((r) => ({
-        muId: r.muId,
-        muName: mus.get(r.muId)?.name || '',
-        muTag: mus.get(r.muId)?.tag || '',
-        totalDamage: r.totalDamage,
-        battles: r.battles,
-      }));
     }
 
     return Response.json(

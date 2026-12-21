@@ -58,22 +58,15 @@ export default function HomeDashboard({ config }: HomeDashboardProps) {
       agar kontainer utama mengambil tinggi penuh layar browser Anda.
     */
     <div className="max-w-7xl mx-auto flex flex-col flex-1 h-full w-full justify-between">
-      
+
       {/* KONTEN UTAMA: Dibungkus bersama agar space-y-4 tetap konsisten hanya untuk isi dashboard */}
       <div className="space-y-6 w-full">
-        {/* HERO: LOGO + TITLE */}
-        <div className="flex flex-col items-center text-center pt-2">
-          <Logo className="w-14 h-14 shadow-2xl shadow-emerald-950/40 rounded-2xl mb-1" />
-          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
-            WarEra <span className="text-emerald-400">Companion</span>
-          </h1>
-          <p className="text-sm text-slate-400 mt-2 max-w-xl">
-            Dashboard analitik & simulasi 
-          </p>
-          <div className="mt-3 inline-flex items-center gap-2 bg-[#0C0D13] border border-emerald-500/20 rounded-lg px-3 py-1.5">
+        {/*battle count*/}
+        <div className="mt-3 flex justify-center">
+          <div className="inline-flex items-center gap-2 border border-emerald-500/20 rounded-lg px-2 py-1.5">
             <Swords className="w-3.5 h-3.5 text-emerald-400" />
             <span className="text-xs font-bold font-mono text-white">{activeWarsCount ?? '—'}</span>
-            <span className="text-[11px] text-slate-400">Pertempuran Aktif</span>
+            <span className="text-[11px] text-Rose-400">Battle</span>
           </div>
         </div>
 
@@ -150,7 +143,7 @@ export default function HomeDashboard({ config }: HomeDashboardProps) {
 
       {/* FOOTER INFO - Bersih, presisi, dan terdorong ke paling bawah */}
       <div className="text-center text-[11px] text-slate-600 pb-2 mt-auto">
-        WarEra Companion v.2.0.0 
+        WarEra Companion v.2.0.0
       </div>
     </div>
   );

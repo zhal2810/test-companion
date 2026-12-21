@@ -2,6 +2,7 @@
 // Handler tRPC WarEra via upstream cache (VPS egress only)
 import { upstream, allowApiEgress, getOwnerTokenEnv } from '../../functions/api/_shared/upstream.js';
 
+
 interface ProxyRequest {
   procedure: string;
   method: string;

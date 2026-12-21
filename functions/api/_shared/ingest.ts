@@ -197,9 +197,9 @@ export async function extractBattleRankings(
           captured_at: capturedAt,
         };
         if (type === 'user') {
-          userRows.set(gid, { ...common, user_id: gid });
+          userRows.set(`${gid}:${side}`, { ...common, user_id: gid });
         } else {
-          aggRows.set(`${type}:${gid}`, { ...common, group_type: type, group_id: gid });
+          aggRows.set(`${type}:${gid}:${side}`, { ...common, group_type: type, group_id: gid });
         }
       }
       const next = typeof data?.nextCursor === 'string' ? data.nextCursor : '';
@@ -771,10 +771,10 @@ export async function runBattleDamage(maxBattles = 10): Promise<void> {
     try {
       const { userRows, aggRows } = await extractBattleRankings(battleId, String(b.battle_date || today));
       for (let i = 0; i < userRows.length; i += 500) {
-        totalRows += await upsert('battle_damage', userRows.slice(i, i + 500), 'battle_id,user_id');
+        totalRows += await upsert('battle_damage', userRows.slice(i, i + 500), 'battle_id,user_id,side');
       }
       for (let i = 0; i < aggRows.length; i += 500) {
-        totalRows += await upsert('battle_damage_agg', aggRows.slice(i, i + 500), 'battle_id,group_type,group_id');
+        totalRows += await upsert('battle_damage_agg', aggRows.slice(i, i + 500), 'battle_id,group_type,group_id,side');
       }
       processed += 1;
     } catch (e: any) {
