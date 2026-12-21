@@ -5,9 +5,8 @@
 // Strategi:
 // - Hanya dipanggil untuk battle yang sudah ada di daftar damage hari ini
 //   (tidak membuat request baru untuk battle lain).
-// - Di-batch (~20 call per request) via `/api/players/battleLootSummary.getByBattleAndUser,...`
-//   supaya 1 putaran network untuk banyak battle (bUKAN tRPC batch true —
-//   proxy POST dengan body index->input).
+// - Di-batch (8 call per request, gap 400ms) via `/api/players/battleLootSummary.getByBattleAndUser,...`
+//   supaya cepat untuk 3-10 battle hari ini, tanpa spike rate limit api2 (500 req/menit per token).
 // - Cache 5 menit; user bisa force dengan refresh=1.
 // - Failure per battle: looting kosong untuk battle itu, bukan error total.
 //

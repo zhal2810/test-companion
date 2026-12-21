@@ -745,7 +745,7 @@ export default function SayaProfile({ config }: SayaProfileProps) {
     [damageToday],
   );
 
-  // Loot per battle (api2 battleLootSummary, batch 20/call). Hanya untuk battle
+  // Loot per battle (api2 battleLootSummary, batch 8/call). Hanya untuk battle
   // yang sudah muncul di damage hari ini; hasil di-cache 5 menit.
   const [lootByBattle, setLootByBattle] = useState<Record<string, LootItem[]>>({});
 
