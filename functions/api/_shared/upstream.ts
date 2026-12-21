@@ -278,7 +278,9 @@ export async function upstream(
   env?: UpstreamEnv | null,
   opts?: UpstreamOptions,
 ): Promise<{ data: any; fromCache: boolean; error?: string }> {
-  const egress = opts?.egress === true && allowApiEgress(env);
+  // Egress aktif bila ALLOW_API_EGRESS=true dan caller tidak meminta
+  // eksplisit kering: default true supaya `/api/players` bisa fetch api2 di VPS.
+  const egress = (opts?.egress !== false) && allowApiEgress(env);
   const ttlSec = opts?.ttlSec ?? 120;
   const timeoutMs = opts?.timeoutMs ?? 8000;
   const key = cacheKey(proc, params);
