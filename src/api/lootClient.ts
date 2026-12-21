@@ -11,15 +11,12 @@
 // - Cache 5 menit; user bisa force dengan refresh=1.
 // - Failure per battle: looting kosong untuk battle itu, bukan error total.
 //
-// Catatan field (VERIFIKASI LIVE BELUM SELESAI): dokumentasi api2 tidak
-// membahas struktur respons; satu bukti kode adalah `row.get("lootItem").get("code")`
-// di scan-player-damage.py (bahan scanning ranking, bukan loot). Jadi parser
-// di bawah menerima beberapa bentuk: array object flat (itemCode/qty/side),
-// objek `items[]`, atau objek bertop-level `lootItem[]`. Kalau bentuk lain,
-// response tetap 200 tapi items kosong — cek log/[debug] sebelum dianggap bug.
-// Per-side: api2 `battleLootSummary` untuk 1 user+tim memberi loot user itu;
-// kolom side di sini = sisi user pada battle tersebut (default attacker bila
-// respons tak menyebutkan).
+// Catatan field (LIVE SUDAH VERIFIKASI 2026-12-21): api2
+// `battleLootSummary.getByBattleAndUser` mengembalikan `{ poolLoot: [{ item: { code, quantity, ... }, rank, round, pool }] }`.
+// Jadi parser di bawah membaca `poolLoot[].item.code` + `.item.quantity`;
+// fallback scan ranking (`lootItem.code`) tetap didukung untuk bentuk lama.
+// Per-side: api2 untuk 1 user+tim memberi loot user itu; kolom side di sini =
+// sisi user pada battle tersebut (default attacker bila respons tak menyebutkan).
 
 import { fetchWareraBatch } from './apiClient';
 
@@ -36,11 +33,13 @@ export interface BattleLoot {
 }
 
 const CACHE_TTL_MS = 5 * 60_000;
-const BATCH_SIZE = 20;
+// BATCH_SIZE dipacu rate limit api2 (500 req/menit per token): 8 call/batch
+// + gap kecil tetap cepat untuk 10-20 battle hari ini, tanpa spike 429.
+const BATCH_SIZE = 8;
 const MAX_IDS = 100;
 const cache = new Map<string, { at: number; data: Record<string, BattleLoot> }>();
 const inFlight = new Map<string, Promise<Record<string, BattleLoot>>>();
-const LOOT_GAP_MS = 200;
+const LOOT_GAP_MS = 400;
 
 interface BatchInput {
   battleId: string;
@@ -53,12 +52,12 @@ interface BatchInput {
 const DEFAULT_SIDE: 'attacker' | 'defender' = 'attacker';
 
 // Respons api2 untuk satu battle: boleh array baris, objek {items:[...]} atau
-// objek bertop-level berisi item (lootItem/items). Jangan throw kalau bentuk
-// tak dikenali — biarkan kosong dan jalankan bantalan pada pemanggil.
+// objek bertop-level berisi item (lootItem/items/poolLoot). Jangan throw kalau
+// bentuk tak dikenali — biarkan kosong dan jalankan bantalan pada pemanggil.
 function collectRows(payload: any): any[] {
   if (Array.isArray(payload)) return payload;
   if (payload && typeof payload === 'object') {
-    for (const key of ['items', 'lootItems', 'lootItem', 'data']) {
+    for (const key of ['items', 'lootItems', 'lootItem', 'poolLoot', 'data']) {
       const v = (payload as any)[key];
       if (Array.isArray(v)) return v;
       if (v && typeof v === 'object' && Array.isArray(v.items)) return v.items;
