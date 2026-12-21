@@ -1,19 +1,19 @@
 -- migration/era_top_damage_rpc.sql
--- RPC agregat Top Damage (leaderboard) langsung di Postgres.
--- Jalan sekali di project BIGDATA (sama dengan battle_damage_agg / v_battle_damage_user_daily),
--- role era_service (BYPASSRLS) yang dipakai PostgREST.
--- Apply: sudo -u postgres psql -v ON_ERROR_STOP=1 -d era -f era_top_damage_rpc.sql
+-- RPC agregat Top Damage (leaderboard) + total damage user per hari di Postgres BIGDATA.
+-- Apply (SUPABASE service/era_service yang punya akses tabel): psql -v ON_ERROR_STOP=1 -d era -f era_top_damage_rpc.sql
 -- lalu:  NOTIFY pgrst, 'reload schema';
--- Kalau tabel battle_damage/battle_damage_agg SUDAH ada dengan PK lama
--- (battle_id,user_id) / (battle_id,group_type,group_id): CREATE TABLE IF NOT EXISTS
--- tidak mengubah PK. Jalankan blok AUTO BACKUP + PK di bawah, lalu ulangi apply
--- (fungsi sudah create or replace). Selesai bila \d menampilkan PK
--- (battle_id, user_id, side) / (battle_id, group_type, group_id, side).
--- Bloat/timestamp: ingest jalan walau PK baru sudah ada.
+-- Fungsi sudah create or replace, jadi aman diulang.
+--
+-- Catatan tabel:
+--   battle_damage      PK (battle_id, user_id, side)
+--   battle_damage_agg  PK (battle_id, group_type, group_id, side)
+-- Kalau tabel SUDAH ada dengan PK lama (battle_id,user_id) / (battle_id,group_type,group_id),
+-- CREATE TABLE IF NOT EXISTS tidak mengubah PK. Jalankan blok AUTO BACKUP + PK di bawah
+-- sekali di jendela rendah, lalu ulangi apply. Selesai bila \d menampilkan PK baru.
 
 -- ─── AUTO BACKUP + PK baru (jalankan sekali, di jendela rendah) ─────────
--- Aman diulang. Selesai bila \d battle_damage menampilkan PK
--- (battle_id, user_id, side). Gagal kalau ada duplikat (battle,user).
+-- Aman diulang. Selesai bila \d battle_damage menampilkan PK (battle_id, user_id, side).
+-- Gagal kalau ada duplikat (battle,user) tanpa side.
 begin;
 create temporary table bd_keep on commit drop as
 select distinct on (battle_id, user_id) *
@@ -75,3 +75,60 @@ as $$
 $$;
 
 grant execute on function player_damage_daily_range(text, int) to era_service;
+
+-- ─── RPC: Top Damage per negara / MU per hari (dari battle_damage_agg) ───
+create or replace function top_damage_countries(p_date date default current_date, p_limit int default 10)
+returns table (country_id text, total_damage numeric, battles bigint)
+language sql
+stable
+as $$
+  select group_id::text                                   as country_id,
+         sum(damage)::numeric                              as total_damage,
+         count(distinct battle_id)::bigint                 as battles
+  from battle_damage_agg
+  where battle_date = p_date
+    and group_type = 'country'
+    and group_id is not null
+    and group_id <> ''
+  group by group_id
+  order by 2 desc, 1
+  limit greatest(1, least(coalesce(p_limit, 10), 100));
+$$;
+
+create or replace function top_damage_mus(p_date date default current_date, p_limit int default 10)
+returns table (mu_id text, total_damage numeric, battles bigint)
+language sql
+stable
+as $$
+  select group_id::text                                   as mu_id,
+         sum(damage)::numeric                              as total_damage,
+         count(distinct battle_id)::bigint                 as battles
+  from battle_damage_agg
+  where battle_date = p_date
+    and group_type = 'mu'
+    and group_id is not null
+    and group_id <> ''
+  group by group_id
+  order by 2 desc, 1
+  limit greatest(1, least(coalesce(p_limit, 10), 100));
+$$;
+
+create or replace function top_damage_players(p_date date default current_date, p_limit int default 10)
+returns table (user_id text, total_damage numeric, battles bigint)
+language sql
+stable
+as $$
+  select bd.user_id::text                                    as user_id,
+         sum(bd.damage)::numeric                             as total_damage,
+         count(distinct bd.battle_id)::bigint                as battles
+  from battle_damage bd
+  where bd.battle_date = p_date
+    and bd.side in ('attacker', 'defender')
+  group by bd.user_id
+  order by 2 desc, 1
+  limit greatest(1, least(coalesce(p_limit, 10), 100));
+$$;
+
+grant execute on function top_damage_countries(date, int) to era_service;
+grant execute on function top_damage_mus(date, int) to era_service;
+grant execute on function top_damage_players(date, int) to era_service;

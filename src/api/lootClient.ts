@@ -10,6 +10,16 @@
 //   proxy POST dengan body index->input).
 // - Cache 5 menit; user bisa force dengan refresh=1.
 // - Failure per battle: looting kosong untuk battle itu, bukan error total.
+//
+// Catatan field (VERIFIKASI LIVE BELUM SELESAI): dokumentasi api2 tidak
+// membahas struktur respons; satu bukti kode adalah `row.get("lootItem").get("code")`
+// di scan-player-damage.py (bahan scanning ranking, bukan loot). Jadi parser
+// di bawah menerima beberapa bentuk: array object flat (itemCode/qty/side),
+// objek `items[]`, atau objek bertop-level `lootItem[]`. Kalau bentuk lain,
+// response tetap 200 tapi items kosong — cek log/[debug] sebelum dianggap bug.
+// Per-side: api2 `battleLootSummary` untuk 1 user+tim memberi loot user itu;
+// kolom side di sini = sisi user pada battle tersebut (default attacker bila
+// respons tak menyebutkan).
 
 import { fetchWareraBatch } from './apiClient';
 
@@ -37,19 +47,48 @@ interface BatchInput {
   userId: string;
 }
 
+// Field sisi user pada battle. Kalau api2 mengembalikan per-item side, dipakai;
+// bila tidak, default attacker. Asumsi ini belum verifikasi live: bantalan
+// di UI hanya menampilkan label side bila respons benar-benar menyebutkannya.
+const DEFAULT_SIDE: 'attacker' | 'defender' = 'attacker';
+
+// Respons api2 untuk satu battle: boleh array baris, objek {items:[...]} atau
+// objek bertop-level berisi item (lootItem/items). Jangan throw kalau bentuk
+// tak dikenali — biarkan kosong dan jalankan bantalan pada pemanggil.
+function collectRows(payload: any): any[] {
+  if (Array.isArray(payload)) return payload;
+  if (payload && typeof payload === 'object') {
+    for (const key of ['items', 'lootItems', 'lootItem', 'data']) {
+      const v = (payload as any)[key];
+      if (Array.isArray(v)) return v;
+      if (v && typeof v === 'object' && Array.isArray(v.items)) return v.items;
+    }
+    return [payload];
+  }
+  return [];
+}
+
 function parseLoot(payload: any): LootItem[] {
   const out: LootItem[] = [];
-  const items = Array.isArray(payload) ? payload : Array.isArray(payload?.items) ? payload.items : [];
-  for (const row of items) {
-    if (!row) continue;
-    const qty = Number(row.qty ?? row.quantity ?? 0);
-    const code = String(row.itemCode || row.item?.code || '');
+  const seen = new Set<string>();
+  for (const row of collectRows(payload)) {
+    if (!row || typeof row !== 'object') continue;
+    const qty = Number(row.qty ?? row.quantity ?? row.amount ?? 0);
+    const code = String(
+      row.itemCode
+      || row.item_code
+      || (row.item && typeof row.item === 'object' ? row.item.code : '')
+      || '',
+    ).trim();
     if (!code) continue;
+    const key = code;
+    if (seen.has(key)) continue;
+    seen.add(key);
     out.push({
       itemCode: code,
-      itemName: String(row.itemName || row.item?.name || ''),
+      itemName: String(row.itemName || row.item_name || row.item?.name || row.item?.label || ''),
       qty: Number.isFinite(qty) ? qty : 0,
-      side: row.side === 'defender' ? 'defender' : 'attacker',
+      side: row.side === 'defender' ? 'defender' : DEFAULT_SIDE,
     });
   }
   return out;

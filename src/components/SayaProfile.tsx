@@ -1175,6 +1175,9 @@ export default function SayaProfile({ config }: SayaProfileProps) {
                               <span className="ml-auto shrink-0 text-slate-200 font-bold">{fmtNumber(row.damage)}</span>
                               {row.isActive && <span className="shrink-0 text-[8px] text-emerald-400">Active</span>}
                             </div>
+                            {/* Item loot per battle, hanya kalau api2 benar-benar memberi data
+                                          (asumsi side belum verifikasi, jadi kolom side
+                                          tidak ditampilkan). */}
                             {lootByBattle[row.battleId] && lootByBattle[row.battleId].length > 0 && (
                               <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-4 text-[9px] font-mono text-amber-300/90">
                                 {lootByBattle[row.battleId].map((item, idx) => (
