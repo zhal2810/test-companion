@@ -3,7 +3,7 @@
 -- Jalan sekali di project BIGDATA (sama dengan battle_damage_agg / v_battle_damage_user_daily),
 -- role era_service (BYPASSRLS) yang dipakai PostgREST.
 -- Apply: sudo -u postgres psql -v ON_ERROR_STOP=1 -d era -f era_top_damage_rpc.sql
--- lalu:  NOTIFY pgrst, "reload schema";
+-- lalu:  NOTIFY pgrst, 'reload schema';
 -- Kalau tabel battle_damage/battle_damage_agg SUDAH ada dengan PK lama
 -- (battle_id,user_id) / (battle_id,group_type,group_id): CREATE TABLE IF NOT EXISTS
 -- tidak mengubah PK. Jalankan blok AUTO BACKUP + PK di bawah, lalu ulangi apply
@@ -34,7 +34,7 @@ alter table battle_damage add constraint battle_damage_pkey primary key (battle_
 alter table battle_damage_agg drop constraint battle_damage_agg_pkey;
 alter table battle_damage_agg add constraint battle_damage_agg_pkey primary key (battle_id, group_type, group_id, side);
 
-NOTIFY pgrst, "reload schema";
+NOTIFY pgrst, 'reload schema';
 
 -- ─── RPC: total damage user per hari (attacker+defender, dari battle_damage) ───
 create or replace function player_damage_daily(p_user_id text, p_date date default current_date)

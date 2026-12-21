@@ -27,8 +27,10 @@ export interface BattleLoot {
 
 const CACHE_TTL_MS = 5 * 60_000;
 const BATCH_SIZE = 20;
+const MAX_IDS = 100;
 const cache = new Map<string, { at: number; data: Record<string, BattleLoot> }>();
 const inFlight = new Map<string, Promise<Record<string, BattleLoot>>>();
+const LOOT_GAP_MS = 200;
 
 interface BatchInput {
   battleId: string;
@@ -41,7 +43,7 @@ function parseLoot(payload: any): LootItem[] {
   for (const row of items) {
     if (!row) continue;
     const qty = Number(row.qty ?? row.quantity ?? 0);
-    const code = String(row.itemCode || row.itemCode || row.item?.code || row.itemCode || '');
+    const code = String(row.itemCode || row.item?.code || '');
     if (!code) continue;
     out.push({
       itemCode: code,
@@ -73,7 +75,7 @@ export async function getBattleLoot(
   userId: string,
   options: { force?: boolean } = {},
 ): Promise<Record<string, BattleLoot>> {
-  const ids = Array.from(new Set(battleIds.filter((id) => !!id))).slice(0, 200);
+  const ids = Array.from(new Set(battleIds.filter((id) => !!id))).slice(0, MAX_IDS);
   if (ids.length === 0 || !userId) return {};
 
   const cacheKey = `${userId}|${ids.join(',')}`;
@@ -88,9 +90,10 @@ export async function getBattleLoot(
       const out: Record<string, BattleLoot> = {};
       for (let i = 0; i < ids.length; i += BATCH_SIZE) {
         Object.assign(out, await fetchBatch(ids.slice(i, i + BATCH_SIZE), userId));
+        if (i + BATCH_SIZE < ids.length) await new Promise((r) => setTimeout(r, LOOT_GAP_MS));
       }
       cache.set(cacheKey, { at: Date.now(), data: out });
-      if (cache.size > 200) {
+      if (cache.size > 100) {
         const oldest = Array.from(cache.entries()).sort((a, b) => a[1].at - b[1].at)[0];
         if (oldest) cache.delete(oldest[0]);
       }
