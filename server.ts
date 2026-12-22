@@ -364,7 +364,7 @@ async function readPlayerDamageBattlesDb(
       `${creds.url}/rest/v1/battle_damage?` +
       `user_id=eq.${encodeURIComponent(userId)}&` +
       `battle_date=eq.${encodeURIComponent(date)}&` +
-      `select=battle_id,user_id,side,damage,battle_date,captured_at,loot_summary&` +
+      `select=battle_id,user_id,side,damage,battle_date,captured_at&` +
       `order=damage.desc&limit=1000`,
       {
         headers: {
@@ -3352,7 +3352,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
           damage: Number(r.damage) || 0,
           battleDate: r.battle_date,
           capturedAt: r.captured_at || null,
-          loot: r.loot_summary?.items || [],
+          loot: [],
         }));
       return res.json({
         success: true,
@@ -3383,7 +3383,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
             userId: r.user_id,
             side: r.side === 'defender' ? 'defender' : 'attacker',
             damage: Number(r.damage) || 0,
-            loot: r.loot_summary?.items || [],
+            loot: [],
           }));
         return res.json({
           success: true,
