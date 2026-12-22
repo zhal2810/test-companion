@@ -73,6 +73,7 @@ CREATE OR REPLACE VIEW v_battle_damage_country_daily AS
                 ELSE bm.defender_country END;
 
 GRANT SELECT ON v_battle_damage_user_daily, v_battle_damage_country_daily TO era_service;
+GRANT SELECT ON battle_damage, battle_damage_agg TO era_service;
 -- PERINGATAN: PK battle_damage/agg sekarang mencakup `side`.
 -- Jika tabel sudah berisi data, backfill/ubah PK sebelum ingest memakai PK baru.
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO era_service;
