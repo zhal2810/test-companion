@@ -708,6 +708,47 @@ def main() -> int:
             log(f"agg from users: {len(agg_batch)} baris ({len(group_by_user)} user punya country/mu)")
     except Exception as e:
         log(f"warn: gagal ranking top damage: {e}")
+        # Fallback: baca battle_round_damage (sudah ditulis di line 635) untuk agg
+        try:
+            round_rows = sb_request(
+                sb_base, sb_key, "GET",
+                "battle_round_damage?select=battle_id,side,damage_total&limit=100000",
+            )
+            if isinstance(round_rows, list) and round_rows:
+                log(f"fallback: baca {len(round_rows)} round damage untuk agg")
+                # cari group (country/mu) per battle dari battles_meta
+                meta_rows = sb_request(
+                    sb_base, sb_key, "GET",
+                    "battles_meta?select=battle_id,attacker_country,defender_country,attacker_mu,defender_mu&limit=200000",
+                ) or []
+                meta_map = {str(r.get("battle_id")): r for r in meta_rows if isinstance(r, dict) and r.get("battle_id")}
+                
+                agg_map = {}
+                for rd in round_rows:
+                    if not isinstance(rd, dict):
+                        continue
+                    bid = str(rd.get("battle_id") or "")
+                    side = str(rd.get("side") or "")
+                    dmg = float(rd.get("damage_total") or 0)
+                    if not bid or not side or dmg == 0:
+                        continue
+                    meta = meta_map.get(bid) or {}
+                    for gtype, gid in [("country", meta.get("attacker_country" if side == "attacker" else "defender_country")), 
+                                       ("mu", meta.get("attacker_mu" if side == "attacker" else "defender_mu"))]:
+                        if not gid:
+                            continue
+                        key = (bid, gtype, str(gid), side)
+                        if key not in agg_map:
+                            agg_map[key] = {"battle_id": bid, "group_type": gtype, "group_id": str(gid), "side": side, "damage": 0.0, "battle_date": date_utc, "captured_at": snapshot_at}
+                        agg_map[key]["damage"] = agg_map[key].get("damage", 0) + dmg
+                
+                if agg_map:
+                    agg_batch = list(agg_map.values())
+                    for i in range(0, len(agg_batch), 100):
+                        sb_post_rows(sb_base, sb_key, "battle_damage_agg", agg_batch[i:i + 100], "resolution=merge-duplicates,return=minimal")
+                    log(f"agg fallback: {len(agg_batch)} baris dari round damage")
+        except Exception as e2:
+            log(f"warn: fallback agg juga gagal: {e2}")
 
     log(
         f"ok battles={ok} fail={fail} round_rows={len(detail_rows)} "
