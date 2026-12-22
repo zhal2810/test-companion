@@ -92,8 +92,8 @@ def trpc_batch(calls: list[tuple[str, dict]], api_key: str = "", attempt: int = 
         # api2: 1 request = batch maks 50 prosedur (?batch=1); lebih banyak
         # -> 429/400. Bagi per 50, hasil digabung per urutan input.
         out: list[dict] = []
-        for i in range(0, len(calls), 25):
-            out.extend(trpc_batch(calls[i:i + 25], api_key, attempt))
+        for i in range(0, len(calls), 15):
+            out.extend(trpc_batch(calls[i:i + 15], api_key, attempt))
         return out
     url = f"{API2}/{proc}?batch=1"
     headers = {
