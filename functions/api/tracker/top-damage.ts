@@ -138,7 +138,6 @@ async function fallbackAgg(
   limit: number,
 ): Promise<any[]> {
   const groupType = group === 'country' ? 'country' : 'mu';
-  const key = group === 'country' ? 'country_id' : 'mu_id';
   const raw: any[] = await dbSelect(
     creds,
     'battle_damage_agg',
@@ -154,7 +153,12 @@ async function fallbackAgg(
     agg.set(id, e);
   }
   return [...agg.entries()]
-    .map(([id, v]) => ({ [key]: id, total_damage: v.totalDamage, battles: v.battles.size }))
+    .map(([id, v]) => {
+      if (group === 'country') {
+        return { country_id: id, total_damage: v.totalDamage, battles: v.battles.size, source: 'country', country: id };
+      }
+      return { mu_id: id, total_damage: v.totalDamage, battles: v.battles.size, source: 'mu', mu: id };
+    })
     .sort((a, b) => Number(b.total_damage) - Number(a.total_damage))
     .slice(0, limit);
 }
@@ -222,22 +226,28 @@ export const onRequestGet: PagesFunction = async (context) => {
         rows = (fetched || []).map((r: any) => {
           if (group === 'country') {
             const cid = String(r.country_id);
+            const code = labels.get(cid)?.code || '';
             return {
               countryId: cid,
               countryName: labels.get(cid)?.name || '',
-              countryCode: labels.get(cid)?.code || '',
+              countryCode: code,
               totalDamage: Number(r.total_damage) || 0,
               battles: Number(r.battles) || 0,
               players: 0,
+              source: 'country',
+              country: code,
             };
           }
           const mid = String(r.mu_id);
+          const name = labels.get(mid)?.name || '';
           return {
             muId: mid,
-            muName: labels.get(mid)?.name || '',
+            muName: name,
             muTag: labels.get(mid)?.tag || '',
             totalDamage: Number(r.total_damage) || 0,
             battles: Number(r.battles) || 0,
+            source: 'mu',
+            mu: name || mid,
           };
         });
       } catch (err: any) {
