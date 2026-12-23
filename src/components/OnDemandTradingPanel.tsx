@@ -6,7 +6,7 @@ import { fetchWarera } from '../api/apiClient';
 import { getPaginatedTransactions } from '../services/warera/transactionService';
 import { searchUsers } from '../services/warera/userService';
 import { GAME_ITEMS } from '../data/gameConfig';
-import { searchTradingHistory, cacheTradingHistory, isDbBigdataConfigured } from '../services/db/dbBigdata';
+import { getTradingCache, saveTradingCache } from '../api/trackerApi';
 import { Search, History, Calendar, Trash2, ArrowUpRight, ArrowDownLeft, AlertCircle, RefreshCw } from 'lucide-react';
 
 const TRADING_TYPES = new Set(['trading', 'itemMarket', 'market', 'buyOrder', 'sellOrder']);
@@ -59,15 +59,12 @@ export default function OnDemandTradingPanel() {
     try {
       const searchKey = cleanQuery.toLowerCase();
 
-      // 1. Coba baca dari Postgres BigData (Big Data Cache)
-      if (isDbBigdataConfigured()) {
-        const cached = await searchTradingHistory(searchKey);
-        if (cached.success && cached.data.length > 0) {
-          setResults(cached.data);
-          setSource('cache');
-          setLoading(false);
-          return;
-        }
+      // 1. Coba baca dari cache trading via backend (PostgREST)
+      const cached = await getTradingCache<any[]>(searchKey);
+      if (cached.success && Array.isArray(cached.data) && cached.data.length > 0) {
+        setResults(cached.data);
+        setSource('cache');
+        return;
       }
 
       // 2. Jika tidak ada di cache, tarik langsung lewat proxy resmi WarEra
@@ -116,9 +113,9 @@ export default function OnDemandTradingPanel() {
       setResults(apiRows);
       setSource('api');
 
-      // 3. Simpan hasil ke Database 2 (Trigger Postgres otomatis buang hari > 30)
-      if (apiRows.length > 0 && isDbBigdataConfigured()) {
-        await cacheTradingHistory(apiRows);
+      // 3. Simpan hasil ke cache via backend (Trigger Postgres otomatis buang hari > 30)
+      if (apiRows.length > 0) {
+        await saveTradingCache(apiRows);
       }
     } catch (err: any) {
       const msg = err?.message || 'Gagal mengambil riwayat transaksi.';

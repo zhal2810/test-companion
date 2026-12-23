@@ -72,7 +72,7 @@ Migrasi selesai dari Supabase (mati) ke PostgreSQL + PostgREST lokal:
 
 ## Phase 4 — daily snapshot pindah ke VPS (2026-12-09)
 
-- Workflow GitHub Actions `daily-snapshot.yml` (target Supabase) **digantikan**
+- Workflow GitHub Actions lama (target Supabase, sudah dihapus) **digantikan**
   systemd timer lokal `era-daily-snapshot` (17:00 UTC).
 - Runner: `scripts/cron/daily-snapshot.sh` — baca `countries` via PostgREST,
   hapus+insert `country_snapshots` untuk hari ini, prune > `SNAPSHOT_RETENTION_DAYS`

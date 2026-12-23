@@ -1,4 +1,4 @@
-import { getTableCreds } from '../_shared/db';
+import { dbCount, dbRpc, getTableCreds } from '../_shared/db';
 
 const ALLOWED_ORIGINS = [
   'https://www.warera-companion.web.id',
@@ -33,66 +33,34 @@ export const onRequestGet: PagesFunction = async (context) => {
 
   try {
     // Agregasi di Postgres (RPC) — hindari batas 1000 baris PostgREST.
-    const rpcHeaders = {
-      apikey: creds.key,
-      Authorization: `Bearer ${creds.key}`,
-      'Content-Type': 'application/json',
-    };
-    const body = JSON.stringify({ p_item: itemCode || null });
-
-    const [regionRes, countryRes] = await Promise.all([
-      fetch(`${creds.url}/rest/v1/rpc/factory_region_counts`, { method: 'POST', headers: rpcHeaders, body }),
-      fetch(`${creds.url}/rest/v1/rpc/factory_country_counts`, { method: 'POST', headers: rpcHeaders, body }),
+    const body = { p_item: itemCode || null };
+    const [regionRows, countryRows, total] = await Promise.all([
+      dbRpc(creds, 'factory_region_counts', body),
+      dbRpc(creds, 'factory_country_counts', body),
+      dbCount(creds, 'factories', 'select=factory_id&limit=1'),
     ]);
 
     const byRegion: Record<string, number> = {};
     const byCountry: Record<string, number> = {};
 
-    if (regionRes.ok) {
-      const rows: any[] = await regionRes.json();
-      for (const r of rows || []) {
-        if (!r?.region_id) continue;
-        byRegion[r.region_id] = Number(r.cnt) || 0;
-      }
+    for (const r of regionRows || []) {
+      if (!r?.region_id) continue;
+      byRegion[r.region_id] = Number(r.cnt) || 0;
     }
-    if (countryRes.ok) {
-      const rows: any[] = await countryRes.json();
-      for (const r of rows || []) {
-        if (!r?.country_id) continue;
-        byCountry[r.country_id] = Number(r.cnt) || 0;
-      }
+    for (const r of countryRows || []) {
+      if (!r?.country_id) continue;
+      byCountry[r.country_id] = Number(r.cnt) || 0;
     }
 
-    // Coverage: total pabrik & yang sudah punya region.
-    let total = 0;
-    let mapped = 0;
-    try {
-      const allRes = await fetch(`${creds.url}/rest/v1/factories?select=factory_id&limit=1`, {
-        headers: {
-          apikey: creds.key,
-          Authorization: `Bearer ${creds.key}`,
-          Prefer: 'count=exact',
-          Range: '0-0',
-        },
-      });
-      const range = allRes.headers.get('content-range') || '';
-      const m = range.match(/\/(\d+)$/);
-      if (m) total = Number(m[1]) || 0;
-    } catch {
-      /* abaikan */
-    }
-    mapped = Object.values(byRegion).reduce((a, b) => a + b, 0);
+    const mapped = Object.values(byRegion).reduce((a, b) => a + b, 0);
 
     return Response.json(
       {
-        success: regionRes.ok && countryRes.ok,
+        success: true,
         data: byCountry,
         byRegion,
         coverage: { total, mapped },
         updatedAt: new Date().toISOString(),
-        ...(regionRes.ok && countryRes.ok
-          ? {}
-          : { error: (await countryRes.text().catch(() => '')).slice(0, 200) }),
       },
       { headers }
     );

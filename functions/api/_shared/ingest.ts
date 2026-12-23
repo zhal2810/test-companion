@@ -3,7 +3,7 @@
 // Full raw payload is always persisted in upstream_cache by upstream(); typed upserts
 // below only fill columns that actually exist in the schema.
 import { upstream, getPostgrestCreds, getOwnerTokenEnv, allowApiEgress } from './upstream.js';
-import { DbCreds, dbSelect, dbUpsert } from './db.js';
+import { DbCreds, dbDelete, dbInsert, dbSelect, dbUpsert } from './db.js';
 
 export type Tier = 'static' | 'paged' | 'stream' | 'ondemand' | 'prune' | 'damage' | 'all';
 
@@ -59,21 +59,7 @@ async function insertRows(table: string, rows: any[]): Promise<number> {
   const creds = pg();
   if (!creds) return 0;
   try {
-    const res = await fetch(`${creds.url}/rest/v1/${table}`, {
-      method: 'POST',
-      headers: {
-        apikey: creds.key,
-        Authorization: `Bearer ${creds.key}`,
-        'Content-Type': 'application/json',
-        Prefer: 'return=minimal',
-      },
-      body: JSON.stringify(valid),
-    });
-    if (!res.ok) {
-      const t = await res.text().catch(() => '');
-      console.warn(`[ingest] insert ${table} ${res.status}: ${t.slice(0, 200)}`);
-      return 0;
-    }
+    await dbInsert(creds, table, valid);
     return valid.length;
   } catch (e: any) {
     console.warn(`[ingest] insert ${table} failed: ${e?.message || e}`);
@@ -246,19 +232,7 @@ async function logRun(worker: string, tier: string, proc: string, items: number,
   const creds = pg();
   if (!creds) return;
   try {
-    const res = await fetch(`${creds.url}/rest/v1/ingest_runs`, {
-      method: 'POST',
-      headers: {
-        apikey: creds.key,
-        Authorization: `Bearer ${creds.key}`,
-        'Content-Type': 'application/json',
-        Prefer: 'return=minimal',
-      },
-      body: JSON.stringify([{ worker, tier, procedure: proc, items, ok, error: error ?? null }]),
-    });
-    if (!res.ok) {
-      /* ignore */
-    }
+    await dbInsert(creds, 'ingest_runs', [{ worker, tier, procedure: proc, items, ok, error: error ?? null }]);
   } catch {}
 }
 
@@ -892,18 +866,14 @@ export async function enqueueWatchlist(items: { entity_type: string; entity_id: 
   const creds = pg();
   if (!creds || !items.length) return;
   try {
-    const res = await fetch(`${creds.url}/rest/v1/ingest_watchlist?on_conflict=entity_type,entity_id`, {
-      method: 'POST',
-      headers: {
-        apikey: creds.key,
-        Authorization: `Bearer ${creds.key}`,
-        'Content-Type': 'application/json',
-        Prefer: 'resolution=merge-duplicates,return=minimal',
-      },
-      // Reset existing rows to pending so done/failed entries are reprocessed.
-      body: JSON.stringify(items.map((it) => ({ ...it, status: 'pending' }))),
-    });
-    if (!res.ok) { /* ignore */ }
+    // Reset existing rows to pending so done/failed entries are reprocessed.
+    await dbUpsert(
+      creds,
+      'ingest_watchlist',
+      items.map((it) => ({ ...it, status: 'pending' })),
+      'entity_type,entity_id',
+      { return: 'minimal' },
+    );
   } catch {}
 }
 
@@ -913,10 +883,7 @@ export async function runPrune(days = 90): Promise<void> {
   const cutoff = iso(days);
   for (const t of ['battle_history', 'event_history', 'txn_history', 'donation_history']) {
     try {
-      await fetch(`${creds.url}/rest/v1/${t}?captured_at=lt.${encodeURIComponent(cutoff)}`, {
-        method: 'DELETE',
-        headers: { apikey: creds.key, Authorization: `Bearer ${creds.key}`, Prefer: 'return=minimal' },
-      });
+      await dbDelete(creds, t, `captured_at=lt.${encodeURIComponent(cutoff)}`);
     } catch {}
   }
 }

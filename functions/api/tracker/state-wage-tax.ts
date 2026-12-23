@@ -1,4 +1,4 @@
-import { getDbCreds } from '../_shared/db';
+import { dbRpc, dbSelect, getDbCreds } from '../_shared/db';
 import { callApi2OrCommunity } from '../_shared/api2';
 
 const ALLOWED_ORIGINS = [
@@ -32,12 +32,6 @@ export const onRequestGet: PagesFunction = async (context) => {
     return Response.json({ success: false, error: 'Database error' }, { status: 500, headers });
   }
 
-  const auth = {
-    apikey: creds.key,
-    Authorization: `Bearer ${creds.key}`,
-    'Content-Type': 'application/json',
-  };
-
   try {
     // 1. Ambil rate pajak terbaru dari API game (country.getCountryById)
     //    Struktur baru: income.employeeIncomeTax / income.managerIncomeTax
@@ -67,40 +61,25 @@ export const onRequestGet: PagesFunction = async (context) => {
     // Fallback ke Database jika API gagal
     if (taxIncome === 0) {
       try {
-        const cRes = await fetch(
-          `${creds.url}/rest/v1/countries?country_id=eq.${countryId}&select=tax_income`,
-          { headers: auth }
-        );
-        if (cRes.ok) {
-          const rows: any[] = await cRes.json();
-          taxIncome = (Number(rows[0]?.tax_income) || 0) / 100;
-          taxManager = taxIncome;
-          taxRateSource = 'db';
-        }
+        const cRows = await dbSelect(creds, 'countries', `country_id=eq.${countryId}&select=tax_income`);
+        taxIncome = (Number(cRows[0]?.tax_income) || 0) / 100;
+        taxManager = taxIncome;
+        taxRateSource = 'db';
       } catch {
         /* abaikan */
       }
     }
 
     // 2. Agregasi di Postgres (RPC)
-    const rpcRes = await fetch(`${creds.url}/rest/v1/rpc/state_wage_tax_summary`, {
-      method: 'POST',
-      headers: auth,
-      body: JSON.stringify({ p_country: countryId }),
-    });
-
-    if (!rpcRes.ok) {
-      const errText = (await rpcRes.text().catch(() => '')).slice(0, 300);
+    let rows: any[];
+    try {
+      rows = await dbRpc(creds, 'state_wage_tax_summary', { p_country: countryId });
+    } catch (err: any) {
       return Response.json(
-        {
-          success: false,
-          error: `RPC state_wage_tax_summary gagal: ${errText}`,
-        },
-        { status: 500, headers }
+        { success: false, error: `RPC state_wage_tax_summary gagal: ${err?.message || err}` },
+        { status: err?.status || 502, headers }
       );
     }
-
-    const rows: any[] = await rpcRes.json();
     const s = rows[0] || {};
     const wageBase = Number(s.wage_base) || 0;
     const foreignWage = Number(s.foreign_wage) || 0;

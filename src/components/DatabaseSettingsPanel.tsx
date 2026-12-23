@@ -1,8 +1,7 @@
 // src/components/DatabaseSettingsPanel.tsx
 import React, { useState, useEffect } from 'react';
 import { useI18n } from '../i18n/I18nContext';
-import { isDbCoreConfigured } from '../services/db/dbCore';
-import { isDbBigdataConfigured } from '../services/db/dbBigdata';
+import { requestJson } from '../api/httpClient';
 import { Database, Server, Key, CheckCircle2, XCircle, RefreshCw, Layers } from 'lucide-react';
 
 interface DatabaseSettingsPanelProps {
@@ -16,8 +15,18 @@ export default function DatabaseSettingsPanel({ onOpenConfig }: DatabaseSettings
   const [bigdataStatus, setBigdataStatus] = useState<boolean>(false);
 
   useEffect(() => {
-    setCoreStatus(isDbCoreConfigured());
-    setBigdataStatus(isDbBigdataConfigured());
+    let mounted = true;
+    requestJson<{
+      status?: string;
+      database?: { core?: boolean; bigdata?: boolean };
+    }>('/api/health', { context: 'check database status' }).then((res) => {
+      if (!mounted || !res.success) return;
+      setCoreStatus(Boolean(res.data?.database?.core));
+      setBigdataStatus(Boolean(res.data?.database?.bigdata));
+    });
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   return (

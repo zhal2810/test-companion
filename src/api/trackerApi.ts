@@ -201,6 +201,22 @@ export function getCountries<T>(): Promise<Result<T>> {
   return requestEnvelope<T>(`${TRACKER}/countries`, { context: 'load countries' });
 }
 
+// Cache riwayat trading on-demand (BE → PostgREST trading_search_cache).
+export function getTradingCache<T>(searchKey: string): Promise<Result<T>> {
+  return requestEnvelope<T>(
+    withQuery(`${TRACKER}/trading-cache`, { search_key: searchKey }),
+    { context: 'load trading cache' }
+  );
+}
+
+export function saveTradingCache(rows: Record<string, any>[]): Promise<Result<{ count: number }>> {
+  return postJson<{ success: boolean; count: number }>(
+    `${TRACKER}/trading-cache`,
+    { rows },
+    { context: 'save trading cache' }
+  );
+}
+
 export function getCountryRegions<T>(countryId: string): Promise<Result<T>> {
   return requestEnvelope<T>(
     withQuery(`${TRACKER}/country-regions`, { countryId }),

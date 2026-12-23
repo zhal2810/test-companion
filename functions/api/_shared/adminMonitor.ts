@@ -10,6 +10,8 @@
 // Di Cloudflare Pages modul ini tidak dipakai (handler akan mengembalikan pesan).
 // Command hanya untuk admin; jangan didaftarkan di daftar /help.
 
+import { dbCount, dbRequest, dbSelect, getTableCreds } from './db';
+
 export const ADMIN_UNITS = [
   'era-web',
   'era-discord-signal',
@@ -213,57 +215,36 @@ async function readMemInfo(): Promise<{ total: number; used: number } | null> {
 }
 
 async function countRowsWhere(env: EnvLike, table: string, filter = ''): Promise<number | null> {
-  const url = String(env.SUPABASE_URL || '').replace(/\/$/, '');
-  const key = String(env.SUPABASE_SERVICE_KEY || '');
-  if (!url || !key) return null;
+  const creds = getTableCreds(env, table);
+  if (!creds) return null;
   try {
-    const q = filter ? `&${filter}` : '';
-    const res = await fetch(`${url}/rest/v1/${table}?select=*${q}`, {
-      headers: { apikey: key, Authorization: `Bearer ${key}`, Prefer: 'count=exact', Range: '0-0' },
-    });
-    const total = (res.headers.get('content-range') || '').split('/')[1];
-    return total && total !== '*' ? Number(total) : null;
+    return await dbCount(creds, table, filter, { timeoutMs: 3000 });
   } catch { return null; }
 }
 
 async function countDistinctCompany(env: EnvLike): Promise<number | null> {
-  const url = String(env.SUPABASE_URL || '').replace(/\/$/, '');
-  const key = String(env.SUPABASE_SERVICE_KEY || '');
-  if (!url || !key) return null;
+  const creds = getTableCreds(env, 'dim_company_estimate');
+  if (!creds) return null;
   try {
-    const res = await fetch(`${url}/rest/v1/dim_company_estimate?select=company_id`, {
-      headers: { apikey: key, Authorization: `Bearer ${key}` },
-    });
-    if (!res.ok) return null;
-    const rows = await res.json() as any[];
-    return new Set(rows.map((r) => String(r.company_id))).size;
+    const rows = await dbSelect(creds, 'dim_company_estimate', 'select=company_id', { timeoutMs: 3000 });
+    return new Set((rows as any[]).map((r) => String(r.company_id))).size;
   } catch { return null; }
 }
 
 async function latestCompanyEstimate(env: EnvLike): Promise<string | null> {
-  const url = String(env.SUPABASE_URL || '').replace(/\/$/, '');
-  const key = String(env.SUPABASE_SERVICE_KEY || '');
-  if (!url || !key) return null;
+  const creds = getTableCreds(env, 'dim_company_estimate');
+  if (!creds) return null;
   try {
-    const res = await fetch(`${url}/rest/v1/dim_company_estimate?select=updated_at&order=updated_at.desc&limit=1`, {
-      headers: { apikey: key, Authorization: `Bearer ${key}` },
-    });
-    if (!res.ok) return null;
-    const rows = await res.json() as any[];
-    return rows[0]?.updated_at ?? null;
+    const rows = await dbSelect(creds, 'dim_company_estimate', 'select=updated_at&order=updated_at.desc&limit=1', { timeoutMs: 3000 });
+    return (rows as any[])[0]?.updated_at ?? null;
   } catch { return null; }
 }
 
 async function latestCompanyCursor(env: EnvLike): Promise<{ page: number | null; hasCursor: boolean; updatedAt: string | null } | null> {
-  const url = String(env.SUPABASE_URL || '').replace(/\/$/, '');
-  const key = String(env.SUPABASE_SERVICE_KEY || '');
-  if (!url || !key) return null;
+  const creds = getTableCreds(env, 'upstream_cursor');
+  if (!creds) return null;
   try {
-    const res = await fetch(`${url}/rest/v1/upstream_cursor?select=page,cursor,updated_at&procedure=eq.company.getCompanies&order=updated_at.desc&limit=1`, {
-      headers: { apikey: key, Authorization: `Bearer ${key}` },
-    });
-    if (!res.ok) return null;
-    const rows = await res.json() as any[];
+    const rows = await dbSelect(creds, 'upstream_cursor', 'select=page,cursor,updated_at&procedure=eq.company.getCompanies&order=updated_at.desc&limit=1', { timeoutMs: 3000 });
     if (!rows.length) return null;
     return {
       page: Number(rows[0].page ?? 0) || null,
@@ -354,13 +335,10 @@ export async function buildProgressReport(env: EnvLike = {}, section = 'all'): P
     if (parts.length > 0) parts.push('');
     parts.push('🕸️ **Crawl Upstream Cursor**');
     try {
-      const url = String(env.SUPABASE_URL || '').replace(/\/$/, '');
-      const key = String(env.SUPABASE_SERVICE_KEY || '');
+      const creds = getTableCreds(env, 'upstream_cursor');
+      if (!creds) throw new Error('DB credentials missing');
       const procs = 'user.getUsersByCountry,mu.getManyPaginated,party.getManyPaginated';
-      const res = await fetch(`${url}/rest/v1/upstream_cursor?select=procedure,scope,page,cursor,updated_at&procedure=in.(${procs})&order=updated_at.desc&limit=15`, {
-        headers: { apikey: key, Authorization: `Bearer ${key}` },
-      });
-      const data = await res.json() as any[];
+      const data = await dbSelect(creds, 'upstream_cursor', `select=procedure,scope,page,cursor,updated_at&procedure=in.(${procs})&order=updated_at.desc&limit=15`, { timeoutMs: 3000 });
       if (Array.isArray(data) && data.length > 0) {
         for (const r of data) {
           const procShort = String(r.procedure).replace('user.getUsersByCountry', 'user.country').replace('mu.getManyPaginated', 'mu').replace('party.getManyPaginated', 'party');
@@ -412,14 +390,10 @@ export async function buildStatusReport(env: EnvLike = {}): Promise<string> {
   }
 
   let db = 'n/a';
-  const dbUrl = String(env.SUPABASE_URL || '').replace(/\/$/, '');
-  const dbKey = String(env.SUPABASE_SERVICE_KEY || '');
-  if (dbUrl && dbKey) {
+  const dbCreds = getTableCreds(env, 'countries');
+  if (dbCreds) {
     try {
-      const res = await fetch(`${dbUrl}/rest/v1/countries?select=code&limit=1`, {
-        headers: { apikey: dbKey, Authorization: `Bearer ${dbKey}` },
-        signal: AbortSignal.timeout(3000),
-      });
+      const res = await dbRequest(dbCreds, 'countries?select=code&limit=1', { timeoutMs: 3000 });
       db = res.ok ? '✅ OK' : `❌ HTTP ${res.status}`;
     } catch {
       db = '❌ tidak merespons';

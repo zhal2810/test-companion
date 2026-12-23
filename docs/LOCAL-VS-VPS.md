@@ -54,7 +54,7 @@ Rule of thumb:
 
 - `src/`, `functions/`, `server.ts`, `vite.config.ts`, `tsconfig.json`
 - `docs/`, `AGENTS.md`, `TODO.md`, `.env.example`
-- `sql/`, `d1/` (reference/legacy schema, not executed by the runtime)
+- `sql/` (reference schema, not executed by the runtime)
 - Most development/import scripts in `scripts/*.ts`, `scripts/*.py`
 
 `bash scripts/doctor.sh` prints the current diff for the files that matter operationally.

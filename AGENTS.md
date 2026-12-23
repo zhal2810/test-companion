@@ -19,7 +19,7 @@ High-signal, verified guidance. Trust executable sources (`package.json`, config
 ## Production vs dev (important)
 Production runs on a **VPS as user `zxz`**, not on Cloudflare/Supabase:
 - Runtime dir `/opt/era` holds `dist/`, `scripts/`, `deploy/systemd/`, `migration/`, `node_modules/`, `.env`. The git repo is a separate checkout (default `/home/zxz/era-repo`).
-- DB is self-hosted **Postgres + PostgREST at `127.0.0.1:3002`** (prod `SUPABASE_URL` points there; migrated off hosted Supabase). D1 / Cloudflare Pages (`wrangler.toml`, `pages_build_output_dir`, binding `DB`) are legacy.
+- DB is self-hosted **Postgres + PostgREST at `127.0.0.1:3002`** (prod `SUPABASE_URL` points there; migrated off hosted Supabase). Legacy Cloudflare D1 / Pages files have been removed.
 - Discord bot is **HTTP interactions handled inside `era-web`**, mounted by `mountDiscord(app)` (`functions/api/express-mount.ts`) in `server.ts`. No gateway. `COMPANION_BASE` defaults to `http://127.0.0.1:3000`.
 
 ## Deploy (VPS)
@@ -49,8 +49,8 @@ Production runs on a **VPS as user `zxz`**, not on Cloudflare/Supabase:
 - Secrets must never reach the browser. `OWNER_API_TOKEN`, DB service keys (`SUPABASE_*` env names, legacy naming), Discord secrets live only in `/opt/era/.env` (prod), local `.env` (gitignored; `server.ts` loads it via dotenv), or CI secrets. Never commit them.
 - Table routing: `functions/api/_shared/db.ts` uses `TABLE_PROJECT_MAP`/`getTableCreds`; `server.ts` has core-vs-bigdata dual-project env logic. Check routing before assuming a single DB.
 - `server.ts` serves local `test_data/`/in-memory when `NODE_ENV !== 'production'` or `USE_TEST_DATA=true`; in production it always prefers the local PostgREST. Local dev often needs both `npm run dev` + `npm run dev:client`.
-- `.github/workflows/daily-snapshot.yml` is the OLD GitHub Actions snapshot (targets Supabase). Production snapshot now runs via the `era-daily-snapshot` systemd timer (`scripts/cron/daily-snapshot.sh`, PostgREST local, 17:00 UTC).
-- `sql/` = schema/migration SQL (renamed from `supabase/`); `migration/` = ad-hoc prod SQL. Don't confuse with D1 `d1/`.
+- Production snapshot runs via the `era-daily-snapshot` systemd timer (`scripts/cron/daily-snapshot.sh`, PostgREST local, 17:00 UTC); the old GitHub Actions workflow (targeted Supabase) has been removed.
+- `sql/` = schema/migration SQL (renamed from `supabase/`); `migration/` = ad-hoc prod SQL.
 
 ## When unsure
 Trust `package.json`, `tsconfig.json`, `vite.config.ts`, `server.ts`, `scripts/`, and `deploy/systemd/` over README. For tracker/API behavior read the handler in `functions/api/tracker/*` AND its `server.ts` counterpart.

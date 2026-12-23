@@ -88,8 +88,8 @@ def execute_db_upsert(url: str, key: str, table: str, rows: List[Dict[str, Any]]
 # ─── MODUL 4: SEEDERS (SINGLE RESPONSIBILITY) ─────────────────────────────────
 def seed_countries() -> int:
     log_info("ETL_START", "Mengimpor Data Negara ke Postgres Core...")
-    url = ENV.get("SUPABASE_CORE_URL") or ENV.get("VITE_SUPABASE_CORE_URL", "")
-    key = ENV.get("SUPABASE_CORE_SERVICE_KEY") or ENV.get("VITE_SUPABASE_CORE_ANON_KEY", "")
+    url = ENV.get("SUPABASE_CORE_URL", "")
+    key = ENV.get("SUPABASE_CORE_SERVICE_KEY", "")
     if not url or not key:
         log_warn("AUTH_REFUSED", "Kredensial DB Core belum di-set di .env")
         return 0
@@ -131,8 +131,8 @@ def seed_countries() -> int:
 
 def seed_factories_batch(batch_size: int = 1000) -> int:
     log_info("ETL_START", "Mengimpor Data Pabrik ke Postgres BigData...")
-    url = ENV.get("SUPABASE_BIGDATA_URL") or ENV.get("VITE_SUPABASE_BIGDATA_URL", "")
-    key = ENV.get("SUPABASE_BIGDATA_SERVICE_KEY") or ENV.get("VITE_SUPABASE_BIGDATA_ANON_KEY", "")
+    url = ENV.get("SUPABASE_BIGDATA_URL", "")
+    key = ENV.get("SUPABASE_BIGDATA_SERVICE_KEY", "")
     if not url or not key:
         log_warn("AUTH_REFUSED", "Kredensial DB BigData belum di-set di .env")
         return 0

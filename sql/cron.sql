@@ -35,11 +35,10 @@ select cron.schedule(
 );
 
 -- C3. Snapshot harian negara — DIMATIKAN.
--- Pemilik snapshot = GitHub Actions `daily-snapshot.yml` (refresh data + snapshot
--- sekaligus). Kalau cron ini ikut jalan, satu hari bisa punya 2 snapshot yang
+-- Pemilik snapshot = systemd timer `era-daily-snapshot` (`scripts/cron/daily-snapshot.sh`).
+-- Kalau cron ini ikut jalan, satu hari bisa punya 2 snapshot yang
 -- hanya berjarak beberapa jam -> delta tab Negara jadi ~0% (tidak ada pertumbuhan).
--- Kalau mau pakai cron ini sebagai gantinya: aktifkan balik blok ini DAN hapus
--- step "Snapshot harian countries" dari workflow, jangan dua-duanya.
+-- Jangan dua-duanya.
 -- select cron.schedule(
 --   'snapshot-countries-daily',
 --   '5 0 * * *',

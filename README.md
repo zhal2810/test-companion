@@ -110,7 +110,6 @@ from `test_data/` or an in-memory store unless you configure a database.
 ├── deploy/systemd/           Source of truth for era-*.service/.timer units
 ├── migration/                Production bootstrap SQL + scripts (Postgres `era`)
 ├── sql/                      Schema/migration SQL (renamed from supabase/)
-├── d1/                       Legacy Cloudflare D1 SQL (not used in production)
 ├── dist/                     Build output (gitignored): frontend + server.cjs
 ├── AGENTS.md                 Agent-oriented cheat sheet
 └── docs/                     Architecture, deploy, and local-vs-VPS docs

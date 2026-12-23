@@ -13,6 +13,24 @@ import { BURSA_ITEMS_FALLBACK, bucketStartMs, isValidItemCode, mergeTxIntoRow, t
 import { fetchItemTurnover } from './functions/api/_shared/itemTurnover';
 import { getPlayerDamageToday } from './functions/api/_shared/playerDamage';
 import {
+  DbError,
+  type DbCreds,
+  type DbFetchOptions,
+  getDbCreds,
+  getRpcCredsOrThrow,
+  getTableCredsOrThrow,
+  dbCount,
+  dbDelete,
+  dbInsert,
+  dbRequest,
+  dbRpc,
+  dbSelect,
+  dbUpdateReturn,
+  dbUpsert,
+  dbUpsertNew,
+} from './functions/api/_shared/db';
+import { getTradingCache, saveTradingCache, TradingCacheUnavailableError } from './functions/api/_shared/tradingCache';
+import {
   CONTRACT_BASELINE_TABLE,
   CONTRACT_CHAIN_TABLE,
   CONTRACT_META_TABLE,
@@ -21,51 +39,6 @@ import {
   runContractBaselineWorker,
   type ContractStore,
 } from './functions/api/_shared/contractBaseline';
-
-// ─── Database dual-project (migrasi 2 database) ────────────────────
-// Core: negara, kas, pajak, perang, snapshot. Bigdata: pabrik, roster,
-// sensus pemain, account_tx, cache bursa, work_daily.
-const DB_CORE_URL = (process.env.SUPABASE_CORE_URL || process.env.SUPABASE_URL || '').replace(/\/$/, '');
-const DB_CORE_KEY = process.env.SUPABASE_CORE_SERVICE_KEY || process.env.SUPABASE_SERVICE_KEY || '';
-const DB_BIGDATA_URL = (process.env.SUPABASE_BIGDATA_URL || DB_CORE_URL).replace(/\/$/, '');
-const DB_BIGDATA_KEY = process.env.SUPABASE_BIGDATA_SERVICE_KEY || DB_CORE_KEY;
-const SB_BIGDATA_TABLES = new Set([
-  'factories',
-  'active_roster',
-  'user_profiles',
-  'country_players',
-  'trading_search_cache',
-  'account_tx',
-  'work_daily',
-  'seller_country',
-  'market_tx',
-  'trading_tx',
-  'weekly_tax',
-  'ingest_state',
-  'battle_orders',
-  'law_spend',
-  'bursa_candles',
-  'bursa_frontier',
-  'alliances',
-  'alliance_members',
-  'market_history',
-  'market_prices',
-  'regions',
-  'dim_company_estimate',
-  'item_turnover',
-  'item_turnover_users',
-  'battle_damage',
-  'battle_damage_agg',
-  'battles_meta',
-  'battle_live_round',
-]);
-
-/** Pilih kredensial sesuai nama tabel pada path PostgREST (mis. 'account_tx?...'). */
-function sbResolve(pathOrTable: string, sbUrl: string, sbKey: string): { url: string; key: string } {
-  const table = String(pathOrTable).split('?')[0].replace(/^\/+/, '').split('/')[0];
-  if (SB_BIGDATA_TABLES.has(table)) return { url: DB_BIGDATA_URL, key: DB_BIGDATA_KEY };
-  return { url: sbUrl || DB_CORE_URL, key: sbKey || DB_CORE_KEY };
-}
 
 // ─── Simple File Cache ─────────────────────────────────────────────
 const CACHE_DIR = path.join(process.cwd(), 'cache');
@@ -209,24 +182,15 @@ interface PlayerDamageDbResult {
 const PLAYER_DAMAGE_DB_MAX_ROWS = 5000;
 
 // SQL RPC `player_damage_daily` (migration/era_top_damage_rpc.sql) kalau ada.
+// RPC belum tentu terpasang di DB lama → hanya fallback RPC yang ditelan;
+// kegagalan DB sungguhan (select battle_damage) fail-fast di produksi.
 async function readPlayerDamageDbRpc(
   userId: string,
   date: string,
-  creds: { url: string; key: string },
 ): Promise<PlayerDamageDbResult | null> {
+  const creds = getRpcCredsOrThrow(process.env, 'player_damage_daily');
   try {
-    const res = await fetch(`${creds.url}/rest/v1/rpc/player_damage_daily`, {
-      method: 'POST',
-      headers: {
-        apikey: creds.key,
-        Authorization: `Bearer ${creds.key}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ p_user_id: userId, p_date: date }),
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!res.ok) return null;
-    const rows: any[] = await res.json();
+    const rows: any[] = await dbRpc(creds, 'player_damage_daily', { p_user_id: userId, p_date: date }, { timeoutMs: 5000 });
     const r = Array.isArray(rows) ? rows[0] : null;
     if (!r) return null;
     return {
@@ -234,7 +198,11 @@ async function readPlayerDamageDbRpc(
       battles: Number(r.battles) || 0,
       lastCapturedAt: r.last_captured_at ? String(r.last_captured_at) : null,
     };
-  } catch {
+  } catch (e: any) {
+    // RPC opsional (404/42883 di DB yang belum punya fungsi) → lanjut ke select.
+    if (process.env.NODE_ENV === 'production' && !/404|42883|function.*does not exist/i.test(String(e?.message || e))) {
+      throw e;
+    }
     return null;
   }
 }
@@ -243,23 +211,14 @@ async function readPlayerDamageDbRpc(
 async function readPlayerDamageDbPages(
   userId: string,
   date: string,
-  creds: { url: string; key: string },
+  creds: DbCreds,
   maxRows: number = PLAYER_DAMAGE_DB_MAX_ROWS,
   fromDate: string = '',
 ): Promise<any[]> {
-  const base = `battle_damage?user_id=eq.${encodeURIComponent(userId)}&${date ? `battle_date=eq.${date}` : `battle_date=gte.${fromDate}`}&select=battle_id,side,damage,captured_at,battle_date&order=battle_id.asc&limit=1000`;
+  const base = `user_id=eq.${encodeURIComponent(userId)}&${date ? `battle_date=eq.${date}` : `battle_date=gte.${fromDate}`}&select=battle_id,side,damage,captured_at,battle_date&order=battle_id.asc&limit=1000`;
   const rows: any[] = [];
   for (let offset = 0; offset < maxRows; offset += 1000) {
-    const pageRows = (await fetch(
-      `${creds.url}/rest/v1/${base}&offset=${offset}`,
-      {
-        method: 'GET',
-        headers: {
-          apikey: creds.key,
-          Authorization: `Bearer ${creds.key}`,
-        },
-      },
-    ).then((r) => r.json()).catch(() => [])) as any[];
+    const pageRows = (await dbSelect(creds, 'battle_damage', `${base}&offset=${offset}`, { timeoutMs: 10000 })) as any[];
     if (!Array.isArray(pageRows) || pageRows.length === 0) break;
     rows.push(...pageRows);
     if (pageRows.length < 1000) break;
@@ -271,57 +230,44 @@ async function readPlayerDamageDbPages(
 async function readPlayerDamageDbUserAll(
   userId: string,
   days: number,
-  sbDev: (url: string, key: string, path: string) => Promise<any[]>,
 ): Promise<any[] | null> {
-  const creds = { url: DB_BIGDATA_URL, key: DB_BIGDATA_KEY };
-  const rpc = await readPlayerDamageDbUserAllRpc(userId, days, creds);
+  const creds = getTableCredsOrThrow(process.env, 'battle_damage');
+  const rpc = await readPlayerDamageDbUserAllRpc(userId, days);
   if (rpc) return rpc;
-  try {
-    const from = new Date(Date.now() - (days - 1) * 86400_000).toISOString().slice(0, 10);
-    const rows = await readPlayerDamageDbPages(userId, '', creds, PLAYER_DAMAGE_DB_MAX_ROWS, from);
-    if (rows.length === 0) return null;
-    const byDay = new Map<string, { totalDamage: number; battles: Set<string> }>();
-    for (const r of rows) {
-      const date = String(r?.battle_date || '');
-      if (!date) continue;
-      const e = byDay.get(date) || { totalDamage: 0, battles: new Set<string>() };
-      e.totalDamage += Number(r?.damage) || 0;
-      if (r?.battle_id) e.battles.add(String(r.battle_id));
-      byDay.set(date, e);
-    }
-    return [...byDay.entries()]
-      .map(([date, v]) => ({
-        date,
-        totalDamage: v.totalDamage,
-        battles: v.battles.size,
-        lastCapturedAt: null,
-      }))
-      .sort((a, b) => a.date.localeCompare(b.date));
-  } catch {
-    return null;
+  const from = new Date(Date.now() - (days - 1) * 86400_000).toISOString().slice(0, 10);
+  const rows = await readPlayerDamageDbPages(userId, '', creds, PLAYER_DAMAGE_DB_MAX_ROWS, from);
+  if (rows.length === 0) return null;
+  const byDay = new Map<string, { totalDamage: number; battles: Set<string> }>();
+  for (const r of rows) {
+    const date = String(r?.battle_date || '');
+    if (!date) continue;
+    const e = byDay.get(date) || { totalDamage: 0, battles: new Set<string>() };
+    e.totalDamage += Number(r?.damage) || 0;
+    if (r?.battle_id) e.battles.add(String(r.battle_id));
+    byDay.set(date, e);
   }
+  return [...byDay.entries()]
+    .map(([date, v]) => ({
+      date,
+      totalDamage: v.totalDamage,
+      battles: v.battles.size,
+      lastCapturedAt: null,
+    }))
+    .sort((a, b) => a.date.localeCompare(b.date));
 }
 
 async function readPlayerDamageDbUserAllRpc(
   userId: string,
   days: number,
-  creds: { url: string; key: string },
 ): Promise<any[] | null> {
+  const creds = getRpcCredsOrThrow(process.env, 'player_damage_daily_range');
   try {
-    const res = await fetch(`${creds.url}/rest/v1/rpc/player_damage_daily_range`, {
-      method: 'POST',
-      headers: {
-        apikey: creds.key,
-        Authorization: `Bearer ${creds.key}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ p_user_id: userId, p_days: days }),
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!res.ok) return null;
-    const rows: any[] = await res.json();
+    const rows: any[] = await dbRpc(creds, 'player_damage_daily_range', { p_user_id: userId, p_days: days }, { timeoutMs: 5000 });
     return Array.isArray(rows) ? rows : null;
-  } catch {
+  } catch (e: any) {
+    if (process.env.NODE_ENV === 'production' && !/404|42883|function.*does not exist/i.test(String(e?.message || e))) {
+      throw e;
+    }
     return null;
   }
 }
@@ -329,58 +275,41 @@ async function readPlayerDamageDbUserAllRpc(
 async function readPlayerDamageDb(
   userId: string,
   date: string,
-  sbDev: (url: string, key: string, path: string) => Promise<any[]>,
 ): Promise<PlayerDamageDbResult | null> {
-  const creds = { url: DB_BIGDATA_URL, key: DB_BIGDATA_KEY };
-  const rpc = await readPlayerDamageDbRpc(userId, date, creds);
+  const creds = getTableCredsOrThrow(process.env, 'battle_damage');
+  const rpc = await readPlayerDamageDbRpc(userId, date);
   if (rpc) return rpc;
-  try {
-    const rows = await readPlayerDamageDbPages(userId, date, creds);
-    if (rows.length === 0) return null;
-    let total = 0;
-    let battles = new Set<string>();
-    let lastCapturedAt: string | null = null;
-    for (const r of rows) {
-      total += Number(r?.damage) || 0;
-      if (r?.battle_id) battles.add(String(r.battle_id));
-      const cap = r?.captured_at ? new Date(String(r.captured_at)).getTime() : 0;
-      if (Number.isFinite(cap) && (!lastCapturedAt || cap > new Date(lastCapturedAt).getTime())) {
-        lastCapturedAt = String(r.captured_at);
-      }
+  const rows = await readPlayerDamageDbPages(userId, date, creds);
+  if (rows.length === 0) return null;
+  let total = 0;
+  let battles = new Set<string>();
+  let lastCapturedAt: string | null = null;
+  for (const r of rows) {
+    total += Number(r?.damage) || 0;
+    if (r?.battle_id) battles.add(String(r.battle_id));
+    const cap = r?.captured_at ? new Date(String(r.captured_at)).getTime() : 0;
+    if (Number.isFinite(cap) && (!lastCapturedAt || cap > new Date(lastCapturedAt).getTime())) {
+      lastCapturedAt = String(r.captured_at);
     }
-    return { totalDamage: total, battles: battles.size, lastCapturedAt };
-  } catch {
-    return null;
   }
+  return { totalDamage: total, battles: battles.size, lastCapturedAt };
 }
 
 async function readPlayerDamageBattlesDb(
   userId: string,
   date: string,
 ): Promise<any[] | null> {
-  try {
-    const creds = { url: DB_BIGDATA_URL, key: DB_BIGDATA_KEY };
-    const res = await fetch(
-      `${creds.url}/rest/v1/battle_damage?` +
-      `user_id=eq.${encodeURIComponent(userId)}&` +
-      `battle_date=eq.${encodeURIComponent(date)}&` +
-      `select=battle_id,user_id,side,damage,battle_date,captured_at&` +
-      `order=damage.desc&limit=1000`,
-      {
-        headers: {
-          apikey: creds.key,
-          Authorization: `Bearer ${creds.key}`,
-        },
-        signal: AbortSignal.timeout(10000),
-      },
-    );
-    if (!res.ok) return null;
-    const rows = await res.json();
-    return Array.isArray(rows) ? rows : null;
-  } catch (e) {
-    console.error('[readPlayerDamageBattlesDb]', e);
-    return null;
-  }
+  const creds = getTableCredsOrThrow(process.env, 'battle_damage');
+  const rows = await dbSelect(
+    creds,
+    'battle_damage',
+    `user_id=eq.${encodeURIComponent(userId)}&` +
+    `battle_date=eq.${encodeURIComponent(date)}&` +
+    `select=battle_id,user_id,side,damage,battle_date,captured_at&` +
+    `order=damage.desc&limit=1000`,
+    { timeoutMs: 10000 },
+  );
+  return Array.isArray(rows) ? rows : null;
 }
 
 // ─── Server ────────────────────────────────────────────────────────
@@ -428,7 +357,46 @@ async function startServer() {
 
   // 1. Health
   app.get('/api/health', (req, res) => {
-    res.json({ status: 'ok', message: 'WarEra Companion Proxy Server is running.' });
+    res.json({
+      status: 'ok',
+      message: 'WarEra Companion Proxy Server is running.',
+      database: {
+        core: Boolean(getDbCreds(process.env, 'core')),
+        bigdata: Boolean(getDbCreds(process.env, 'bigdata')),
+      },
+    });
+  });
+
+  // Cache riwayat trading on-demand (PostgREST via shared tradingCache).
+  app.get('/api/tracker/trading-cache', async (req, res) => {
+    const searchKey = String(req.query.search_key || req.query.searchKey || '');
+    if (!searchKey.trim()) {
+      return res.status(400).json({ success: false, error: 'search_key wajib diisi' });
+    }
+    try {
+      const rows = await getTradingCache(searchKey, process.env);
+      return res.json({ success: true, data: rows });
+    } catch (e: any) {
+      const status = e instanceof TradingCacheUnavailableError ? 503 : 502;
+      return res.status(status).json({
+        success: false,
+        error: e?.message || 'Gagal membaca cache trading',
+      });
+    }
+  });
+
+  app.post('/api/tracker/trading-cache', async (req, res) => {
+    try {
+      const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+      const count = await saveTradingCache(rows, process.env);
+      return res.json({ success: true, count });
+    } catch (e: any) {
+      const status = e instanceof TradingCacheUnavailableError ? 503 : 502;
+      return res.status(status).json({
+        success: false,
+        error: e?.message || 'Gagal menyimpan cache trading',
+      });
+    }
   });
 
   // 2.0 Ringkasan damage hari ini per user (DB-first, dipakai profil).
@@ -840,68 +808,69 @@ async function startServer() {
     return updated;
   }
 
-  async function sbDev(sbUrl: string, sbKey: string, path: string): Promise<any[]> {
-    const [table, q] = path.split('?');
-    const creds = sbResolve(table, sbUrl, sbKey);
+  // ─── Adapter tipis ke satu pintu DB (functions/api/_shared/db.ts) ───
+  // Fail-fast di produksi: tidak pernah jatuh ke inMemoryStore atau array kosong
+  // saat kredensial/PostgREST gagal. In-memory hanya di dev / USE_TEST_DATA=true.
+  const allowMemoryFallback =
+    process.env.NODE_ENV !== 'production' || process.env.USE_TEST_DATA === 'true';
 
-    // Mode dev: boleh pakai CSV test_data lebih dulu bila tabel sudah di-seed.
-    // Production: selalu PostgREST lokal (USE_TEST_DATA harus 'true' untuk override).
-    const isProduction = process.env.NODE_ENV === 'production';
-    const preferLocal =
-      inMemoryStore.has(table) &&
-      (isProduction ? process.env.USE_TEST_DATA === 'true' : process.env.USE_TEST_DATA !== 'false');
-    if (preferLocal) {
-      return queryInMemoryTable(table, q || '');
-    }
-
-    if (!creds.url || !creds.key) {
-      return queryInMemoryTable(table, q || '');
-    }
-    try {
-      const r = await fetch(`${creds.url}/rest/v1/${path}`, {
-        headers: { apikey: creds.key, Authorization: `Bearer ${creds.key}` },
-        signal: AbortSignal.timeout(5000),
-      });
-      if (!r.ok) throw new Error(`DB ${r.status}`);
-      const t = await r.text();
-      return t ? JSON.parse(t) : [];
-    } catch (e: any) {
-      if (isProduction) {
-        console.warn(`[DATA] PostgREST gagal (${table}): ${e?.message || e}`);
-      }
-      return queryInMemoryTable(table, q || '');
-    }
+  function dbCredsFor(table: string): DbCreds {
+    return getTableCredsOrThrow(process.env, table);
   }
 
-  async function sbCount(sbUrl: string, sbKey: string, path: string): Promise<number> {
-    const [table] = path.split('?');
-    const creds = sbResolve(table, sbUrl, sbKey);
-    if (!creds.url || !creds.key) return 0;
-    try {
-      const suffix = path.includes('?') ? '&select=*&limit=1' : '?select=*&limit=1';
-      const r = await fetch(`${creds.url}/rest/v1/${path}${suffix}`, {
-        headers: {
-          apikey: creds.key,
-          Authorization: `Bearer ${creds.key}`,
-          Prefer: 'count=exact',
-          Range: '0-0',
-        },
-        signal: AbortSignal.timeout(5000),
-      });
-      if (!r.ok) return 0;
-      const range = r.headers.get('content-range') || '';
-      const total = Number(range.split('/')[1]);
-      return Number.isFinite(total) ? total : 0;
-    } catch {
-      return 0;
+  async function dbSelectPath(path: string, options?: DbFetchOptions): Promise<any[]> {
+    const [table, query] = path.split('?');
+    if (allowMemoryFallback && inMemoryStore.has(table)) {
+      return queryInMemoryTable(table, query || '');
     }
+    return dbSelect(dbCredsFor(table), table, query || '', { timeoutMs: 5000, ...options });
+  }
+
+  async function dbCountRows(path: string): Promise<number> {
+    const [table, query] = path.split('?');
+    return dbCount(dbCredsFor(table), table, query || '', { timeoutMs: 5000 });
+  }
+
+  async function dbUpsertRows(
+    table: string,
+    rows: Record<string, any>[],
+    onConflict: string,
+    merge: boolean,
+  ): Promise<any[]> {
+    if (rows.length === 0) return [];
+    if (allowMemoryFallback && inMemoryStore.has(table)) {
+      return upsertInMemoryTable(table, rows, onConflict, merge);
+    }
+    const creds = dbCredsFor(table);
+    // merge=false → resolution=ignore-duplicates (SEMANTIK LAMA DIPERTAHANKAN)
+    return merge
+      ? dbUpsert(creds, table, rows, onConflict)
+      : dbUpsertNew(creds, table, rows, onConflict);
+  }
+
+  async function dbUpdateRowsReturn(
+    table: string,
+    patch: Record<string, any>,
+    query: string,
+  ): Promise<any[]> {
+    if (allowMemoryFallback && inMemoryStore.has(table)) {
+      return updateInMemoryTable(table, patch, query);
+    }
+    return dbUpdateReturn(dbCredsFor(table), table, patch, query, { timeoutMs: 5000 });
+  }
+
+  async function dbDeleteRows(table: string, query: string): Promise<any[]> {
+    if (allowMemoryFallback && inMemoryStore.has(table)) {
+      const matched = queryInMemoryTable(table, query);
+      inMemoryStore.set(table, inMemoryStore.get(table)!.filter((r) => !matched.includes(r)));
+      return matched;
+    }
+    return dbDelete(dbCredsFor(table), table, query, { returnRepresentation: true, timeoutMs: 5000 });
   }
 
   // Harga acuan dari tabel market_prices di PostgreSQL/PostgREST lokal.
   async function readMarketPricesFallback(): Promise<Record<string, number>> {
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
-    const rows = await sbDev(sbUrl, sbKey, 'market_prices?select=item_code,price&limit=500').catch(() => []);
+    const rows = await dbSelectPath('market_prices?select=item_code,price&limit=500');
     const prices: Record<string, number> = {};
     for (const row of Array.isArray(rows) ? rows : []) {
       const code = String((row as any)?.item_code || '').trim();
@@ -921,13 +890,8 @@ async function startServer() {
   }
 
   async function readMarketHistoryOverview(): Promise<Map<string, HistoryOverview>> {
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
-    const rows = await sbDev(
-      sbUrl,
-      sbKey,
-      'market_history?select=item_code,day_index,total_quantity,avg_value&limit=10000'
-    ).catch(() => []);
+    const rows = await dbSelectPath('market_history?select=item_code,day_index,total_quantity,avg_value&limit=10000'
+    );
 
     const grouped = new Map<string, { day: number; avg: number; qty: number }[]>();
     for (const row of Array.isArray(rows) ? rows : []) {
@@ -963,64 +927,10 @@ async function startServer() {
     return result;
   }
 
-  async function sbDevUpsert(sbUrl: string, sbKey: string, table: string, rows: Record<string, any>[], onConflict: string, merge: boolean): Promise<any[]> {
-    if (rows.length === 0) return [];
-    const creds = sbResolve(table, sbUrl, sbKey);
-    if (!creds.url || !creds.key) {
-      return upsertInMemoryTable(table, rows, onConflict, merge);
-    }
-    try {
-      const r = await fetch(`${creds.url}/rest/v1/${table}?on_conflict=${onConflict}`, {
-        method: 'POST',
-        headers: { apikey: creds.key, Authorization: `Bearer ${creds.key}`, 'Content-Type': 'application/json', Prefer: `${merge ? 'resolution=merge-duplicates' : 'resolution=ignore-duplicates'},return=representation` },
-        body: JSON.stringify(rows),
-      });
-      if (!r.ok) throw new Error(`DB upsert ${r.status}`);
-      const t = await r.text();
-      return t ? JSON.parse(t) : [];
-    } catch {
-      return upsertInMemoryTable(table, rows, onConflict, merge);
-    }
-  }
-
-  async function sbDevUpdateReturn(sbUrl: string, sbKey: string, table: string, patch: Record<string, any>, query: string): Promise<any[]> {
-    const creds = sbResolve(table, sbUrl, sbKey);
-    if (!creds.url || !creds.key) {
-      return updateInMemoryTable(table, patch, query);
-    }
-    try {
-      const r = await fetch(`${creds.url}/rest/v1/${table}?${query}`, {
-        method: 'PATCH',
-        headers: { apikey: creds.key, Authorization: `Bearer ${creds.key}`, 'Content-Type': 'application/json', Prefer: 'return=representation' },
-        body: JSON.stringify(patch),
-      });
-      if (!r.ok) throw new Error(`DB update ${r.status}`);
-      const t = await r.text();
-      return t ? JSON.parse(t) : [];
-    } catch {
-      return updateInMemoryTable(table, patch, query);
-    }
-  }
-  async function sbDevDelete(sbUrl: string, sbKey: string, table: string, query: string): Promise<any[]> {
-    const creds = sbResolve(table, sbUrl, sbKey);
-    if (!creds.url || !creds.key) return [];
-    try {
-      const r = await fetch(`${creds.url}/rest/v1/${table}?${query}`, {
-        method: 'DELETE',
-        headers: { apikey: creds.key, Authorization: `Bearer ${creds.key}`, 'Content-Type': 'application/json' },
-      });
-      if (!r.ok) throw new Error(`DB delete ${r.status}`);
-      const t = await r.text();
-      return t ? JSON.parse(t) : [];
-    } catch {
-      return [];
-    }
-  }
-
   const devContractStore = (): ContractStore => ({
-    select: (table, query) => sbDev(DB_CORE_URL, DB_CORE_KEY, `${table}?${query}`),
-    upsert: (table, rows, onConflict) => sbDevUpsert(DB_CORE_URL, DB_CORE_KEY, table, rows, onConflict, true),
-    remove: (table, query) => sbDevDelete(DB_CORE_URL, DB_CORE_KEY, table, query),
+    select: (table, query) => dbSelectPath(`${table}?${query}`),
+    upsert: (table, rows, onConflict) => dbUpsertRows(table, rows, onConflict, true),
+    remove: (table, query) => dbDeleteRows(table, query),
   });
 
   async function resolveSellersDev(sellerIds: string[], budget: number): Promise<Map<string, { country: string; username: string }>> {
@@ -1044,8 +954,6 @@ async function startServer() {
     if (hit && Date.now() - hit.ts < DONATIONS_TTL_MS) {
       return res.json(hit.payload);
     }
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     try {
       const ws = new Date(`${weekStart}T00:00:00.000Z`).getTime();
       const we = ws + 7 * 86400000;
@@ -1054,13 +962,11 @@ async function startServer() {
       // Query database for this week + month range
       const monthStartIso = new Date(monthStart).toISOString();
       const weekEndIso = new Date(we).toISOString();
-      let resDb = await sbDev(sbUrl, sbKey,
-        `donation_tx?country_id=eq.${countryId}&created_at=gte.${monthStartIso}&created_at=lt.${weekEndIso}&select=tx_id,donor_id,money,created_at&order=created_at.desc&limit=10000`
+      let resDb = await dbSelectPath(`donation_tx?country_id=eq.${countryId}&created_at=gte.${monthStartIso}&created_at=lt.${weekEndIso}&select=tx_id,donor_id,money,created_at&order=created_at.desc&limit=10000`
       );
       if (resDb.length === 0) {
-        await ingestDonations(countryId, sbUrl, sbKey, ws, 3).catch(e => console.error('[Donations Ingest] Error:', e));
-        resDb = await sbDev(sbUrl, sbKey,
-          `donation_tx?country_id=eq.${countryId}&created_at=gte.${monthStartIso}&created_at=lt.${weekEndIso}&select=tx_id,donor_id,money,created_at&order=created_at.desc&limit=10000`
+        await ingestDonations(countryId, 3).catch(e => console.error('[Donations Ingest] Error:', e));
+        resDb = await dbSelectPath(`donation_tx?country_id=eq.${countryId}&created_at=gte.${monthStartIso}&created_at=lt.${weekEndIso}&select=tx_id,donor_id,money,created_at&order=created_at.desc&limit=10000`
         );
       }
       const events: { money: number; time: number; donorId: string; txId: string }[] = [];
@@ -1103,7 +1009,7 @@ async function startServer() {
       // Background ingest new donations (non-blocking)
       const forceRefresh = ('_' in (req.query as any));
       if (!forceRefresh) {
-        ingestDonations(countryId, sbUrl, sbKey, ws).catch(e => console.error('[Donations Ingest] Error:', e));
+        ingestDonations(countryId, ws).catch(e => console.error('[Donations Ingest] Error:', e));
       }
       donationsCache.set(cacheKey, { ts: Date.now(), payload });
       res.json(payload);
@@ -1114,11 +1020,11 @@ async function startServer() {
   });
 
   // Background ingest function
-  async function ingestDonations(countryId: string, sbUrl: string, sbKey: string, weekStartMs: number, maxPages = 20) {
+  async function ingestDonations(countryId: string, weekStartMs: number, maxPages = 20) {
     // Check ingest state
     let istate: any = null;
     try {
-      const srows: any[] = await sbDev(sbUrl, sbKey, `donation_ingest_state?country_id=eq.${countryId}&select=last_cursor,newest_seen_at,updated_at`);
+      const srows: any[] = await dbSelectPath(`donation_ingest_state?country_id=eq.${countryId}&select=last_cursor,newest_seen_at,updated_at`);
       istate = srows[0] || null;
     } catch { istate = null; }
     const stateFresh = istate && istate.updated_at && (Date.now() - new Date(istate.updated_at).getTime() < 900000);
@@ -1161,11 +1067,11 @@ async function startServer() {
     }
     if (newRows.length > 0) {
       // Upsert into donation_tx
-      await sbDevUpsert(sbUrl, sbKey, 'donation_tx', newRows, 'tx_id', true);
+      await dbUpsertRows('donation_tx', newRows, 'tx_id', true);
     }
     // Update ingest state
     const done = !cursor;
-    await sbDevUpsert(sbUrl, sbKey, 'donation_ingest_state', [{
+    await dbUpsertRows('donation_ingest_state', [{
       country_id: countryId,
       last_cursor: cursor || '',
       newest_seen_at: newestSeenMs ? new Date(newestSeenMs).toISOString() : new Date().toISOString(),
@@ -1180,8 +1086,6 @@ async function startServer() {
     let cursor: string | null = (req.query.cursor as string) || null;
     const pages = Math.max(1, Math.min(40, Number(req.query.pages) || 25));
     const forceRefresh = ('_' in (req.query as any));
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     try {
       const nowIso = new Date().toISOString();
       const weekStartMs = new Date(`${weekStart}T00:00:00.000Z`).getTime();
@@ -1189,13 +1093,13 @@ async function startServer() {
       const isPastWeek = weekEndMs <= Date.now();
       let istate: any = null;
       try {
-        const srows: any[] = await sbDev(sbUrl, sbKey, `ingest_state?country_id=eq.${countryId}&week_start=eq.${weekStart}&select=newest_seen_at,oldest_covered_at,done,updated_at`);
+        const srows: any[] = await dbSelectPath(`ingest_state?country_id=eq.${countryId}&week_start=eq.${weekStart}&select=newest_seen_at,oldest_covered_at,done,updated_at`);
         istate = srows[0] || null;
       } catch { istate = null; }
       const stateFresh = istate && istate.updated_at && (Date.now() - new Date(istate.updated_at).getTime() < 900000);
       const skipIngest = !!(istate && istate.done) && (isPastWeek || stateFresh) && !forceRefresh;
       // Peta seller milik sendiri (seller_country). Tanpa spywarera.
-      const mapRows: any[] = await sbDev(sbUrl, sbKey, `seller_country?country_id=eq.${countryId}&select=seller_id,username`).catch(() => []);
+      const mapRows: any[] = await dbSelectPath(`seller_country?country_id=eq.${countryId}&select=seller_id,username`);
       const citizenNames = new Map<string, string>();
       for (const r of mapRows) citizenNames.set(String(r.seller_id), String(r.username || ''));
       const citizenStale = false;
@@ -1266,7 +1170,7 @@ async function startServer() {
       const knownForeign = new Set<string>();
       if (unknownIds.length > 0) {
         for (let i = 0; i < unknownIds.length; i += 100) {
-          const erows: any[] = await sbDev(sbUrl, sbKey, `seller_country?seller_id=in.(${unknownIds.slice(i, i + 100).join(',')})&select=seller_id,country_id,username`).catch(() => []);
+          const erows: any[] = await dbSelectPath(`seller_country?seller_id=in.(${unknownIds.slice(i, i + 100).join(',')})&select=seller_id,country_id,username`);
           for (const r of erows) {
             if (String(r.country_id) === countryId && !citizenNames.has(String(r.seller_id))) citizenNames.set(String(r.seller_id), String(r.username || ''));
             else if (String(r.country_id) !== countryId) knownForeign.add(String(r.seller_id));
@@ -1281,7 +1185,7 @@ async function startServer() {
             if (info.country === countryId) citizenNames.set(sid, info.username);
             else knownForeign.add(sid);
           }
-          if (ups.length > 0) await sbDevUpsert(sbUrl, sbKey, 'seller_country', ups, 'seller_id', true).catch(() => null);
+          if (ups.length > 0) await dbUpsertRows('seller_country', ups, 'seller_id', true);
         }
       }
       const stillUnknown = new Set([...seenSellers].filter((sid) => !citizenNames.has(sid) && !knownForeign.has(sid)));
@@ -1294,19 +1198,19 @@ async function startServer() {
         if (citizenNames.has(r.sid)) matched.push(mkRow(r, countryId));
         else if (stillUnknown.has(r.sid)) unattributed.push(mkRow(r, '_pending'));
       }
-      inserted = await sbDevUpsert(sbUrl, sbKey, 'market_tx', [...matched, ...unattributed], 'tx_id', false).catch(() => []) || [];
+      inserted = await dbUpsertRows('market_tx', [...matched, ...unattributed], 'tx_id', false) || [];
       const freshOwn = inserted.filter((r: any) => String(r.country_id) === countryId);
       newRowsTotal = freshOwn.length;
       // Rekonsiliasi unattributed lama yang seller-nya kini dikenal.
       const extra: any[] = [];
       try {
-        const pend: any[] = await sbDev(sbUrl, sbKey, `market_tx?country_id=eq._pending&select=tx_id,seller_id,money&limit=200`).catch(() => []);
+        const pend: any[] = await dbSelectPath(`market_tx?country_id=eq._pending&select=tx_id,seller_id,money&limit=200`);
         const pendRows = Array.isArray(pend) ? pend : [];
         if (pendRows.length > 0) {
           const pSellers = [...new Set(pendRows.map((p: any) => String(p.seller_id)))];
           const pmap = new Map<string, string>();
           for (let i = 0; i < pSellers.length; i += 100) {
-            const erows: any[] = await sbDev(sbUrl, sbKey, `seller_country?seller_id=in.(${pSellers.slice(i, i + 100).join(',')})&select=seller_id,country_id`).catch(() => []);
+            const erows: any[] = await dbSelectPath(`seller_country?seller_id=in.(${pSellers.slice(i, i + 100).join(',')})&select=seller_id,country_id`);
             for (const er of erows) pmap.set(String(er.seller_id), String(er.country_id));
           }
           const bySeller = new Map<string, string[]>();
@@ -1321,10 +1225,10 @@ async function startServer() {
             for (let i = 0; i < ids.length; i += 100) {
               const chunk = ids.slice(i, i + 100);
               if (cc === countryId) {
-                const moved: any[] = await sbDevUpdateReturn(sbUrl, sbKey, 'market_tx', { country_id: countryId }, `tx_id=in.(${chunk.join(',')})&select=week_start,money,tax,seller_id`).catch(() => []);
+                const moved: any[] = await dbUpdateRowsReturn('market_tx', { country_id: countryId }, `tx_id=in.(${chunk.join(',')})&select=week_start,money,tax,seller_id`);
                 for (const m of moved) extra.push({ ...m, seller_name: citizenNames.get(String(m.seller_id)) || '' });
               } else {
-                await sbDevUpsert(sbUrl, sbKey, 'market_tx', chunk.map((id) => ({ tx_id: id, country_id: cc })), 'tx_id', true).catch(() => null);
+                await dbUpsertRows('market_tx', chunk.map((id) => ({ tx_id: id, country_id: cc })), 'tx_id', true);
               }
             }
           }
@@ -1332,7 +1236,7 @@ async function startServer() {
       } catch { /* rekonsiliasi opsional */ }
       // Rotasi verifikasi ulang seller negara ini yang paling lama diverifikasi.
       try {
-        const rot: any[] = await sbDev(sbUrl, sbKey, `seller_country?country_id=eq.${countryId}&select=seller_id&order=verified_at.asc&limit=15`).catch(() => []);
+        const rot: any[] = await dbSelectPath(`seller_country?country_id=eq.${countryId}&select=seller_id&order=verified_at.asc&limit=15`);
         const rotIds = (Array.isArray(rot) ? rot : []).map((r: any) => String(r.seller_id));
         if (rotIds.length > 0) {
           const resolved = await resolveSellersDev(rotIds, 15);
@@ -1341,7 +1245,7 @@ async function startServer() {
             ups.push({ seller_id: sid, country_id: info.country, username: info.username, source: 'api', verified_at: nowIso, updated_at: nowIso });
             if (info.country === countryId && info.username) citizenNames.set(sid, info.username);
           }
-          if (ups.length > 0) await sbDevUpsert(sbUrl, sbKey, 'seller_country', ups, 'seller_id', true).catch(() => null);
+          if (ups.length > 0) await dbUpsertRows('seller_country', ups, 'seller_id', true);
         }
       } catch { /* rotasi opsional */ }
       const fresh = [...freshOwn, ...extra];
@@ -1357,10 +1261,10 @@ async function startServer() {
       }
       for (const [w, b] of byWeek) {
         try {
-          const existing: any[] = await sbDev(sbUrl, sbKey, `weekly_tax?country_id=eq.${countryId}&week_start=eq.${w}&select=total_tax,total_volume,tx_count`);
+          const existing: any[] = await dbSelectPath(`weekly_tax?country_id=eq.${countryId}&week_start=eq.${w}&select=total_tax,total_volume,tx_count`);
           const cur = existing[0] || { total_tax: 0, total_volume: 0, tx_count: 0 };
-          const sellerRows: any[] = await sbDev(sbUrl, sbKey, `market_tx?country_id=eq.${countryId}&week_start=eq.${w}&select=seller_id&limit=5000`).catch(() => []);
-          await sbDevUpsert(sbUrl, sbKey, 'weekly_tax', [{ country_id: countryId, week_start: w, total_tax: Number(cur.total_tax || 0) + b.tax, total_volume: Number(cur.total_volume || 0) + b.volume, tx_count: Number(cur.tx_count || 0) + b.count, seller_count: new Set(sellerRows.map((r: any) => String(r.seller_id))).size, rate, updated_at: nowIso }], 'country_id,week_start', true);
+          const sellerRows: any[] = await dbSelectPath(`market_tx?country_id=eq.${countryId}&week_start=eq.${w}&select=seller_id&limit=5000`);
+          await dbUpsertRows('weekly_tax', [{ country_id: countryId, week_start: w, total_tax: Number(cur.total_tax || 0) + b.tax, total_volume: Number(cur.total_volume || 0) + b.volume, tx_count: Number(cur.tx_count || 0) + b.count, seller_count: new Set(sellerRows.map((r: any) => String(r.seller_id))).size, rate, updated_at: nowIso }], 'country_id,week_start', true);
         } catch { /* lanjut */ }
       }
       try {
@@ -1369,17 +1273,17 @@ async function startServer() {
         if (backfill) {
           const prevOldest = istate && istate.oldest_covered_at ? new Date(istate.oldest_covered_at).getTime() : 0;
           const nextOldest = runMinT && (!prevOldest || runMinT < prevOldest) ? runMinT : prevOldest;
-          await sbDevUpsert(sbUrl, sbKey, 'ingest_state', [{ country_id: countryId, week_start: weekStart, newest_seen_at: nextNewest ? new Date(nextNewest).toISOString() : nowIso, oldest_covered_at: nextOldest ? new Date(nextOldest).toISOString() : oldestSeen, done, updated_at: nowIso }], 'country_id,week_start', true).catch(() => null);
+          await dbUpsertRows('ingest_state', [{ country_id: countryId, week_start: weekStart, newest_seen_at: nextNewest ? new Date(nextNewest).toISOString() : nowIso, oldest_covered_at: nextOldest ? new Date(nextOldest).toISOString() : oldestSeen, done, updated_at: nowIso }], 'country_id,week_start', true);
         } else if (runMaxT > 0) {
-          await sbDevUpsert(sbUrl, sbKey, 'ingest_state', [{ country_id: countryId, week_start: weekStart, newest_seen_at: new Date(nextNewest).toISOString(), updated_at: nowIso }], 'country_id,week_start', true).catch(() => null);
+          await dbUpsertRows('ingest_state', [{ country_id: countryId, week_start: weekStart, newest_seen_at: new Date(nextNewest).toISOString(), updated_at: nowIso }], 'country_id,week_start', true);
         } else {
-          await sbDevUpsert(sbUrl, sbKey, 'ingest_state', [{ country_id: countryId, week_start: weekStart, updated_at: nowIso }], 'country_id,week_start', true).catch(() => null);
+          await dbUpsertRows('ingest_state', [{ country_id: countryId, week_start: weekStart, updated_at: nowIso }], 'country_id,week_start', true);
         }
       } catch { /* state opsional */ }
       } // end if (!skipIngest)
-      const aggRows: any[] = await sbDev(sbUrl, sbKey, `weekly_tax?country_id=eq.${countryId}&week_start=eq.${weekStart}&select=total_tax,total_volume,tx_count,seller_count,updated_at`).catch(() => []);
+      const aggRows: any[] = await dbSelectPath(`weekly_tax?country_id=eq.${countryId}&week_start=eq.${weekStart}&select=total_tax,total_volume,tx_count,seller_count,updated_at`);
       const agg = aggRows[0] || { total_tax: 0, total_volume: 0, tx_count: 0, seller_count: 0, updated_at: null };
-      const weekRows: any[] = await sbDev(sbUrl, sbKey, `market_tx?country_id=eq.${countryId}&week_start=eq.${weekStart}&select=tx_id,item_code,money,tax,seller_id,seller_name,sold_at&order=sold_at.desc&limit=5000`).catch(() => []);
+      const weekRows: any[] = await dbSelectPath(`market_tx?country_id=eq.${countryId}&week_start=eq.${weekStart}&select=tx_id,item_code,money,tax,seller_id,seller_name,sold_at&order=sold_at.desc&limit=5000`);
       const sellerMap = new Map<string, { name: string; tx: number; volume: number; tax: number }>();
       for (const r of weekRows) {
         const sid = String(r.seller_id);
@@ -1387,7 +1291,7 @@ async function startServer() {
         if (!e) { e = { name: String(r.seller_name || sid.slice(0, 8)), tx: 0, volume: 0, tax: 0 }; sellerMap.set(sid, e); }
         e.tx++; e.volume += Number(r.money) || 0; e.tax += Number(r.tax) || 0;
       }
-      const weeks: any[] = await sbDev(sbUrl, sbKey, `weekly_tax?country_id=eq.${countryId}&select=week_start,total_tax,tx_count&order=week_start.desc&limit=26`).catch(() => []);
+      const weeks: any[] = await dbSelectPath(`weekly_tax?country_id=eq.${countryId}&select=week_start,total_tax,tx_count&order=week_start.desc&limit=26`);
       const topIds: string[] = [...sellerMap.entries()].sort((a, b) => b[1].tax - a[1].tax).slice(0, 30).map(([sid]) => sid);
       const recentIds: string[] = weekRows.slice(0, 30).map((r: any) => String(r.seller_id));
       const avatarIds = [...new Set<string>([...topIds, ...recentIds])].slice(0, 30);
@@ -1413,8 +1317,6 @@ async function startServer() {
 
   // 2.4.4 Bursa Ingest + Candles (dev mirror of tracker/bursa-ingest.ts & candles.ts)
   app.get('/api/tracker/bursa-ingest', async (req, res) => {
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     const itemCode = String(req.query.itemCode || '').trim();
     const pages = Math.max(1, Math.min(30, Number(req.query.pages) || 10));
@@ -1432,7 +1334,7 @@ async function startServer() {
       const nowIso = new Date().toISOString();
       let frontier: any = null;
       try {
-        const rows: any[] = await sbDev(sbUrl, sbKey, `bursa_frontier?item_code=eq.${itemCode}&select=newest_seen_at,updated_at`);
+        const rows: any[] = await dbSelectPath(`bursa_frontier?item_code=eq.${itemCode}&select=newest_seen_at,updated_at`);
         frontier = rows[0] || null;
       } catch { frontier = null; }
       const stopAt = frontier?.newest_seen_at ? new Date(frontier.newest_seen_at).getTime() : 0;
@@ -1484,7 +1386,7 @@ async function startServer() {
         const rangeStart = new Date(Math.min(minT, Date.now() - 32 * 86400000)).toISOString();
         const byKey = new Map<string, CandleRow>();
         for (const tf of tfs) {
-          const rows: any[] = await sbDev(sbUrl, sbKey, `bursa_candles?item_code=eq.${itemCode}&tf=eq.${tf}&bucket_start=gte.${encodeURIComponent(rangeStart)}&select=item_code,tf,bucket_start,open,high,low,close,volume,tx_count,open_time,close_time&order=bucket_start.asc&limit=2000`).catch(() => []);
+          const rows: any[] = await dbSelectPath(`bursa_candles?item_code=eq.${itemCode}&tf=eq.${tf}&bucket_start=gte.${encodeURIComponent(rangeStart)}&select=item_code,tf,bucket_start,open,high,low,close,volume,tx_count,open_time,close_time&order=bucket_start.asc&limit=2000`);
           const byKey = new Map<string, CandleRow>();
         // Normalisasi key seperti CF bursa-ingest (lihat komentar di sana):
         // cegah duplikat instant "ON CONFLICT ... cannot affect row a second time".
@@ -1500,7 +1402,7 @@ async function startServer() {
         const touched = [...byKey.values()].filter((r) => new Date(r.bucket_start).getTime() >= bucketStartMs(minT, r.tf as CandleTF));
         if (touched.length > 0) {
           try {
-            await sbDevUpsert(sbUrl, sbKey, 'bursa_candles', touched, 'item_code,tf,bucket_start', true);
+            await dbUpsertRows('bursa_candles', touched, 'item_code,tf,bucket_start', true);
             bucketsTouched = touched.length;
           } catch (e: any) {
             bucketsTouched = 0;
@@ -1509,9 +1411,9 @@ async function startServer() {
           }
         }
         const newest = Math.max(...txs.map((x) => x.t));
-        await sbDevUpsert(sbUrl, sbKey, 'bursa_frontier', [{ item_code: itemCode, newest_seen_at: new Date(newest).toISOString(), updated_at: nowIso }], 'item_code', true).catch(() => null);
+        await dbUpsertRows('bursa_frontier', [{ item_code: itemCode, newest_seen_at: new Date(newest).toISOString(), updated_at: nowIso }], 'item_code', true);
       } else if (done) {
-        await sbDevUpsert(sbUrl, sbKey, 'bursa_frontier', [{ item_code: itemCode, newest_seen_at: nowIso, updated_at: nowIso }], 'item_code', true).catch(() => null);
+        await dbUpsertRows('bursa_frontier', [{ item_code: itemCode, newest_seen_at: nowIso, updated_at: nowIso }], 'item_code', true);
       }
       res.json({ success: true, data: { itemCode, done, nextCursor: done ? null : cursor, scanned, newTx: txs.length, bucketsTouched, oldestSeen, fetchedAt: nowIso, ...(writeError ? { writeError } : {}) } });
     } catch (err: any) {
@@ -1521,8 +1423,6 @@ async function startServer() {
   });
 
   app.get('/api/tracker/candles', async (req, res) => {
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     const itemCode = String(req.query.itemCode || '').trim();
     const range = String(req.query.tf || 'week').toLowerCase() === 'month' ? 'month' : 'week';
@@ -1530,7 +1430,7 @@ async function startServer() {
     if (!isValidItemCode(itemCode)) return res.status(400).json({ success: false, error: 'itemCode tidak valid' });
     try {
       const since = new Date(Date.now() - days * 86400000).toISOString();
-      const rows: any[] = await sbDev(sbUrl, sbKey, `bursa_candles?item_code=eq.${itemCode}&tf=eq.${tf}&bucket_start=gte.${encodeURIComponent(since)}&select=bucket_start,open,high,low,close,volume,tx_count&order=bucket_start.asc&limit=1000`).catch(() => []);
+      const rows: any[] = await dbSelectPath(`bursa_candles?item_code=eq.${itemCode}&tf=eq.${tf}&bucket_start=gte.${encodeURIComponent(since)}&select=bucket_start,open,high,low,close,volume,tx_count&order=bucket_start.asc&limit=1000`);
       const candles = rows
         .map((r: any) => ({ time: Math.floor(new Date(r.bucket_start).getTime() / 1000), open: Number(r.open) || 0, high: Number(r.high) || 0, low: Number(r.low) || 0, close: Number(r.close) || 0, volume: Number(r.volume) || 0 }))
         .filter((c) => c.time > 0 && c.close > 0);
@@ -1544,8 +1444,6 @@ async function startServer() {
   // 2.4.4b Market Overview (dev mirror of tracker/market-overview.ts)
   // 1 request untuk list Market: harga + change + volume + spark semua item.
   app.get('/api/tracker/market-overview', async (req, res) => {
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       // [prices] via batch 1-call, lalu topOrders PARALEL per item
@@ -1617,7 +1515,7 @@ async function startServer() {
       }
       let allRows: any[] = [];
       try {
-        allRows = await sbDev(sbUrl, sbKey, `bursa_candles?item_code=in.(${codes.join(',')})&tf=eq.1h&bucket_start=gte.${encodeURIComponent(since)}&select=item_code,bucket_start,close,volume&order=bucket_start.asc&limit=6000`).catch(() => []);
+        allRows = await dbSelectPath(`bursa_candles?item_code=in.(${codes.join(',')})&tf=eq.1h&bucket_start=gte.${encodeURIComponent(since)}&select=item_code,bucket_start,close,volume&order=bucket_start.asc&limit=6000`);
       } catch (e: any) {
         console.error('[Market Overview] candles gagal:', e?.message || e);
         allRows = [];
@@ -1721,8 +1619,6 @@ async function startServer() {
   // 1 request untuk seluruh isi PriceChartModal: candles + topOrders +
   // orderbook + trades + price + volume24h.
   app.get('/api/tracker/item-detail', async (req, res) => {
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     const itemCode = String(req.query.itemCode || '').trim();
     if (!isValidItemCode(itemCode)) return res.status(400).json({ success: false, error: 'itemCode tidak valid' });
@@ -1743,7 +1639,7 @@ async function startServer() {
           batchKey,
           15000,
         ),
-        sbDev(sbUrl, sbKey, `bursa_candles?item_code=eq.${itemCode}&tf=eq.${candleTf}&bucket_start=gte.${encodeURIComponent(new Date(Date.now() - candleDays * 86400000).toISOString())}&select=bucket_start,open,high,low,close,volume,tx_count&order=bucket_start.asc&limit=1000`).catch(() => []),
+        dbSelectPath(`bursa_candles?item_code=eq.${itemCode}&tf=eq.${candleTf}&bucket_start=gte.${encodeURIComponent(new Date(Date.now() - candleDays * 86400000).toISOString())}&select=bucket_start,open,high,low,close,volume,tx_count&order=bucket_start.asc&limit=1000`),
       ]);
       let [priceJson, topJson, txJson] = batchRes as any[];
       if (!priceJson) priceJson = await callCommunity('itemTrading.getPrices', {}, 6000);
@@ -1837,9 +1733,7 @@ async function startServer() {
     if (!safe) return res.json({ success: true, data: [] });
     const enc = encodeURIComponent(safe);
     try {
-      const rows = await sbDev(
-        DB_BIGDATA_URL,
-        DB_BIGDATA_KEY,
+      const rows = await dbSelectPath(
         `user_profiles?select=user_id,username,avatar_url,country_id,level,prestige_level&or=(username.ilike.*${enc}*,user_id.ilike.${enc}*)&order=username.asc&limit=${limit}`,
       );
       const data = (Array.isArray(rows) ? rows : []).map((row: any) => ({
@@ -1873,8 +1767,8 @@ async function startServer() {
         backfillUsers,
         readOnly,
         key: getOwnerToken(null),
-        creds: sbResolve('item_turnover', DB_BIGDATA_URL, DB_BIGDATA_KEY),
-        countryCreds: sbResolve('countries', DB_CORE_URL, DB_CORE_KEY),
+        creds: getTableCredsOrThrow(process.env, 'item_turnover'),
+        countryCreds: getTableCredsOrThrow(process.env, 'countries'),
       });
       res.set('Cache-Control', 'public, max-age=30');
       res.json({ success: true, data });
@@ -1889,15 +1783,10 @@ async function startServer() {
   app.get('/api/tracker/market-activity', async (req, res) => {
     const range = String(req.query.range || '') === '7d' ? '7d' : '24h';
     const hours = range === '7d' ? 168 : 24;
-    const sbUrl = DB_BIGDATA_URL;
-    const sbKey = DB_BIGDATA_KEY;
     try {
       const fromIso = new Date(Date.now() - hours * 3600 * 1000).toISOString();
-      const rows: any[] = await sbDev(
-        sbUrl,
-        sbKey,
-        `item_turnover_users?bucket_start=gte.${encodeURIComponent(fromIso)}&select=user_id,buy_money,buy_quantity,buy_tx_count,sell_money,sell_quantity,sell_tx_count`,
-      ).catch(() => []);
+      const rows: any[] = await dbSelectPath(`item_turnover_users?bucket_start=gte.${encodeURIComponent(fromIso)}&select=user_id,buy_money,buy_quantity,buy_tx_count,sell_money,sell_quantity,sell_tx_count`,
+      );
 
       const buyersMap = new Map<string, { userId: string; money: number; qty: number; tx: number }>();
       const sellersMap = new Map<string, { userId: string; money: number; qty: number; tx: number }>();
@@ -2018,20 +1907,18 @@ async function startServer() {
     const pages = Math.max(1, Math.min(40, Number(req.query.pages) || 25));
     let cursor: string | null = (req.query.cursor as string) || null;
     const forceFull = ('_' in (req.query as any));
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const nowIso = new Date().toISOString();
       let stopMs = fromMs;
       if (!forceFull) {
         try {
-          const latest: any[] = await sbDev(sbUrl, sbKey, `trading_tx?country_id=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`);
+          const latest: any[] = await dbSelectPath(`trading_tx?country_id=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`);
           const lt = latest[0]?.created_at ? new Date(latest[0].created_at).getTime() : 0;
           if (lt > stopMs) stopMs = lt - 60000;
         } catch { /* backfill penuh */ }
       }
-      const mapRows: any[] = await sbDev(sbUrl, sbKey, `seller_country?select=seller_id,country_id,username`).catch(() => []);
+      const mapRows: any[] = await dbSelectPath(`seller_country?select=seller_id,country_id,username`);
       const sellerCountry = new Map<string, string>();
       for (const r of mapRows) sellerCountry.set(String(r.seller_id), String(r.country_id));
       let done = false, scanned = 0;
@@ -2069,7 +1956,7 @@ async function startServer() {
           ups.push({ seller_id: sid, country_id: info.country, username: info.username, source: 'api', verified_at: nowIso, updated_at: nowIso });
           if (info.country) sellerCountry.set(sid, info.country);
         }
-        if (ups.length > 0) await sbDevUpsert(sbUrl, sbKey, 'seller_country', ups, 'seller_id', true).catch(() => null);
+        if (ups.length > 0) await dbUpsertRows('seller_country', ups, 'seller_id', true);
       }
       const rows: Record<string, any>[] = [];
       let skipped = 0;
@@ -2087,7 +1974,7 @@ async function startServer() {
           created_at: new Date(r.t).toISOString(), inserted_at: nowIso,
         });
       }
-      const inserted: any[] = await sbDevUpsert(sbUrl, sbKey, 'trading_tx', rows, 'tx_id', false).catch(() => []) || [];
+      const inserted: any[] = await dbUpsertRows('trading_tx', rows, 'tx_id', false) || [];
       res.json({ success: true, data: { countryId, from: fromParam, done, nextCursor: done ? null : cursor, scanned, newRows: inserted.length, skipped, resolved: needResolve.length, fetchedAt: nowIso } });
     } catch (err: any) {
       console.error('[Trading Ingest] Error:', err);
@@ -2100,13 +1987,11 @@ async function startServer() {
     const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
     const fromParam = String(req.query.from || '2026-10-01');
     const from = /^\d{4}-\d{2}-\d{2}$/.test(fromParam) ? fromParam : '2026-10-01';
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const rows: any[] = [];
       for (let off = 0; off < 50000; off += 1000) {
-        const page: any[] = await sbDev(sbUrl, sbKey, `trading_tx?country_id=eq.${countryId}&created_at=gte.${from}T00:00:00.000Z&select=item_code,money,quantity,unit_price,is_buy,is_sell,buyer_id,seller_id,created_at&order=created_at.asc&limit=1000&offset=${off}`).catch(() => []);
+        const page: any[] = await dbSelectPath(`trading_tx?country_id=eq.${countryId}&created_at=gte.${from}T00:00:00.000Z&select=item_code,money,quantity,unit_price,is_buy,is_sell,buyer_id,seller_id,created_at&order=created_at.asc&limit=1000&offset=${off}`);
         rows.push(...page);
         if (page.length < 1000) break;
       }
@@ -2172,15 +2057,13 @@ async function startServer() {
     let cursor: string | null = (req.query.cursor as string) || null;
     const forceFull = ('_' in (req.query as any));
     const stopAtParam = Number(req.query.stopAt) || 0;
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const nowIso = new Date().toISOString();
       let stopMs = 0;
       if (!forceFull) {
         try {
-          const latest: any[] = await sbDev(sbUrl, sbKey, `account_tx?user_id=eq.${encodeURIComponent(userId)}&select=created_at&order=created_at.desc&limit=1`);
+          const latest: any[] = await dbSelectPath(`account_tx?user_id=eq.${encodeURIComponent(userId)}&select=created_at&order=created_at.desc&limit=1`);
           const lt = latest[0]?.created_at ? new Date(latest[0].created_at).getTime() : 0;
           if (lt > 0) stopMs = lt - 60000;
         } catch { /* backfill penuh */ }
@@ -2242,7 +2125,7 @@ async function startServer() {
           created_at: new Date(t).toISOString(), inserted_at: nowIso,
         });
       }
-      const inserted: any[] = await sbDevUpsert(sbUrl, sbKey, 'account_tx', rows, 'tx_id', false).catch(() => []) || [];
+      const inserted: any[] = await dbUpsertRows('account_tx', rows, 'tx_id', false) || [];
       res.json({ success: true, data: { userId, done, nextCursor: done ? null : cursor, scanned, newRows: inserted.length, fetchedAt: nowIso } });
     } catch (err: any) {
       console.error('[Account Ingest] Error:', err);
@@ -2256,13 +2139,11 @@ async function startServer() {
     const fromParam = String(req.query.from || '2026-10-01');
     const from = /^\d{4}-\d{2}-\d{2}$/.test(fromParam) ? fromParam : '2026-10-01';
     const limit = Math.max(1, Math.min(20000, Number(req.query.limit) || 5000));
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const txs: any[] = [];
       for (let off = 0; off < limit; off += 1000) {
-        const page: any[] = await sbDev(sbUrl, sbKey, `account_tx?user_id=eq.${encodeURIComponent(userId)}&created_at=gte.${from}T00:00:00.000Z&select=tx_id,transaction_type,item_code,money,quantity,unit_price,buyer_id,seller_id,buyer_country_id,seller_country_id,buyer_mu_id,seller_mu_id,buyer_party_id,seller_party_id,created_at&order=created_at.desc&limit=1000&offset=${off}`).catch(() => []);
+        const page: any[] = await dbSelectPath(`account_tx?user_id=eq.${encodeURIComponent(userId)}&created_at=gte.${from}T00:00:00.000Z&select=tx_id,transaction_type,item_code,money,quantity,unit_price,buyer_id,seller_id,buyer_country_id,seller_country_id,buyer_mu_id,seller_mu_id,buyer_party_id,seller_party_id,created_at&order=created_at.desc&limit=1000&offset=${off}`);
         for (const r of page) {
           txs.push({
             _id: String(r.tx_id || ''), transactionType: String(r.transaction_type || ''),
@@ -2292,8 +2173,6 @@ async function startServer() {
     const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
     const pages = Math.max(1, Math.min(40, Number(req.query.pages) || 10));
     let cursor: string | null = (req.query.cursor as string) || null;
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -2344,7 +2223,7 @@ async function startServer() {
         cursor = data?.nextCursor || null;
         if (!cursor) { done = true; break; }
       }
-      const inserted: any[] = await sbDevUpsert(sbUrl, sbKey, 'mercenary_contracts', rows, 'auction_id', false).catch(() => []) || [];
+      const inserted: any[] = await dbUpsertRows('mercenary_contracts', rows, 'auction_id', false) || [];
       // Agregat mingguan inkremental.
       const byKey = new Map<string, { country_id: string; week_start: string; total: number; tx_count: number }>();
       for (const r of inserted) {
@@ -2356,13 +2235,13 @@ async function startServer() {
       }
       for (const b of byKey.values()) {
         try {
-          const cur: any[] = await sbDev(sbUrl, sbKey, `weekly_country_flow?country_id=eq.${encodeURIComponent(b.country_id)}&week_start=eq.${b.week_start}&kind=eq.mercenary&select=total,tx_count&limit=1`);
+          const cur: any[] = await dbSelectPath(`weekly_country_flow?country_id=eq.${encodeURIComponent(b.country_id)}&week_start=eq.${b.week_start}&kind=eq.mercenary&select=total,tx_count&limit=1`);
           const c0 = cur[0] || { total: 0, tx_count: 0 };
-          await sbDevUpsert(sbUrl, sbKey, 'weekly_country_flow', [{
+          await dbUpsertRows('weekly_country_flow', [{
             country_id: b.country_id, week_start: b.week_start, kind: 'mercenary',
             total: Number(c0.total || 0) + b.total, tx_count: Number(c0.tx_count || 0) + b.tx_count,
             updated_at: nowIso,
-          }], 'country_id,week_start,kind', true).catch(() => null);
+          }], 'country_id,week_start,kind', true);
         } catch { /* lanjut */ }
       }
       res.json({ success: true, data: { countryId, done, nextCursor: done ? null : cursor, scanned, newRows: inserted.length, fetchedAt: nowIso } });
@@ -2376,8 +2255,6 @@ async function startServer() {
   app.get('/api/tracker/bounty-ingest', async (req, res) => {
     const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
     const pages = Math.max(1, Math.min(10, Number(req.query.pages) || 4));
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -2390,7 +2267,7 @@ async function startServer() {
       const nowIso = new Date().toISOString();
       let known = new Set<string>();
       try {
-        const ex: any[] = await sbDev(sbUrl, sbKey, 'battle_bounty?select=battle_id&limit=5000');
+        const ex: any[] = await dbSelectPath('battle_bounty?select=battle_id&limit=5000');
         known = new Set((Array.isArray(ex) ? ex : []).map((r: any) => String(r.battle_id)));
       } catch { known = new Set(); }
       let cursor: string | null = null;
@@ -2437,7 +2314,7 @@ async function startServer() {
           });
         } catch { /* lanjut */ }
       }
-      const inserted: any[] = await sbDevUpsert(sbUrl, sbKey, 'battle_bounty', rows, 'battle_id,side', false).catch(() => []) || [];
+      const inserted: any[] = await dbUpsertRows('battle_bounty', rows, 'battle_id,side', false) || [];
       const byKey = new Map<string, { country_id: string; week_start: string; total: number; tx_count: number }>();
       for (const r of inserted) {
         const w = monday(String(r.ended_at || r.inserted_at));
@@ -2449,9 +2326,9 @@ async function startServer() {
       }
       for (const b of byKey.values()) {
         try {
-          const cur: any[] = await sbDev(sbUrl, sbKey, `weekly_country_flow?country_id=eq.${encodeURIComponent(b.country_id)}&week_start=eq.${b.week_start}&kind=eq.bounty&select=total,tx_count&limit=1`);
+          const cur: any[] = await dbSelectPath(`weekly_country_flow?country_id=eq.${encodeURIComponent(b.country_id)}&week_start=eq.${b.week_start}&kind=eq.bounty&select=total,tx_count&limit=1`);
           const c0 = cur[0] || { total: 0, tx_count: 0 };
-          await sbDevUpsert(sbUrl, sbKey, 'weekly_country_flow', [{
+          await dbUpsertRows('weekly_country_flow', [{
             country_id: b.country_id, week_start: b.week_start, kind: 'bounty',
             total: Number(c0.total || 0) + b.total, tx_count: Number(c0.tx_count || 0) + b.tx_count,
             updated_at: nowIso,
@@ -2471,8 +2348,6 @@ async function startServer() {
     const pages = Math.max(1, Math.min(40, Number(req.query.pages) || 25));
     let cursor: string | null = (req.query.cursor as string) || null;
     const forceFull = ('_' in (req.query as any));
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -2485,7 +2360,7 @@ async function startServer() {
       let stopMs = 0;
       if (!forceFull) {
         try {
-          const latest: any[] = await sbDev(sbUrl, sbKey, `wage_tx?country_id=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`);
+          const latest: any[] = await dbSelectPath(`wage_tx?country_id=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`);
           const lt = latest[0]?.created_at ? new Date(latest[0].created_at).getTime() : 0;
           if (lt > 0) stopMs = lt - 60000;
         } catch { /* backfill penuh */ }
@@ -2525,7 +2400,7 @@ async function startServer() {
         cursor = data?.nextCursor || null;
         if (!cursor) { done = true; break; }
       }
-      const mapRows: any[] = await sbDev(sbUrl, sbKey, 'seller_country?select=seller_id,country_id,username').catch(() => []);
+      const mapRows: any[] = await dbSelectPath('seller_country?select=seller_id,country_id,username');
       const countryOf = new Map<string, string>();
       for (const r of mapRows) countryOf.set(String(r.seller_id), String(r.country_id));
       const unknown = [...seenIds].filter((id) => !countryOf.has(id));
@@ -2539,13 +2414,13 @@ async function startServer() {
             countryOf.set(sid, info.country);
             ups.push({ seller_id: sid, country_id: info.country, username: info.username, source: 'api', verified_at: nowIso, updated_at: nowIso });
           }
-          if (ups.length > 0) await sbDevUpsert(sbUrl, sbKey, 'seller_country', ups, 'seller_id', true).catch(() => null);
+          if (ups.length > 0) await dbUpsertRows('seller_country', ups, 'seller_id', true);
         } catch { /* lewati */ }
       }
       const rows: Record<string, any>[] = [];
       const taxRows: Record<string, any>[] = [];
       // Peta pabrik -> negara pabrik (untuk deteksi pekerja asing).
-      const facRows: any[] = await sbDev(sbUrl, sbKey, 'factories?select=factory_id,country_id,owner_id').catch(() => []);
+      const facRows: any[] = await dbSelectPath('factories?select=factory_id,country_id,owner_id');
       const facByOwner = new Map<string, string>();
       for (const f of facRows) {
         const o = String(f.owner_id || '');
@@ -2584,9 +2459,9 @@ async function startServer() {
           });
         }
       }
-      const inserted: any[] = await sbDevUpsert(sbUrl, sbKey, 'wage_tx', rows, 'tx_id', false).catch(() => []) || [];
+      const inserted: any[] = await dbUpsertRows('wage_tx', rows, 'tx_id', false) || [];
       if (taxRows.length > 0) {
-        await sbDevUpsert(sbUrl, sbKey, 'wage_tax', taxRows, 'tx_id', true).catch(() => null);
+        await dbUpsertRows('wage_tax', taxRows, 'tx_id', true);
       }
       const byKey = new Map<string, { country_id: string; week_start: string; kind: string; total: number; tx_count: number }>();
       for (const x of inserted) {
@@ -2600,13 +2475,13 @@ async function startServer() {
       }
       for (const b of byKey.values()) {
         try {
-          const cur: any[] = await sbDev(sbUrl, sbKey, `weekly_country_flow?country_id=eq.${encodeURIComponent(b.country_id)}&week_start=eq.${b.week_start}&kind=eq.${b.kind}&select=total,tx_count&limit=1`);
+          const cur: any[] = await dbSelectPath(`weekly_country_flow?country_id=eq.${encodeURIComponent(b.country_id)}&week_start=eq.${b.week_start}&kind=eq.${b.kind}&select=total,tx_count&limit=1`);
           const c0 = cur[0] || { total: 0, tx_count: 0 };
-          await sbDevUpsert(sbUrl, sbKey, 'weekly_country_flow', [{
+          await dbUpsertRows('weekly_country_flow', [{
             country_id: b.country_id, week_start: b.week_start, kind: b.kind,
             total: Number(c0.total || 0) + b.total, tx_count: Number(c0.tx_count || 0) + b.tx_count,
             updated_at: nowIso,
-          }], 'country_id,week_start,kind', true).catch(() => null);
+          }], 'country_id,week_start,kind', true);
         } catch { /* lanjut */ }
       }
       res.json({ success: true, data: { countryId, done, nextCursor: done ? null : cursor, scanned, newRows: inserted.length, fetchedAt: nowIso } });
@@ -2622,8 +2497,6 @@ async function startServer() {
     const pages = Math.max(1, Math.min(40, Number(req.query.pages) || 25));
     let cursor: string | null = (req.query.cursor as string) || null;
     const forceFull = ('_' in (req.query as any));
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const toNum = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -2637,8 +2510,8 @@ async function startServer() {
       if (!forceFull) {
         try {
           const [a, b]: any[][] = await Promise.all([
-            sbDev(sbUrl, sbKey, `money_transfers?from_country=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`).catch(() => []),
-            sbDev(sbUrl, sbKey, `money_transfers?to_country=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`).catch(() => []),
+            dbSelectPath(`money_transfers?from_country=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`),
+            dbSelectPath(`money_transfers?to_country=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`),
           ]);
           const lt = Math.max(
             a[0]?.created_at ? new Date(a[0].created_at).getTime() : 0,
@@ -2686,7 +2559,7 @@ async function startServer() {
         cursor = data?.nextCursor || null;
         if (!cursor) { done = true; break; }
       }
-      const inserted: any[] = await sbDevUpsert(sbUrl, sbKey, 'money_transfers', rows, 'tx_id', false).catch(() => []) || [];
+      const inserted: any[] = await dbUpsertRows('money_transfers', rows, 'tx_id', false) || [];
       const byKey = new Map<string, { country_id: string; week_start: string; kind: string; total: number; tx_count: number }>();
       for (const r of inserted) {
         const w = monday(String(r.created_at));
@@ -2707,13 +2580,13 @@ async function startServer() {
       }
       for (const b of byKey.values()) {
         try {
-          const cur: any[] = await sbDev(sbUrl, sbKey, `weekly_country_flow?country_id=eq.${encodeURIComponent(b.country_id)}&week_start=eq.${b.week_start}&kind=eq.${b.kind}&select=total,tx_count&limit=1`);
+          const cur: any[] = await dbSelectPath(`weekly_country_flow?country_id=eq.${encodeURIComponent(b.country_id)}&week_start=eq.${b.week_start}&kind=eq.${b.kind}&select=total,tx_count&limit=1`);
           const c0 = cur[0] || { total: 0, tx_count: 0 };
-          await sbDevUpsert(sbUrl, sbKey, 'weekly_country_flow', [{
+          await dbUpsertRows('weekly_country_flow', [{
             country_id: b.country_id, week_start: b.week_start, kind: b.kind,
             total: Number(c0.total || 0) + b.total, tx_count: Number(c0.tx_count || 0) + b.tx_count,
             updated_at: nowIso,
-          }], 'country_id,week_start,kind', true).catch(() => null);
+          }], 'country_id,week_start,kind', true);
         } catch { /* lanjut */ }
       }
       res.json({ success: true, data: { countryId, done, nextCursor: done ? null : cursor, scanned, newRows: inserted.length, fetchedAt: nowIso } });
@@ -2804,8 +2677,6 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     const fromMs = /^\d{4}-\d{2}-\d{2}$/.test(fromParam) ? new Date(`${fromParam}T00:00:00.000Z`).getTime() : new Date('2026-10-01T00:00:00.000Z').getTime();
     const pages = Math.max(1, Math.min(30, Number(req.query.pages) || 15));
     let cursor: string | null = (req.query.cursor as string) || null;
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     const OIL_PCT: Record<number, number> = { 1: 0.04, 2: 0.08, 3: 0.16, 4: 0.32, 5: 0.64 };
     const OIL_MIN: Record<number, number> = { 1: 1, 2: 2, 3: 5, 4: 10, 5: 25 };
     const OIL_TYPES = ['bunker', 'base', 'pacificationCenter'];
@@ -2896,9 +2767,9 @@ app.get('/api/tracker/state-costs', async (req, res) => {
       let done = false, scanned = 0, newRows = 0;
       let stopAt = fromMs;
       const forceFull = ('_' in (req.query as any));
-      if (!forceFull && sbUrl && sbKey) {
+      if (!forceFull) {
         try {
-          const latest: any[] = await sbDev(sbUrl, sbKey, `law_spend?country_id=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`);
+          const latest: any[] = await dbSelectPath(`law_spend?country_id=eq.${countryId}&select=created_at&order=created_at.desc&limit=1`);
           if (latest[0]?.created_at) {
             const lt = new Date(latest[0].created_at).getTime();
             if (lt > stopAt) stopAt = lt - 60000;
@@ -2955,13 +2826,13 @@ app.get('/api/tracker/state-costs', async (req, res) => {
         cursor = json?.result?.data?.nextCursor || null;
         if (!cursor) { done = true; break; }
       }
-      if (sbUrl && sbKey && lawEvents.length > 0) {
-        const inserted: any[] = await sbDevUpsert(sbUrl, sbKey, 'law_spend', lawEvents, 'event_id', true).catch(() => []) || [];
+      if (lawEvents.length > 0) {
+        const inserted: any[] = await dbUpsertRows('law_spend', lawEvents, 'event_id', true) || [];
         newRows = inserted.length;
       }
       let spendRows: any[] = [];
-      if (sbUrl && sbKey) {
-        spendRows = await sbDev(sbUrl, sbKey, `law_spend?country_id=eq.${countryId}&created_at=gte.${fromParam}T00:00:00.000Z&select=kind,paper,coins,created_at,detail&order=created_at.desc&limit=500`).catch(() => []);
+      if (true) {
+        spendRows = await dbSelectPath(`law_spend?country_id=eq.${countryId}&created_at=gte.${fromParam}T00:00:00.000Z&select=kind,paper,coins,created_at,detail&order=created_at.desc&limit=500`);
       }
       let spendPaper = 0, spendCoins = 0;
       const spendByKind: Record<string, { count: number; paper: number; coins: number }> = {};
@@ -2973,9 +2844,9 @@ app.get('/api/tracker/state-costs', async (req, res) => {
         spendByKind[k].count++; spendByKind[k].paper += p; spendByKind[k].coins += c;
       }
       let ordersPaper = 0, ordersCount = 0;
-      if (sbUrl && sbKey) {
+      if (true) {
         try {
-          const orows: any[] = await sbDev(sbUrl, sbKey, `battle_orders?country_id=eq.${countryId}&first_seen_at=gte.${fromParam}T00:00:00.000Z&select=paper&limit=500`).catch(() => []);
+          const orows: any[] = await dbSelectPath(`battle_orders?country_id=eq.${countryId}&first_seen_at=gte.${fromParam}T00:00:00.000Z&select=paper&limit=500`);
           for (const r of orows) {
             ordersPaper += Number(r.paper) || 0;
             ordersCount++;
@@ -2997,10 +2868,10 @@ app.get('/api/tracker/state-costs', async (req, res) => {
         return cached === undefined ? '' : cached;
       };
       const warEvents: Array<{ at: string; region: string; bounty: number; contract: number; total: number }> = [];
-      if (sbUrl && sbKey) {
+      if (true) {
         // a) Bounty
         try {
-          const wrows: any[] = await sbDev(sbUrl, sbKey, `battle_bounty?country_id=eq.${countryId}&ended_at=gte.${fromParam}T00:00:00.000Z&select=battle_id,bounty,ended_at&order=ended_at.desc&limit=500`).catch(() => []);
+          const wrows: any[] = await dbSelectPath(`battle_bounty?country_id=eq.${countryId}&ended_at=gte.${fromParam}T00:00:00.000Z&select=battle_id,bounty,ended_at&order=ended_at.desc&limit=500`);
           for (const r of wrows) {
             const b = Number(r.bounty) || 0;
             const at = String(r.ended_at || '');
@@ -3010,7 +2881,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
         } catch { /* abaikan */ }
         // b) Contract
         try {
-          const crows: any[] = await sbDev(sbUrl, sbKey, `mercenary_contracts?for_country=eq.${countryId}&created_at=gte.${fromParam}T00:00:00.000Z&select=battle_id,payout,created_at&limit=1000`).catch(() => []);
+          const crows: any[] = await dbSelectPath(`mercenary_contracts?for_country=eq.${countryId}&created_at=gte.${fromParam}T00:00:00.000Z&select=battle_id,payout,created_at&limit=1000`);
           const missing = new Set<string>();
           for (const r of crows) {
             const bid = String(r.battle_id || '');
@@ -3135,8 +3006,6 @@ app.get('/api/tracker/state-costs', async (req, res) => {
   // 2.4.8 Battle Orders ingest (dev mirror of tracker/battle-orders.ts)
   app.get('/api/tracker/battle-orders', async (req, res) => {
     const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     const baseFromPriority = (p: string): number => {
       const v = parseFloat(String(p || ''));
@@ -3197,8 +3066,8 @@ app.get('/api/tracker/state-costs', async (req, res) => {
           }
         }
       }
-      const inserted: any[] = await sbDevUpsert(sbUrl, sbKey, 'battle_orders', sightings, 'battle_id,country_id', false).catch(() => []) || [];
-      const rows: any[] = await sbDev(sbUrl, sbKey, `battle_orders?country_id=eq.${countryId}&select=battle_id,side,priority,paper,discount_reason,region_name,vs_country_id,first_seen_at&order=first_seen_at.desc&limit=200`).catch(() => []);
+      const inserted: any[] = await dbUpsertRows('battle_orders', sightings, 'battle_id,country_id', false) || [];
+      const rows: any[] = await dbSelectPath(`battle_orders?country_id=eq.${countryId}&select=battle_id,side,priority,paper,discount_reason,region_name,vs_country_id,first_seen_at&order=first_seen_at.desc&limit=200`);
       const vsIds = [...new Set(rows.map((r: any) => String(r.vs_country_id || '')).filter(Boolean))];
       const vsNames = new Map<string, string>();
       for (const id of vsIds) {
@@ -3244,13 +3113,11 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
     const fromParam = String(req.query.from || '2026-10-01');
     const from = /^\d{4}-\d{2}-\d{2}$/.test(fromParam) ? fromParam : '2026-10-01';
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const txs: any[] = [];
       for (let off = 0; off < 50000; off += 1000) {
-        const page: any[] = await sbDev(sbUrl, sbKey, `trading_tx?country_id=eq.${countryId}&created_at=gte.${from}T00:00:00.000Z&select=item_code,money,quantity,is_buy,is_sell,created_at&order=created_at.asc&limit=1000&offset=${off}`).catch(() => []);
+        const page: any[] = await dbSelectPath(`trading_tx?country_id=eq.${countryId}&created_at=gte.${from}T00:00:00.000Z&select=item_code,money,quantity,is_buy,is_sell,created_at&order=created_at.asc&limit=1000&offset=${off}`);
         for (const r of page) {
           const qty = Number(r.quantity) || 0;
           const money = Number(r.money) || 0;
@@ -3324,7 +3191,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
       return res.status(400).json({ success: false, error: 'userId wajib diisi' });
     }
     const days = Math.max(1, Math.min(7, Number(req.query.days || 7)));
-    const all = await readPlayerDamageDbUserAll(userId, days, sbDev);
+    const all = await readPlayerDamageDbUserAll(userId, days);
     if (!all) {
       return res.status(404).json({ success: false, error: 'Belum ada data damage di DB' });
     }
@@ -3700,20 +3567,18 @@ app.get('/api/tracker/state-costs', async (req, res) => {
   // 6b. Tracker Countries — nav Negara dari tabel Database (countries + alliances).
   // Delta vs snapshot sebelumnya bila tabel country_snapshots ada isinya.
   app.get('/api/tracker/countries', async (req, res) => {
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     try {
       const [countries, alliances, allianceMembers] = await Promise.all([
-        sbDev(sbUrl, sbKey, 'countries?select=country_id,name,code,money,tax_income,tax_market,tax_selfwork,orgs,production_bonus,specialized_item,enemy,core_development,average_development,current_development,current_population,active_population,defensive_pacts,alliance_id,ruling_party,country_wealth,country_wealth_rank,captured_at&order=name.asc&limit=250').catch(() => []),
-        sbDev(sbUrl, sbKey, 'alliances?select=alliance_id,name,avatar_url,members&limit=100').catch(() => []),
-        sbDev(sbUrl, sbKey, 'alliance_members?select=alliance_id,country_id,core_development,average_development,suspended&limit=5000').catch(() => []),
+        dbSelectPath('countries?select=country_id,name,code,money,tax_income,tax_market,tax_selfwork,orgs,production_bonus,specialized_item,enemy,core_development,average_development,current_development,current_population,active_population,defensive_pacts,alliance_id,ruling_party,country_wealth,country_wealth_rank,captured_at&order=name.asc&limit=250'),
+        dbSelectPath('alliances?select=alliance_id,name,avatar_url,members&limit=100'),
+        dbSelectPath('alliance_members?select=alliance_id,country_id,core_development,average_development,suspended&limit=5000'),
       ]);
       // Snapshot 4 hari terakhir untuk delta (tabel boleh belum ada).
       let snaps: any[] = [];
       try {
         const since = new Date(Date.now() - 4 * 86400000).toISOString();
-        snaps = await sbDev(sbUrl, sbKey, `country_snapshots?captured_at=gte.${encodeURIComponent(since)}&select=country_id,captured_at,wealth,current_population,active_population,average_development&order=captured_at.desc&limit=2000`);
+        snaps = await dbSelectPath(`country_snapshots?captured_at=gte.${encodeURIComponent(since)}&select=country_id,captured_at,wealth,current_population,active_population,average_development&order=captured_at.desc&limit=2000`);
       } catch { snaps = []; }
       const byId = new Map<string, any>((countries as any[]).map((c: any) => [c.country_id, c]));
       const alMap = new Map<string, any>((alliances as any[]).map((a: any) => [a.alliance_id, a]));
@@ -3859,8 +3724,6 @@ app.get('/api/tracker/state-costs', async (req, res) => {
 
   // 6c. Tracker Country Regions — regions milik 1 negara (untuk drawer nav Negara).
   app.get('/api/tracker/country-regions', async (req, res) => {
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     const countryId = String(req.query.countryId || '').trim();
     if (!countryId) return res.status(400).json({ success: false, error: 'countryId wajib diisi' });
     const W2 = 'https://api2.warera.io/trpc';
@@ -3914,9 +3777,9 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     };
     try {
       const [dbRegions, liveMap, countryRows] = await Promise.all([
-        sbDev(sbUrl, sbKey, `regions?country_id=eq.${encodeURIComponent(countryId)}&select=region_id,code,name,development,base_development,deposit_type,deposit_bonus_percent,current_population,lvl_base,lvl_bunker,lvl_pacification_center,has_active_battle&order=development.desc&limit=200`).catch(() => []),
+        dbSelectPath(`regions?country_id=eq.${encodeURIComponent(countryId)}&select=region_id,code,name,development,base_development,deposit_type,deposit_bonus_percent,current_population,lvl_base,lvl_bunker,lvl_pacification_center,has_active_battle&order=development.desc&limit=200`),
         trpc('region.getRegionsObject', {}),
-        sbDev(sbUrl, sbKey, `countries?country_id=eq.${encodeURIComponent(countryId)}&select=alliance_id,ruling_party`).catch(() => []),
+        dbSelectPath(`countries?country_id=eq.${encodeURIComponent(countryId)}&select=alliance_id,ruling_party`),
       ]);
       const map: Record<string, any> = liveMap && typeof liveMap === 'object' ? liveMap : {};
 
@@ -4047,8 +3910,6 @@ app.get('/api/tracker/state-costs', async (req, res) => {
 
   // 6c-2. Tracker Country Refresh — tarik live lalu simpan ke tabel countries (CORE).
   app.get('/api/tracker/country-refresh', async (req, res) => {
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     const countryId = String(req.query.countryId || '').trim();
     if (!countryId) return res.status(400).json({ success: false, error: 'countryId wajib diisi' });
     try {
@@ -4066,7 +3927,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
       const rankings = c.rankings || {};
       const wealth = num(rankings?.countryWealth?.value) ?? num(c.money);
       const activePop = num(rankings?.countryActivePopulation?.value);
-      await sbDevUpsert(sbUrl, sbKey, 'countries', [{
+      await dbUpsertRows('countries', [{
         country_id: countryId,
         name: String(c.name || ''),
         code: c.code ?? null,
@@ -4105,13 +3966,11 @@ app.get('/api/tracker/state-costs', async (req, res) => {
 
   // 6d. Tracker Wealth History — histori wealth akun (untuk badge delta di tab Akun).
   app.get('/api/tracker/wealth-history', async (req, res) => {
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     const userId = String(req.query.userId || '').trim();
     if (!userId) return res.status(400).json({ success: false, error: 'userId wajib diisi' });
     try {
-      const rows = await sbDev(sbUrl, sbKey, `wealth_snapshots?user_id=eq.${encodeURIComponent(userId)}&select=captured_at,total,money,companies,items,equipments,weapons&order=captured_at.desc&limit=30`).catch(() => []);
+      const rows = await dbSelectPath(`wealth_snapshots?user_id=eq.${encodeURIComponent(userId)}&select=captured_at,total,money,companies,items,equipments,weapons&order=captured_at.desc&limit=30`);
       res.set('Cache-Control', 'public, max-age=120');
       res.json({ success: true, data: { userId, snapshots: rows } });
     } catch (err: any) {
@@ -4122,8 +3981,6 @@ app.get('/api/tracker/state-costs', async (req, res) => {
 
   // 6e. Tracker Wealth Snapshot — simpan 1 row/hari per user (upsert by tanggal UTC).
   app.post('/api/tracker/wealth-snapshot', async (req, res) => {
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     // DB fallback: uses inMemoryStore when SUPABASE_URL / SUPABASE_SERVICE_KEY not set
     const userId = String(req.body?.userId || '').trim();
     const w = req.body?.wealth || {};
@@ -4134,17 +3991,14 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     }
     try {
       const dayStart = new Date().toISOString().slice(0, 10) + 'T00:00:00.000Z';
-      await sbDevUpsert(sbUrl, sbKey, 'wealth_snapshots', [{
+      await dbUpsertRows('wealth_snapshots', [{
         user_id: userId,
         captured_at: dayStart,
         total: num(w.total), money: num(w.money), companies: num(w.companies),
         items: num(w.items), equipments: num(w.equipments), weapons: num(w.weapons),
       }], 'user_id,captured_at', true);
       // Retensi 30 hari per user.
-      await fetch(`${sbUrl}/rest/v1/wealth_snapshots?user_id=eq.${encodeURIComponent(userId)}&captured_at=lt.${encodeURIComponent(new Date(Date.now() - 30 * 86400000).toISOString())}`, {
-        method: 'DELETE',
-        headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}` },
-      }).catch(() => null);
+      await dbDelete(dbCredsFor('wealth_snapshots'), 'wealth_snapshots', `user_id=eq.${encodeURIComponent(userId)}&captured_at=lt.${encodeURIComponent(new Date(Date.now() - 30 * 86400000).toISOString())}`).catch(() => null);
       res.json({ success: true, data: { userId, capturedAt: dayStart } });
     } catch (err: any) {
       console.error('[Tracker Wealth Snapshot Error]', err);
@@ -4361,10 +4215,8 @@ app.get('/api/tracker/state-costs', async (req, res) => {
   });
 
   app.get('/api/tracker/income-taxes', async (req, res) => {
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
     try {
-      const data = await sbDev(sbUrl, sbKey, 'wage_tax?select=*');
+      const data = await dbSelectPath('wage_tax?select=*');
       res.json({ success: true, data });
     } catch {
       res.json({ success: true, data: [] });
@@ -4374,8 +4226,6 @@ app.get('/api/tracker/state-costs', async (req, res) => {
   // 2.4.11 State Wage Tax
   app.get('/api/tracker/state-wage-tax', async (req, res) => {
     const countryId = String(req.query.countryId || '6813b6d546e731854c7ac829');
-    const sbUrl = DB_CORE_URL;
-    const sbKey = DB_CORE_KEY;
 
     let taxIncome = 0;
     let taxManager = 0;
@@ -4406,25 +4256,16 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     let factoriesCount = 0;
     let daysCollected = 0;
 
-    if (sbUrl && sbKey) {
-      try {
-        const rpcRes = await fetch(`${sbUrl}/rest/v1/rpc/state_wage_tax_summary`, {
-          method: 'POST',
-          headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ p_country: countryId }),
-        });
-        if (rpcRes.ok) {
-          const rows: any[] = await rpcRes.json();
-          const s = rows[0] || {};
-          wageBase = Number(s.wage_base) || 0;
-          foreignWage = Number(s.foreign_wage) || 0;
-          foreignCount = Number(s.foreign_count) || 0;
-          factoriesCount = Number(s.factories_count) || 0;
-          daysCollected = Number(s.days_collected) || 0;
-        }
-      } catch {
-        /* fallback to estimates */
-      }
+    try {
+      const rows: any[] = await dbRpc(getRpcCredsOrThrow(process.env, 'state_wage_tax_summary'), 'state_wage_tax_summary', { p_country: countryId });
+      const s = rows[0] || {};
+      wageBase = Number(s.wage_base) || 0;
+      foreignWage = Number(s.foreign_wage) || 0;
+      foreignCount = Number(s.foreign_count) || 0;
+      factoriesCount = Number(s.factories_count) || 0;
+      daysCollected = Number(s.days_collected) || 0;
+    } catch {
+      /* fallback to estimates */
     }
 
     const incomeTaxEstimate = wageBase * 0.7 * taxIncome;
@@ -4467,13 +4308,11 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     const item = String(req.query?.item || '').trim();
     const limit = Math.min(Math.max(Number(req.query?.limit) || 7, 1), 30);
     try {
-      const sbUrl = DB_CORE_URL;
-      const sbKey = DB_CORE_KEY;
       let path = `ammo_usage_daily?order=date_utc.desc&limit=${item ? limit : 20}`;
       if (item) {
         path = `ammo_usage_daily?ammo=eq.${encodeURIComponent(item)}&order=date_utc.desc&limit=${limit}`;
       }
-      const rows = await sbDev(sbUrl, sbKey, path).catch(() => []);
+      const rows = await dbSelectPath(path);
       return res.json({ success: true, data: Array.isArray(rows) ? rows : [] });
     } catch (e: any) {
       return res.status(500).json({ success: false, error: e?.message || String(e) });
@@ -4484,12 +4323,10 @@ app.get('/api/tracker/state-costs', async (req, res) => {
   app.get('/api/tracker/market-signal', async (req: any, res: any) => {
     const item = String(req.query?.item || '').trim();
     try {
-      const sbUrl = DB_CORE_URL;
-      const sbKey = DB_CORE_KEY;
       const path = item
         ? `market_signal_daily?item_code=eq.${encodeURIComponent(item)}&order=date_utc.desc,updated_at.desc&limit=1`
         : `market_signal_daily?order=date_utc.desc,updated_at.desc&limit=20`;
-      const rows = await sbDev(sbUrl, sbKey, path).catch(() => []);
+      const rows = await dbSelectPath(path);
       return res.json({ success: true, data: Array.isArray(rows) ? rows : [] });
     } catch (e: any) {
       return res.status(500).json({ success: false, error: e?.message || String(e) });
@@ -4517,12 +4354,10 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     };
 
     try {
-      const sbUrl = DB_CORE_URL;
-      const sbKey = DB_CORE_KEY;
       let rows: any[] = [];
       let usedView = false;
       try {
-        rows = await sbDev(sbUrl, sbKey, 'v_battle_active?select=*&order=fetched_at.desc&limit=200');
+        rows = await dbSelectPath('v_battle_active?select=*&order=fetched_at.desc&limit=200');
         usedView = Array.isArray(rows);
       } catch {
         usedView = false;
@@ -4532,12 +4367,12 @@ app.get('/api/tracker/state-costs', async (req, res) => {
       if (!usedView) {
         const todayUtc = new Date().toISOString().slice(0, 10);
         const [cacheRows, damageRows, countryRows, liveRows, roundRows, regionRows] = await Promise.all([
-          sbDev(sbUrl, sbKey, 'active_battles_cache?select=battle_id,battle_data,fetched_at&order=fetched_at.desc&limit=200').catch(() => []),
-          sbDev(sbUrl, sbKey, `battle_daily_stats?date_utc=eq.${todayUtc}&select=battle_id,total_damage`).catch(() => []),
-          sbDev(sbUrl, sbKey, 'countries?select=country_id,name,code&limit=250').catch(() => []),
-          sbDev(sbUrl, sbKey, 'battle_live_round?select=battle_id,round_id,round_number,attacker_damages,defender_damages,attacker_points,defender_points,fetched_at&limit=200').catch(() => []),
-          sbDev(sbUrl, sbKey, 'battle_round_damage?select=battle_id,round_id,side,damage_total&limit=5000').catch(() => []),
-          sbDev(sbUrl, sbKey, 'regions?select=region_id,name,region_name,code&limit=1000').catch(() => []),
+          dbSelectPath('active_battles_cache?select=battle_id,battle_data,fetched_at&order=fetched_at.desc&limit=200'),
+          dbSelectPath(`battle_daily_stats?date_utc=eq.${todayUtc}&select=battle_id,total_damage`),
+          dbSelectPath('countries?select=country_id,name,code&limit=250'),
+          dbSelectPath('battle_live_round?select=battle_id,round_id,round_number,attacker_damages,defender_damages,attacker_points,defender_points,fetched_at&limit=200'),
+          dbSelectPath('battle_round_damage?select=battle_id,round_id,side,damage_total&limit=5000'),
+          dbSelectPath('regions?select=region_id,name,region_name,code&limit=1000'),
         ]);
         const damageMap = new Map<string, number>();
         for (const r of (Array.isArray(damageRows) ? damageRows : []) as any[]) {
@@ -4706,23 +4541,18 @@ app.get('/api/tracker/state-costs', async (req, res) => {
       // PostgREST ignores `neq.` when it is not first, so the empty-name filter must precede `not.is.null`.
       let path = `factories?select=factory_id,owner_id,name,item_code,production,worker_count,updated_at&name=neq.&name=not.is.null&order=${order}&limit=${limit}&offset=${offset}`;
       if (q) path += `&name=ilike.*${encodeURIComponent(q)}*`;
-      const rows = (await sbDev(DB_BIGDATA_URL, DB_BIGDATA_KEY, path).catch(() => [])) as any[];
+      const rows = (await dbSelectPath(path)) as any[];
       const ids = rows.map((r) => String(r?.factory_id || '')).filter(Boolean);
       let estimates: any[] = [];
       if (ids.length > 0) {
         const inList = ids.map((id) => encodeURIComponent(id)).join(',');
-        estimates = (await sbDev(
-          DB_BIGDATA_URL,
-          DB_BIGDATA_KEY,
+        estimates = (await dbSelectPath(
           `dim_company_estimate?select=company_id,item_code,production,toolboxes,wage_cost,manager_cost,cap,engine_multiplier,production_per_point,observed_at&company_id=in.(${inList})`,
-        ).catch(() => [])) as any[];
+        )) as any[];
       }
       const estMap = new Map(estimates.map((e) => [String(e?.company_id), e]));
       const data = rows.map((r) => ({ ...r, estimate: estMap.get(String(r?.factory_id)) || null }));
-      const total = await sbCount(
-        DB_BIGDATA_URL,
-        DB_BIGDATA_KEY,
-        `factories?name=neq.&name=not.is.null${q ? `&name=ilike.*${encodeURIComponent(q)}*` : ''}`,
+      const total = await dbCountRows(`factories?name=neq.&name=not.is.null${q ? `&name=ilike.*${encodeURIComponent(q)}*` : ''}`,
       );
       return res.json({ success: true, count: data.length, total, updatedAt: new Date().toISOString(), data });
     } catch (e: any) {
@@ -4737,17 +4567,17 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     try {
       const errorCutoff = new Date(Date.now() - 2 * 3600 * 1000).toISOString();
       const [catalog, companyCursors, latestError, latestCompanyFetch, factoryCount, factoryNamed, rosterCount, estimateCount, latestFactory, latestEstimate, latestRoster] = await Promise.all([
-        sbDev(DB_CORE_URL, DB_CORE_KEY, 'ingest_endpoint_catalog?select=procedure,enabled').catch(() => []),
-        sbDev(DB_CORE_URL, DB_CORE_KEY, 'upstream_cursor?select=scope,page,updated_at&procedure=eq.company.getCompanies&order=updated_at.desc').catch(() => []),
-        sbDev(DB_CORE_URL, DB_CORE_KEY, `ingest_raw_latest?select=procedure,error_msg,fetched_at&error_msg=not.is.null&fetched_at=gt.${errorCutoff}&order=fetched_at.desc&limit=1`).catch(() => []),
-        sbDev(DB_CORE_URL, DB_CORE_KEY, 'ingest_raw_latest?select=observed_at,params&procedure=eq.company.getCompanies&error_msg=is.null&order=observed_at.desc&limit=1').catch(() => []),
-        sbCount(DB_BIGDATA_URL, DB_BIGDATA_KEY, 'factories'),
-        sbCount(DB_BIGDATA_URL, DB_BIGDATA_KEY, 'factories?name=neq.&name=not.is.null'),
-        sbCount(DB_BIGDATA_URL, DB_BIGDATA_KEY, 'active_roster'),
-        sbCount(DB_BIGDATA_URL, DB_BIGDATA_KEY, 'dim_company_estimate'),
-        sbDev(DB_BIGDATA_URL, DB_BIGDATA_KEY, 'factories?select=updated_at&order=updated_at.desc&limit=1').catch(() => []),
-        sbDev(DB_BIGDATA_URL, DB_BIGDATA_KEY, 'dim_company_estimate?select=updated_at&order=updated_at.desc&limit=1').catch(() => []),
-        sbDev(DB_BIGDATA_URL, DB_BIGDATA_KEY, 'active_roster?select=updated_at&order=updated_at.desc&limit=1').catch(() => []),
+        dbSelectPath('ingest_endpoint_catalog?select=procedure,enabled'),
+        dbSelectPath('upstream_cursor?select=scope,page,updated_at&procedure=eq.company.getCompanies&order=updated_at.desc'),
+        dbSelectPath(`ingest_raw_latest?select=procedure,error_msg,fetched_at&error_msg=not.is.null&fetched_at=gt.${errorCutoff}&order=fetched_at.desc&limit=1`),
+        dbSelectPath('ingest_raw_latest?select=observed_at,params&procedure=eq.company.getCompanies&error_msg=is.null&order=observed_at.desc&limit=1'),
+        dbCountRows('factories'),
+        dbCountRows('factories?name=neq.&name=not.is.null'),
+        dbCountRows('active_roster'),
+        dbCountRows('dim_company_estimate'),
+        dbSelectPath('factories?select=updated_at&order=updated_at.desc&limit=1'),
+        dbSelectPath('dim_company_estimate?select=updated_at&order=updated_at.desc&limit=1'),
+        dbSelectPath('active_roster?select=updated_at&order=updated_at.desc&limit=1'),
       ]);
       const catalogRows = Array.isArray(catalog) ? catalog : [];
       const cursorRows = (Array.isArray(companyCursors) ? companyCursors : []).filter((r: any) => r?.scope === '_all');
@@ -4784,7 +4614,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
   app.get('/api/country-snapshots', async (req: any, res: any) => {
     const limit = Math.min(Math.max(Number(req.query?.limit) || 200, 1), 500);
     try {
-      const rows = await sbDev(DB_CORE_URL, DB_CORE_KEY, `v_country_snapshot?select=*&order=citizens_total.desc.nullslast&limit=${limit}`);
+      const rows = await dbSelectPath(`v_country_snapshot?select=*&order=citizens_total.desc.nullslast&limit=${limit}`);
       return res.json({ success: true, count: Array.isArray(rows) ? rows.length : 0, data: Array.isArray(rows) ? rows : [] });
     } catch (e: any) {
       return res.status(500).json({ success: false, error: e?.message || String(e) });
@@ -4794,13 +4624,11 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     const countryId = String(req.params?.id || '').trim();
     if (!countryId) return res.status(400).json({ success: false, error: 'missing countryId' });
     try {
-      const sbUrl = DB_CORE_URL;
-      const sbKey = DB_CORE_KEY;
       const [users, mus, parties, countryRows] = await Promise.all([
-        sbDev(sbUrl, sbKey, `dim_user?select=user_id,is_active,level,damage,wealth,mu_id,party_id,detail_fetched_at,buff_end_at,debuff_end_at,build_type&country_id=eq.${encodeURIComponent(countryId)}&limit=5000`).catch(() => []),
-        sbDev(sbUrl, sbKey, `dim_mu?select=mu_id,name,members_count,damage,wealth,is_active&country_id=eq.${encodeURIComponent(countryId)}&limit=1000`).catch(() => []),
-        sbDev(sbUrl, sbKey, `dim_party?select=party_id,name,members_count,is_active&country_id=eq.${encodeURIComponent(countryId)}&limit=1000`).catch(() => []),
-        sbDev(sbUrl, sbKey, `countries?select=country_id,name,code&country_id=eq.${encodeURIComponent(countryId)}&limit=1`).catch(() => []),
+        dbSelectPath(`dim_user?select=user_id,is_active,level,damage,wealth,mu_id,party_id,detail_fetched_at,buff_end_at,debuff_end_at,build_type&country_id=eq.${encodeURIComponent(countryId)}&limit=5000`),
+        dbSelectPath(`dim_mu?select=mu_id,name,members_count,damage,wealth,is_active&country_id=eq.${encodeURIComponent(countryId)}&limit=1000`),
+        dbSelectPath(`dim_party?select=party_id,name,members_count,is_active&country_id=eq.${encodeURIComponent(countryId)}&limit=1000`),
+        dbSelectPath(`countries?select=country_id,name,code&country_id=eq.${encodeURIComponent(countryId)}&limit=1`),
       ]);
       const u = Array.isArray(users) ? users : [];
       const m = Array.isArray(mus) ? mus : [];
@@ -4855,7 +4683,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
       let path = `dim_user?select=user_id,username,level,fighting_level,is_active,damage,wealth,weekly_damage,build_type,mu_id,party_id,detail_fetched_at,last_active_at&country_id=eq.${encodeURIComponent(countryId)}&order=${order}&limit=${limit}`;
       if (activeOnly) path += '&is_active=eq.true';
       if (buildType) path += `&build_type=eq.${encodeURIComponent(buildType)}`;
-      const rows = await sbDev(DB_CORE_URL, DB_CORE_KEY, path);
+      const rows = await dbSelectPath(path);
       return res.json({ success: true, count: Array.isArray(rows) ? rows.length : 0, data: Array.isArray(rows) ? rows : [] });
     } catch (e: any) {
       return res.status(500).json({ success: false, error: e?.message || String(e) });
@@ -4869,7 +4697,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     const limit = Math.min(Math.max(Number(req.query?.limit) || 50, 1), 200);
     const order = sort === 'wealth' ? 'wealth.desc.nullslast' : (sort === 'members' ? 'members_count.desc.nullslast' : 'damage.desc.nullslast');
     try {
-      const rows = await sbDev(DB_CORE_URL, DB_CORE_KEY, `dim_mu?select=mu_id,name,avatar_url,members_count,damage,wealth,is_active&country_id=eq.${encodeURIComponent(countryId)}&order=${order}&limit=${limit}`);
+      const rows = await dbSelectPath(`dim_mu?select=mu_id,name,avatar_url,members_count,damage,wealth,is_active&country_id=eq.${encodeURIComponent(countryId)}&order=${order}&limit=${limit}`);
       return res.json({ success: true, count: Array.isArray(rows) ? rows.length : 0, data: Array.isArray(rows) ? rows : [] });
     } catch (e: any) {
       return res.status(500).json({ success: false, error: e?.message || String(e) });
@@ -4881,7 +4709,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     if (!countryId) return res.status(400).json({ success: false, error: 'missing countryId' });
     const limit = Math.min(Math.max(Number(req.query?.limit) || 50, 1), 200);
     try {
-      const rows = await sbDev(DB_CORE_URL, DB_CORE_KEY, `dim_party?select=party_id,name,members_count,is_active&country_id=eq.${encodeURIComponent(countryId)}&order=members_count.desc.nullslast&limit=${limit}`);
+      const rows = await dbSelectPath(`dim_party?select=party_id,name,members_count,is_active&country_id=eq.${encodeURIComponent(countryId)}&order=members_count.desc.nullslast&limit=${limit}`);
       return res.json({ success: true, count: Array.isArray(rows) ? rows.length : 0, data: Array.isArray(rows) ? rows : [] });
     } catch (e: any) {
       return res.status(500).json({ success: false, error: e?.message || String(e) });
@@ -4894,9 +4722,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     try {
       const now = new Date().toISOString();
       const filter = `or=(buff_end_at.gt.${now},debuff_end_at.gt.${now})`;
-      const rows = await sbDev(
-        DB_CORE_URL,
-        DB_CORE_KEY,
+      const rows = await dbSelectPath(
         `dim_user?select=user_id,username,buff_end_at,debuff_end_at,raw_detail&country_id=eq.${encodeURIComponent(countryId)}&${filter}&order=buff_end_at.desc.nullslast&limit=200`,
       );
       const nowMs = Date.now();

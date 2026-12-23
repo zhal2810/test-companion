@@ -1,7 +1,7 @@
 // functions/api/tracker/wealth-snapshot.ts
 // Cloudflare Pages Function: simpan 1 row wealth/hari per user (upsert by tanggal UTC).
 // POST /api/tracker/wealth-snapshot { userId, wealth: {total,money,companies,items,equipments,weapons} }
-import { getDbCreds, dbUpsert } from '../_shared/db';
+import { getDbCreds, dbDelete, dbUpsert } from '../_shared/db';
 
 const ALLOWED_ORIGINS = [
   'https://www.warera-companion.web.id',
@@ -56,9 +56,10 @@ export const onRequestPost: PagesFunction = async (context) => {
     }], 'user_id,captured_at');
     // Retensi 30 hari per user.
     const cutoff = new Date(Date.now() - 30 * 86400000).toISOString();
-    await fetch(
-      `${creds.url}/rest/v1/wealth_snapshots?user_id=eq.${encodeURIComponent(userId)}&captured_at=lt.${encodeURIComponent(cutoff)}`,
-      { method: 'DELETE', headers: { apikey: creds.key, Authorization: `Bearer ${creds.key}` } },
+    await dbDelete(
+      creds,
+      'wealth_snapshots',
+      `user_id=eq.${encodeURIComponent(userId)}&captured_at=lt.${encodeURIComponent(cutoff)}`,
     ).catch(() => null);
     return Response.json(
       { success: true, data: { userId, capturedAt: dayStart } },

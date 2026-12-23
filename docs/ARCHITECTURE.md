@@ -131,7 +131,7 @@ Schedules, endpoints, and the sync checklist are in [DEPLOY-VPS.md](DEPLOY-VPS.m
 - Week buckets are Monday 00:00 UTC; use the helpers in `functions/api/_shared/week.ts`
   and send UTC ISO strings to the DB.
 - `sql/` is schema/reference SQL (renamed from `supabase/`); `migration/` holds production
-  bootstrap/repair SQL; `d1/` is legacy Cloudflare D1 and is not used by the VPS.
+  bootstrap/repair SQL.
 - Secrets never reach the browser. `OWNER_API_TOKEN`, `SUPABASE_*_SERVICE_KEY`,
   `DISCORD_TOKEN`, `CRON_SECRET`, and `INGEST_TOKEN` exist only in `/opt/era/.env` or the
   local gitignored `.env`.
