@@ -1138,7 +1138,7 @@ export default function SayaProfile({ config }: SayaProfileProps) {
                         <div key={row?.date} className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[10px] font-mono ${String(row?.date || '').slice(0, 10) === (damageToday?.date || new Date().toISOString().slice(0, 10))
                           ? 'border-rose-500/30 bg-rose-950/20'
                           : 'border-slate-800/50 bg-[#0A0B10]'}`}>
-                          <span className="shrink-0 text-slate-400 w-16">{String(row?.date || '').slice(5)}</span>
+                          <span className="shrink-0 text-slate-400 w-16">{row?.date ? new Date(row.date).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' }) : '—'}</span>
                           <span className="shrink-0 text-slate-500">{Number(row?.battles) || 0} battle</span>
                           <span className="ml-auto shrink-0 text-rose-300 font-bold">{fmtNumber(Number(row?.totalDamage) || 0)}</span>
                         </div>
