@@ -44,7 +44,7 @@ echo "== 4/4 cek tabel lewat PostgREST =="
 KEY="$(cat /opt/era/.postgrest-service-key)"
 for t in discord_signal_state profile_snapshots; do
   code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
-    -H "Authorization: Bearer $KEY" \
+     \
     "http://127.0.0.1:3002/$t?select=*&limit=1")
   echo "  $t: HTTP $code"
   [[ "$code" == "200" ]] || { echo "ERROR: tabel $t belum terbaca PostgREST." >&2; exit 1; }

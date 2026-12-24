@@ -135,8 +135,8 @@ KEY=$(cat /opt/era/.postgrest-service-key 2>/dev/null || true)
 if [[ -n "$KEY" ]]; then
   for t in countries factories regions wage_tx market_tx trading_tx; do
     code=$(curl -s -o /dev/null -w '%{http_code}' \
-      -H "apikey: $KEY" -H "Authorization: Bearer $KEY" \
-      "http://127.0.0.1:3002/rest/v1/${t}?select=*&limit=1" || true)
+       \
+      "http://127.0.0.1:3000/api/health/${t}?select=*&limit=1" || true)
     echo "  ${t}: HTTP ${code}"
   done
 else
