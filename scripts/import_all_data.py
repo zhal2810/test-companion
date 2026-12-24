@@ -2,20 +2,22 @@
 """
 scripts/import_all_data.py
 Tahap 1: Clean ETL Script memenuhi 5 Standar Arsitektur.
-Migrasi & validasi data dari D:\ZXZ\data ke Postgres Core & Akun 2.
+Migrasi & validasi data dari test_data ke Postgres Core & Akun 2.
 """
 
 import os
 import csv
 import json
 import re
-import urllib.request
-import urllib.error
+import sys
+from pathlib import Path
 from typing import Dict, List, Any, Optional
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pg_client import pg_upsert
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.environ.get("DATA_DIR") or os.path.join(REPO_ROOT, "test_data")
-ENV_FILE = ".env"
 HEX24_PATTERN = re.compile(r"^[0-9a-f]{24}$", re.I)
 
 # ─── LOGGING SEARCHABLE STANDAR ───────────────────────────────────────────────
@@ -29,23 +31,6 @@ def log_error(tag: str, msg: str, details: str = ""):
     det = f" -> {details}" if details else ""
     print(f"❌ [{tag}] {msg}{det}")
 
-# ─── MODUL 1: ENV & CONFIG LOADER ─────────────────────────────────────────────
-def load_environment() -> Dict[str, str]:
-    env = {}
-    if not os.path.exists(ENV_FILE):
-        log_warn("CONFIG_ERR", f"File {ENV_FILE} tidak ditemukan.")
-        return env
-
-    with open(ENV_FILE, "r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                k, v = line.split("=", 1)
-                env[k.strip()] = v.strip().strip('"').strip("'")
-    return env
-
-ENV = load_environment()
-
 # ─── MODUL 2: VALIDATORS ──────────────────────────────────────────────────────
 def is_valid_hex24(val: Optional[str]) -> bool:
     return bool(val and HEX24_PATTERN.match(val.strip()))
@@ -57,43 +42,9 @@ def sanitize_number(val: Any, default: float = 0.0) -> float:
     except (ValueError, TypeError):
         return default
 
-# ─── MODUL 3: HTTP SUPABASE CLIENT ────────────────────────────────────────────
-def execute_db_upsert(url: str, key: str, table: str, rows: List[Dict[str, Any]], on_conflict: str = "") -> Dict[str, Any]:
-    if not rows:
-        return {"success": True, "count": 0}
-
-    endpoint = f"{url.rstrip('/')}/rest/v1/{table}"
-    if on_conflict:
-        endpoint += f"?on_conflict={on_conflict}"
-
-    headers = {
-        "apikey": key,
-        "Authorization": f"Bearer {key}",
-        "Content-Type": "application/json",
-        "Prefer": "resolution=merge-duplicates,return=minimal"
-    }
-
-    req = urllib.request.Request(endpoint, data=json.dumps(rows).encode("utf-8"), headers=headers, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=45) as resp:
-            return {"success": True, "count": len(rows), "status": resp.status}
-    except urllib.error.HTTPError as e:
-        err_msg = e.read().decode("utf-8", errors="ignore")[:200]
-        log_error("DB_ERROR", f"HTTP {e.code} saat upsert ke {table}", err_msg)
-        return {"success": False, "count": 0, "status": e.code, "error": err_msg}
-    except Exception as e:
-        log_error("SYS_ERROR", f"Exception saat upsert ke {table}", str(e))
-        return {"success": False, "count": 0, "status": 500, "error": str(e)}
-
 # ─── MODUL 4: SEEDERS (SINGLE RESPONSIBILITY) ─────────────────────────────────
 def seed_countries() -> int:
     log_info("ETL_START", "Mengimpor Data Negara ke Postgres Core...")
-    url = ENV.get("SUPABASE_CORE_URL", "")
-    key = ENV.get("SUPABASE_CORE_SERVICE_KEY", "")
-    if not url or not key:
-        log_warn("AUTH_REFUSED", "Kredensial DB Core belum di-set di .env")
-        return 0
-
     csv_path = os.path.join(DATA_DIR, "country_profile_lengkap.csv")
     if not os.path.exists(csv_path):
         log_error("VALIDATION_ERR", f"File tidak ditemukan: {csv_path}")
@@ -124,19 +75,13 @@ def seed_countries() -> int:
                 "allies_count": int(sanitize_number(r.get("alliesCount")))
             })
 
-    res = execute_db_upsert(url, key, "countries", rows, on_conflict="country_id")
-    if res["success"]:
-        log_info("DB_CORE", f"Berhasil upsert {res['count']} negara.")
-    return res["count"]
+    if rows:
+        pg_upsert("countries", rows, on_conflict="country_id")
+        log_info("DB_CORE", f"Berhasil upsert {len(rows)} negara.")
+    return len(rows)
 
 def seed_factories_batch(batch_size: int = 1000) -> int:
     log_info("ETL_START", "Mengimpor Data Pabrik ke Postgres BigData...")
-    url = ENV.get("SUPABASE_BIGDATA_URL", "")
-    key = ENV.get("SUPABASE_BIGDATA_SERVICE_KEY", "")
-    if not url or not key:
-        log_warn("AUTH_REFUSED", "Kredensial DB BigData belum di-set di .env")
-        return 0
-
     csv_path = os.path.join(DATA_DIR, "country - Daftar_Pabrik.csv")
     if not os.path.exists(csv_path):
         log_error("VALIDATION_ERR", f"File tidak ditemukan: {csv_path}")
@@ -165,16 +110,14 @@ def seed_factories_batch(batch_size: int = 1000) -> int:
             })
 
             if len(batch) >= batch_size:
-                res = execute_db_upsert(url, key, "factories", batch, on_conflict="factory_id")
-                if res["success"]:
-                    total_inserted += res["count"]
-                    log_info("DB_BIGDATA", f"Progres Pabrik: {total_inserted} baris tersimpan...")
+                pg_upsert("factories", batch, on_conflict="factory_id")
+                total_inserted += len(batch)
+                log_info("DB_BIGDATA", f"Progres Pabrik: {total_inserted} baris tersimpan...")
                 batch = []
 
     if batch:
-        res = execute_db_upsert(url, key, "factories", batch, on_conflict="factory_id")
-        if res["success"]:
-            total_inserted += res["count"]
+        pg_upsert("factories", batch, on_conflict="factory_id")
+        total_inserted += len(batch)
 
     log_info("DB_BIGDATA", f"Selesai! Total {total_inserted} pabrik di-upsert.")
     return total_inserted

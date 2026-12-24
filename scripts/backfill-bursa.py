@@ -1,38 +1,13 @@
-"""Backfill bursa_candles per item via dev-server ingest (memakai kode yg sudah di-fix).
+"""Backfill bursa_candles per item via dev-server ingest.
 
 Pemakaian:
   python3 scripts/backfill-bursa.py ammo bread fish
-  python3 scripts/backfill-bursa.py --all --only-stale  (lewati item yg gap-nya < 90 mnt)
+  python3 scripts/backfill-bursa.py --all --only-stale
   python3 scripts/backfill-bursa.py --all --depth-hours 48 --settle 0
 
-Dua mode:
-  * Shallow (default, tanpa --depth-hours): seperti lama - rewind frontier ke jam
-    bucket 1h terakhir lalu loop ingest (pages=30) sampai zona terisi. Cocok untuk
-    gap kecil (top-up harian).
-  * Deep (--depth-hours N): bangun ulang window [floor_jam(now)-N, now] per item:
-      1. PATCH frontier {newest_seen_at: target, updated_at: now} - item jadi "fresh",
-         cron round-robin (4 paling basi = updated_at terlama) tak memilihnya lagi.
-      2. Tunggu --settle detik (0 kalau cron 'ingest-bursa-5min' sudah di-unschedule;
-         pakai 90+ kalau cron masih hidup supaya call in-flight selesai menulis dulu).
-      3. PATCH frontier sekali lagi (timpa tulisan cron in-flight kalau ada).
-      4. DELETE bursa_candles tf=1h & 12h dengan bucket_start >= target
-         (ganti data era-rusak / hasil lipatan lama - mencegah double-fold).
-      5. Loop dev-server ingest pages=30 + stopBefore=target:
-         call pertama tanpa cursor (stopAt = frontier = target), lanjutan pakai
-         cursor (frontier diabaikan, stopBefore menjaga lantai bawah fold).
-         Berhenti bila done / nextCursor habis / oldestSeen <= target / stuck.
-         Bootstrap gagal (frontier ketimpa -> stopAt tinggi, tanpa cursor):
-         arm ulang + call ulang sekali.
-      6. Restore frontier = max(posisi call-1, posisi skrg) + updated_at=now.
-
-Cron yg perlu di-unschedule selama deep backfill: 'ingest-bursa-5min'
-(lihat sql/cron.sql). Tanpa --settle dan cron masih hidup ada risiko kecil
-race: tulisan cron in-flight menimpa jendela backfill (diperbaqi dgn deep-run ulang).
-
 Butuh dev server lokal jalan (PORT 3000 default, bisa override DEV_BASE).
-Butuh SUPABASE_URL + SUPABASE_SERVICE_KEY di .env repo.
 """
-import csv  # noqa: F401  (dibiarkan agar pola import konsisten dgn script lain)
+import csv  # noqa: F401
 import json
 import os
 import sys
@@ -40,57 +15,16 @@ import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pg_client import pg_request
 
 DEV_BASE = os.environ.get("DEV_BASE", "http://localhost:3000")
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-
-def load_env():
-    env = {}
-    path = os.path.join(REPO_ROOT, ".env")
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                k, v = line.split("=", 1)
-                env[k.strip()] = v.strip()
-    return env
-
-
-ENV = load_env()
-SB = ENV["SUPABASE_BIGDATA_URL"].rstrip("/") + "/rest/v1"
-SB_H = {
-    "apikey": ENV["SUPABASE_BIGDATA_SERVICE_KEY"],
-    "Authorization": "Bearer " + ENV["SUPABASE_BIGDATA_SERVICE_KEY"],
-}
 
 
 def ts(s):
     return datetime.fromisoformat(str(s).replace("Z", "+00:00")).timestamp()
-
-
-def sb_get(path):
-    req = urllib.request.Request(SB + path, headers=SB_H)
-    return json.loads(urllib.request.urlopen(req, timeout=30).read().decode())
-
-
-def sb_patch(path, body):
-    req = urllib.request.Request(
-        SB + path,
-        data=json.dumps(body).encode(),
-        method="PATCH",
-        headers={**SB_H, "Content-Type": "application/json", "Prefer": "return=representation"},
-    )
-    urllib.request.urlopen(req, timeout=30).read()
-
-
-def sb_delete(path):
-    req = urllib.request.Request(
-        SB + path,
-        method="DELETE",
-        headers={**SB_H, "Prefer": "return=minimal"},
-    )
-    urllib.request.urlopen(req, timeout=60).read()
 
 
 def dev_ingest(item, pages, cursor=None, stop_before=None):
@@ -106,10 +40,10 @@ def dev_ingest(item, pages, cursor=None, stop_before=None):
 
 
 def process_item(item, gap_threshold_s=5400, max_loops=6):
-    fronts = sb_get(f"/bursa_frontier?item_code=eq.{item}&select=newest_seen_at")
-    buckets = sb_get(
-        f"/bursa_candles?item_code=eq.{item}&tf=eq.1h"
-        "&select=bucket_start&order=bucket_start.desc&limit=1"
+    fronts = pg_request("GET", f"bursa_frontier?item_code=eq.{item}&select=newest_seen_at")
+    buckets = pg_request(
+        "GET",
+        f"bursa_candles?item_code=eq.{item}&tf=eq.1h&select=bucket_start&order=bucket_start.desc&limit=1"
     )
     newest = fronts[0]["newest_seen_at"] if fronts else None
     latest_bucket = buckets[0]["bucket_start"] if buckets else None
@@ -128,7 +62,7 @@ def process_item(item, gap_threshold_s=5400, max_loops=6):
 
     # Rewind frontier ke jam bucket terakhir, lalu isi maju sampai penanda awal.
     rewind_iso = latest_bucket if latest_bucket else newest
-    sb_patch(f"/bursa_frontier?item_code=eq.{item}", {"newest_seen_at": rewind_iso})
+    pg_request("PATCH", f"bursa_frontier?item_code=eq.{item}", {"newest_seen_at": rewind_iso})
     total_new, total_touched, warns = 0, 0, set()
     for _ in range(max_loops):
         d = dev_ingest(item, 30)
@@ -143,10 +77,10 @@ def process_item(item, gap_threshold_s=5400, max_loops=6):
             break
     # Top-up terakhir (delta normal) agar frontier sampai posisi terkini.
     d = dev_ingest(item, 10)
-    fronts2 = sb_get(f"/bursa_frontier?item_code=eq.{item}&select=newest_seen_at")
-    buckets2 = sb_get(
-        f"/bursa_candles?item_code=eq.{item}&tf=eq.1h"
-        "&select=bucket_start&order=bucket_start.desc&limit=1"
+    fronts2 = pg_request("GET", f"bursa_frontier?item_code=eq.{item}&select=newest_seen_at")
+    buckets2 = pg_request(
+        "GET",
+        f"bursa_candles?item_code=eq.{item}&tf=eq.1h&select=bucket_start&order=bucket_start.desc&limit=1"
     )
     return (
         f"{item}: GAP {gap / 3600:.1f} jam -> backfill newTx={total_new} "
@@ -160,23 +94,22 @@ def process_item_deep(item, depth_hours, settle_s=0, max_loops=60):
     now = datetime.now(timezone.utc)
     target = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=depth_hours)
     target_iso = target.isoformat()
-    front_path = f"/bursa_frontier?item_code=eq.{item}"
+    front_path = f"bursa_frontier?item_code=eq.{item}"
     arm_body = {"newest_seen_at": target_iso, "updated_at": now.isoformat()}
 
     def arm():
-        # fresh + rewind, beri jendela buat cron in-flight, lalu pasang ulang + bersihkan window.
-        sb_patch(front_path, arm_body)
+        pg_request("PATCH", front_path, arm_body)
         if settle_s > 0:
             time.sleep(settle_s)
-        sb_patch(front_path, arm_body)
+        pg_request("PATCH", front_path, arm_body)
         for tf in ("1h", "12h"):
-            sb_delete(
-                f"/bursa_candles?item_code=eq.{item}&tf=eq.{tf}"
-                f"&bucket_start=gte.{urllib.parse.quote(target_iso)}"
+            pg_request(
+                "DELETE",
+                f"bursa_candles?item_code=eq.{item}&tf=eq.{tf}&bucket_start=gte.{urllib.parse.quote(target_iso)}"
             )
 
     def frontier_newest():
-        rows = sb_get(f"{front_path}&select=newest_seen_at")
+        rows = pg_request("GET", f"{front_path}&select=newest_seen_at")
         return rows[0]["newest_seen_at"] if rows else None
 
     def stalled(d):
@@ -188,7 +121,6 @@ def process_item_deep(item, depth_hours, settle_s=0, max_loops=60):
     arm()
     d1 = dev_ingest(item, 30, stop_before=target_iso)
     if stalled(d1):
-        # frontier ketimpa sewaktu arm -> stopAt tinggi, tak ada cursor buat lanjut.
         arm()
         d1 = dev_ingest(item, 30, stop_before=target_iso)
         if stalled(d1):
@@ -217,16 +149,14 @@ def process_item_deep(item, depth_hours, settle_s=0, max_loops=60):
     total_new = sum(c.get("newTx") or 0 for c in calls)
     total_touched = sum(c.get("bucketsTouched") or 0 for c in calls)
 
-    # Restore frontier ke posisi teratas yang sah (call-1 = newest tx saat itu).
     cur = frontier_newest()
     final = max([v for v in (f1, cur) if v], key=ts) if (f1 or cur) else None
     if final:
-        sb_patch(front_path, {"newest_seen_at": final, "updated_at": datetime.now(timezone.utc).isoformat()})
+        pg_request("PATCH", front_path, {"newest_seen_at": final, "updated_at": datetime.now(timezone.utc).isoformat()})
 
-    mn = sb_get(
-        f"/bursa_candles?item_code=eq.{item}&tf=eq.1h"
-        f"&bucket_start=gte.{urllib.parse.quote(target_iso)}"
-        "&select=bucket_start&order=bucket_start.asc&limit=1"
+    mn = pg_request(
+        "GET",
+        f"bursa_candles?item_code=eq.{item}&tf=eq.1h&bucket_start=gte.{urllib.parse.quote(target_iso)}&select=bucket_start&order=bucket_start.asc&limit=1"
     )
     status = "OK" if reached and not warns else ("WARN" if reached else "DALAM")
     return (
@@ -269,7 +199,7 @@ def main(argv):
                 print(process_item_deep(it, depth, settle), flush=True)
             else:
                 print(process_item(it, gap_threshold_s=threshold), flush=True)
-        except Exception as e:  # noqa: BLE001 - laporkan lalu lanjut item berikut
+        except Exception as e:
             print(f"{it}: ERROR {str(e)[:300]}", flush=True)
 
 

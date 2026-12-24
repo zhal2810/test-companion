@@ -26,6 +26,9 @@ from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pg_client import pg_request
+
 API2 = "https://api2.warera.io/trpc"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -33,11 +36,7 @@ RATE_REMAINING = -1.0
 RATE_RESET_AT = 0.0
 
 # Params strategy per procedure.
-#   "none"  -> {}
-#   "page"  -> {limit:100, cursor:<upstream_cursor>} (1 page/run, global scope)
-#   "id"    -> one call per harvested id from source procedure
 ID_PLAN: dict[str, tuple[str, str, str]] = {
-    # proc: (source_procedure, id_field_in_source_item, target_param_name)
     "country.getCountryById": ("country.getAllCountries", "_id", "countryId"),
     "country.getUnrestData": ("country.getAllCountries", "_id", "countryId"),
     "country.getStrategicResourceBonuses": ("country.getAllCountries", "_id", "countryId"),
@@ -71,15 +70,13 @@ PAGE_PROCS = {
     "event.getEventsPaginated",
     "tournament.getManyPaginated",
     "transaction.getPaginatedTransactions",
+    "round.getById",
 }
 
-# company.getCompanies is per-user ({userId, perPage}) and the API returns only
-# the first item when several entries share one procedure, so call it singly.
 PER_USER_PROCS = {"company.getCompanies"}
 COMPANY_USER_TTL_SEC = 6 * 3600
 COMPANY_USER_RAW_LIMIT = 10000
 
-# tRPC procedures declared with `void` input: omit the key from batch body entirely.
 VOID_PROCS = {
     "gameStat.getWorldDevelopment",
     "gameStat.getPpMoneyValue",
@@ -87,11 +84,10 @@ VOID_PROCS = {
     "gameStat.getPpMoneyValueByItem",
 }
 
-# Required constant params for procedures with enum/array inputs.
 FIXED_PARAMS: dict[str, dict] = {
     "rankingSnapshot.getHistory": {"rankingType": "countryDamages", "range": "30d"},
     "rankingSnapshot.getPreviousRanks": {"rankingType": "countryDamages"},
-    "tradingOrder.getTopOrdersPerItemCode": {},  # filled with itemCodes below
+    "tradingOrder.getTopOrdersPerItemCode": {},
 }
 
 
@@ -152,7 +148,6 @@ def wait_for_rate_limit() -> None:
 
 
 def trpc_batch_post(procedures: list[str], payloads: list[dict], api_key: str = "", void_flags: list[bool] | None = None) -> list[tuple[object, int, str]]:
-    """Return (data, http_status, error_msg) per call. Never raise on per-item error."""
     if not procedures:
         return []
     proc = ",".join(procedures)
@@ -215,40 +210,6 @@ def trpc_batch_post(procedures: list[str], payloads: list[dict], api_key: str = 
     return out
 
 
-def sb_headers(key: str, prefer: str = "") -> dict[str, str]:
-    h = {
-        "apikey": key,
-        "Authorization": f"Bearer {key}",
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-    }
-    if prefer:
-        h["Prefer"] = prefer
-    return h
-
-
-def sb_request(base: str, key: str, method: str, path: str, *, payload: object = None, prefer: str = "") -> object:
-    url = f"{base}/{path}"
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(url, data=data, headers=sb_headers(key, prefer), method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=60) as res:
-            raw = res.read().decode("utf-8").strip()
-    except urllib.error.HTTPError as err:
-        body = ""
-        try:
-            body = err.read().decode("utf-8", errors="replace")[:500]
-        except Exception:
-            pass
-        raise RuntimeError(f"sb {method} {path[:120]} -> {err.code} {body}") from err
-    if not raw:
-        return []
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        return []
-
-
 def digest(value: object) -> str:
     raw = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
@@ -300,7 +261,6 @@ def harvest_ids(data: object, field: str | None) -> list[str]:
             if isinstance(v, str) and v.strip():
                 ids.append(v.strip())
                 break
-    # unique preserve order
     seen: set[str] = set()
     out: list[str] = []
     for x in ids:
@@ -310,11 +270,9 @@ def harvest_ids(data: object, field: str | None) -> list[str]:
     return out
 
 
-def existing_hashes(
-    sb_base: str, sb_key: str, procedure: str, limit: int = 1000,
-) -> set[str]:
-    rows = sb_request(
-        sb_base, sb_key, "GET",
+def existing_hashes(procedure: str, limit: int = 1000) -> set[str]:
+    rows = pg_request(
+        "GET",
         f"ingest_raw_latest?select=params_hash&procedure=eq.{urllib.parse.quote(procedure)}&limit={limit}",
     )
     if not isinstance(rows, list):
@@ -322,9 +280,9 @@ def existing_hashes(
     return {str(r.get("params_hash") or "") for r in rows if isinstance(r, dict)}
 
 
-def get_cursor(sb_base: str, sb_key: str, procedure: str) -> tuple[str | None, int]:
-    rows = sb_request(
-        sb_base, sb_key, "GET",
+def get_cursor(procedure: str) -> tuple[str | None, int]:
+    rows = pg_request(
+        "GET",
         f"upstream_cursor?select=cursor,page,updated_at&procedure=eq.{urllib.parse.quote(procedure)}&scope=eq._all&order=updated_at.desc&limit=1",
     )
     row = rows[0] if isinstance(rows, list) and rows else {}
@@ -333,18 +291,22 @@ def get_cursor(sb_base: str, sb_key: str, procedure: str) -> tuple[str | None, i
     return (cur if isinstance(cur, str) and cur else None), int(page)
 
 
-def set_cursor(sb_base: str, sb_key: str, procedure: str, cursor: str | None, page: int) -> None:
-    sb_request(sb_base, sb_key, "POST", "upstream_cursor", payload={
-        "procedure": procedure,
-        "scope": "_all",
-        "cursor": cursor,
-        "page": page,
-        "updated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-    }, prefer="resolution=merge-duplicates,return=minimal")
+def set_cursor(procedure: str, cursor: str | None, page: int) -> None:
+    pg_request(
+        "POST",
+        "upstream_cursor",
+        payload={
+            "procedure": procedure,
+            "scope": "_all",
+            "cursor": cursor,
+            "page": page,
+            "updated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        },
+        prefer="resolution=merge-duplicates,return=minimal",
+    )
 
 
 def unwrap_response(data: object) -> object:
-    """Accept both runner payload (data) and legacy upstream payload (result.data)."""
     for _ in range(3):
         if isinstance(data, dict) and "result" in data and "data" not in data:
             result = data.get("result")
@@ -356,18 +318,18 @@ def unwrap_response(data: object) -> object:
     return data
 
 
-def source_payload(sb_base: str, sb_key: str, procedure: str) -> object | None:
-    rows = sb_request(
-        sb_base, sb_key, "GET",
+def source_payload(procedure: str) -> object | None:
+    rows = pg_request(
+        "GET",
         f"ingest_raw_latest?select=response&procedure=eq.{urllib.parse.quote(procedure)}&order=fetched_at.desc&limit=1",
     )
     row = rows[0] if isinstance(rows, list) and rows else {}
     return unwrap_response(row.get("response")) if isinstance(row, dict) else None
 
 
-def source_all_ids(sb_base: str, sb_key: str, procedure: str, field: str | None, limit_rows: int = 1000) -> list[str]:
-    rows = sb_request(
-        sb_base, sb_key, "GET",
+def source_all_ids(procedure: str, field: str | None, limit_rows: int = 1000) -> list[str]:
+    rows = pg_request(
+        "GET",
         f"ingest_raw_latest?select=response&procedure=eq.{urllib.parse.quote(procedure)}&error_msg=is.null&order=fetched_at.desc&limit={limit_rows}",
     )
     if not isinstance(rows, list):
@@ -385,20 +347,19 @@ def source_all_ids(sb_base: str, sb_key: str, procedure: str, field: str | None,
     return out
 
 
-def company_user_candidates(sb_base: str, sb_key: str, limit: int) -> list[dict]:
-    """Active users (dim_user.is_active = true) without a fresh company discovery row."""
+def company_user_candidates(limit: int) -> list[dict]:
     if limit <= 0:
         return []
-    users = sb_request(
-        sb_base, sb_key, "GET",
+    users = pg_request(
+        "GET",
         "dim_user?select=user_id,is_active&is_active=eq.true&order=updated_at.desc&limit=3000",
     )
     if not isinstance(users, list):
         return []
     cutoff = datetime.now(timezone.utc) - timedelta(seconds=COMPANY_USER_TTL_SEC)
     fresh: set[str] = set()
-    rows = sb_request(
-        sb_base, sb_key, "GET",
+    rows = pg_request(
+        "GET",
         "ingest_raw_latest?select=params,observed_at&procedure=eq.company.getCompanies"
         f"&error_msg=is.null&order=fetched_at.desc&limit={COMPANY_USER_RAW_LIMIT}",
     )
@@ -433,13 +394,13 @@ def company_user_candidates(sb_base: str, sb_key: str, limit: int) -> list[dict]
 
 
 def build_candidates(
-    proc: str, row: dict, sb_base: str, sb_key: str, max_ids: int, company_limit: int = 50,
+    proc: str, row: dict, max_ids: int, company_limit: int = 50,
 ) -> list[dict]:
     if proc in PER_USER_PROCS:
-        return company_user_candidates(sb_base, sb_key, company_limit)
+        return company_user_candidates(company_limit)
     mode = str(row.get("mode") or "latest")
     if proc in PAGE_PROCS or (mode == "paginated" and proc not in ID_PLAN):
-        cursor, _ = get_cursor(sb_base, sb_key, proc)
+        cursor, _ = get_cursor(proc)
         params: dict[str, object] = {"limit": 100}
         if cursor:
             params["cursor"] = cursor
@@ -448,8 +409,8 @@ def build_candidates(
     fixed = dict(FIXED_PARAMS.get(proc, {}))
 
     if proc == "round.getById":
-        rows = sb_request(
-            sb_base, sb_key, "GET",
+        rows = pg_request(
+            "GET",
             "ingest_raw_latest?select=params&procedure=eq.round.getLastHits&error_msg=is.null"
             f"&order=fetched_at.desc&limit={max(1, max_ids)}",
         )
@@ -460,7 +421,7 @@ def build_candidates(
                 rid = params.get("roundId") if isinstance(params, dict) else None
                 if rid:
                     ids.append(str(rid))
-        done = existing_hashes(sb_base, sb_key, proc)
+        done = existing_hashes(proc)
         out = []
         for rid in dict.fromkeys(ids):
             params = clean_params({**fixed, "roundId": rid})
@@ -472,16 +433,16 @@ def build_candidates(
         return out
 
     if proc == "rankingSnapshot.getPreviousRanks":
-        ids = harvest_ids(source_payload(sb_base, sb_key, "country.getAllCountries"), "_id")[:max(1, max_ids)]
-        done = existing_hashes(sb_base, sb_key, proc)
+        ids = harvest_ids(source_payload("country.getAllCountries"), "_id")[:max(1, max_ids)]
+        done = existing_hashes(proc)
         if not ids:
             return []
         params = clean_params({**fixed, "entityIds": ids})
         return [] if digest(params) in done else [params]
 
     if proc == "tradingOrder.getTopOrdersPerItemCode":
-        codes = harvest_ids(source_payload(sb_base, sb_key, "gameConfig.getGameConfig"), "__keys__")[:max(1, max_ids)]
-        done = existing_hashes(sb_base, sb_key, proc)
+        codes = harvest_ids(source_payload("gameConfig.getGameConfig"), "__keys__")[:max(1, max_ids)]
+        done = existing_hashes(proc)
         if not codes:
             return []
         params = clean_params({**fixed, "itemCodes": codes})
@@ -491,12 +452,12 @@ def build_candidates(
         src_proc, id_field, param_name = ID_PLAN[proc]
         limit_rows = 20000 if src_proc == "company.getCompanies" else 1000
         if id_field == "__keys__" or (isinstance(id_field, str) and id_field.startswith("path:")):
-            ids = harvest_ids(source_payload(sb_base, sb_key, src_proc), id_field)
+            ids = harvest_ids(source_payload(src_proc), id_field)
         else:
-            ids = source_all_ids(sb_base, sb_key, src_proc, id_field, limit_rows)
+            ids = source_all_ids(src_proc, id_field, limit_rows)
             if not ids:
-                ids = harvest_ids(source_payload(sb_base, sb_key, src_proc), id_field)
-        done = existing_hashes(sb_base, sb_key, proc, 20000 if src_proc == "company.getCompanies" else 1000)
+                ids = harvest_ids(source_payload(src_proc), id_field)
+        done = existing_hashes(proc, 20000 if src_proc == "company.getCompanies" else 1000)
         out: list[dict] = []
         for ident in ids:
             params = clean_params({**fixed, param_name: ident})
@@ -509,7 +470,7 @@ def build_candidates(
 
     if fixed:
         params = clean_params(fixed)
-        done = existing_hashes(sb_base, sb_key, proc)
+        done = existing_hashes(proc)
         return [] if digest(params) in done else [params]
 
     return [{}]
@@ -527,21 +488,14 @@ def main() -> int:
     args = ap.parse_args()
 
     file_env = load_env()
-    sb_base = env_get(file_env, "SUPABASE_CORE_URL", "SUPABASE_URL", "SUPABASE_BIGDATA_URL").rstrip("/")
-    if sb_base and not sb_base.endswith("/rest/v1"):
-        sb_base += "/rest/v1"
-    sb_key = env_get(file_env, "SUPABASE_CORE_SERVICE_KEY", "SUPABASE_SERVICE_KEY", "SUPABASE_BIGDATA_SERVICE_KEY")
     api_key = env_get(file_env, "OWNER_API_TOKEN")
-    if not sb_base or not sb_key:
-        log("skip: DB credentials belum diset")
-        return 0
 
     path = "ingest_endpoint_catalog?select=procedure,domain,mode,ttl_sec,tier,enabled&enabled=eq.true&order=tier.desc,procedure.asc&limit=200"
     if args.tier:
         path += f"&tier=eq.{urllib.parse.quote(args.tier)}"
     if args.proc:
         path += f"&procedure=eq.{urllib.parse.quote(args.proc)}"
-    catalog = sb_request(sb_base, sb_key, "GET", path)
+    catalog = pg_request("GET", path)
     if not isinstance(catalog, list) or not catalog:
         log("skip: catalog kosong")
         return 0
@@ -592,15 +546,14 @@ def main() -> int:
                 "response_hash": rh,
                 "http_status": http_status,
                 "observed_at": now_iso,
+                "expires_at": now_iso,
             })
             stats["ok"] += 1
         for i in range(0, len(latest_rows), 200):
-            sb_request(sb_base, sb_key, "POST", "ingest_raw_latest",
-                       payload=latest_rows[i:i + 200], prefer="resolution=merge-duplicates,return=minimal")
+            pg_request("POST", "ingest_raw_latest", latest_rows[i:i + 200], prefer="resolution=merge-duplicates,return=minimal")
         if event_rows:
             for i in range(0, len(event_rows), 200):
-                sb_request(sb_base, sb_key, "POST", "ingest_raw_events",
-                           payload=event_rows[i:i + 200], prefer="return=minimal")
+                pg_request("POST", "ingest_raw_events", event_rows[i:i + 200], prefer="return=minimal")
             stats["events"] += len(event_rows)
         stats["stored"] += len(latest_rows)
         return results
@@ -613,10 +566,9 @@ def main() -> int:
             continue
         ttl = int(cat.get("ttl_sec") or 120)
         candidates = build_candidates(
-            proc, cat, sb_base, sb_key, max(1, args.max_ids), args.max_company_users
+            proc, cat, max(1, args.max_ids), args.max_company_users
         )
         if proc in PER_USER_PROCS:
-            # Freshness handled in company_user_candidates (6h window); one request per user.
             for params in candidates:
                 store_chunk(proc, ttl, [params])
             stats["procs"] += 1
@@ -625,14 +577,13 @@ def main() -> int:
             stats["procs"] += 1
             continue
 
-        # TTL check (skip fresh non-paginated rows)
         due: list[dict] = []
         for params in candidates:
             ph = digest(params)
-            rows = sb_request(sb_base, sb_key, "GET", (
-                f"ingest_raw_latest?select=expires_at,response_hash,error_msg&procedure=eq."
-                f"{urllib.parse.quote(proc)}&params_hash=eq.{ph}&limit=1"
-            ))
+            rows = pg_request(
+                "GET",
+                f"ingest_raw_latest?select=expires_at,response_hash,error_msg&procedure=eq.{urllib.parse.quote(proc)}&params_hash=eq.{ph}&limit=1"
+            )
             row = rows[0] if isinstance(rows, list) and rows else {}
             exp = row.get("expires_at")
             if exp:
@@ -659,12 +610,12 @@ def main() -> int:
                     results = store_chunk(proc, ttl, page_params[chunk_start:chunk_start + 50])
                     if results:
                         last_data = results[-1][0]
-                _, page = get_cursor(sb_base, sb_key, proc)
+                _, page = get_cursor(proc)
                 next_cursor = None
                 if isinstance(last_data, dict):
                     nc = last_data.get("nextCursor") or last_data.get("cursor")
                     next_cursor = nc if isinstance(nc, str) and nc else None
-                set_cursor(sb_base, sb_key, proc, next_cursor or None, page + 1)
+                set_cursor(proc, next_cursor or None, page + 1)
                 if not next_cursor:
                     break
                 page_params = [{"limit": 100, "cursor": next_cursor}]
@@ -676,7 +627,7 @@ def main() -> int:
     if args.prune_days > 0:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=args.prune_days)).isoformat().replace("+00:00", "Z")
         try:
-            sb_request(sb_base, sb_key, "DELETE", f"ingest_raw_events?fetched_at=lt.{urllib.parse.quote(cutoff)}", prefer="return=minimal")
+            pg_request("DELETE", f"ingest_raw_events?fetched_at=lt.{urllib.parse.quote(cutoff)}", prefer="return=minimal")
         except Exception as err:
             log(f"prune warn: {err}")
 

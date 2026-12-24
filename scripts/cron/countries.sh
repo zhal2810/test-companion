@@ -4,10 +4,13 @@
 # gangguan sesaat / rate-limit tidak menggagalkan seluruh unit.
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
+load_db_env
 
-mapfile -t IDS < <(pg_get 'countries?select=country_id&order=name.asc&limit=250' | json_ids)
+sql='SELECT country_id FROM countries ORDER BY name ASC LIMIT 250'
+goods=$(pg_query_sh -c "SET role=era_service; $sql" 2>/dev/null) || { log "countries: gagal baca IDs"; exit 1; }
+mapfile -t IDS < <(printf '%s' "$goods" | sed -n '/^[[:space:]]*$/!p')
 if ((${#IDS[@]} == 0)); then
-  log "countries: tidak ada country_id dari PostgREST, skip"
+  log "countries: tidak ada country_id, skip"
   exit 1
 fi
 

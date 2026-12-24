@@ -8,12 +8,16 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pg_client import pg_request
 
 API2 = "https://api2.warera.io/trpc"
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -111,66 +115,16 @@ def trpc_post(procedure: str, payload: dict, api_key: str = "") -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def sb_headers(key: str, prefer: str = "") -> dict[str, str]:
-    h = {
-        "apikey": key,
-        "Authorization": f"Bearer {key}",
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-    }
-    if prefer:
-        h["Prefer"] = prefer
-    return h
-
-
-def sb_request(base: str, key: str, method: str, path: str, *, payload: object = None, prefer: str = "") -> object:
-    url = f"{base}/{path}"
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(url, data=data, headers=sb_headers(key, prefer), method=method)
-    with urllib.request.urlopen(req, timeout=60) as res:
-        raw = res.read().decode("utf-8").strip()
-    if not raw:
-        return []
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        return []
-
-
-def pick_country(countries: list[dict], cursors: dict[str, dict]) -> dict | None:
-    # Round-robin adil: negara yang belum pernah di-crawl lebih dulu, lalu
-    # urut berdasarkan cursor/updated_at tertua. Jangan prioritaskan negara
-    # "in progress" — kalau tidak, negara besar dengan pagination panjang
-    # akan dipilih terus dan negara lain tidak pernah dapat giliran.
-    def score(c: dict) -> tuple[int, float]:
-        cid = str(c.get("country_id") or "")
-        cur = cursors.get(cid)
-        if not cur:
-            return (0, 0.0)
-        return (1, float(cur.get("ts") or 0))
-
-    ranked = sorted(countries, key=score)
-    return ranked[0] if ranked else None
-
-
 def main() -> int:
     file_env = load_env()
-    sb_base = env_get(file_env, "SUPABASE_CORE_URL", "SUPABASE_URL", "SUPABASE_BIGDATA_URL").rstrip("/")
-    if sb_base and not sb_base.endswith("/rest/v1"):
-        sb_base = sb_base + "/rest/v1"
-    sb_key = env_get(file_env, "SUPABASE_CORE_SERVICE_KEY", "SUPABASE_SERVICE_KEY", "SUPABASE_BIGDATA_SERVICE_KEY")
     api_key = env_get(file_env, "OWNER_API_TOKEN")
 
-    if not sb_base or not sb_key:
-        log("skip: DB credentials belum diset")
-        return 0
-
-    countries = sb_request(sb_base, sb_key, "GET", "countries?select=country_id,name&order=country_id.asc&limit=500")
+    countries = pg_request("GET", "countries?select=country_id,name&order=country_id.asc&limit=500")
     if not isinstance(countries, list) or not countries:
         log("skip: countries kosong")
         return 0
 
-    cursor_rows = sb_request(sb_base, sb_key, "GET", "upstream_cursor?select=scope,cursor,page,updated_at&procedure=eq.user.getUsersByCountry&limit=1000")
+    cursor_rows = pg_request("GET", "upstream_cursor?select=scope,cursor,page,updated_at&procedure=eq.user.getUsersByCountry&limit=1000")
     cursors: dict[str, dict] = {}
     if isinstance(cursor_rows, list):
         for row in cursor_rows:
@@ -206,7 +160,6 @@ def main() -> int:
     state = cursors.get(country_id, {})
     cursor = state.get("cursor")
     if state.get("done"):
-        # reset round-robin: mulai lagi dari awal (refresh berkala)
         cursor = None
 
     payload: dict[str, object] = {"countryId": country_id, "limit": 100}
@@ -227,10 +180,6 @@ def main() -> int:
         uid = str(it.get("_id") or it.get("id") or it.get("userId") or "").strip()
         if not uid:
             continue
-        # getUsersByCountry hanya mengembalikan _id/createdAt. Jangan kirim
-        # kolom detail (username/mu/party/level/is_active) dengan nilai kosong:
-        # UPSERT merge-duplicates akan menimpa data dari user_detail_sync dan
-        # membuat UI menampilkan ID. Kolom detail diisi oleh detail sync saja.
         rows.append({
             "user_id": uid,
             "country_id": country_id,
@@ -241,7 +190,7 @@ def main() -> int:
         })
 
     for i in range(0, len(rows), 500):
-        sb_request(sb_base, sb_key, "POST", "dim_user", payload=rows[i:i + 500], prefer="resolution=merge-duplicates,return=minimal")
+        pg_request("POST", "dim_user", rows[i:i + 500], prefer="resolution=merge-duplicates,return=minimal")
 
     cursor_payload = {
         "procedure": "user.getUsersByCountry",
@@ -250,7 +199,7 @@ def main() -> int:
         "page": (int(state.get("page") or 0) + 1) if isinstance(state.get("page"), (int, float)) else 1,
         "updated_at": now_iso,
     }
-    sb_request(sb_base, sb_key, "POST", "upstream_cursor", payload=cursor_payload, prefer="resolution=merge-duplicates,return=minimal")
+    pg_request("POST", "upstream_cursor", cursor_payload, prefer="resolution=merge-duplicates,return=minimal")
 
     log(f"country={country_name} ({country_id}) rows={len(rows)} next={'yes' if next_cursor else 'done'}")
     return 0

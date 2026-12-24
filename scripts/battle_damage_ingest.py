@@ -13,6 +13,9 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pg_client import pg_request
+
 API2 = "https://api2.warera.io/trpc"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -43,28 +46,22 @@ def env_get(file_env: dict[str, str], *names: str, default: str = "") -> str:
 RATE_REMAINING = -1.0
 RATE_RESET_AT = 0.0
 
-# Top Damage leaderboard: ranking damage per user/country/MU.
-# api2 rate limit per token ~500 req/menit, 1 request = batch maks 50 prosedur,
-# jadi tiap putaran = 1 HTTP request. Kandidat dibatasi 25 battle (live damage
-# terbesar, yang paling relevan untuk leaderboard hari ini), bukan semua battle.
-MAX_RANK_BATTLES = 25     # batas kandidat ranking (rate limit api2)
-MAX_RANK_PAGES = 400      # putaran batch; tiap putaran 50 prosedur (?batch=1)
-RANK_REFRESH_SECONDS = 600 # lewati battle yang baru di-extract
-
+MAX_RANK_BATTLES = 25
+MAX_RANK_PAGES = 400
+RANK_REFRESH_SECONDS = 600
 
 def note_rate_headers(headers: object) -> None:
-    """Ikuti ratelimit-remaining / ratelimit-reset dari server (bukan tebak delay)."""
     global RATE_REMAINING, RATE_RESET_AT
     if headers is None:
         return
     try:
-        remaining = headers.get("ratelimit-remaining")  # type: ignore[attr-defined]
+        remaining = headers.get("ratelimit-remaining")
         if remaining is not None:
             RATE_REMAINING = float(remaining)
     except (TypeError, ValueError, AttributeError):
         pass
     try:
-        raw = headers.get("ratelimit-reset")  # type: ignore[attr-defined]
+        raw = headers.get("ratelimit-reset")
         if raw is not None:
             try:
                 value = float(raw)
@@ -74,23 +71,18 @@ def note_rate_headers(headers: object) -> None:
     except (TypeError, ValueError, AttributeError, OverflowError):
         pass
 
-
 def wait_for_rate_limit() -> None:
     if RATE_REMAINING == 0 and RATE_RESET_AT:
         delay = RATE_RESET_AT - time.time()
         if delay > 0:
             time.sleep(min(delay + 0.5, 90))
 
-
 def trpc_batch(calls: list[tuple[str, dict]], api_key: str = "", attempt: int = 0) -> list[dict]:
-    """Batch ≤50 prosedur dalam 1 POST; 429 ditunda sampai ratelimit-reset."""
     if not calls:
         return []
     proc = ",".join(name for name, _ in calls)
     body = {str(i): payload for i, (_, payload) in enumerate(calls)}
     if len(calls) > 50:
-        # api2: 1 request = batch maks 50 prosedur (?batch=1); lebih banyak
-        # -> 429/400. Bagi per 50, hasil digabung per urutan input.
         out: list[dict] = []
         for i in range(0, len(calls), 15):
             out.extend(trpc_batch(calls[i:i + 15], api_key, attempt))
@@ -133,44 +125,9 @@ def trpc_batch(calls: list[tuple[str, dict]], api_key: str = "", attempt: int = 
         out.append(data if isinstance(data, dict) else {})
     return out
 
-
 def trpc_post(procedure: str, payload: dict, api_key: str = "") -> dict:
     out = trpc_batch([(procedure, payload)], api_key)
     return out[0] if out else {}
-
-def sb_headers(key: str, prefer: str = "") -> dict[str, str]:
-    h = {
-        "apikey": key,
-        "Authorization": f"Bearer {key}",
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-    }
-    if prefer:
-        h["Prefer"] = prefer
-    return h
-
-def sb_request(base: str, key: str, method: str, path: str, *, payload: object = None, prefer: str = "") -> object:
-    url = f"{base}/{path}"
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(url, data=data, headers=sb_headers(key, prefer), method=method)
-    with urllib.request.urlopen(req, timeout=60) as res:
-        raw = res.read().decode("utf-8").strip()
-    if not raw:
-        return []
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        return []
-
-
-def sb_post_rows(base: str, key: str, table: str, rows: list[dict], prefer: str) -> None:
-    if not rows:
-        return
-    url = f"{base}/{table}"
-    body = json.dumps(rows).encode("utf-8")
-    req = urllib.request.Request(url, data=body, headers=sb_headers(key, prefer), method="POST")
-    with urllib.request.urlopen(req, timeout=60):
-        pass
 
 def to_num(v: object) -> float:
     try:
@@ -257,7 +214,6 @@ def extract_round_rows(battle: dict, snapshot_at: str) -> list[dict]:
             if side_obj is None and isinstance(r.get("sides"), dict):
                 side_obj = r["sides"].get(side)
             damage_total, hit_count = pick_side_damage(side_obj)
-            # roundsHistory pakai field datar: attackerDamages / defenderDamages
             flat = r.get(f"{side}Damages")
             if flat is None:
                 flat = r.get(f"{side}damages")
@@ -282,17 +238,8 @@ def fetch_damage_rankings(
     live_by_battle: dict[str, dict],
     date_utc: str,
     snapshot_at: str,
-    sb_base: str,
-    sb_key: str,
     api_key: str,
 ) -> tuple[int, int]:
-    """Snapshot ranking damage (user/country/mu) untuk Top Damage hari ini.
-
-    Sumber battle ID = active_battles_cache (sama dengan round damage), bukan
-    battles_meta yang bisa stale. Ranking battleRanking.getRanking bersifat
-    kumulatif per battle; untuk battle aktif hasilnya dilabeli tanggal UTC
-    hari ini agar view harian tetap bisa mengagregasi.
-    """
     def live_damage(bid: str) -> float:
         lr = live_by_battle.get(bid) or {}
         return to_num(lr.get("attacker_damages")) + to_num(lr.get("defender_damages"))
@@ -304,8 +251,8 @@ def fetch_damage_rankings(
         if len(candidates) >= MAX_RANK_BATTLES:
             break
         try:
-            prev = sb_request(
-                sb_base, sb_key, "GET",
+            prev = pg_request(
+                "GET",
                 f"battle_damage?battle_id=eq.{urllib.parse.quote(bid)}"
                 "&select=captured_at&order=captured_at.desc&limit=1",
             )
@@ -328,8 +275,6 @@ def fetch_damage_rankings(
 
     user_rows: dict[tuple[str, str, str], dict] = {}
     agg_rows: dict[tuple[str, str, str, str], dict] = {}
-    # Loop per track sampai nextCursor habis (MAX_RANK_PAGES = putaran batch,
-    # bukan halaman: tiap putaran bisa memuat banyak halaman lewat trpc_batch).
     for _ in range(MAX_RANK_PAGES):
         pending = [(k, tr) for k, tr in tracks.items() if not tr["done"]]
         if not pending:
@@ -364,8 +309,6 @@ def fetch_damage_rankings(
                 field = "user" if rtype == "user" else "country" if rtype == "country" else "mu"
                 gid = str(r.get(field) or r.get("group_id") or "").strip()
                 if not gid:
-                    # baris tanpa id grup tidak bisa dikelompokkan -> skip,
-                    # tapi tetap di-log supaya bisa dicek kalau tidak normal.
                     log(f"warn: ranking {rtype} tanpa id di battle {bid} sisi {side}")
                     continue
                 common = {
@@ -378,10 +321,8 @@ def fetch_damage_rankings(
                     "captured_at": snapshot_at,
                 }
                 if rtype == "user":
-                    # PK battle_damage = (battle_id, user_id, side).
                     user_rows[(bid, gid, side)] = {"user_id": gid, **common}
                 else:
-                    # PK battle_damage_agg = (battle_id, group_type, group_id, side).
                     agg_rows[(bid, rtype, gid, side)] = {"group_type": rtype, "group_id": gid, **common}
             nxt = data.get("nextCursor")
             if not isinstance(nxt, str) or not nxt or nxt in tr["seen"] or not items:
@@ -390,7 +331,6 @@ def fetch_damage_rankings(
                 tr["seen"].add(nxt)
                 tr["cursor"] = nxt
 
-    # Fetch loot untuk setiap (battle, user) dari api2 battleLootSummary.getByBattleAndUser
     if user_rows and api_key:
         try:
             loot_calls = [
@@ -407,7 +347,6 @@ def fetch_damage_rankings(
                     ):
                         if not isinstance(loot_data, dict):
                             continue
-                        # Parse loot response: {items: [...], case1Count, poolLoot, ...}
                         loot_summary = {"items": []}
                         pool_loot = loot_data.get("poolLoot")
                         if isinstance(pool_loot, list):
@@ -431,7 +370,7 @@ def fetch_damage_rankings(
         ("battle_damage_agg", list(agg_rows.values())),
     ):
         for i in range(0, len(rows), 100):
-            sb_post_rows(sb_base, sb_key, table, rows[i:i + 100], "resolution=merge-duplicates,return=minimal")
+            pg_request("POST", table, rows[i:i + 100], prefer="resolution=merge-duplicates,return=minimal")
     return len(candidates), len(user_rows) + len(agg_rows)
 
 def build_agg_from_users(
@@ -440,13 +379,6 @@ def build_agg_from_users(
     battle_date: str,
     captured_at: str,
 ) -> dict[tuple[str, str, str, str], dict]:
-    """Battle_damage_agg (country/mu) juga dihitung dari baris user (battle_damage).
-
-    Tanpa ini, agg hanya dari getRanking type=country/mu yang bisa putus saat
-    pagination berhenti (battle >100 pemain). Total grup = total user di battle,
-    jadi leaderboard konsisten dengan per-user. group_by_user diisi pemanggil
-    dari mapping user -> (country_id, mu_id) lewat battles_meta.
-    """
     totals: dict[tuple[str, str, str, str], dict] = {}
     for (bid, uid, side), row in user_rows.items():
         if not bid:
@@ -470,19 +402,15 @@ def build_agg_from_users(
             entry["damage"] += float(row.get("damage") or 0)
     return totals
 
-
 def resolve_user_groups(
-    sb_base: str,
-    sb_key: str,
     rows: list[dict],
 ) -> dict[str, dict[str, str]]:
-    """user -> {country, mu} dari battles_meta per sisi peserta battle."""
     if not rows:
         return {}
     out: dict[str, dict[str, str]] = {}
     try:
-        meta = sb_request(
-            sb_base, sb_key, "GET",
+        meta = pg_request(
+            "GET",
             "battles_meta?select=battle_id,attacker_country,defender_country,attacker_mu,defender_mu&limit=200000",
         ) or []
     except Exception:
@@ -490,7 +418,6 @@ def resolve_user_groups(
     meta_by_battle = {
         str(r.get("battle_id")): r for r in meta if isinstance(r, dict) and r.get("battle_id")
     }
-    # (battle,user) -> side dari battle_damage
     side_of: dict[tuple[str, str], str] = {}
     for r in rows:
         bid = str(r.get("battle_id") or "")
@@ -514,38 +441,25 @@ def resolve_user_groups(
                 cur["mu"] = str(m.get("attacker_mu"))
     return out
 
-
 def main() -> int:
     file_env = load_env()
-    sb_base = env_get(file_env, "SUPABASE_CORE_URL", "SUPABASE_URL", "SUPABASE_BIGDATA_URL").rstrip("/")
-    if sb_base and not sb_base.endswith("/rest/v1"):
-        sb_base = sb_base + "/rest/v1"
-    sb_key = env_get(file_env, "SUPABASE_CORE_SERVICE_KEY", "SUPABASE_SERVICE_KEY", "SUPABASE_BIGDATA_SERVICE_KEY")
     api_key = env_get(file_env, "OWNER_API_TOKEN")
-
-    if not sb_base or not sb_key:
-        log("skip: DB credentials belum diset")
-        return 0
 
     snapshot_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     date_utc = datetime.now(timezone.utc).date().isoformat()
 
-    # ambil ID battle aktif dari cache lokal (disinkron battle_sync.py)
     battle_ids: list[str] = []
     try:
-        rows = sb_request(sb_base, sb_key, "GET", "active_battles_cache?select=battle_id")
+        rows = pg_request("GET", "active_battles_cache?select=battle_id")
         if isinstance(rows, list):
             battle_ids = [str(r.get("battle_id") or "").strip() for r in rows if isinstance(r, dict) and r.get("battle_id")]
     except Exception as e:
         log(f"warn: gagal baca active_battles_cache: {e}")
 
-    # ranking hanya butuh battle aktif yang datanya sudah ada; ambil yang ada
-    # di battle_damage/battle_live_round supaya tidak request untuk battle
-    # yang belum pernah diekstrak (404/duplikat batch).
     if battle_ids:
         try:
-            seen = sb_request(
-                sb_base, sb_key, "GET",
+            seen = pg_request(
+                "GET",
                 "battle_damage?select=battle_id&limit=100000",
             )
             if isinstance(seen, list):
@@ -555,7 +469,6 @@ def main() -> int:
         except Exception:
             pass
 
-    # fallback: kalau cache kosong, ambil langsung dari API
     if not battle_ids:
         try:
             data = trpc_post("battle.getBattles", {"isActive": True, "limit": 100}, api_key)
@@ -565,13 +478,10 @@ def main() -> int:
         except Exception as e:
             log(f"warn: fallback getBattles gagal: {e}")
 
-    # round aktif: damage asli dari battle_live_round (getLiveBattleData via battle_sync)
-    # Dipakai dua kali: urutkan kandidat ranking dan mengganti round aktif
-    # pada detail_rows di bawah.
     live_by_battle: dict[str, dict] = {}
     try:
-        live_rows = sb_request(
-            sb_base, sb_key, "GET",
+        live_rows = pg_request(
+            "GET",
             "battle_live_round?select=battle_id,round_number,attacker_damages,defender_damages,fetched_at",
         )
         if isinstance(live_rows, list):
@@ -585,7 +495,6 @@ def main() -> int:
     ok = 0
     fail = 0
 
-    # batch getById: 18 battle = 1 request (rate limit menghitung batch sbg 1)
     for i in range(0, len(battle_ids), 50):
         chunk = battle_ids[i:i + 50]
         try:
@@ -601,7 +510,6 @@ def main() -> int:
             detail_rows.extend(extract_round_rows(detail, snapshot_at))
             ok += 1
 
-    # round aktif: damage asli dari battle_live_round sudah dibaca di atas.
     try:
         hit_by_key: dict[tuple[str, int, str], int] = {}
         for row in detail_rows:
@@ -620,8 +528,6 @@ def main() -> int:
     except Exception as e:
         log(f"warn: gagal gabung battle_live_round: {e}")
 
-    # Satu baris per PK (battle_id, round_id, side). Baris live mengganti
-    # baris dari getById supaya upsert tidak menerima duplicate key.
     deduped: dict[tuple[str, int, str], dict] = {}
     for row in detail_rows:
         try:
@@ -633,14 +539,13 @@ def main() -> int:
 
     chunk_size = 100
     for i in range(0, len(detail_rows), chunk_size):
-        sb_post_rows(sb_base, sb_key, "battle_round_damage", detail_rows[i:i + chunk_size], "resolution=merge-duplicates,return=minimal")
+        pg_request("POST", "battle_round_damage", detail_rows[i:i + chunk_size], prefer="resolution=merge-duplicates,return=minimal")
 
-    # agregat damage per battle dari ammo_hits lokal (source of truth, no extra API)
     by_battle: dict[str, float] = {}
     try:
         offset = 0
         while True:
-            rows = sb_request(sb_base, sb_key, "GET", f"ammo_hits?select=battle_id,damages&limit=1000&offset={offset}")
+            rows = pg_request("GET", f"ammo_hits?select=battle_id,damages&limit=1000&offset={offset}")
             if not isinstance(rows, list) or not rows:
                 break
             for r in rows:
@@ -661,22 +566,17 @@ def main() -> int:
         for bid, total in by_battle.items()
     ]
     for i in range(0, len(agg_rows), chunk_size):
-        sb_post_rows(sb_base, sb_key, "battle_daily_stats", agg_rows[i:i + chunk_size], "resolution=merge-duplicates,return=minimal")
+        pg_request("POST", "battle_daily_stats", agg_rows[i:i + chunk_size], prefer="resolution=merge-duplicates,return=minimal")
 
-    # Top Damage Today: tulis ranking per user/country/MU ke tabel yang dibaca
-    # /api/tracker/top-damage. Gagal ranking tidak boleh menggagalkan round damage.
     rank_battles = 0
     rank_rows = 0
     try:
-        # 1) ranking per-user/country/mu dari api2 -> battle_damage + agg
         rank_battles, rank_rows = fetch_damage_rankings(
-            battle_ids, live_by_battle, date_utc, snapshot_at,
-            sb_base, sb_key, api_key,
+            battle_ids, live_by_battle, date_utc, snapshot_at, api_key,
         )
         log(f"ranking: {rank_battles} battle, {rank_rows} baris (user+agg)")
-        # 2) agg grup dari baris user DB hari ini: pagination ranking bisa berhenti.
-        user_rows_all = sb_request(
-            sb_base, sb_key, "GET",
+        user_rows_all = pg_request(
+            "GET",
             f"battle_damage?battle_date=eq.{date_utc}"
             "&select=battle_id,user_id,side,damage&limit=100000",
         )
@@ -686,7 +586,7 @@ def main() -> int:
         log(f"battle_damage hari ini: {len(user_rows_all)} baris")
         if len(user_rows_all) < 500:
             log("warn: baris battle_damage hari ini sedikit — cek ingest round damage dulu")
-        group_by_user = resolve_user_groups(sb_base, sb_key, user_rows_all)
+        group_by_user = resolve_user_groups(user_rows_all)
         agg_rows_from_users = build_agg_from_users(
             {
                 (str(r.get("battle_id")), str(r.get("user_id")), str(r.get("side"))): {
@@ -701,24 +601,22 @@ def main() -> int:
         if agg_rows_from_users:
             agg_batch = list(agg_rows_from_users.values())
             for i in range(0, len(agg_batch), 100):
-                sb_post_rows(
-                    sb_base, sb_key, "battle_damage_agg", agg_batch[i:i + 100],
-                    "resolution=merge-duplicates,return=minimal",
+                pg_request(
+                    "POST", "battle_damage_agg", agg_batch[i:i + 100],
+                    prefer="resolution=merge-duplicates,return=minimal",
                 )
             log(f"agg from users: {len(agg_batch)} baris ({len(group_by_user)} user punya country/mu)")
     except Exception as e:
         log(f"warn: gagal ranking top damage: {e}")
-        # Fallback: baca battle_round_damage (sudah ditulis di line 635) untuk agg
         try:
-            round_rows = sb_request(
-                sb_base, sb_key, "GET",
+            round_rows = pg_request(
+                "GET",
                 "battle_round_damage?select=battle_id,side,damage_total&limit=100000",
             )
             if isinstance(round_rows, list) and round_rows:
                 log(f"fallback: baca {len(round_rows)} round damage untuk agg")
-                # cari group (country/mu) per battle dari battles_meta
-                meta_rows = sb_request(
-                    sb_base, sb_key, "GET",
+                meta_rows = pg_request(
+                    "GET",
                     "battles_meta?select=battle_id,attacker_country,defender_country,attacker_mu,defender_mu&limit=200000",
                 ) or []
                 meta_map = {str(r.get("battle_id")): r for r in meta_rows if isinstance(r, dict) and r.get("battle_id")}
@@ -745,7 +643,7 @@ def main() -> int:
                 if agg_map:
                     agg_batch = list(agg_map.values())
                     for i in range(0, len(agg_batch), 100):
-                        sb_post_rows(sb_base, sb_key, "battle_damage_agg", agg_batch[i:i + 100], "resolution=merge-duplicates,return=minimal")
+                        pg_request("POST", "battle_damage_agg", agg_batch[i:i + 100], prefer="resolution=merge-duplicates,return=minimal")
                     log(f"agg fallback: {len(agg_batch)} baris dari round damage")
         except Exception as e2:
             log(f"warn: fallback agg juga gagal: {e2}")

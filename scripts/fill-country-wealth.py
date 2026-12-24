@@ -21,67 +21,14 @@ import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+from pathlib import Path
 
-try:
-    from warera.sync import WareraClient
-
-    HAS_WARERA_CLIENT = True
-except ImportError:
-    HAS_WARERA_CLIENT = False
-
-DEV_BASE = os.environ.get("DEV_BASE", "http://localhost:3000")
-COMMUNITY = "https://warera.realmarijn.nl"
-# Mode direct: panggil community API langsung (untuk GitHub Actions, tanpa dev server).
-# Aktif bila WARERA_API=direct.
-DIRECT_API = os.environ.get("WARERA_API", "") == "direct"
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-_WARERA_CLIENT = None
-
-
-def warera_client():
-    """Singleton sync client (retry/backoff bawaan, tanpa key untuk read publik)."""
-    global _WARERA_CLIENT
-    if _WARERA_CLIENT is None:
-        _WARERA_CLIENT = WareraClient(api_key=os.environ.get("WARERA_API_KEY") or None)
-    return _WARERA_CLIENT
-
-
-def load_env():
-    # Prioritas: environment variable (GitHub Secrets) > file .env lokal.
-    env = {k: v for k, v in os.environ.items() if k in ("SUPABASE_CORE_URL", "SUPABASE_CORE_SERVICE_KEY", "DEV_BASE", "WARERA_API")}
-    try:
-        with open(os.path.join(REPO_ROOT, ".env"), encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if line and not line.startswith("#") and "=" in line:
-                    k, v = line.split("=", 1)
-                    env.setdefault(k.strip(), v.strip())
-    except FileNotFoundError:
-        pass
-    return env
-
-
-ENV = load_env()
-SB = ENV["SUPABASE_CORE_URL"].rstrip("/") + "/rest/v1"
-SB_H = {
-    "apikey": ENV["SUPABASE_CORE_SERVICE_KEY"],
-    "Authorization": "Bearer " + ENV["SUPABASE_CORE_SERVICE_KEY"],
-    "Content-Type": "application/json",
-}
-
-
-def sb_get(path):
-    req = urllib.request.Request(SB + path, headers=SB_H)
-    return json.loads(urllib.request.urlopen(req, timeout=30).read().decode())
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pg_client import pg_request
 
 
 def sb_patch_country(cid, body):
-    qs = urllib.parse.urlencode({"country_id": "eq." + cid})
-    req = urllib.request.Request(
-        SB + "/countries?" + qs, data=json.dumps(body).encode(), method="PATCH", headers=SB_H
-    )
-    urllib.request.urlopen(req, timeout=30).read()
+    pg_request("PATCH", f"countries?country_id=eq.{cid}", body)
 
 
 API2_URL = "https://api2.warera.io/trpc/country.getCountryById"
@@ -330,7 +277,7 @@ def main(argv):
     if argv:
         ids = argv
     else:
-        rows = sb_get("/countries?select=country_id&limit=200")
+        rows = pg_request("GET", "countries?select=country_id&limit=200")
         ids = [r["country_id"] for r in rows]
     ok, fail = 0, []
     use_client = HAS_WARERA_CLIENT and (DIRECT_API or not DEV_BASE)

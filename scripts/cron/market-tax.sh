@@ -2,10 +2,13 @@
 # market-tax.sh — ingest pajak pasar untuk 10 negara populasi aktif terbesar (tiap 5 menit).
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
+load_db_env
 
-mapfile -t IDS < <(pg_get 'countries?select=country_id,active_population&order=active_population.desc.nullslast&limit=10' | json_ids)
+sql='SELECT country_id FROM countries ORDER BY active_population DESC NULLS LAST LIMIT 10'
+ids_list=$(pg_query_sh -c "SET role=era_service; $sql" 2>/dev/null) || { log "market-tax: gagal baca IDs"; exit 1; }
+mapfile -t IDS < <(printf '%s' "$ids_list" | sed -n '/^[[:space:]]*$/!p')
 if ((${#IDS[@]} == 0)); then
-  log "market-tax: tidak ada country_id dari PostgREST, skip"
+  log "market-tax: tidak ada country_id, skip"
   exit 1
 fi
 

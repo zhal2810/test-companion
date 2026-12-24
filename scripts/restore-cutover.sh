@@ -18,6 +18,9 @@ fi
 
 cd /opt/era
 
+# Load env for psql actions
+load_db_env
+
 CORE=dump/core_data.sql
 BIG=dump/bigdata_data.sql
 POST_RESTORE=migration/era_post_restore.sql

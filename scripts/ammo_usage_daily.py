@@ -10,8 +10,7 @@ Jalankan:
   python3 scripts/ammo_usage_daily.py --max-pages 5
 
 Env (dari /opt/era/.env atau environment):
-  SUPABASE_URL / SUPABASE_CORE_URL
-  SUPABASE_SERVICE_KEY / SUPABASE_CORE_SERVICE_KEY
+  DATABASE_URL / DB_ROLE (dipakai pg_client untuk Postgres native)
   OWNER_API_TOKEN (opsional, untuk header X-API-Key ke api2)
 """
 from __future__ import annotations
@@ -24,6 +23,9 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pg_client import pg_request
 
 API2 = "https://api2.warera.io/trpc"
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -72,39 +74,6 @@ def trpc_post(procedure: str, payload: dict, api_key: str = "") -> dict:
     return data.get("result", {}).get("data") or {}
 
 
-def sb_headers(key: str, prefer: str = "") -> dict[str, str]:
-    h = {
-        "apikey": key,
-        "Authorization": f"Bearer {key}",
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-    }
-    if prefer:
-        h["Prefer"] = prefer
-    return h
-
-
-def sb_request(base: str, key: str, method: str, path: str, *, payload: object = None, prefer: str = "") -> object:
-    url = f"{base}/{path}"
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(url, data=data, headers=sb_headers(key, prefer), method=method)
-    with urllib.request.urlopen(req, timeout=60) as res:
-        raw = res.read().decode("utf-8").strip()
-    if not raw:
-        return []
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        return []
-
-
-def sb_post_rows(base: str, key: str, table: str, rows: list[dict], prefer: str) -> list[dict]:
-    if not rows:
-        return []
-    data = sb_request(base, key, "POST", table, payload=rows, prefer=prefer)
-    return data if isinstance(data, list) else []
-
-
 def norm_ammo(value: object) -> str:
     if isinstance(value, dict):
         value = value.get("code") or value.get("_id") or value.get("id") or "-"
@@ -144,10 +113,10 @@ def pick_hit(hit: dict, battle_id: str, side: str, fetched_at: str) -> dict | No
     }
 
 
-def collect_active_battles(base: str, key: str) -> list[dict]:
+def collect_active_battles() -> list[dict]:
     # Baca dari cache lokal Postgres (dishare antar cron, bebas 429)
     try:
-        rows = sb_request(base, key, "GET", "active_battles_cache?select=battle_data")
+        rows = pg_request("GET", "active_battles_cache?select=battle_data")
         if isinstance(rows, list) and rows:
             return [r["battle_data"] for r in rows if isinstance(r, dict) and "battle_data" in r]
     except Exception:
@@ -155,7 +124,7 @@ def collect_active_battles(base: str, key: str) -> list[dict]:
     return []
 
 
-def recompute_days(base: str, key: str, dates: list[str]) -> int:
+def recompute_days(dates: list[str]) -> int:
     now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     upserts = 0
     for date_utc in sorted(set(dates)):
@@ -172,7 +141,7 @@ def recompute_days(base: str, key: str, dates: list[str]) -> int:
                 f"&hit_at=lt.{urllib.parse.quote(end, safe='')}"
                 f"&limit={page_size}&offset={offset}"
             )
-            rows = sb_request(base, key, "GET", f"ammo_hits?{params}")
+            rows = pg_request("GET", f"ammo_hits?{params}")
             if not isinstance(rows, list) or not rows:
                 break
             for row in rows:
@@ -200,7 +169,7 @@ def recompute_days(base: str, key: str, dates: list[str]) -> int:
             }
             for ammo, v in agg.items()
         ]
-        sb_post_rows(base, key, "ammo_usage_daily", payload, "resolution=merge-duplicates,return=minimal")
+        pg_request("POST", "ammo_usage_daily", payload, prefer="resolution=merge-duplicates,return=minimal")
         upserts += len(payload)
     return upserts
 
@@ -211,22 +180,9 @@ def main(argv: list[str]) -> int:
     args = ap.parse_args(argv)
 
     file_env = load_env()
-    sb_base = env_get(file_env, "SUPABASE_CORE_URL", "SUPABASE_URL", "SUPABASE_BIGDATA_URL").rstrip("/")
-    if sb_base and not sb_base.endswith("/rest/v1"):
-        sb_base = sb_base + "/rest/v1"
-    sb_key = env_get(
-        file_env,
-        "SUPABASE_CORE_SERVICE_KEY",
-        "SUPABASE_SERVICE_KEY",
-        "SUPABASE_BIGDATA_SERVICE_KEY",
-    )
     api_key = env_get(file_env, "OWNER_API_TOKEN")
 
-    if not sb_base or not sb_key:
-        log("skip: SUPABASE_URL/SUPABASE_SERVICE_KEY belum diset")
-        return 0
-
-    battles = collect_active_battles(sb_base, sb_key)
+    battles = collect_active_battles()
     fetched_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
     hits: list[dict] = []
@@ -272,11 +228,10 @@ def main(argv: list[str]) -> int:
             }
             for row in chunk
         ]
-        res = sb_post_rows(base=sb_base, key=sb_key, table="ammo_hits", rows=payload,
-                           prefer="resolution=ignore-duplicates,return=representation")
-        inserted += len(res)
+        res = pg_request("POST", "ammo_hits", payload, prefer="resolution=ignore-duplicates,return=representation")
+        inserted += len(res) if isinstance(res, list) else 0
 
-    upserts = recompute_days(sb_base, sb_key, touched_dates)
+    upserts = recompute_days(touched_dates)
     log(
         f"ok battles={len(battles)} hits={len(hits)} inserted={inserted} dates={len(touched_dates)} upserts={upserts}"
     )

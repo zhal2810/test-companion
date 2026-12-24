@@ -8,12 +8,16 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pg_client import pg_request
 
 API2 = "https://api2.warera.io/trpc"
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -114,52 +118,11 @@ def trpc_post(procedure: str, payload: dict, api_key: str = "") -> dict:
     return {}
 
 
-def sb_headers(key: str, prefer: str = "") -> dict[str, str]:
-    h = {
-        "apikey": key,
-        "Authorization": f"Bearer {key}",
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-    }
-    if prefer:
-        h["Prefer"] = prefer
-    return h
-
-
-def sb_request(base: str, key: str, method: str, path: str, *, payload: object = None, prefer: str = "") -> object:
-    url = f"{base}/{path}"
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(url, data=data, headers=sb_headers(key, prefer), method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=60) as res:
-            raw = res.read().decode("utf-8").strip()
-    except urllib.error.HTTPError as err:
-        body = ""
-        try:
-            body = err.read().decode("utf-8", errors="replace")[:500]
-        except Exception:
-            pass
-        raise RuntimeError(f"sb {method} {path[:120]} -> {err.code} {body}") from err
-    if not raw:
-        return []
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        return []
-
-
 def main() -> int:
     file_env = load_env()
-    sb_base = env_get(file_env, "SUPABASE_CORE_URL", "SUPABASE_URL", "SUPABASE_BIGDATA_URL").rstrip("/")
-    if sb_base and not sb_base.endswith("/rest/v1"):
-        sb_base = sb_base + "/rest/v1"
-    sb_key = env_get(file_env, "SUPABASE_CORE_SERVICE_KEY", "SUPABASE_SERVICE_KEY", "SUPABASE_BIGDATA_SERVICE_KEY")
     api_key = env_get(file_env, "OWNER_API_TOKEN")
-    if not sb_base or not sb_key:
-        log("skip: DB credentials belum diset")
-        return 0
 
-    cur_rows = sb_request(sb_base, sb_key, "GET", "upstream_cursor?select=scope,cursor,page,updated_at&procedure=eq.party.getManyPaginated&scope=eq._all&limit=1")
+    cur_rows = pg_request("GET", "upstream_cursor?select=scope,cursor,page,updated_at&procedure=eq.party.getManyPaginated&scope=eq._all&limit=1")
     state = cur_rows[0] if isinstance(cur_rows, list) and cur_rows else {}
     cursor = state.get("cursor")
     done = bool(state.get("cursor") is None and state.get("page") is not None)
@@ -200,9 +163,9 @@ def main() -> int:
         })
 
     for i in range(0, len(rows), 200):
-        sb_request(sb_base, sb_key, "POST", "dim_party", payload=rows[i:i + 200], prefer="resolution=merge-duplicates,return=minimal")
+        pg_request("POST", "dim_party", rows[i:i + 200], prefer="resolution=merge-duplicates,return=minimal")
 
-    sb_request(sb_base, sb_key, "POST", "upstream_cursor", payload={
+    pg_request("POST", "upstream_cursor", payload={
         "procedure": "party.getManyPaginated",
         "scope": "_all",
         "cursor": next_cursor if isinstance(next_cursor, str) and next_cursor else None,

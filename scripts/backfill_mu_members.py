@@ -10,7 +10,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mu_detail_sync import env_get, load_env, log, sb_request, trpc_batch_post  # noqa: E402
+from pg_client import pg_request
+from mu_detail_sync import env_get, load_env, log, trpc_batch_post  # noqa: E402
 
 CHUNK = 50
 APPLY = "--apply" in sys.argv
@@ -18,17 +19,10 @@ APPLY = "--apply" in sys.argv
 
 def main() -> int:
     file_env = load_env()
-    sb_base = env_get(file_env, "SUPABASE_CORE_URL", "SUPABASE_URL", "SUPABASE_BIGDATA_URL").rstrip("/")
-    if sb_base and not sb_base.endswith("/rest/v1"):
-        sb_base += "/rest/v1"
-    sb_key = env_get(file_env, "SUPABASE_CORE_SERVICE_KEY", "SUPABASE_SERVICE_KEY", "SUPABASE_BIGDATA_SERVICE_KEY")
     api_key = env_get(file_env, "OWNER_API_TOKEN")
-    if not sb_base or not sb_key:
-        log("skip: DB credentials belum diset")
-        return 0
 
-    rows = sb_request(
-        sb_base, sb_key, "GET",
+    rows = pg_request(
+        "GET",
         "dim_mu?select=mu_id,members_count,raw_detail&members_count=is.null&limit=5000",
     )
     if not isinstance(rows, list) or not rows:
@@ -62,8 +56,8 @@ def main() -> int:
     log(f"akan di-write: {len(payload)} dari {len(rows)}")
     if APPLY:
         for i in range(0, len(payload), 500):
-            sb_request(
-                sb_base, sb_key, "POST", "dim_mu",
+            pg_request(
+                "POST", "dim_mu",
                 payload=payload[i:i + 500],
                 prefer="resolution=merge-duplicates,return=minimal",
             )

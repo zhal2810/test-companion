@@ -13,6 +13,9 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pg_client import pg_request
+
 API2 = "https://api2.warera.io/trpc"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -171,36 +174,10 @@ def to_int(v: object, default: int = 0) -> int:
         return default
 
 
-def sb_headers(key: str, prefer: str = "") -> dict[str, str]:
-    h = {
-        "apikey": key,
-        "Authorization": f"Bearer {key}",
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-    }
-    if prefer:
-        h["Prefer"] = prefer
-    return h
-
-def sb_request(base: str, key: str, method: str, path: str, *, payload: object = None, prefer: str = "") -> object:
-    url = f"{base}/{path}"
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(url, data=data, headers=sb_headers(key, prefer), method=method)
-    with urllib.request.urlopen(req, timeout=60) as res:
-        raw = res.read().decode("utf-8").strip()
-    return json.loads(raw) if raw else []
 
 def main() -> int:
     file_env = load_env()
-    sb_base = env_get(file_env, "SUPABASE_CORE_URL", "SUPABASE_URL", "SUPABASE_BIGDATA_URL").rstrip("/")
-    if sb_base and not sb_base.endswith("/rest/v1"):
-        sb_base = sb_base + "/rest/v1"
-    sb_key = env_get(file_env, "SUPABASE_CORE_SERVICE_KEY", "SUPABASE_SERVICE_KEY", "SUPABASE_BIGDATA_SERVICE_KEY")
     api_key = env_get(file_env, "OWNER_API_TOKEN")
-
-    if not sb_base or not sb_key:
-        log("skip: DB credentials belum diset")
-        return 0
 
     # 1. Ambil list battle aktif dari upstream (sekali saja)
     battles: list[dict] = []
@@ -237,15 +214,15 @@ def main() -> int:
     # 2. Upsert ke active_battles_cache
     chunk_size = 500
     for i in range(0, len(rows), chunk_size):
-        sb_request(sb_base, sb_key, "POST", "active_battles_cache", payload=rows[i:i + chunk_size], prefer="resolution=merge-duplicates,return=minimal")
+        pg_request("POST", "active_battles_cache", payload=rows[i:i + chunk_size], prefer="resolution=merge-duplicates,return=minimal")
 
     # Hapus battle yang sudah tidak aktif agar /battle tidak menampilkan war selesai.
     active_ids = [r["battle_id"] for r in rows if r.get("battle_id")]
     if active_ids:
         id_list = ",".join(active_ids)
         try:
-            sb_request(sb_base, sb_key, "DELETE", f"active_battles_cache?battle_id=not.in.({id_list})")
-            sb_request(sb_base, sb_key, "DELETE", f"battle_live_round?battle_id=not.in.({id_list})")
+            pg_request("DELETE", f"active_battles_cache?battle_id=not.in.({id_list})")
+            pg_request("DELETE", f"battle_live_round?battle_id=not.in.({id_list})")
         except Exception as err:
             log(f"warn: cleanup stale battle gagal: {err}")
 
@@ -283,7 +260,7 @@ def main() -> int:
                 "updated_at": now_iso,
             })
         for i in range(0, len(region_rows), chunk_size):
-            sb_request(sb_base, sb_key, "POST", "regions", payload=region_rows[i:i + chunk_size], prefer="resolution=merge-duplicates,return=minimal")
+            pg_request("POST", "regions", payload=region_rows[i:i + chunk_size], prefer="resolution=merge-duplicates,return=minimal")
         log(f"synced regions count={len(region_rows)}")
         if not region_rows:
             shape = f"dict keys={list(data.keys())[:5]}" if isinstance(data, dict) else (
@@ -308,7 +285,7 @@ def main() -> int:
                 round_ids = battle_obj.get("roundIds") if isinstance(battle_obj, dict) else []
                 rid = str(rnd.get("roundId") or rnd.get("id") or "").strip()
                 round_no = to_int(rnd.get("number") or rnd.get("roundNumber"))
-                if round_no <= 0 and isinstance(round_ids, list) and round_ids:
+                if round_no <= 0 and isinstance(round_ids, list) and rid in round_ids:
                     round_no = round_ids.index(rid) + 1 if rid in round_ids else len(round_ids)
                 live_rows.append({
                     "battle_id": bid,
@@ -321,7 +298,7 @@ def main() -> int:
                     "fetched_at": now_iso,
                 })
         for i in range(0, len(live_rows), chunk_size):
-            sb_request(sb_base, sb_key, "POST", "battle_live_round", payload=live_rows[i:i + chunk_size], prefer="resolution=merge-duplicates,return=minimal")
+            pg_request("POST", "battle_live_round", payload=live_rows[i:i + chunk_size], prefer="resolution=merge-duplicates,return=minimal")
         log(f"synced live rounds count={len(live_rows)}")
     except Exception as err:
         log(f"warn: live round sync gagal: {err}")

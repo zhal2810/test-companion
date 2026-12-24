@@ -8,12 +8,16 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pg_client import pg_request
 
 API2 = "https://api2.warera.io/trpc"
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -125,40 +129,6 @@ def trpc_batch_post(procedures: list[str], payloads: list[dict], api_key: str = 
     return out
 
 
-def sb_headers(key: str, prefer: str = "") -> dict[str, str]:
-    h = {
-        "apikey": key,
-        "Authorization": f"Bearer {key}",
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-    }
-    if prefer:
-        h["Prefer"] = prefer
-    return h
-
-
-def sb_request(base: str, key: str, method: str, path: str, *, payload: object = None, prefer: str = "") -> object:
-    url = f"{base}/{path}"
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(url, data=data, headers=sb_headers(key, prefer), method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=60) as res:
-            raw = res.read().decode("utf-8").strip()
-    except urllib.error.HTTPError as err:
-        body = ""
-        try:
-            body = err.read().decode("utf-8", errors="replace")[:500]
-        except Exception:
-            pass
-        raise RuntimeError(f"sb {method} {path[:120]} -> {err.code} {body}") from err
-    if not raw:
-        return []
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        return []
-
-
 def pick_user_id(u: dict) -> str:
     for k in ("_id", "id", "userId"):
         v = u.get(k)
@@ -190,26 +160,17 @@ def num(v: object) -> float | None:
 
 def main() -> int:
     file_env = load_env()
-    sb_base = env_get(file_env, "SUPABASE_CORE_URL", "SUPABASE_URL", "SUPABASE_BIGDATA_URL").rstrip("/")
-    if sb_base and not sb_base.endswith("/rest/v1"):
-        sb_base = sb_base + "/rest/v1"
-    sb_key = env_get(file_env, "SUPABASE_CORE_SERVICE_KEY", "SUPABASE_SERVICE_KEY", "SUPABASE_BIGDATA_SERVICE_KEY")
     api_key = env_get(file_env, "OWNER_API_TOKEN")
 
-    if not sb_base or not sb_key:
-        log("skip: DB credentials belum diset")
-        return 0
-
-    # Ambil kandidat: belum pernah detail, atau stale > 24 jam.
-    rows = sb_request(
-        sb_base, sb_key, "GET",
+    rows = pg_request(
+        "GET",
         "dim_user?select=user_id,country_id&detail_fetched_at=is.null&order=fetched_at.asc&limit=50",
     )
     if not isinstance(rows, list) or not rows:
         cutoff = datetime.now(timezone.utc).timestamp() - 24 * 3600
         cutoff_iso = datetime.fromtimestamp(cutoff, tz=timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-        rows = sb_request(
-            sb_base, sb_key, "GET",
+        rows = pg_request(
+            "GET",
             "dim_user?select=user_id,country_id&detail_fetched_at=lt." + cutoff_iso + "&order=detail_fetched_at.asc&limit=50",
         )
     if not isinstance(rows, list) or not rows:
@@ -252,7 +213,6 @@ def main() -> int:
     for uid, data in zip(ids, results):
         if not isinstance(data, dict):
             continue
-        # some responses nest under "user"
         u = data.get("user") if isinstance(data.get("user"), dict) else data
         if not isinstance(u, dict):
             continue
@@ -277,7 +237,6 @@ def main() -> int:
         weekly_damage_val = num(weekly.get("value"))
         fights_val = stats.get("fightsCount") if isinstance(stats.get("fightsCount"), (int, float)) else (u.get("fights") if isinstance(u.get("fights"), (int, float)) else None)
 
-        # API menaruh buff/debuff di dalam objek `buffs`, bukan di root user.
         buffs = u.get("buffs") if isinstance(u.get("buffs"), dict) else {}
         buff_end_at = buffs.get("buffEndAt") or u.get("buffEndAt")
         debuff_end_at = buffs.get("debuffEndAt") or u.get("debuffEndAt")
@@ -301,7 +260,6 @@ def main() -> int:
             build_type = "eco"
         else:
             build_type = "hybrid"
-
 
         row = {
             "user_id": got_id,
@@ -331,13 +289,11 @@ def main() -> int:
             "updated_at": now_iso,
             "raw_detail": u,
         }
-        # Postgres UPSERT butuh semua object punya key yang sama persis.
-        # Jangan hapus key; biarkan None -> null (jangan ubah jadi "" karena kolom numeric/timestamptz error).
         upserts.append(row)
         ok += 1
 
     for i in range(0, len(upserts), 200):
-        sb_request(sb_base, sb_key, "POST", "dim_user", payload=upserts[i:i + 200], prefer="resolution=merge-duplicates,return=minimal")
+        pg_request("POST", "dim_user", upserts[i:i + 200], prefer="resolution=merge-duplicates,return=minimal")
 
     log(f"ids={len(ids)} ok={ok} upserts={len(upserts)}")
     return 0

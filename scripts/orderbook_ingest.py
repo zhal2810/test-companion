@@ -8,9 +8,9 @@ Jalankan:
   python3 scripts/orderbook_ingest.py
 
 Env:
-  SUPABASE_URL / SUPABASE_CORE_URL
-  SUPABASE_SERVICE_KEY / SUPABASE_CORE_SERVICE_KEY
+  DATABASE_URL / DB_ROLE (dipakai pg_client untuk Postgres native)
   OWNER_API_TOKEN (opsional)
+
 """
 from __future__ import annotations
 
@@ -23,37 +23,16 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pg_client import pg_request
+
 API2 = "https://api2.warera.io/trpc"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ITEMS = ["cookedFish", "steak", "bread", "lightAmmo", "ammo", "heavyAmmo"]
 
-
 def log(msg: str) -> None:
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     print(f"{ts} orderbook-ingest: {msg}", flush=True)
-
-
-def load_env() -> dict[str, str]:
-    env: dict[str, str] = {}
-    path = REPO_ROOT / ".env"
-    if not path.exists():
-        return env
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        k, v = line.split("=", 1)
-        env[k.strip()] = v.strip()
-    return env
-
-
-def env_get(file_env: dict[str, str], *names: str, default: str = "") -> str:
-    for name in names:
-        val = os.environ.get(name) or file_env.get(name) or ""
-        if val:
-            return val
-    return default
-
 
 def trpc_post(procedure: str, payload: dict, api_key: str = "", retries: int = 3) -> dict:
     url = f"{API2}/{procedure}"
@@ -89,53 +68,13 @@ def trpc_post(procedure: str, payload: dict, api_key: str = "", retries: int = 3
             time.sleep(wait)
     return {}
 
-
-def sb_headers(key: str, prefer: str = "") -> dict[str, str]:
-    h = {
-        "apikey": key,
-        "Authorization": f"Bearer {key}",
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-    }
-    if prefer:
-        h["Prefer"] = prefer
-    return h
-
-
-def sb_post_rows(base: str, key: str, table: str, rows: list[dict], prefer: str) -> None:
-    if not rows:
-        return
-    url = f"{base}/{table}"
-    body = json.dumps(rows).encode("utf-8")
-    req = urllib.request.Request(url, data=body, headers=sb_headers(key, prefer), method="POST")
-    with urllib.request.urlopen(req, timeout=60):
-        pass
-
-
 def to_num(v: object) -> float:
     try:
         return float(v) if v is not None else 0.0
     except (TypeError, ValueError):
         return 0.0
 
-
 def main() -> int:
-    file_env = load_env()
-    sb_base = env_get(file_env, "SUPABASE_CORE_URL", "SUPABASE_URL", "SUPABASE_BIGDATA_URL").rstrip("/")
-    if sb_base and not sb_base.endswith("/rest/v1"):
-        sb_base = sb_base + "/rest/v1"
-    sb_key = env_get(
-        file_env,
-        "SUPABASE_CORE_SERVICE_KEY",
-        "SUPABASE_SERVICE_KEY",
-        "SUPABASE_BIGDATA_SERVICE_KEY",
-    )
-    api_key = env_get(file_env, "OWNER_API_TOKEN")
-
-    if not sb_base or not sb_key:
-        log("skip: SUPABASE_URL/SUPABASE_SERVICE_KEY belum diset")
-        return 0
-
     now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     rows: list[dict] = []
     ok = 0
@@ -143,7 +82,7 @@ def main() -> int:
 
     for item in ITEMS:
         try:
-            data = trpc_post("tradingOrder.getTopOrders", {"itemCode": item, "limit": 100}, api_key)
+            data = trpc_post("tradingOrder.getTopOrders", {"itemCode": item, "limit": 100})
             buy_orders = data.get("buyOrders") or data.get("bids") or []
             sell_orders = data.get("sellOrders") or data.get("asks") or []
             if not isinstance(buy_orders, list):
@@ -156,7 +95,6 @@ def main() -> int:
             bid_count = len(buy_orders)
             ask_count = len(sell_orders)
 
-            # top prices (buy sorted desc, sell sorted asc in API usually; be safe)
             bid_prices = [to_num(o.get("price")) for o in buy_orders if isinstance(o, dict) and to_num(o.get("price")) > 0]
             ask_prices = [to_num(o.get("price")) for o in sell_orders if isinstance(o, dict) and to_num(o.get("price")) > 0]
             top_bid = max(bid_prices) if bid_prices else None
@@ -183,7 +121,7 @@ def main() -> int:
                 "raw_data": {"buyOrders": buy_orders[:20], "sellOrders": sell_orders[:20]},
             })
             ok += 1
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             fail += 1
             log(f"fail item={item} err={e}")
 
@@ -193,18 +131,17 @@ def main() -> int:
     log(f"ok={ok} fail={fail} items={len(ITEMS)}")
     if rows:
         try:
-            sb_post_rows(sb_base, sb_key, "trading_orderbook_snapshots", rows, "return=minimal")
+            pg_request("POST", "trading_orderbook_snapshots", rows, prefer="return=minimal")
             log(f"inserted={len(rows)}")
-        except urllib.error.HTTPError as err:
-            log(f"insert failed: HTTP {err.code} {err.reason}")
+        except Exception as err:
+            log(f"insert failed: {err}")
             return 1
 
     return 0 if fail == 0 else 1
 
-
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         log(f"error: {err}")
         raise SystemExit(1)

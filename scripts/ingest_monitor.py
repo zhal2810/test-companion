@@ -11,25 +11,26 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pg_client import pg_request
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 STATE_DEFAULT = "/opt/era/state/ingest-monitor-state.json"
 WINDOW_MIN = 30
 ALERT_REPEAT_H = 6
-# Hanya tabel yang memang diharapkan segar; tabel lain (dim_ranking,
-# dim_battle_hit, dim_tournament_team) sengaja mengikuti jadwal lain.
 DIM_TTL = {
     "dim_live_battle": 3600,
     "dim_company_estimate": 21600,
     "dim_market_order": 21600,
 }
-STALE_FACTOR = 3  # toleransi: alert kalau fetched_at > 3x TTL
-# Tournament sengaja tidak dikejar (tournamentTeam tetap disabled).
+STALE_FACTOR = 3
 SKIP_PROC_PREFIXES = ("tournament.",)
 
 
@@ -59,23 +60,10 @@ def env_get(file_env: dict[str, str], *names: str, default: str = "") -> str:
     return default
 
 
-def sb_get(base: str, key: str, path: str) -> object:
-    url = f"{base}/{path}"
-    req = urllib.request.Request(
-        url,
-        headers={"apikey": key, "Authorization": f"Bearer {key}", "Accept": "application/json"},
-        method="GET",
-    )
-    with urllib.request.urlopen(req, timeout=20) as res:
-        raw = res.read().decode("utf-8").strip()
-    return json.loads(raw) if raw else []
-
-
 def parse_ts(value: object) -> datetime | None:
     if not isinstance(value, str) or not value:
         return None
     try:
-        # Python 3.10 fromisoformat hanya terima fraksi 3/6 digit; API sering kirim .71
         norm = re.sub(r"\.(\d{1,5})(?=[+-]|$)", lambda m: "." + m.group(1).ljust(6, "0"), value.replace("Z", "+00:00"))
         dt = datetime.fromisoformat(norm)
         return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
@@ -83,8 +71,8 @@ def parse_ts(value: object) -> datetime | None:
         return None
 
 
-def latest_ts(base: str, key: str, path: str, column: str) -> datetime | None:
-    rows = sb_get(base, key, path) or []
+def latest_ts(path: str, column: str) -> datetime | None:
+    rows = pg_request("GET", path) or []
     return parse_ts(rows[0].get(column)) if isinstance(rows, list) and rows and isinstance(rows[0], dict) else None
 
 
@@ -118,20 +106,13 @@ def send_discord(webhook: str, text: str) -> bool:
 
 def main() -> int:
     file_env = load_env(Path("/opt/era/.env")) if Path("/opt/era/.env").exists() else load_env(REPO_ROOT / ".env")
-    base = env_get(file_env, "SUPABASE_CORE_URL", "SUPABASE_URL", "SUPABASE_BIGDATA_URL").rstrip("/")
-    if base and not base.endswith("/rest/v1"):
-        base += "/rest/v1"
-    key = env_get(file_env, "SUPABASE_CORE_SERVICE_KEY", "SUPABASE_SERVICE_KEY", "SUPABASE_BIGDATA_SERVICE_KEY")
-    if not base or not key:
-        log("skip: DB credentials belum diset")
-        return 0
 
     now = datetime.now(timezone.utc)
     cutoff = (now - timedelta(minutes=WINDOW_MIN)).isoformat().replace("+00:00", "Z")
     issues: list[str] = []
 
     try:
-        errors = sb_get(base, key, f"ingest_runs?select=worker,procedure,error,started_at&ok=eq.false&started_at=gte.{cutoff}&order=started_at.desc&limit=20") or []
+        errors = pg_request("GET", f"ingest_runs?select=worker,procedure,error,started_at&ok=eq.false&started_at=gte.{cutoff}&order=started_at.desc&limit=20") or []
         if errors:
             first = errors[0]
             issues.append(
@@ -142,15 +123,15 @@ def main() -> int:
         issues.append(f"gagal baca ingest_runs: {err}")
 
     try:
-        catalog = sb_get(base, key, "ingest_endpoint_catalog?select=procedure,mode,ttl_sec&enabled=eq.true&limit=1000") or []
+        catalog = pg_request("GET", "ingest_endpoint_catalog?select=procedure,mode,ttl_sec&enabled=eq.true&limit=1000") or []
         for row in catalog:
             if row.get("mode") not in ("static", "paginated"):
-                continue  # mode latest butuh ID_PLAN, sering sengaja tidak jalan
+                continue
             proc = str(row.get("procedure") or "")
             ttl = int(row.get("ttl_sec") or 0)
             if not proc or ttl <= 0 or proc.startswith(SKIP_PROC_PREFIXES):
                 continue
-            last = latest_ts(base, key, f"ingest_raw_latest?select=fetched_at&procedure=eq.{urllib.parse.quote(proc)}&order=fetched_at.desc&limit=1", "fetched_at")
+            last = latest_ts(f"ingest_raw_latest?select=fetched_at&procedure=eq.{urllib.parse.quote(proc)}&order=fetched_at.desc&limit=1", "fetched_at")
             if last is None:
                 issues.append(f"{proc}: tidak pernah fetch")
             elif (now - last).total_seconds() > ttl * STALE_FACTOR:
@@ -161,7 +142,7 @@ def main() -> int:
     dim_report: dict[str, str | None] = {}
     for table, ttl in DIM_TTL.items():
         try:
-            last = latest_ts(base, key, f"{table}?select=updated_at&order=updated_at.desc&limit=1", "updated_at")
+            last = latest_ts(f"{table}?select=updated_at&order=updated_at.desc&limit=1", "updated_at")
             dim_report[table] = last.isoformat() if last else None
             if last is None:
                 issues.append(f"{table}: tidak ada baris")

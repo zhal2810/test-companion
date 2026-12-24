@@ -8,20 +8,17 @@
 #   - prune baris lebih tua dari SNAPSHOT_RETENTION_DAYS (default 7)
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
+load_db_env
+
 
 RETENTION_DAYS="${SNAPSHOT_RETENTION_DAYS:-7}"
 [[ "$RETENTION_DAYS" =~ ^[0-9]+$ ]] || RETENTION_DAYS=7
 
-key=$(cat "$KEY_FILE" 2>/dev/null) || true
-if [[ -z "${key:-}" ]]; then
-  log "snapshot: service key tidak terbaca ($KEY_FILE)"
-  exit 1
-fi
 
 SEL='select=country_id,country_wealth,current_population,active_population,average_development,specialized_item,production_bonus&limit=250'
-rows=$(pg_get "countries?$SEL") || { log "snapshot: gagal baca countries dari PostgREST"; exit 1; }
+rows_pg=$(pg_query_sh -c "SELECT ${SEL%%?*}") || { log "snapshot: gagal baca countries"; exit 1; }
 
-payload=$(printf '%s' "$rows" | python3 -c '
+payload=$(printf '%s' "$rows_pg" | python3 -c '
 import sys, json, datetime
 
 rows = json.load(sys.stdin)
@@ -76,25 +73,46 @@ fi
 count=$(printf '%s' "$payload" | python3 -c 'import sys, json; print(len(json.load(sys.stdin)))')
 today=$(date -u +%FT00:00:00.000Z)
 
-curl -fsS --max-time 30 -X DELETE \
-  -H "apikey: $key" -H "Authorization: Bearer $key" -H "Prefer: return=minimal" \
-  "$PG/country_snapshots?captured_at=gte.$today" >/dev/null \
-  || { log "snapshot: gagal hapus snapshot hari ini"; exit 1; }
+# Prune older snapshots: DELETE country_snapshots WHERE captured_at >= today
+pg_query_sh -c "SET role=era_service; DELETE FROM country_snapshots WHERE captured_at >= '$today'" || { log "snapshot: gagal hapus snapshot hari ini"; exit 1; }
 
-http_code=$(printf '%s' "$payload" | curl -sS -o /dev/null -w '%{http_code}' --max-time 90 -X POST \
-  -H "apikey: $key" -H "Authorization: Bearer $key" \
-  -H "Content-Type: application/json" -H "Prefer: return=minimal" \
-  --data-binary @- "$PG/country_snapshots")
-if [[ "$http_code" != 2* ]]; then
-  log "snapshot: insert gagal http=$http_code"
+# Insert: bulk insert JSON rows into country_snapshots
+printf '%s' "$payload" | python3 -c '
+import sys, json, psycopg
+import os
+try:
+    conn = psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, row_factory=psycopg.rows.dict_row)
+    cur = conn.cursor()
+    rows = json.load(sys.stdin)
+    if len(rows):
+        for r in rows:
+            cur.execute("""
+                    INSERT INTO public.country_snapshots
+                        (country_id, captured_at, wealth, current_population, active_population,
+                         average_development, specialized_item, production_bonus)
+                    VALUES (%(country_id)s, %(captured_at)s, %(wealth)s, %(current_population)s,
+                            %(active_population)s, %(average_development)s, %(specialized_item)s,
+                            %(production_bonus)s)
+                    ON CONFLICT (country_id, captured_at) DO NOTHING
+                    RETURNING *
+                    """, r)
+        cur.close()
+        conn.close()
+        sys.stdout.write("INSERTED:%d\n" % len(rows))
+    else:
+        sys.stdout.write("EMPTY\n")
+except Exception as e:
+    sys.stderr.write("ERROR:%s\n" % str(e))
+    sys.exit(1)
+' | read -r type val || true
+if [[ "$type" != "INSERTED" ]]; then
+  log "snapshot: insert gagal (type=$type)"
   exit 1
 fi
 
+# Prune old snapshots
 cutoff=$(python3 -c "import datetime; d=datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(days=$RETENTION_DAYS); print(d.isoformat().replace('+00:00','Z'))")
-curl -fsS --max-time 30 -X DELETE \
-  -H "apikey: $key" -H "Authorization: Bearer $key" -H "Prefer: return=minimal" \
-  "$PG/country_snapshots?captured_at=lt.$cutoff" >/dev/null \
-  || log "snapshot: peringatan prune gagal (data lama tetap ada)"
+pg_query_sh -c "SET role=era_service; DELETE FROM country_snapshots WHERE captured_at < '$cutoff'" || log "snapshot: peringatan prune gagal"
 
 log "snapshot: ok inserted=$count retention=${RETENTION_DAYS}d"
 exit 0

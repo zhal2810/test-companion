@@ -3,7 +3,7 @@
 
 Reads enabled catalog procedures, unwraps raw payloads (both runner and legacy
 upstream shapes), maps known procedures to typed dims/existing tables, and
-upserts with PostgREST. Raw payload remains authoritative in ingest_raw_latest.
+upserts with native Postgres helper. Raw payload remains authoritative in ingest_raw_latest.
 
 Usage:
   python3 ingest_parser.py --dry-run
@@ -15,11 +15,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import urllib.error
+import sys
 import urllib.parse
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pg_client import pg_request
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -27,62 +29,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 def log(msg: str) -> None:
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     print(f"{ts} ingest-parser: {msg}", flush=True)
-
-
-def load_env() -> dict[str, str]:
-    env: dict[str, str] = {}
-    path = REPO_ROOT / ".env"
-    if not path.exists():
-        return env
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        k, v = line.split("=", 1)
-        env[k.strip()] = v.strip()
-    return env
-
-
-def env_get(file_env: dict[str, str], *names: str, default: str = "") -> str:
-    for name in names:
-        val = os.environ.get(name) or file_env.get(name) or ""
-        if val:
-            return val
-    return default
-
-
-def sb_headers(key: str, prefer: str = "") -> dict[str, str]:
-    h = {
-        "apikey": key,
-        "Authorization": f"Bearer {key}",
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-    }
-    if prefer:
-        h["Prefer"] = prefer
-    return h
-
-
-def sb_request(base: str, key: str, method: str, path: str, *, payload: object = None, prefer: str = "") -> object:
-    url = f"{base}/{path}"
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(url, data=data, headers=sb_headers(key, prefer), method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=60) as res:
-            raw = res.read().decode("utf-8").strip()
-    except urllib.error.HTTPError as err:
-        body = ""
-        try:
-            body = err.read().decode("utf-8", errors="replace")[:500]
-        except Exception:
-            pass
-        raise RuntimeError(f"sb {method} {path[:100]} -> {err.code} {body}") from err
-    if not raw:
-        return []
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        return []
 
 
 def unwrap_response(data: object) -> object:
@@ -512,8 +458,6 @@ def parse_proc(proc: str, params: dict, data: object, acc: dict[str, list], obse
         return
 
     if proc == "company.getCompanies":
-        # ID-only discovery. Typed factories must come from company.getById (named),
-        # otherwise every user page writes unnamed ID rows into factories.
         return
 
     if proc in ("employee.getCompanyEmployees", "employee.getCompanyRoster", "employee.getById"):
@@ -764,8 +708,6 @@ def parse_proc(proc: str, params: dict, data: object, acc: dict[str, list], obse
         return
 
 
-
-
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--proc", default="", help="only this procedure")
@@ -773,19 +715,10 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true", help="parse only, print counts, no writes")
     args = ap.parse_args()
 
-    file_env = load_env()
-    sb_base = env_get(file_env, "SUPABASE_CORE_URL", "SUPABASE_URL", "SUPABASE_BIGDATA_URL").rstrip("/")
-    if sb_base and not sb_base.endswith("/rest/v1"):
-        sb_base += "/rest/v1"
-    sb_key = env_get(file_env, "SUPABASE_CORE_SERVICE_KEY", "SUPABASE_SERVICE_KEY", "SUPABASE_BIGDATA_SERVICE_KEY")
-    if not sb_base or not sb_key:
-        log("skip: DB credentials belum diset")
-        return 0
-
     path = "ingest_endpoint_catalog?select=procedure&enabled=eq.true&order=procedure&limit=200"
     if args.proc:
         path += f"&procedure=eq.{urllib.parse.quote(args.proc)}"
-    catalog = sb_request(sb_base, sb_key, "GET", path)
+    catalog = pg_request("GET", path)
     if not isinstance(catalog, list) or not catalog:
         log("skip: catalog kosong")
         return 0
@@ -802,7 +735,7 @@ def main() -> int:
             f"&procedure=eq.{urllib.parse.quote(proc)}&error_msg=is.null"
             f"&order=fetched_at.desc&limit={max(1, args.limit)}"
         )
-        rows = sb_request(sb_base, sb_key, "GET", raw_path)
+        rows = pg_request("GET", raw_path)
         if not isinstance(rows, list):
             continue
         for raw in rows:
@@ -823,14 +756,13 @@ def main() -> int:
             continue
         prefer = "resolution=ignore-duplicates,return=minimal" if table.startswith("_ignore_") else "resolution=merge-duplicates,return=minimal"
         target = table[8:] if table.startswith("_ignore_") else table
-        # PostgREST requires identical object keys in one payload.
         shapes: dict[tuple[str, ...], list[dict]] = {}
         for row in rows:
             shapes.setdefault(tuple(sorted(row.keys())), []).append(row)
         for shape_rows in shapes.values():
             try:
                 for i in range(0, len(shape_rows), 200):
-                    sb_request(sb_base, sb_key, "POST", target, payload=shape_rows[i:i + 200], prefer=prefer)
+                    pg_request("POST", target, shape_rows[i:i + 200], prefer=prefer)
                 written += len(shape_rows)
             except Exception as err:
                 log(f"upsert {target} warn: {err}")

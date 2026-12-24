@@ -4,15 +4,11 @@
 Dry-run:
     python scripts/scan-player-damage.py [userId] --battle-id <battleId>
 
-Write selected battle results to DB BIGDATA:
+Write selected battle results to DB:
     python scripts/scan-player-damage.py [userId] --battle-id <battleId> --upload
 
 Full battle-list scan is available explicitly:
     python scripts/scan-player-damage.py [userId] --all-battles --upload
-
-Selected battle IDs bypass battle-list pagination and merge with the existing daily
-DB payload. Optional page limits are useful for a trial run; a limited scan
-is never uploaded.
 """
 
 from __future__ import annotations
@@ -30,6 +26,9 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pg_client import pg_request
 
 API2 = "https://api2.warera.io/trpc"
 UA = "Mozilla/5.0 (compatible; WarEraCompanion/1.0)"
@@ -395,56 +394,16 @@ def merge_manual_scan(existing: dict[str, Any], incoming: dict[str, Any]) -> dic
     }
 
 
-def db_request(url: str, key: str, method: str, body: bytes | None = None) -> bytes:
-    request = urllib.request.Request(
-        url,
-        data=body,
-        headers={
-            "apikey": key,
-            "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json",
-            "Prefer": "resolution=merge-duplicates,return=minimal",
-        },
-        method=method,
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            if response.status not in (200, 201, 204):
-                raise RuntimeError(f"Unexpected DB status: {response.status}")
-            return response.read()
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", errors="replace")[:300]
-        raise RuntimeError(f"DB request failed ({error.code}): {detail}") from error
-
-
 def upload_to_db(data: dict[str, Any], merge_existing: bool = False) -> None:
-    url = os.environ.get("SUPABASE_BIGDATA_URL", "").rstrip("/")
-    key = os.environ.get("SUPABASE_BIGDATA_SERVICE_KEY", "")
-    if not url or not key:
-        raise RuntimeError(
-            "Upload requires SUPABASE_BIGDATA_URL and SUPABASE_BIGDATA_SERVICE_KEY in .env"
-        )
-
     if merge_existing:
-        query = urllib.parse.urlencode(
-            {
-                "select": "payload",
-                "user_id": f"eq.{data['userId']}",
-                "damage_date": f"eq.{data['date']}",
-                "limit": "1",
-            }
-        )
-        existing_rows = json.loads(
-            db_request(f"{url}/rest/v1/{TABLE}?{query}", key, "GET") or b"[]"
-        )
+        query = f"user_id=eq.{data['userId']}&damage_date=eq.{data['date']}&select=payload&limit=1"
+        existing_rows = pg_request("GET", f"{TABLE}?{query}")
         if existing_rows:
             existing = existing_rows[0].get("payload")
             if not isinstance(existing, dict):
                 raise RuntimeError("Existing DB damage payload is not a JSON object")
             data = merge_manual_scan(existing, data)
 
-    query = urllib.parse.urlencode({"on_conflict": "user_id,damage_date"})
-    endpoint = f"{url}/rest/v1/{TABLE}?{query}"
     row = {
         "user_id": data["userId"],
         "damage_date": data["date"],
@@ -453,7 +412,7 @@ def upload_to_db(data: dict[str, Any], merge_existing: bool = False) -> None:
         "payload": data,
         "updated_at": data["scannedAt"],
     }
-    db_request(endpoint, key, "POST", json.dumps([row]).encode("utf-8"))
+    pg_request("POST", TABLE, [row], prefer="resolution=merge-duplicates,return=minimal")
 
 
 def main() -> int:
@@ -471,7 +430,7 @@ def main() -> int:
         action="store_true",
         help="scan the full active/ended battle lists instead of selected IDs",
     )
-    parser.add_argument("--upload", action="store_true", help="upsert results to DB BIGDATA")
+    parser.add_argument("--upload", action="store_true", help="upsert results to DB")
     parser.add_argument(
         "--max-battle-pages",
         type=int,
@@ -506,7 +465,7 @@ def main() -> int:
         print(f"Battles with damage: {len(result['battles'])}/{result['candidateCount']}")
         if args.upload:
             upload_to_db(result, merge_existing=bool(args.battle_ids))
-            print("Results merged into DB BIGDATA." if args.battle_ids else "Full scan uploaded to DB BIGDATA.")
+            print("Results merged into DB." if args.battle_ids else "Full scan uploaded to DB.")
         else:
             print("Dry run only; pass --upload to write the result.")
         return 0
