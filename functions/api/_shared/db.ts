@@ -224,13 +224,15 @@ interface ParsedFilter {
   value: string;
 }
 
+function safeDecode(val: string): string { try { return decodeURIComponent(val); } catch { return val; } }
+
 function parseFilterParam(param: string): ParsedFilter | null {
   // Format PostgREST: col=eq.value (paling umum di codebase)
   const eq = param.match(/^([a-zA-Z_][a-zA-Z0-9_]*)=(eq|neq|gte|lte|gt|lt|like|ilike|in|is)\.(.*)$/s);
-  if (eq) return { column: eq[1], op: eq[2] as FilterOp, value: eq[3] };
+  if (eq) return { column: eq[1], op: eq[2] as FilterOp, value: safeDecode(eq[3]) };
   // Format alternatif: col.op.value
   const dot = param.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\.(eq|neq|gte|lte|gt|lt|like|ilike|in|is)\.(.+)$/s);
-  if (dot) return { column: dot[1], op: dot[2] as FilterOp, value: dot[3] };
+  if (dot) return { column: dot[1], op: dot[2] as FilterOp, value: safeDecode(dot[3]) };
   return null;
 }
 
