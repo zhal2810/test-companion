@@ -57,11 +57,12 @@ export default function CompaniesPanel() {
   const [sort, setSort] = useState<'production' | 'name'>('production');
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
 
-  const load = useCallback(async (nextSort: string) => {
+  const load = useCallback(async (nextSort: string, searchQuery: string = '') => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/companies?limit=200&sort=${encodeURIComponent(nextSort)}`);
+      const q = searchQuery.trim();
+      const res = await fetch(`/api/companies?limit=200&sort=${encodeURIComponent(nextSort)}&q=${encodeURIComponent(q)}`);
       const json = (await res.json()) as CompaniesResponse;
       if (!res.ok || !json.success) throw new Error(json.error || `HTTP ${res.status}`);
       setRows(Array.isArray(json.data) ? json.data : []);
@@ -76,23 +77,23 @@ export default function CompaniesPanel() {
     }
   }, []);
 
-  useEffect(() => { load('production'); }, [load]);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      load(sort, query);
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [load, sort, query]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const list = q
-      ? rows.filter((row) =>
-          String(row.name || '').toLowerCase().includes(q)
-          || String(row.item_code || '').toLowerCase().includes(q)
-          || shortId(row.factory_id).includes(q),
-        )
-      : [...rows];
+    // Karena sekarang filter dilakukan di server (q),
+    // kita hanya perlu memastikan data di memori tetap terurut.
+    const list = [...rows];
     list.sort((a, b) => {
       if (sort === 'name') return String(a.name || '').localeCompare(String(b.name || ''));
       return Number(b.production || 0) - Number(a.production || 0);
     });
     return list;
-  }, [rows, query, sort]);
+  }, [rows, sort]);
 
   const withEstimate = useMemo(() => filtered.filter((row) => row.estimate).length, [filtered]);
   const totalProduction = useMemo(
@@ -114,7 +115,7 @@ export default function CompaniesPanel() {
         </div>
         <div className="flex items-center gap-2">
           <button
-            onClick={() => load(sort)}
+            onClick={() => load(sort, query)}
             disabled={loading}
             className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-800/60 text-slate-300 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition cursor-pointer disabled:opacity-50"
           >
