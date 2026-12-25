@@ -225,9 +225,13 @@ interface ParsedFilter {
 }
 
 function parseFilterParam(param: string): ParsedFilter | null {
-  const m = param.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\.(eq|neq|gte|lte|gt|lt|like|ilike|in|is)\.(.+)$/s);
-  if (!m) return null;
-  return { column: m[1], op: m[2] as FilterOp, value: m[3] };
+  // Format PostgREST: col=eq.value (paling umum di codebase)
+  const eq = param.match(/^([a-zA-Z_][a-zA-Z0-9_]*)=(eq|neq|gte|lte|gt|lt|like|ilike|in|is)\.(.*)$/s);
+  if (eq) return { column: eq[1], op: eq[2] as FilterOp, value: eq[3] };
+  // Format alternatif: col.op.value
+  const dot = param.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\.(eq|neq|gte|lte|gt|lt|like|ilike|in|is)\.(.+)$/s);
+  if (dot) return { column: dot[1], op: dot[2] as FilterOp, value: dot[3] };
+  return null;
 }
 
 function addFilter(
@@ -237,18 +241,22 @@ function addFilter(
   f: ParsedFilter,
 ): void {
   const colIdent = `"${f.column}"`;
-  const paramN = ++paramCounter.n;
-  params.push(f.value);
 
   switch (f.op) {
-    case 'eq': wheres.push(`${colIdent} = $${paramN}`); break;
-    case 'neq': wheres.push(`${colIdent} <> $${paramN}`); break;
-    case 'gte': wheres.push(`${colIdent} >= $${paramN}`); break;
-    case 'lte': wheres.push(`${colIdent} <= $${paramN}`); break;
-    case 'gt': wheres.push(`${colIdent} > $${paramN}`); break;
-    case 'lt': wheres.push(`${colIdent} < $${paramN}`); break;
-    case 'like': wheres.push(`${colIdent} LIKE $${paramN}`); break;
-    case 'ilike': wheres.push(`${colIdent} ILIKE $${paramN}`); break;
+    case 'eq':
+    case 'neq':
+    case 'gte':
+    case 'lte':
+    case 'gt':
+    case 'lt':
+    case 'like':
+    case 'ilike': {
+      const paramN = ++paramCounter.n;
+      params.push(f.value);
+      const opMap: Record<string, string> = { eq: '=', neq: '<>', gte: '>=', lte: '<=', gt: '>', lt: '<', like: 'LIKE', ilike: 'ILIKE' };
+      wheres.push(`${colIdent} ${opMap[f.op]} $${paramN}`);
+      break;
+    }
     case 'in': {
       const raw = f.value.replace(/^[\({]/, '').replace(/[\)}]$/, '');
       const items = raw.split(',').map((s) => s.trim()).filter(Boolean);
@@ -264,7 +272,8 @@ function addFilter(
     case 'is': {
       const v = f.value.toLowerCase();
       if (v === 'null') wheres.push(`${colIdent} IS NULL`);
-      else if (v === 'not.null') wheres.push(`${colIdent} IS NOT NULL`);
+      else if (v === 'true') wheres.push(`${colIdent} IS TRUE`);
+      else if (v === 'false') wheres.push(`${colIdent} IS FALSE`);
       break;
     }
   }
