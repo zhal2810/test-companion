@@ -172,6 +172,8 @@ def main() -> int:
         members = party.get("membersCount")
         if not isinstance(members, (int, float)):
             members = party.get("memberCount")
+        if not isinstance(members, (int, float)) and isinstance(party.get("members"), list):
+            members = len(party["members"])
         row = {
             "party_id": got_id,
             "country_id": country_id or "",
