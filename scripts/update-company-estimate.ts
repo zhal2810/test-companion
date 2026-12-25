@@ -3,7 +3,7 @@
 // Memperbaiki estimasi production_per_point jika data factory tersedia.
 // Jalankan: tsx scripts/update-company-estimate.ts
 
-import { dbSelect, dbUpsert, getTableCreds } from './functions/api/_shared/db.ts';
+import { dbSelect, dbUpsert, getTableCreds } from '../functions/api/_shared/db';
 
 const BASE_URL = 'http://127.0.0.1:3002/rest/v1';
 const SERVICE_KEY = process.env.SUPABASE_BIGDATA_SERVICE_KEY || '';

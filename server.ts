@@ -4540,7 +4540,9 @@ app.get('/api/tracker/state-costs', async (req, res) => {
       const order = sort === 'name' ? 'name.asc.nullslast' : 'production.desc.nullslast';
       // PostgREST ignores `neq.` when it is not first, so the empty-name filter must precede `not.is.null`.
       let path = `factories?select=factory_id,owner_id,name,item_code,production,worker_count,updated_at&name=neq.&name=not.is.null&order=${order}&limit=${limit}&offset=${offset}`;
-      if (q) path += `&name=ilike.*${encodeURIComponent(q)}*`;
+      const encQ = encodeURIComponent(q);
+      const orFilter = q ? `&or=(name.ilike.*${encQ}*,item_code.ilike.*${encQ}*,factory_id.ilike.*${encQ}*,owner_id.ilike.*${encQ}*)` : '';
+      if (orFilter) path += orFilter;
       const rows = (await dbSelectPath(path)) as any[];
       const ids = rows.map((r) => String(r?.factory_id || '')).filter(Boolean);
       let estimates: any[] = [];
@@ -4552,7 +4554,7 @@ app.get('/api/tracker/state-costs', async (req, res) => {
       }
       const estMap = new Map(estimates.map((e) => [String(e?.company_id), e]));
       const data = rows.map((r) => ({ ...r, estimate: estMap.get(String(r?.factory_id)) || null }));
-      const total = await dbCountRows(`factories?name=neq.&name=not.is.null${q ? `&name=ilike.*${encodeURIComponent(q)}*` : ''}`,
+      const total = await dbCountRows(`factories?name=neq.&name=not.is.null${orFilter}`,
       );
       return res.json({ success: true, count: data.length, total, updatedAt: new Date().toISOString(), data });
     } catch (e: any) {

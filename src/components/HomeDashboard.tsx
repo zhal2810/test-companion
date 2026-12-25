@@ -71,7 +71,7 @@ export default function HomeDashboard({ config }: HomeDashboardProps) {
         </div>
 
         {/* TOP DAMAGE HARI INI */}
-        <TopDamagePanel limit={10} />
+        <TopDamagePanel />
 
         {/* CARD TAB UTAMA */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

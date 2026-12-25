@@ -228,8 +228,8 @@ function safeDecode(val: string): string { try { return decodeURIComponent(val);
 
 function parseFilterParam(param: string): ParsedFilter | null {
   // Format PostgREST: col=eq.value (paling umum di codebase)
-  const eq = param.match(/^([a-zA-Z_][a-zA-Z0-9_]*)=(eq|neq|gte|lte|gt|lt|like|ilike|in|is)\.(.*)$/s);
-  if (eq) return { column: eq[1], op: eq[2] as FilterOp, value: safeDecode(eq[3]) };
+  const eq = param.match(/^([a-zA-Z_][a-zA-Z0-9_]*)=(not\.)?(eq|neq|gte|lte|gt|lt|like|ilike|in|is)\.(.*)$/s);
+  if (eq) return { column: eq[1], neg: Boolean(eq[2]), op: eq[3] as FilterOp, value: safeDecode(eq[4]) } as any;
   // Format alternatif: col.op.value
   const dot = param.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\.(eq|neq|gte|lte|gt|lt|like|ilike|in|is)\.(.+)$/s);
   if (dot) return { column: dot[1], op: dot[2] as FilterOp, value: safeDecode(dot[3]) };
@@ -253,10 +253,18 @@ function addFilter(
     case 'lt':
     case 'like':
     case 'ilike': {
+      if ((f.op === 'eq' || f.op === 'neq') && f.value === '') {
+        const sym = f.op === 'eq' ? '=' : '<>';
+        const ex = `${colIdent} ${sym} ''`;
+        wheres.push((f as any).neg ? `NOT (${ex})` : ex);
+        break;
+      }
       const paramN = ++paramCounter.n;
-      params.push(f.value);
+      const val = (f.op === 'like' || f.op === 'ilike') ? f.value.replace(/\*/g, '%') : f.value;
+      params.push(val);
       const opMap: Record<string, string> = { eq: '=', neq: '<>', gte: '>=', lte: '<=', gt: '>', lt: '<', like: 'LIKE', ilike: 'ILIKE' };
-      wheres.push(`${colIdent} ${opMap[f.op]} $${paramN}`);
+      const expr = `${colIdent} ${opMap[f.op]} ${paramN}`;
+      wheres.push((f as any).neg ? `NOT (${expr})` : expr);
       break;
     }
     case 'in': {
@@ -273,7 +281,7 @@ function addFilter(
     }
     case 'is': {
       const v = f.value.toLowerCase();
-      if (v === 'null') wheres.push(`${colIdent} IS NULL`);
+      if (v === 'null') wheres.push((f as any).neg ? `${colIdent} IS NOT NULL` : `${colIdent} IS NULL`);
       else if (v === 'true') wheres.push(`${colIdent} IS TRUE`);
       else if (v === 'false') wheres.push(`${colIdent} IS FALSE`);
       break;
@@ -318,6 +326,22 @@ function buildSelectSql(
     }
     if (part.startsWith('on_conflict=')) continue;
 
+    if (part.startsWith("or=(") && part.endsWith(")")) {
+      const inner = part.slice(4, -1);
+      const orParts: string[] = [];
+      for (const sub of inner.split(",")) {
+        const m = sub.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\.(eq|neq|gte|lte|gt|lt|like|ilike)\.(.*)$/s);
+        if (m) {
+          const n = ++paramCounter.n;
+          const raw = safeDecode(m[3]);
+          params.push((m[2] === "like" || m[2] === "ilike") ? raw.replace(/\*/g, "%") : raw);
+          const om: Record<string, string> = { eq: "=", neq: "<>", gte: ">=", lte: "<=", gt: ">", lt: "<", like: "LIKE", ilike: "ILIKE" };
+          orParts.push(`"${m[1]}" ${om[m[2]]} $${n}`);
+        }
+      }
+      if (orParts.length > 0) wheres.push(`(${orParts.join(" OR ")})`);
+      continue;
+    }
     const f = parseFilterParam(part);
     if (f) addFilter(wheres, params, paramCounter, f);
   }
@@ -327,9 +351,11 @@ function buildSelectSql(
     text += ` WHERE ${wheres.join(' AND ')}`;
   }
   if (orderBy) {
-    const orderMatch = orderBy.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\.(asc|desc)$/i);
+    const orderMatch = orderBy.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\.(asc|desc)(?:\.(nullsfirst|nullslast))?$/i);
     if (orderMatch) {
-      text += ` ORDER BY "${orderMatch[1]}" ${orderMatch[2].toUpperCase() === 'DESC' ? 'DESC' : 'ASC'}`;
+      const dir = orderMatch[2].toUpperCase() === 'DESC' ? 'DESC' : 'ASC';
+      const nulls = orderMatch[3] ? (orderMatch[3].toLowerCase() === 'nullsfirst' ? ' NULLS FIRST' : ' NULLS LAST') : '';
+      text += ` ORDER BY "${orderMatch[1]}" ${dir}${nulls}`;
     }
   }
   if (limitStr) {
@@ -359,6 +385,22 @@ function buildCountSql(table: string, query: string): BuildResult {
     if (part.startsWith('offset=')) continue;
     if (part.startsWith('on_conflict=')) continue;
 
+    if (part.startsWith("or=(") && part.endsWith(")")) {
+      const inner = part.slice(4, -1);
+      const orParts: string[] = [];
+      for (const sub of inner.split(",")) {
+        const m = sub.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\.(eq|neq|gte|lte|gt|lt|like|ilike)\.(.*)$/s);
+        if (m) {
+          const n = ++paramCounter.n;
+          const raw = safeDecode(m[3]);
+          params.push((m[2] === "like" || m[2] === "ilike") ? raw.replace(/\*/g, "%") : raw);
+          const om: Record<string, string> = { eq: "=", neq: "<>", gte: ">=", lte: "<=", gt: ">", lt: "<", like: "LIKE", ilike: "ILIKE" };
+          orParts.push(`"${m[1]}" ${om[m[2]]} $${n}`);
+        }
+      }
+      if (orParts.length > 0) wheres.push(`(${orParts.join(" OR ")})`);
+      continue;
+    }
     const f = parseFilterParam(part);
     if (f) addFilter(wheres, params, paramCounter, f);
   }
@@ -449,6 +491,22 @@ function buildDeleteSql(
     if (part.startsWith('offset=')) continue;
     if (part.startsWith('on_conflict=')) continue;
 
+    if (part.startsWith("or=(") && part.endsWith(")")) {
+      const inner = part.slice(4, -1);
+      const orParts: string[] = [];
+      for (const sub of inner.split(",")) {
+        const m = sub.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\.(eq|neq|gte|lte|gt|lt|like|ilike)\.(.*)$/s);
+        if (m) {
+          const n = ++paramCounter.n;
+          const raw = safeDecode(m[3]);
+          params.push((m[2] === "like" || m[2] === "ilike") ? raw.replace(/\*/g, "%") : raw);
+          const om: Record<string, string> = { eq: "=", neq: "<>", gte: ">=", lte: "<=", gt: ">", lt: "<", like: "LIKE", ilike: "ILIKE" };
+          orParts.push(`"${m[1]}" ${om[m[2]]} $${n}`);
+        }
+      }
+      if (orParts.length > 0) wheres.push(`(${orParts.join(" OR ")})`);
+      continue;
+    }
     const f = parseFilterParam(part);
     if (f) addFilter(wheres, params, paramCounter, f);
   }
@@ -479,6 +537,22 @@ function buildUpdateReturnSql(
     if (part.startsWith('limit=')) continue;
     if (part.startsWith('offset=')) continue;
 
+    if (part.startsWith("or=(") && part.endsWith(")")) {
+      const inner = part.slice(4, -1);
+      const orParts: string[] = [];
+      for (const sub of inner.split(",")) {
+        const m = sub.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\.(eq|neq|gte|lte|gt|lt|like|ilike)\.(.*)$/s);
+        if (m) {
+          const n = ++paramCounter.n;
+          const raw = safeDecode(m[3]);
+          params.push((m[2] === "like" || m[2] === "ilike") ? raw.replace(/\*/g, "%") : raw);
+          const om: Record<string, string> = { eq: "=", neq: "<>", gte: ">=", lte: "<=", gt: ">", lt: "<", like: "LIKE", ilike: "ILIKE" };
+          orParts.push(`"${m[1]}" ${om[m[2]]} $${n}`);
+        }
+      }
+      if (orParts.length > 0) wheres.push(`(${orParts.join(" OR ")})`);
+      continue;
+    }
     const f = parseFilterParam(part);
     if (f) addFilter(wheres, params, paramCounter, f);
   }
