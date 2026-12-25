@@ -4678,13 +4678,20 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     const limit = Math.min(Math.max(Number(req.query?.limit) || 50, 1), 200);
     const activeOnly = String(req.query?.activeOnly || '') === '1';
     const buildType = String(req.query?.buildType || '').trim();
-    const order = sort === 'wealth' ? 'wealth.desc.nullslast' : (sort === 'level' ? 'level.desc.nullslast' : 'damage.desc.nullslast');
     try {
-      let path = `dim_user?select=user_id,username,level,fighting_level,is_active,damage,wealth,weekly_damage,build_type,mu_id,party_id,detail_fetched_at,last_active_at&country_id=eq.${encodeURIComponent(countryId)}&order=${order}&limit=${limit}`;
+      let path = `dim_user?select=user_id,username,level,fighting_level,is_active,damage,wealth,weekly_damage,build_type,mu_id,party_id,detail_fetched_at,last_active_at&country_id=eq.${encodeURIComponent(countryId)}&limit=1000`;
       if (activeOnly) path += '&is_active=eq.true';
       if (buildType) path += `&build_type=eq.${encodeURIComponent(buildType)}`;
       const rows = await dbSelectPath(path);
-      return res.json({ success: true, count: Array.isArray(rows) ? rows.length : 0, data: Array.isArray(rows) ? rows : [] });
+      const list = Array.isArray(rows) ? rows : [];
+      const num = (v: any) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+      list.sort((a: any, b: any) => {
+        if (sort === 'wealth') return num(b.wealth) - num(a.wealth);
+        if (sort === 'level') return num(b.level) - num(a.level);
+        return num(b.damage) - num(a.damage);
+      });
+      const sliced = list.slice(0, limit);
+      return res.json({ success: true, count: sliced.length, data: sliced });
     } catch (e: any) {
       return res.status(500).json({ success: false, error: e?.message || String(e) });
     }
@@ -4695,10 +4702,17 @@ app.get('/api/tracker/state-costs', async (req, res) => {
     if (!countryId) return res.status(400).json({ success: false, error: 'missing countryId' });
     const sort = String(req.query?.sort || 'damage');
     const limit = Math.min(Math.max(Number(req.query?.limit) || 50, 1), 200);
-    const order = sort === 'wealth' ? 'wealth.desc.nullslast' : (sort === 'members' ? 'members_count.desc.nullslast' : 'damage.desc.nullslast');
     try {
-      const rows = await dbSelectPath(`dim_mu?select=mu_id,name,avatar_url,members_count,damage,wealth,is_active&country_id=eq.${encodeURIComponent(countryId)}&order=${order}&limit=${limit}`);
-      return res.json({ success: true, count: Array.isArray(rows) ? rows.length : 0, data: Array.isArray(rows) ? rows : [] });
+      const rows = await dbSelectPath(`dim_mu?select=mu_id,name,avatar_url,members_count,damage,wealth,is_active&country_id=eq.${encodeURIComponent(countryId)}&limit=1000`);
+      const list = Array.isArray(rows) ? rows : [];
+      const num = (v: any) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+      list.sort((a: any, b: any) => {
+        if (sort === 'wealth') return num(b.wealth) - num(a.wealth);
+        if (sort === 'members') return num(b.members_count) - num(a.members_count);
+        return num(b.damage) - num(a.damage);
+      });
+      const sliced = list.slice(0, limit);
+      return res.json({ success: true, count: sliced.length, data: sliced });
     } catch (e: any) {
       return res.status(500).json({ success: false, error: e?.message || String(e) });
     }
